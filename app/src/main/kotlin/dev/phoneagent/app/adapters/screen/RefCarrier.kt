@@ -16,9 +16,9 @@ internal class TreeEntry(
 )
 
 /**
- * Keeps refs stable from one screen to the next, so the model can keep using `@e12` and a diff
- * that pairs screens by ref (WP06) shows only what changed: a ref that appears in both screens
- * names the same element. [RefMatcher] pairs a planned screen with a fresh read the same way.
+ * Keeps refs stable from one screen to the next, so the model can keep using `@e12` and a diff that
+ * pairs screens by ref shows only what changed: a ref that appears in both screens names the same
+ * element. [RefMatcher] pairs a planned screen with a fresh read the same way.
  *
  * An element keeps its ref when the port can tell it is the same element: same [ElementIdentity]
  * (window, role, view id, name, its context: every label of its window outside lists, or every

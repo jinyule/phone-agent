@@ -7,8 +7,8 @@ package dev.phoneagent.core.model.openai
  * for `p`, `\/` for `/`) is checked in this decoded form. The result is only matched against; it
  * never replaces the model's text.
  *
- * WP04 keeps a copy with the same name, rules and test data; both move into `core.model` with the
- * shared transport layer.
+ * The Anthropic adapter keeps a copy with the same name, rules and test data; both move into
+ * `core.model` with the shared transport layer.
  */
 internal object JsonEscapes {
     private const val BACKSLASH = '\\'

@@ -330,7 +330,7 @@ class SurfaceCapabilityTest {
             device.host = null
             runCurrent()
             val disconnected = surfaces.capability.value
-            // Like a service the system restarted after the app was killed (WP14 B): no token.
+            // Like a service the system restarted after the app was killed: no token.
             device.host = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: token null") } }
             runCurrent()
             testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs + 1)

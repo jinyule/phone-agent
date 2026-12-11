@@ -26,10 +26,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Input on the agent display (WP14 D2, D3, D16): touches only through the helper's injection, never
- * an accessibility gesture, which a ROM may deliver to the user's screen; a refused click is not
- * made up for there either; HOME fails with its reason; the service's input connection, which may
- * be bound to the user's field on the main display, is never used.
+ * Input on the agent display: touches only through the helper's injection, never an accessibility
+ * gesture, which a ROM may deliver to the user's screen; a refused click is not made up for there
+ * either; HOME fails with its reason; the service's input connection, which may be bound to the
+ * user's field on the main display, is never used.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayInputTest {

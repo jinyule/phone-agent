@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test
 /**
  * Wire goldens of mapping version 1: neutral request + snapshot → `anthropic-beta` and body.
  * Compare-only ([Kit.assertGolden]); the cases cover the defaults, thinking echo, tool results,
- * images, cache breakpoints and the server-side context edits WP17 will use.
+ * images, cache breakpoints and server-side context editing.
  */
 class WireGoldenTest {
     private val wire = MessagesWire(Kit.PROVIDER, Kit.MODEL)

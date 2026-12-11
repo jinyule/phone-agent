@@ -38,10 +38,10 @@ import org.junit.jupiter.api.Test
 import java.util.Base64
 
 /**
- * What of the screen reaches the computer (D12, design §3.5), with the loop assembled as the app
- * assembles it (the WP05 rules, the phase-1 tools, the presenter built for the driver's vision):
- * exactly the model view, so a page that forbids capture and a withheld page send no screenshot,
- * and a withheld page shows nothing of itself (its marks, `MARK…`).
+ * What of the screen reaches the computer, with the loop assembled as the app assembles it (the
+ * product rules, the phase-1 tools, the presenter built for the driver's vision): exactly the model
+ * view, so a page that forbids capture and a withheld page send no screenshot, and a withheld page
+ * shows nothing of itself (its marks, `MARK…`).
  */
 class ClientScreensTest {
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))

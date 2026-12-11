@@ -24,10 +24,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Plays the user's and the app's side of a session into [harness]'s loop (WP08 design §5): starts
- * the task with [settings], then gives [stimuli] in order, then lets the loop run until nothing is
- * left to run. Record mode and replay use it alike, so a recording's input lands where its replay
- * puts it again.
+ * Plays the user's and the app's side of a session into [harness]'s loop: starts the task with
+ * [settings], then gives [stimuli] in order, then lets the loop run until nothing is left to run.
+ * Record mode and replay use it alike, so a recording's input lands where its replay puts it again.
  *
  * When a stimulus is given:
  * - with [Stimulus.after] (from a fixture, or set by an authored script to act mid-step): once the

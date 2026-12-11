@@ -31,9 +31,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 
 /**
- * The product loop of a session fixture (WP08 design §9), assembled by the product's own assembly
- * ([assemble], as the app assembles it; ADR 2026-11-13-product-assembly): [ProductConfig] with the
- * scenario's own packages, labels and tuning and every other config at its default, the main
+ * The product loop of a session fixture, assembled by the product's own assembly ([assemble], as
+ * the app assembles it; `docs/adr/2026-11-13-product-assembly.md`, "决定"): [ProductConfig] with
+ * the scenario's own packages, labels and tuning and every other config at its default, the main
  * model's vision. Over the product's request plan go the scenario's output cap and reasoning level
  * (`Assembly.maxOutputTokens`, `Assembly.reasoning`), which the product does not set yet. The rest
  * is the task's and the device's: the scenario's app catalog, no SurfaceManager yet. It runs in

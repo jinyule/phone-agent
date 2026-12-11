@@ -41,19 +41,19 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * [SurfaceManager] over the privileged helper (WP14 design §1): one agent display per task, made on
- * first use ([DisplayMaker]) and kept until [release], at most [SurfaceConfig.maxDisplays] at once.
+ * [SurfaceManager] over the privileged helper: one agent display per task, made on first use
+ * ([DisplayMaker]) and kept until [release], at most [SurfaceConfig.maxDisplays] at once.
  *
  * [capability] follows [source] and the accessibility service ([SurfaceDevice.accessibility]),
  * watched on [scope]: before Android 14 it is API_TOO_OLD whatever the helper; without a helper, or
  * without the service, PRIVILEGE_NOT_READY; each new helper and each new connection of the service
  * (bound anew, or back after the system restarted it) is probed once ([SurfaceProber]), Unknown
- * meanwhile. No probe runs while a task uses an agent display (design §5.1): a service that
- * connects again then leaves it PRIVILEGE_NOT_READY, and the probe runs once no task holds a
- * display; a display is made only with the helper and the service last probed.
+ * meanwhile. No probe runs while a task uses an agent display: a service that connects again then
+ * leaves it PRIVILEGE_NOT_READY, and the probe runs once no task holds a display; a display is made
+ * only with the helper and the service last probed.
  *
  * [reprobe] probes the helper and the service connected now again, also when they were probed
- * already (the setup's "probe again", WP15 B); as any probe, not while a task uses an agent display.
+ * already (the setup's "probe again"); as any probe, not while a task uses an agent display.
  *
  * Each probe runs in its own job on `scope` ([ProbeRuns]). A change to another helper or connection
  * cancels it without waiting for it; a change that leaves both as they are leaves it alone. Its
@@ -113,21 +113,20 @@ internal class HelperSurfaces(
     private val lostTasks =
         MutableSharedFlow<TaskId>(extraBufferCapacity = LOST_KEPT, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** Tasks whose display went with its helper (app-internal, design §7: the run is ended). */
+    /** Tasks whose display went with its helper (the app ends their runs). */
     val lost: SharedFlow<TaskId> = lostTasks.asSharedFlow()
 
     private val leftMuted = MutableStateFlow<Set<String>>(emptySet())
 
     /**
      * Packages that may still be muted on agent displays lost with a helper that went, while no
-     * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
-     * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
-     * again, which restores them from its ledger. A package is in it while the helper last
-     * confirmed it muted, did not answer a mute of it, or answered a mute of it as
-     * uncertain (it may have written), also after it was forgotten
-     * ([HeldDisplay.maybeMuted]); one confirmed unmuted is not, nor is one whose unmute was then
-     * not done, nor one whose mute the system dropped. Empty while a helper is connected. For the
-     * UI to tell the user (D segment).
+     * helper has come since: a helper restores its mutes when it exits, but one that was killed
+     * leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts again, which
+     * restores them from its ledger. A package is in it while the helper last confirmed it muted,
+     * did not answer a mute of it, or answered a mute of it as uncertain (it may have written),
+     * also after it was forgotten ([HeldDisplay.maybeMuted]); one confirmed unmuted is not, nor is
+     * one whose unmute was then not done, nor one whose mute the system dropped. Empty while a
+     * helper is connected. For the UI to tell the user.
      */
     val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
 

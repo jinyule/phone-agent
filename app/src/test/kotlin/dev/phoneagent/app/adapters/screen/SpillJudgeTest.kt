@@ -11,9 +11,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The spill verdicts (WP14 design §4.2): each condition that makes an arrival no spill, and each of
- * the two that leave it with the user, alone in its own test; cases follow Mika's tests of
- * MainScreenSpill (commit d756686), written anew.
+ * The spill verdicts: each condition that makes an arrival no spill, and each of the two that leave
+ * it with the user, alone in its own test; cases follow Mika's tests of MainScreenSpill (commit
+ * d756686), written anew.
  */
 class SpillJudgeTest {
     private val since = 10_000L

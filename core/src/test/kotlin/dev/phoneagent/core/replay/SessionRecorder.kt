@@ -34,10 +34,10 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
 /**
- * Where record mode gets a session from (WP08 design §7): the model, the device and the user of
- * one scenario, and what `scenario.json` says about them. Two kinds: the authored scenarios on the
- * JVM ([AuthoredScenario]), and a session a real model ran on an emulator, imported from the
- * phone's log ([LiveLogSource], WP11 design §7.2).
+ * Where record mode gets a session from: the model, the device and the user of one scenario, and
+ * what `scenario.json` says about them. Two kinds: the authored scenarios on the JVM
+ * ([AuthoredScenario]), and a session a real model ran on an emulator, imported from the phone's
+ * log ([LiveLogSource]).
  */
 interface RecordingSource {
     /** The fixture directory's name. */
@@ -214,14 +214,13 @@ class FactRecorder(
 }
 
 /**
- * Record mode (WP08 design §7): runs a [RecordingSource] through the product loop, then writes it
- * as a fixture: normalized (N1–N5), templates put back (N7), the device facts the log lacks, the
- * blobs, the sidecars and the current policy pin. The fixture is staged outside the sources and
- * scanned there with gitleaks; only then is it installed, and the privacy checklist
- * ([PrivacyChecklist]) is written next to the staged copy. A fixture is only committed after a
- * person went through that list. A live source is held to two more rules (WP11 design §7.2): its
- * recording must be the session it says it is ([RecordingSource.expected]), and none of its keys
- * may be anywhere in the fixture.
+ * Record mode: runs a [RecordingSource] through the product loop, then writes it as a fixture:
+ * normalized (N1–N5), templates put back (N7), the device facts the log lacks, the blobs, the
+ * sidecars and the current policy pin. The fixture is staged outside the sources and scanned there
+ * with gitleaks; only then is it installed, and the privacy checklist ([PrivacyChecklist]) is
+ * written next to the staged copy. A fixture is only committed after a person went through that
+ * list. A live source is held to two more rules: its recording must be the session it says it is
+ * ([RecordingSource.expected]), and none of its keys may be anywhere in the fixture.
  */
 object SessionRecorder {
     /** The staged fixture's directory under `<work>/<name>/`. */
@@ -449,14 +448,14 @@ object SessionRecorder {
     private fun findings(report: String): Int = report.lineSequence().count { it.trimStart().startsWith("RuleID:") }
 
     /**
-     * The rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
-     * [texts] (a hit means it reached the phone's log, which is never imported, not even
-     * redacted); no key is in a file of the [staged] fixture, as [Credentials.redact] spells it
-     * (what the normalizer does not read, `scenario.json` among them), the blobs of `blobs/`
-     * included ([Credentials.hits]; their frames' pictures are reviewed by hand with the privacy
-     * checklist); and [texts]' session is the one [source] expects. The messages give the files,
-     * blobs by number (from 1, in name order), placeholders and counts, never a key or a blob's
-     * name, and for a difference the record, not its text ([FixtureTexts.firstDifferenceAt]).
+     * The rules of a live source: no key of [source] had to be replaced in [texts] (a hit means it
+     * reached the phone's log, which is never imported, not even redacted); no key is in a file of
+     * the [staged] fixture, as [Credentials.redact] spells it (what the normalizer does not read,
+     * `scenario.json` among them), the blobs of `blobs/` included ([Credentials.hits]; their
+     * frames' pictures are reviewed by hand with the privacy checklist); and [texts]' session is
+     * the one [source] expects. The messages give the files, blobs by number (from 1, in name
+     * order), placeholders and counts, never a key or a blob's name, and for a difference the
+     * record, not its text ([FixtureTexts.firstDifferenceAt]).
      */
     private fun checkLive(
         source: RecordingSource,

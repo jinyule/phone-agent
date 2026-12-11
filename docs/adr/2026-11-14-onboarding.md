@@ -25,26 +25,28 @@ App 拿到 WRITE_SECURE_SETTINGS 以后，自己就能改安全设置：
 - 改了被系统拨回去时怎么办；
 - 进程里哪些代码能改。
 
-另外，phase1 D3 原本写着"已装 Shizuku 的用户可选 Shizuku"。按公钥钉住 adbd（TOFU）也一直留给了 WP15（`2026-11-03-adb-trust-model.md`）。
+另外，`docs/design/phase1-architecture.md` §1 决策 D3 原本写着"已装 Shizuku 的用户可选 Shizuku"。
+按公钥钉住 adbd（TOFU）的取舍见 `docs/adr/2026-11-03-adb-trust-model.md` 决定 1，
+以及其中 Alternatives considered 的 TOFU 一条。
 
-WP15 分三段交付：
+设置向导分为三部分：
 
-- A 段：只读的状态页；
-- B 段：配对通知、授权、无障碍、探针；
-- C 段：断线恢复、解除配对、兜底。
+- 只读的状态页；
+- 配对通知、授权、无障碍、探针；
+- 断线恢复、解除配对、兜底。
 
-这份 ADR 定下三段共用的规则。设计细节在 WP15 的设计清单里（D1–D21）。
+下面的决定适用于这三部分。
 
 ## 决定
 
-1. **用户自己关掉的无障碍，不自动重开（D4）。**
+1. **用户自己关掉的无障碍，不自动重开。**
    - 我们的组件从 `enabled_accessibility_services` 里消失时，如果不是 App 自己删的，也不是清数据或重装造成的，就记为"用户关掉了"。
    - 这时状态页和对话页的横幅只提示，并给一个"重新打开"按钮。用户按了，就算同意，App 再写设置。
    - 如果设置里还开着、服务却一直没绑上（Crashed），那是系统坏了，用户的选择没变。这种情况允许有限次自动修复：
      - 最多 2 次，两次之间退避；
      - 修不好就只把我们这一项放回列表，别的服务照当前的样子（修复期间用户可能改过），再引导用户手动关一次再开。
      - 写法是"读、改、整值写"：平台只能把 `enabled_accessibility_services` 整个写回去。读和写之间如果别的 App（比如系统设置）改了列表，那次改动可能被覆盖。修复只动我们这一项，别的条目按写的那一刻读到的值。同意页上也这么写。
-2. **自动重开无线调试要用户同意，每个 Wi-Fi 连接最多自动写一次（D6、D7）。**
+2. **自动重开无线调试要用户同意，每个 Wi-Fi 连接最多自动写一次。**
    - 同意项：
      - 放在向导最后一步，默认勾上；
      - 旁边用一句话写明会做什么："重启手机或换 Wi-Fi 以后，自动重新打开无线调试"；
@@ -58,9 +60,16 @@ WP15 分三段交付：
      - 系统把开关拨回 0，就认为这个网络没被允许。这时停下，这次连接上不再写，并提示用户去点"允许"、勾上"始终允许"；
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
-3. **写安全设置只允许在 `app.setup` 包里（D13）。**
+3. **写安全设置只允许在 `app.setup` 包里。**
    - 门禁是编译后的 class 检查：`verify<Variant>SettingsWriters`（在 `check` 里）读 App 每个 variant 编出来的 class，以及链进 App 的项目模块（`:core`、`:privileged`）的 class，看常量池里的方法引用（Methodref、InterfaceMethodref）。指向下面方法表任何一项的就拒绝；经扫描范围里的子类去调，也按父类算。只放过 App 自己的 `AndroidSecureSettings`，以及 SourceFile 和它相同的 `$` 类（嵌套类、合成类）：`$` 类的 SourceFile 属性要和 `AndroidSecureSettings` 本身的相同，拿不到 SourceFile 就不放过。`AndroidSecureSettings` 本身只按类名认，App 里同名的类只能有一个。同一个包里的其他类、别的包里同名的类、别的文件用 `@file:JvmName` 或反引号名字取的 `AndroidSecureSettings$…`、Java 写的 `AndroidSecureSettings$…`，以及链进来的模块里的任何类（不管声明的是哪个包），都不放过。第三方库不扫。Java 源文件、`@Suppress` 都绕不过它。
-   - detekt 的 ForbiddenMethodCall（`secureSettings`）用同一张方法表，是写代码时的早提示；build-logic 的测试断言两份一致。`@Suppress` 只压得住 detekt，压不住门禁。方法表：`Settings` 上全部公开的静态写入口：`Settings.Secure.put*`、`Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、`Settings.Secure.setLocationProviderEnabled`；只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - detekt 的 ForbiddenMethodCall（`secureSettings`）用同一张方法表，是写代码时的早提示；
+     build-logic 的测试断言两份一致。`@Suppress` 只压得住 detekt，压不住门禁。
+     方法表包括 `Settings` 上全部公开的静态写入口：`Settings.Secure.put*`、
+     `Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，
+     以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、
+     `Settings.Secure.setLocationProviderEnabled`。只有写设置的 `SecureSettings.kt`
+     （`AndroidSecureSettings`）放开，有 canary 覆盖。`app.setup` 的其他文件也不能直接写，
+     要经过 `SecureSettings`。
      - `Settings.System` 也禁：App 拿到 WRITE_SECURE_SETTINGS 以后，写 system 表不用再另外授权；App 自己用不到它。
      - 三张表共同的父类 `Settings.NameValueTable` 有一个 protected 的静态 `putString`，按 URI 写任何一张表，子类里就能调到，一起禁掉。它只属于设置，按名字禁不会误伤别的 provider。
    - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。
@@ -79,52 +88,64 @@ WP15 分三段交付：
    - `MainActivity` 是最后一个中转点。谁都可以引用它（`TaskService` 的通知要打开它），类边界也管不到单个类被谁引用。所以 `MainActivity.kt` 里的声明由评审把关（code-review 必查项），上面三个类都算在内：
      - 生命周期方法（`onCreate` 这类由系统调用的 override）可以装配界面，设置页也在内；
      - 面向外部调用者的非 private API 不能提供设置能力，包括 companion 和文件顶层的声明。
-   - 把能力当成函数值、接口或 CompositionLocal 交出去的，类边界也管不到，同样由评审把关。A 段已经登记了这些边界。A 段本身不写任何设置：状态页的按钮只打开系统设置、重试一次拉起，或者复制诊断信息。
-   - `PhoneAgentApplication` 引用 `app.adb`：经它的 `startUp()` 只能请求一次拉起，碰不到写设置的能力。A 段和 B 段都接受这条路。
-4. **M2 不做 Shizuku（D9）。** phase1 D3 里"已装 Shizuku 的用户可选 Shizuku"这一句，挪到 M3 以后再评估。M2 的兜底只有两条：
+   - 把能力当成函数值、接口或 CompositionLocal 交出去的，类边界也管不到，同样由评审把关。
+     只读状态页的按钮只打开系统设置、重试一次拉起，或者复制诊断信息。
+   - `PhoneAgentApplication` 引用 `app.adb`：经它的 `startUp()` 只能请求一次拉起，
+     碰不到写设置的能力。
+4. **M2 不做 Shizuku。** `docs/design/phase1-architecture.md` §1 决策 D3 里"已装 Shizuku 的用户可选
+   Shizuku"这一句，挪到 M3 以后再评估。M2 的兜底只有两条：
    - 有电脑的用户：USB 启动脚本；
    - Android 11 和没有无线调试的 ROM：手动开无障碍，用主屏模式。
-5. **M2 不做按公钥钉住 adbd（TOFU），只测量（D11）。**
+5. **M2 不做按公钥钉住 adbd（TOFU），只测量。**
    - 测公钥在开关无线调试、撤销授权、重启以后是否稳定，结论写进信任 ADR。
    - 以后要做的话：
      - 在第一次交接成功的那次连接上钉住；
      - 对不上时只把那个端点排到后面，不拦死。
-6. **无线配对的授权 7 天过期，重连续不上（D19；TLS 不续期、和主机密钥在同一个 keystore 里，实测确认；到期以后删除和被拒，依据源码）。**
+6. **无线配对的授权 7 天过期，重连续不上。**
+   TLS 不续期，配对密钥和主机密钥共用 keystore，这两点有实测。
+   到期后密钥删除、连接被拒的依据是源码。
    - 读 AOSP 源码（[AdbDebuggingManager，android-14.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/adb/AdbDebuggingManager.java)；另外核对了 main 和 Android 11 的源码，结论相同）：无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期，默认 7 天。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉这把密钥，拉起持续报 `Unauthorized`。
-   - 实测（2026-11-21，WP15 B，API 36 模拟器）：App 经 TLS 拉起新助手前后，AdbKeyStore 里我们这把密钥的最后连接时间没变，还是配对那一刻；它和主机的 USB 密钥在同一个 keystore 里。到期以后删除、拉起被拒这一半没有实测：把期限设短会让系统马上清理过期的密钥，主机那把也可能被删，删了要有人在模拟器上点"允许"。持续被拒时状态页给"要重新配对"和 [重新配对]，由单测钉住（`HelperStepTest`、`RefusalsAcrossProcessesTest`、`SetupTextTest`）。
+   - 实测（2026-11-21，API 36 模拟器）：App 经 TLS 拉起新助手前后，AdbKeyStore
+     里我们这把密钥的最后连接时间没变，还是配对那一刻；它和主机的 USB 密钥在同一个 keystore 里。
+     到期以后删除、拉起被拒这一半没有实测：把期限设短会让系统马上清理过期的密钥，
+     主机那把也可能被删，删了要有人在模拟器上点"允许"。持续被拒时状态页给"要重新配对"和 [重新配对]，
+     由单测钉住（`HelperStepTest`、`RefusalsAcrossProcessesTest`、`SetupTextTest`）。
    - 所以"每天连一次 adbd"续不上授权，不拿它当缓解。状态页在持续被拒时把它列为最常见的原因，并提到用户可以自己打开"停用 adb 授权超时功能"。这是用户自己的设置，App 不代写。
    - 真机上也不改这个期限，只读出原值记下。哪天实测到期以后的行为和源码不同，就修订这一条。
 
 ## Alternatives considered
 
-- **D4 的备选：照 Mika 的做法，只要 App 内的同意开关开着，助手每次连上就把还没生效的项打开，包括用户在系统设置里关掉的无障碍**（Mika `RecoveryPermissions.kt`）。
+- **按同意开关恢复设置**：照 Mika 的做法，只要 App 内的同意开关开着，
+  助手每次连上就把还没生效的项打开，包括用户在系统设置里关掉的无障碍（Mika
+  `RecoveryPermissions.kt`）。
   - 好处：用户不用再点一次。
   - 没选的原因：
     - 关掉无障碍是用户明确的决定，App 在后台改回去就是越过用户；
     - ProductConfig 已经规定代理不操作本 App 的无障碍设置页，同样的原则也适用于 App 自己的后台逻辑。
   - 代价：用户在任务开始时会被问一次"要重新打开吗"。
-- **D6 的备选一：不问用户，一律自动重开无线调试。**
+- **不问用户，一律自动重开无线调试。**
   - 没选的原因：
     - 开着无线调试，局域网上就多一个 adbd 端口（虽然要配对过的密钥才能用）；
     - 每写一次，系统都可能弹出它自己的确认框。用户应该知道这是 App 做的。
-- **D6 的备选二：默认不勾。** 没选的原因：
+- **自动重开无线调试的同意开关默认不勾。** 没选的原因：
   - 不勾的话，重启或换 Wi-Fi 以后什么都不能用，大多数用户会以为 App 坏了；
   - 写明了做什么、又随时能关，默认勾上的代价是可以接受的。
-- **D7 的备选：照 Mika 的做法定时重试（10 s、20 s……最多 3 次）。**
+- **照 Mika 的做法定时重试（10 s、20 s……最多 3 次）。**
   - 没选的原因：拨回去说明这个网络没被允许，再写只会让系统再弹一次框；
   - 换网络和用户按"重试"已经覆盖了能恢复的情况。
-- **D13 的备选：不限写设置的位置，只靠评审。**
+- **不限写设置的位置，只靠评审。**
   - 没选的原因：拿到 WRITE_SECURE_SETTINGS 以后，进程里任何代码都能改安全设置，其中也包括以后给模型用的工具；
   - 规则能挡住评审漏看的改动。
-- **D9 的备选：M2 就接 Shizuku**（DSH-Android 用 `dev.rikka.shizuku:api` 13.1.5）。没选的原因：
+- **M2 就接 Shizuku**（DSH-Android 用 `dev.rikka.shizuku:api` 13.1.5）。没选的原因：
   - 没 root 的手机上，Shizuku 自己也要靠无线调试配对来启动，没有无线调试的 ROM 用它也得不到好处。真正多得到的只有 root 用户和已经在用 Shizuku 的人。
   - Shizuku 由 root 启动时，UserService 的 uid 是 0。交接的第一条检查要求 uid 2000（信任 ADR 决定 3），这一条不能放宽；要支持就得另设一条交接路径，再写一份 ADR。
   - 多一个依赖、多一条启动路径，受益的用户却很少。
-- **D11 的备选：M2 就按公钥钉住 adbd。** 没选的原因：
+- **M2 就按公钥钉住 adbd。** 没选的原因：
   - 收益只有两项：搜索这一层的拒绝服务，以及伪造命令输出。信任 ADR 已经接受了这两项；
   - 公钥在重启和撤销授权以后是否稳定还不知道，误报会把用户关在门外；
   - 要做就要改 `core.adb` 的连接结果和搜索顺序。
-- **D19 的备选：助手活着时也每天连一次 adbd，什么都不执行，给授权续期**（design §13 列的缓解之一）。没选的原因：按源码，无线 TLS 连接不刷新最后连接时间（模拟器上实测确认，见决定 6），连了也续不上。
+- **助手活着时也每天连一次 adbd，什么都不执行，给授权续期**。没选的原因：按源码，无线 TLS
+  连接不刷新最后连接时间（模拟器上实测确认，见决定 6），连了也续不上。
 
 ## 后果
 
@@ -134,6 +155,7 @@ WP15 分三段交付：
 - 只有 Shizuku、没有无线调试的用户，M2 里用不了后台屏。
 - 本机冒充 adbd 的进程仍然能让每一轮拉起都报 Unauthorized（信任 ADR"不能防"），状态页会把它列为可能的原因之一。
 - 重新评估的条件：
-  - 有用户反馈"只有 Shizuku 能用"，或者到了 M3 → 重新评估 D9；
-  - 公钥在重启和撤销授权以后都稳定，并在真机上复核过 → 重新评估 D11，按信任 ADR 的条件修订；
+  - 有用户反馈"只有 Shizuku 能用"，或者到了 M3 → 重新评估决定 4；
+  - 公钥在重启和撤销授权以后都稳定，并在真机上复核过 → 重新评估决定 5，核对
+    `docs/adr/2026-11-03-adb-trust-model.md` 的 Alternatives considered；
   - 加了开机广播或定时任务（M4）→ 重新看"每个 Wi-Fi 连接最多写一次"在无人值守时是否够用。

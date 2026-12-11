@@ -359,7 +359,7 @@ class WireGoldenTest {
 
     /**
      * A reply cut at the output cap with a call, the call answered SKIPPED as the runtime does,
-     * then the user's next input (WP01 r3 §7 item 1): the cut arguments go back as they came.
+     * then the user's next input: the cut arguments go back as they came.
      */
     private val cappedCall =
         ChatRequest(

@@ -25,8 +25,8 @@ import javax.net.ssl.SSLException
  * finds; so an I/O error says what failed by its type and step, and its cause keeps class names
  * and stack traces only.
  *
- * A copy of the OpenAI adapters' `Unquoted` (WP03; capabilities may not share code), which names
- * the step as well; keep the two in step.
+ * A copy of the OpenAI adapters' `Unquoted` (capabilities may not share code), which names the step
+ * as well; keep the two in step.
  */
 internal object Unquoted {
     /** `N characters`. */

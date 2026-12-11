@@ -32,7 +32,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * which only asks for what reaches one. Its known gaps are listed in model-layer §2 only (under
  * the Anthropic adapter's rules), not repeated here.
  *
- * The same rule and windows as the OpenAI adapters' guard (WP03), kept in step by hand.
+ * The same rule and windows as the OpenAI adapters' guard, kept in step by hand.
  */
 internal class EchoGuard(
     private val forms: List<String>,
@@ -89,10 +89,10 @@ internal class EchoGuard(
 
 /**
  * The failure of a reply that echoed a request secret ([EchoGuard]): a [ModelError.BadResponse]
- * with fixed text, so no part of the echo reaches the error, and [ModelError.discardsStreamed]
- * set: the runtime keeps nothing the attempt streamed (no interrupted assistant message, only the
- * attempt and this reason), and a view that showed its fragments withdraws them. The text is the OpenAI
- * adapters' (WP03).
+ * with fixed text, so no part of the echo reaches the error, and [ModelError.discardsStreamed] set:
+ * the runtime keeps nothing the attempt streamed (no interrupted assistant message, only the
+ * attempt and this reason), and a view that showed its fragments withdraws them. The text is the
+ * OpenAI adapters'.
  */
 internal object CredentialEcho {
     const val DETAIL: String = "the reply contained a credential this request sent and was discarded"

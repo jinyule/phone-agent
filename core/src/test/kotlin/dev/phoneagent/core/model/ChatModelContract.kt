@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The [ChatModel] contract every adapter test inherits (WP03, WP04), next to its own tests:
+ * The [ChatModel] contract every adapter test inherits, next to its own tests:
  * - the subject's model declares a strict subset of the reasoning levels, so that some level
  *   clamps to another and the two checks below can fail ([Subject]);
  * - [ChatModel.prepare] gives the same [RequestSettings] for the same input, one mapping version
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.assertThrows
  * answers every request with a valid final reply, and counts the requests it sent.
  *
  * Passing these checks does not show that the wire bytes are right: each adapter still needs its
- * own protocol mapping goldens (WP03, WP04).
+ * own protocol mapping goldens.
  */
 abstract class ChatModelContract {
     /**

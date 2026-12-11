@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Keeps [DeriveRuleSamples] consistent with the model-view rules, so WP02 tests against
- * correct expectations. `deriveMessages` itself is tested by WP02.
+ * Keeps [DeriveRuleSamples] consistent with the model-view rules, so `deriveMessages` is tested
+ * against correct expectations.
  */
 class DeriveRuleSamplesTest {
     private val codec = SessionCodec()

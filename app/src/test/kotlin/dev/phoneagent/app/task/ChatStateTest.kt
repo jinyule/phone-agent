@@ -330,7 +330,10 @@ class ChatStateTest {
         )
     }
 
-    /** A call the policy handed off: its result is the runtime's (wp09-notes: the signals are hand_to_user's). */
+    /**
+     * A call the policy handed off: its result is the runtime's (only hand_to_user carries the
+     * signals).
+     */
     @Test
     fun onlyAHandToUserResultSaysWhereTheAppIs() {
         val tap = call("call-2", "phone_tap", "screen" to "s1", "ref" to "e3")

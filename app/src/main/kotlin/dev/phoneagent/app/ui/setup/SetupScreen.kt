@@ -51,14 +51,13 @@ import dev.phoneagent.app.setup.StepView
  * search for the pairing dialog goes on longer then.
  *
  * From Android 13, the first "pair" or "pair again" on this page without the notification
- * permission explains the pairing notification before the system asks for it (design §3.3), and
- * the view model notes that the system asked, as it asks and again with its answer; once the user
- * denied it for good, no page explains it again (decisions 11-21 04:0x), and the system, asked
- * once a page as the user may only have dismissed its question, answers at once ([Explanation.pair]).
- * The code is typed in that notification, as leaving the settings closes the dialog: where it
- * cannot show, asked or not, "pair" opens nothing and starts no search, and the pairing step asks
- * to turn it on (decisions 11-21 02:4x); only "open wireless debugging" there pairs without it. A
- * code typed on the page goes to the pairing.
+ * permission explains the pairing notification before the system asks for it, and the view model
+ * notes that the system asked, as it asks and again with its answer; once the user denied it for
+ * good, no page explains it again, and the system, asked once a page as the user may only have
+ * dismissed its question, answers at once ([Explanation.pair]). The code is typed in that
+ * notification, as leaving the settings closes the dialog: where it cannot show, asked or not,
+ * "pair" opens nothing and starts no search, and the pairing step asks to turn it on; only "open
+ * wireless debugging" there pairs without it. A code typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -241,7 +240,7 @@ private fun StepCard(
     }
 }
 
-/** What the automatic steps do, and "start", which is the user's agreement to them (design §2.5). */
+/** What the automatic steps do, and "start", which is the user's agreement to them. */
 @Composable
 private fun Agreement(onAction: (SetupAction) -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().testTag(SetupTags.AGREEMENT)) {

@@ -21,8 +21,8 @@ import kotlin.concurrent.thread
  * ```
  *
  * `handoff` (the default) checks the connection; `display` walks through the display and input
- * capabilities ([DisplaySelfCheck]); `surfaces` runs one step of the WP14 B device scenarios
- * ([SurfaceSelfCheck]) with `--es step …`, `spills` one of the WP14 C ones ([SpillSelfCheck]).
+ * capabilities ([DisplaySelfCheck]); `surfaces` runs one step of the background display checks
+ * ([SurfaceSelfCheck]) with `--es step …`, `spills` one of the spill checks ([SpillSelfCheck]).
  * Logs each step under the `PhoneAgentSelfCheck` tag and returns the verdict as the broadcast's
  * result data; the broadcast always finishes, with a `FAIL: …` when the helper or the check threw.
  * Exported only to holders of DUMP (shell): `am` cannot reach unexported receivers.

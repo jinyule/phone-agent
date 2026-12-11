@@ -8,9 +8,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * `{{fromRequest:REGEX}}` templates in the tool arguments of a scripted reply (WP08 design §3): a
- * reply that refers to what the request showed (the ref of the row with "张三") keeps working when
- * the screen format renumbers refs, and a refresh re-resolves it.
+ * `{{fromRequest:REGEX}}` templates in the tool arguments of a scripted reply: a reply that refers
+ * to what the request showed (the ref of the row with "张三") keeps working when the screen format
+ * renumbers refs, and a refresh re-resolves it.
  *
  * Grammar: a template is a whole JSON string value of `argsJson`, `"{{fromRequest:REGEX}}"`, with
  * REGEX written JSON-escaped like any string value, and at least one group. It resolves to group 1

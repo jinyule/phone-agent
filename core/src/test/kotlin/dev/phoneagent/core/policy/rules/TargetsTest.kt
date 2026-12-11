@@ -386,7 +386,7 @@ class TargetsTest {
                 Executable { assertEquals(kind, (verdict(label) as? Verdict.Confirm)?.card?.reason, label) }
             }
         }
-        // Joiners one after another, and signs without spaces (Codex r5), then the forms that split before.
+        // Joiners one after another, and signs without spaces, then the forms that split before.
         val deletes =
             listOf(
                 "Send and then delete",
@@ -399,7 +399,7 @@ class TargetsTest {
                 "SEND And DeLeTe",
                 "Send ＆ delete",
                 "Send＆delete",
-                // Claude r5: a word left after the joiner, a slash, signs and hyphens without spaces.
+                // A word left after the joiner, a slash, signs and hyphens without spaces.
                 "Send and also delete",
                 "Send/delete",
                 "Send / delete",
@@ -408,13 +408,13 @@ class TargetsTest {
                 "Send. Then delete",
                 // Split at the slash as at "&": "Add/Remove" asks once more, as "Add & remove widgets" does.
                 "Add/Remove",
-                // Commas and semicolons join as well (19:2x): confirmation buttons that delete.
+                // Commas and semicolons join as well: confirmation buttons that delete.
                 "Send, delete",
                 "Send; delete",
                 "Yes, delete",
                 "Yes, remove",
                 "OK, delete",
-                // Claude r6 S-2: a sign written twice, and punctuation right after a word with a sign.
+                // A sign written twice, and punctuation right after a word with a sign.
                 "Send && delete",
                 "Send&&delete",
                 "Send+delete? This can't be undone.",
@@ -440,7 +440,7 @@ class TargetsTest {
 
     @Test
     fun `a path, a hashtag or a mention in a row's text is not split at its signs`() {
-        // Claude r7 S-1: as before r6, also where every tap asks for a payment.
+        // Paths, hashtags and mentions stay intact even where every tap would ask for payment.
         val row = { name: String, said: String ->
             screen(
                 el("e1", bounds = box(0, 300, 999, 400)),
@@ -469,7 +469,7 @@ class TargetsTest {
 
     @Test
     fun `one English action in quotes counts on a control and in a dialog`() {
-        // Claude r8 S-2: paying asks at every level, deleting at 谨慎 too.
+        // Paying asks at every level, deleting at 谨慎 too.
         val asks = { s: ScreenSnapshot, ref: String, level: SecurityLevel ->
             (decide(tap(ref), on(s, level)) as? Verdict.Confirm)?.card?.reason
         }
@@ -507,8 +507,8 @@ class TargetsTest {
 
     @Test
     fun `a strong word and an English part that sends both count, on a control, in a dialog and in a row`() {
-        // Claude r6 B-1, on a chat whose app has had a send confirmed.
-        // A control's own label: the Chinese word decides, and the card names the recipient and the draft.
+        // The chat app has already received approval to send. A control's own label: the Chinese
+        // word decides, and the card names the recipient and the draft.
         val own =
             listOf(
                 "Photos and send 立即支付全部款项" to ConfirmReason.SPEND,

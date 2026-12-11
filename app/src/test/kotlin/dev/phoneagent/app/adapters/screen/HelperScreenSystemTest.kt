@@ -14,7 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import dev.phoneagent.privileged.StartResult as HelperStart
 
-/** Starts on the agent display through the helper (WP14 design §3.6), with its results in English. */
+/** Starts on the agent display through the helper, with its results in English. */
 @RunWith(AndroidJUnit4::class)
 class HelperScreenSystemTest {
     private val helper = FakeHelperCore()

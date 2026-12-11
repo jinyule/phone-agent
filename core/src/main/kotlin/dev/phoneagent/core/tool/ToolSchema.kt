@@ -9,8 +9,8 @@ import kotlinx.serialization.json.longOrNull
 
 /**
  * The JSON Schema subset tool parameters may use. [ToolRegistry] refuses any other schema when a
- * tool is registered, and the argument validator (WP02) implements exactly this subset, so a
- * schema the model sees is one the validator enforces in full.
+ * tool is registered, and the argument validator implements exactly this subset, so a schema the
+ * model sees is one the validator enforces in full.
  *
  * Every schema has one `type` (a string, not a list) and may have a string `description`.
  * Other keywords depend on the type:

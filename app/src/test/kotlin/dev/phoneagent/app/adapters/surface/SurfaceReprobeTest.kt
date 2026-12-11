@@ -18,7 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** [HelperSurfaces.reprobe], the setup's "probe again" (WP15 B): what it probes, and when. */
+/** [HelperSurfaces.reprobe], the setup's "probe again": what it probes, and when. */
 @RunWith(AndroidJUnit4::class)
 class SurfaceReprobeTest {
     private val source = FakeSource()

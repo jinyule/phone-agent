@@ -14,14 +14,14 @@ import dev.phoneagent.core.ExcludeFromCoverage
  * The capability probe's window: 1x1, transparent, no focus, an overlay of the accessibility
  * service, on the probe display only. It takes touches: the system reports to accessibility only
  * the windows that can be touched (WindowsForAccessibility), so an untouchable window would never
- * show among the service's windows and the probe could never pass (WP14 B, checked on the device).
- * Nothing touches it: the probe display is not the user's screen, the probe injects nothing, and
- * the window goes within the probe's wait.
+ * show among the service's windows and the probe could never pass. Nothing touches it: the probe
+ * display is not the user's screen, the probe injects nothing, and the window goes within the
+ * probe's wait.
  */
 @ExcludeFromCoverage(
     reason =
         "the refusals come from the system's window manager; layout and placement are in ProbeWindowTest, " +
-            "the refusals checked on the device (WP14 B scenario 0)",
+            "window manager refusals are checked on the device",
 )
 internal object ProbeWindow {
     private const val TAG = "PhoneAgentProbeWindow"

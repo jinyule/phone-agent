@@ -13,9 +13,9 @@ import dev.phoneagent.core.tool.ToolResult
  * Precondition (contracts addendum §5): [execute] runs only after the PolicyEngine answered the
  * call with `Verdict.Confirm` built from these arguments, the user approved, and the re-check after
  * approval gave Allow; a rejection, an expired or an impossible confirmation never reaches it. That
- * is why [execute] reports "用户已确认" without asking again. The tool is declared [RiskClass.WRITE]
- * as a conservative floor: a policy that does not know it must not let it through as a read, and
- * the registry-by-resolver check (WP09) then flags the gap.
+ * is why [execute] reports "用户已确认" without asking again. The tool is declared [RiskClass.WRITE] as
+ * a conservative floor: a policy that does not know it must not let it through as a read, and the
+ * registry-by-resolver check then flags the gap.
  *
  * The action is echoed back unmasked: the model wrote it, so masking would only make the echo
  * differ from its own arguments; the trajectory card masks it like every card detail.

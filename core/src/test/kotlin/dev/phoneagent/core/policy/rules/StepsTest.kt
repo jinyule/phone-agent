@@ -17,7 +17,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
 
-/** Arguments are read the way the tools read them (WP06 `ArgReader`, policy-rules.md §7). */
+/**
+ * Arguments are read the way the tools read them (`ArgReader` and `docs/design/policy-rules.md`
+ * §7).
+ */
 class StepsTest {
     private fun parse(
         name: String,

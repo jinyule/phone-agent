@@ -5,7 +5,7 @@
 
 ## 背景
 
-`core.adb`（WP13 A 段）只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
+`core.adb` 只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
 
 - 平台 TLS exporter；
 - 身份私钥的存储；
@@ -14,7 +14,7 @@
 
 约束：
 
-- WP12 的 HelperClient 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接；
+- `HelperClient` 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接；
 - App 重启时，上一个进程留下的孤儿助手会带着续接口令回来，不能每次重启都并发拉起一个新助手；
 - 口令只走 stdin；
 - 扫描只扫回环，并且排除 App 自己占用的端口；
@@ -42,7 +42,8 @@
    - 端口缓存只在交接成功（`Launched`）以后写，`AdbConnectPort` 连上时自己的写入被丢掉（`portCache`）。搜索试过缓存端口而没有在它上面连上，就清掉缓存（失败在哪都算：被拒、超时、TLS、连不上；最后从别处连上了也算）；在缓存端口上连上以后，`NoHandoff`、`CommandFailed` 也清掉它，`AlreadyConnected`、`NoNonce` 不动它。清掉以后，下一次搜索回到 mDNS 和扫描。
 
    重新配对成功以后，本进程立即请求一次拉起（`startIfPaired` 第二次调用时转给 `requestLaunch`，仍受 `minLaunchIntervalMs` 约束），不用等进程重启。写丢了的代价只有这些：下次搜索多花点时间，多要一次配对，或者"上次被拒"晚一次才准。
-4. **自动拉起是异步的，不改 WP12。** `HelperAutoLaunch` 挂在 HelperClient 上，作为一个普通监听者，`onLaunchNeeded` 保持原样：
+4. **自动拉起是异步的，沿用现有交接接口。** `HelperAutoLaunch` 挂在 HelperClient 上，
+   作为一个普通监听者，`onLaunchNeeded` 保持原样：
    - 监听者和启动检查只负责发请求，拉起在协程里执行；
    - 同一时间只跑一次拉起，期间来的请求合并成之后再跑一次；
    - 每次真正拉起之前，先看是不是已经连上；
@@ -55,7 +56,8 @@
    - 启动时已经是 NeedsLaunch（过期助手在监听者挂上之前就被拒了），就立即拉起，不等。
 6. **拉起命令和 `scripts/start-helper.sh` 同形**：`read n; (echo "$n" | CLASSPATH=… setsid app_process … &); sleep 1`。stdin 是口令加 `\n`；`exec:` 下 stdin 不会关闭，`read` 要靠这个 `\n` 才能返回。口令在发命令之前才申请（`issueLaunchNonce`），所以不会出现在命令行和日志里。命令的输出也不进日志：冒充 adbd 的一方可以把 stdin 原样回显，所以 `CommandFailed` 只留退出码、失败类型和输出的长度，`LaunchOutcome` 的 `toString`（自动拉起按它记日志）里没有原始输出。
 7. **在 Conscrypt 上靠 BoringSSL 的原因认出对端 alert**（core 改动）：
-   - 实测未配对的 key 收到的是 `SSLProtocolException`，消息里带着 `SSLV3_ALERT_CERTIFICATE_UNKNOWN`，而 A 段只看类型，会把它误判成 TLS；
+   - 实测未配对的 key 收到的是 `SSLProtocolException`，消息里带着
+     `SSLV3_ALERT_CERTIFICATE_UNKNOWN`，而 `core.adb` 原来只看类型，会把它误判成 TLS；
    - 现在，消息里报的是对端 alert 的 `SSLProtocolException`，不再算我们自己的错误，在可能是拒绝的阶段归为 UNAUTHORIZED。JDK 收到的 alert 也按同一规则认，具体写法见 phase1 §7.1；
    - BoringSSL 把收到的 alert 记成原因码 1000 + alert 编号：有名字的写成 `SSLV3_*` / `TLSV1_*`（Android 12 起都带 `ALERT_`；Android 11 的表里 1110–1116 没有 `ALERT_`，例如 `TLSV1_CERTIFICATE_REQUIRED`），没有名字的写成 `reason(1NNN)`。它自己发现的错误都有自己的名字，没有以这两个前缀开头的（例如 `DECRYPTION_FAILED_OR_BAD_RECORD_MAC`、`BAD_ALERT`），仍然算 TLS。不按原因码的数值判断，因为它自己的原因也有 1000 以上的（1122 `PAKE_AND_KEY_SHARE_NOT_ALLOWED`）。
 8. **扫描范围**：App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），就退回 `LocalPortScan.FALLBACK_RANGE`（30000..65535），覆盖 Linux 默认的 32768..60999。`ownPorts` 现在为空：App 还没监听任何端口；ToolServer（phase1 §8）落地时要把自己的端口加进去。扫描只由 `loopbackScan` 构造，`BuiltinAdb` 和 debug 自检的 scan 场景用的是同一个。
@@ -78,11 +80,14 @@
   - Keystore 封存的代价只是密钥丢失时重新配对一次；
   - 所以不选。
 - **用 androidx.security 的 EncryptedFile**：要新增依赖，而且这个库已经弃用；自己用 Keystore 加 GCM 只要几十行。不选。
-- **改 WP12 的 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；改成监听者，就不用改 WP12 的接口。不选。
-- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，WP12 已知缺口要求的"并发"就成了常态。不选。
+- **改 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；
+  改成监听者，就不用改交接接口。不选。
+- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，两次交接并发就会成为常态，触发
+  `docs/adr/2026-11-01-privileged-handoff.md` 决定 3 的口令窗口。不选。
 - **失败后自动重试，或者盯着无线调试开关拉起**：
   - 无线调试关着、或者没配对时，重试只是空转；
-  - 设置开关的监听属于断线恢复流程（phase1 §7.1），交给 WP15 的向导和 TaskService；
+  - 设置开关的监听属于断线恢复流程（`docs/design/phase1-architecture.md` §7.1），交给设置向导和
+    TaskService；
   - 这里先只记日志。
 - **给 core 加一个平台钩子，由宿主判断异常是不是对端 alert**：
   - 判断依据还是 BoringSSL 的原因，放到宿主里也一样要匹配文本；

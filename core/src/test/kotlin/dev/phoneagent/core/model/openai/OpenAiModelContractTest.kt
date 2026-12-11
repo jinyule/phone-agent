@@ -12,10 +12,10 @@ import mockwebserver3.RecordedRequest
 import mockwebserver3.junit5.StartStop
 
 /**
- * [ChatModelContract] on the OpenAI adapters (WP01 r4 §7 item 4): each protocol, and Responses
- * with ChatGPT plan sign-in, whose snapshot differs (no output cap). The model declares two of the
- * levels, so the others clamp; the live settings the hook changes are the profile's header map and
- * the capabilities' level list, both handed in as mutable collections.
+ * [ChatModelContract] on the OpenAI adapters: each protocol, and Responses with ChatGPT plan
+ * sign-in, whose snapshot differs (no output cap). The model declares two of the levels, so the
+ * others clamp; the live settings the hook changes are the profile's header map and the
+ * capabilities' level list, both handed in as mutable collections.
  */
 abstract class OpenAiModelContractTest : ChatModelContract() {
     /** The adapter's protocol. */

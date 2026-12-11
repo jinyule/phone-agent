@@ -49,10 +49,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * A screen a tool reads is judged before the model sees anything of it (policy-rules §6.4), with
- * the loop assembled as the app assembles it: the WP05 rules and the phase-1 tools. What must not
- * show is a marker (`MARK…`), and every check is made on the requests the model got, after
- * `toolPostExecute`.
+ * A screen a tool reads is judged before the model sees anything of it
+ * (`docs/design/policy-rules.md` §6.4), with the loop assembled as the app assembles it: the
+ * product rules and the phase-1 tools. What must not show is a marker (`MARK…`), and every check is
+ * made on the requests the model got, after `toolPostExecute`.
  */
 class AgentLoopWithheldScreenTest {
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))

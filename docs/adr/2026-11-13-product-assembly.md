@@ -19,7 +19,8 @@
 - 工具分组和清单的顺序决定提示前缀的缓存；
 - 每次运行要记下判定用的规则（`policy/rules`）。
 
-需要这样装配的地方有两处：App 跑真实任务，WP08 的会话回放要重放同一个 agent。如果各装各的，回放验证的就不是 App 实际跑的那个 agent。WP08 第一批已经在测试源里另写了一份 ReplayHarness，它自己也把这一点记成了已知风险。
+需要这样装配的地方有两处：App 跑真实任务，会话回放要重放同一个 agent。如果各装各的，回放验证的就不是
+App 实际跑的那个 agent。最初的 `ReplayHarness` 在测试源里独立装配，会有这种风险。
 
 ## 决定
 
@@ -36,7 +37,9 @@
   - `presenter`、`policy`、`intents`；
   - 按 PHONE、GENERAL 两组排好的 `registry`；
   - 主对话的 `plan`：主模型、`SystemPrompt.BLOCKS` 和工具清单；
-  - 拦截器：默认的那些（失败的请求会重试，思考签名失效时丢掉旧的思考块再试），加上客户端裁剪。裁剪只通过 `withClientPruning` 挂（WP17 B），窗口取主模型 `info.capabilities` 的 `contextTokens`，保留多少按 `ProductConfig.prune`；
+  - 拦截器：默认的那些（失败的请求会重试，思考签名失效时丢掉旧的思考块再试），加上客户端裁剪。
+    裁剪只通过 `withClientPruning` 挂，窗口取主模型 `info.capabilities` 的 `contextTokens`，
+    保留多少按 `ProductConfig.prune`；
   - 循环配置；
   - `policyRules`：`RULES_VERSION` 加上 `PolicyTuning` 的全部字段。
 - `setup(taskId, files, screen, surfaces, apps, clock, timeSource)` 再补上任务和设备的部分，得到 `AgentSetup`。
@@ -46,7 +49,8 @@
 
 ## Alternatives considered
 
-- **App 装配，回放在测试源里另写一份**（WP08 第一批的做法）：两份会悄悄分叉，比如改了工具分组、拦截器或 vision 的来源，只改了其中一份。回放就会验证一个 App 根本不跑的 agent。
+- **App 装配，回放在测试源里另写一份**（最初的回放实现）：两份会悄悄分叉，比如改了工具分组、拦截器或
+  vision 的来源，只改了其中一份。回放就会验证一个 App 根本不跑的 agent。
 - **装配放在 App 里，回放依赖 App 模块**：会话回放是 core 的 JVM 测试，依赖 Android 模块就跑不起来，也违反"core 不依赖 Android SDK"。
 - **装配放进 testFixtures**：App 的产品代码不能依赖测试源集。
 - **规则写进 `task/start`**：`task/start` 一个任务只有一条，可规则要按运行记，两次运行之间升级了 App，规则就可能变。旧的读取方不忽略未知字段，往 `task/start` 加字段会让旧版本读不了新日志；新的 ignorable 事件旧版本可以跳过。另外 `task/start` 在契约包 `session` 里，如果它带上 `PolicyTuning` 的类型，契约包就依赖了能力包 `policy.rules`。

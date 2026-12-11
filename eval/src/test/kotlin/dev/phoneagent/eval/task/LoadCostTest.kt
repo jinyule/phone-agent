@@ -28,10 +28,10 @@ class LoadCostTest {
         val items = 4_000
         val shapes =
             mapOf(
-                // wp04's shape: one explicit key as long as the file allows, over a list of 4 000 items.
+                // One explicit key as long as the file allows, over a list of 4 000 items.
                 "long-key" to "? " + "a".repeat(YamlTree.MAX_CODE_POINTS - 16 - 2 * items) + "\n: [" +
                     List(items) { "1" }.joinToString(",") + "]\n",
-                // Codex's shape: an explicit key below the root, over a list, both scaled together.
+                // An explicit key below the root, over a list, both scaled together.
                 "deep-key" to "setup:\n  - ? " + "a".repeat(16 * 2048) + "\n    : [" + "0,".repeat(2048) + "0]\n",
             )
         warmUp()
@@ -142,7 +142,7 @@ class LoadCostTest {
             ),
             problems,
         )
-        // Codex's S4: as a BigInteger, 60 000 digits cost some 18 MB more than in a comment.
+        // As a BigInteger, 60 000 digits cost some 18 MB more than in a comment.
         val digits = "9".repeat(60_000)
         val (number, numberCost) = loaded("number", steps(digits))
         val commentCost = loaded("comment", steps("25") + "#$digits\n").second
@@ -156,7 +156,7 @@ class LoadCostTest {
     @Test
     fun aFileOverTheLimitIsReadOnlyAsFarAsTheLimitCanReach() {
         warmUp()
-        // Codex's S4: a file was read whole, 16 MiB costing some 50 MB, before its size failed it.
+        // Reading the whole 16 MiB file before rejecting it for size would allocate about 50 MB.
         val sizes = listOf(1, 4, 16)
         val loads = sizes.associateWith { mib -> loaded("file-$mib", "a".repeat(mib * 1024 * 1024)) }
         // 65 536 code points of 4 bytes each are within the limit; one more is past it.

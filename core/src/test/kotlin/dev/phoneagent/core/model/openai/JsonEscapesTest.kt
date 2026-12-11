@@ -9,8 +9,9 @@ import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * [JsonEscapes.lenientDecode], the decoding that lets call arguments that are not JSON (cut, or
- * broken) be checked for a secret behind an escape. The same cases as WP04's copy of the helper.
- * In the data `~` stands for a backslash; `<U+XXXX>` in an expectation for that character.
+ * broken) be checked for a secret behind an escape. The same cases as the Anthropic adapter's copy
+ * of the helper. In the data `~` stands for a backslash; `<U+XXXX>` in an expectation for that
+ * character.
  */
 class JsonEscapesTest {
     @ParameterizedTest(name = "{0}")

@@ -55,7 +55,8 @@ import java.io.File
  * binds it in the instrumented process), and afterwards restores the value it read, also when
  * connecting fails. Check with `adb -s <device> shell settings get secure enabled_accessibility_services`.
  *
- * Results are logged under tag `WP07`; the frame is written to the app's files dir as `wp07-frame.jpg`.
+ * Results are logged under [TAG]. The captured frame is saved as [FRAME_FILE_NAME]
+ * in the app's files directory.
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidScreenDeviceTest {
@@ -325,8 +326,8 @@ class AndroidScreenDeviceTest {
     @Test
     fun theInputConnectionDeletesWhatFollowsTextTypedOverASelection() =
         runBlocking<Unit> {
-            // Fix list r4 C4: commitThroughEnd on a real editor. Only "old" of "oldpw" is selected, as
-            // after a select-all the editor ignored: what follows the selection goes, nothing before it.
+            // commitThroughEnd on a real editor. Only "old" of "oldpw" is selected, as after a
+            // select-all the editor ignored: what follows the selection goes, nothing before it.
             val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
             for (password in listOf(false, true)) {
                 context.startActivity(
@@ -388,7 +389,7 @@ class AndroidScreenDeviceTest {
             val frame = screen.frame()
             assertNotNull(frame)
             frame!!
-            val file = File(context.filesDir, "wp07-frame.jpg")
+            val file = File(context.filesDir, FRAME_FILE_NAME)
             file.writeBytes(frame.bytes)
             log("frame ${frame.width}x${frame.height} ${frame.mime} ${frame.bytes.size} bytes -> ${file.absolutePath}")
             assertEquals("image/jpeg", frame.mime)
@@ -457,8 +458,8 @@ class AndroidScreenDeviceTest {
 
     /**
      * Whether [reused] refs of [after] are at most one, a row cut at the top of its list: same role
-     * and parent, no name left, lower than before (fix list r3 S5; mirrored on the JVM by
-     * ScrollChecksMirrorTest, which also shows a row cut the same way that must not pass).
+     * and parent, no name left, lower than before (mirrored on the JVM by ScrollChecksMirrorTest,
+     * which also shows a row cut the same way that must not pass).
      */
     private fun keptOnlyByARowCutAtTheTop(
         reused: List<Pair<UiElement, UiElement>>,
@@ -586,7 +587,8 @@ class AndroidScreenDeviceTest {
     }
 
     companion object {
-        private const val TAG = "WP07"
+        private const val TAG = "ScreenDeviceTest"
+        private const val FRAME_FILE_NAME = "device-test-frame.jpg"
         private const val SETTINGS = "com.android.settings"
         private const val LOGGED_ELEMENTS = 40
         private const val QUIET_PROBE_MS = 1_000L

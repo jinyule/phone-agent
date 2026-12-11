@@ -25,8 +25,9 @@ import java.io.File
 import java.io.IOException
 
 /**
- * [BuiltinAdb.pair] for the setup: the app's own outcome, and nothing of the code in the log. The pairing
- * call is a stub that fails as unreachable: no port is opened, so nothing else can answer on it (WP-FLAKY).
+ * [BuiltinAdb.pair] for the setup: the app's own outcome, and nothing of the code in the log. The
+ * pairing call is a stub that fails as unreachable: no port is opened, so nothing else can answer
+ * on it.
  */
 @RunWith(RobolectricTestRunner::class)
 class BuiltinAdbPairTest {

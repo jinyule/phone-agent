@@ -183,7 +183,7 @@ internal sealed interface PendingPrompt {
     ) : PendingPrompt
 }
 
-/** Where a handed-off app is, when the user should know (wp09-notes, WP02 r6/r8). */
+/** Where a handed-off app is, when the user should know. */
 internal enum class AppPlace {
     /** The take-back failed: the app is on the user's screen. */
     WITH_USER,

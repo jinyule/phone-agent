@@ -7,9 +7,10 @@ import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.SessionRecord
 
 /**
- * The `preStep` pruning of old tool results under context pressure (phase1 §7.2; "ImagePrune" in
- * the WP17 inventory): it trims old screenshots and screen texts to what [config] keeps
- * ([resultPrunes], written as `compaction/…` records with `trigger = PRESSURE`), then the step proceeds.
+ * The `preStep` pruning of old tool results under context pressure
+ * (`docs/design/phase1-architecture.md` §3.8): it trims old screenshots and screen texts to what
+ * [config] keeps ([resultPrunes], written as `compaction/…` records with `trigger = PRESSURE`),
+ * then the step proceeds.
  *
  * It prunes once per crossing of [pruneAboveTokens], decided from the log alone: when the input
  * of the latest reply that reports usage reached it, and no compaction since the last reply below

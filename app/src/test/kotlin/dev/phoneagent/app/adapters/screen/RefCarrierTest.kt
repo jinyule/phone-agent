@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Refs carried from one screen to the next (WP06: the diff counts a changed ref as a change). */
+/** Refs carried from one screen to the next (the diff counts a changed ref as a change). */
 @RunWith(AndroidJUnit4::class)
 class RefCarrierTest {
     private fun RefCarrier.Carried.refOf(

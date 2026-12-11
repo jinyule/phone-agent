@@ -195,7 +195,7 @@ class RowIdentityTest {
     @Test
     fun aRowInsertedOnTopDoesNotHandItsRefsToAnotherProduct() =
         runTest {
-            // WP06's diff pairs by ref; a ref must not move to another product.
+            // The diff pairs by ref; a ref must not move to another product.
             val full = SnapshotOptions(detail = SnapshotDetail.FULL)
             host.show(shop(listOf("Kettle", "Toaster"), top = 300))
             val port = mainPort(host)

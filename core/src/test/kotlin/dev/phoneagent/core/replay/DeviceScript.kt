@@ -132,8 +132,8 @@ data class DeviceStep(
 )
 
 /**
- * The device side of a recording (WP08 design §4): the logged `screen/…` records of each call merged
- * with the facts of `replay.override.json` (engineering-baseline §3.2), as one queue per call.
+ * The device side of a recording: the logged `screen/…` records of each call merged with the facts
+ * of `replay.override.json` (`docs/design/engineering-baseline.md` §3.2), as one queue per call.
  */
 object DeviceScript {
     /** What `RecordingScreen` writes for an action or launch a cancellation cut off. */

@@ -92,11 +92,11 @@ object FixtureTexts {
         )
 
     /**
-     * The PolicyEngine's decisions in [records] (WP08 design §6 ②), one line each in log order:
-     * every `policy/verdict` (the call, the level, the intent, the whole verdict: a Confirm's card
-     * with its reason, a HandOff's kind, a Refuse's reason and hint) and every `screen/judged`
-     * (policy-rules §6.4), as its type and its data the way [codec] writes them. Any change of a
-     * decision changes its line.
+     * The PolicyEngine's decisions in [records], one line each in log order: every `policy/verdict`
+     * (the call, the level, the intent, the whole verdict: a Confirm's card with its reason, a
+     * HandOff's kind, a Refuse's reason and hint) and every `screen/judged`
+     * (`docs/design/policy-rules.md` §6.4), as its type and its data the way [codec] writes them.
+     * Any change of a decision changes its line.
      */
     fun decisions(
         records: List<SessionRecord>,

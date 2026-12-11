@@ -26,7 +26,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowWindowManagerImpl
 
-/** The capability probe's window (WP14 B, risk ★1): what is added, where, and that it goes again. */
+/** The capability probe's window: what is added, where, and that it goes again. */
 @RunWith(AndroidJUnit4::class)
 class ProbeWindowTest {
     private val service = Robolectric.buildService(AgentAccessibilityService::class.java).create().get()
@@ -52,7 +52,8 @@ class ProbeWindowTest {
         assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, params.type)
         assertEquals(PixelFormat.TRANSLUCENT, params.format)
         assertTrue("takes no focus", params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
-        // Accessibility leaves untouchable windows out of the windows it reports (WP14 B, checked on the device).
+        // Accessibility leaves untouchable windows out of the windows it reports (observed on the
+        // device).
         assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         assertEquals(
             probe,

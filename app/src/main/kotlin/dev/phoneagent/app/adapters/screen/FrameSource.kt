@@ -14,10 +14,10 @@ import kotlinx.coroutines.CompletableDeferred
 import java.nio.ByteBuffer
 
 /**
- * The frames of one agent display (WP14 D1): the helper's virtual display draws into [surface].
- * Of the images [queue] hands over only the newest is held, each older one closed as soon as a
- * newer one comes; pixels are copied only when [capture] asks for them, with [copy] (a bitmap of
- * [bitmapOf] but in tests).
+ * The frames of one agent display: the helper's virtual display draws into [surface]. Of the images
+ * [queue] hands over only the newest is held, each older one closed as soon as a newer one comes;
+ * pixels are copied only when [capture] asks for them, with [copy] (a bitmap of [bitmapOf] but in
+ * tests).
  *
  * Threading: [queue] calls back on its own thread; [capture] and [close] may be called from any
  * other. An image closed under that thread (the queue going) is no frame: what is held, or the
@@ -158,8 +158,7 @@ internal interface FrameImage : AutoCloseable {
 @ExcludeFromCoverage(
     reason =
         "Robolectric's ImageReader gives images without planes (legacy) or loops (native graphics); " +
-            "its calls run on the frame thread only, close posted there; checked on the device " +
-            "(WP14 B scenario 3)",
+            "its calls run on the frame thread only, close posted there; checked on the device",
 )
 internal class ImageReaderFrames(
     width: Int,

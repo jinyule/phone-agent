@@ -72,7 +72,7 @@ internal interface ScreenSystem {
 
     /**
      * Starts [intent] on [displayId]. [cold] asks for the app's process to be restarted first; only
-     * the helper can (WP14 §3.6), the app's own start leaves it to the intent's CLEAR_TASK.
+     * the helper can, the app's own start leaves it to the intent's CLEAR_TASK.
      */
     fun start(
         intent: Intent,
@@ -96,7 +96,7 @@ internal sealed interface StartResult {
     /** No activity handles the intent. */
     data object NotFound : StartResult
 
-    /** Not started, for [reason] in English, the whole status line (the helper's refusals, WP14 §3.6). */
+    /** Not started, for [reason] in English, the whole status line. */
     data class Refused(
         val reason: String,
     ) : StartResult

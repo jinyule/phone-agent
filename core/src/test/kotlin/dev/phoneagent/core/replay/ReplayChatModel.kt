@@ -41,8 +41,8 @@ sealed interface ScriptedOutcome {
 }
 
 /**
- * The model's side of a recording, read from the log (WP08 design §3): for request `n`, the outcome
- * records (`assistant/message`, `assistant/attempt`) after its `logSeq` and up to the next request's.
+ * The model's side of a recording, read from the log: for request `n`, the outcome records
+ * (`assistant/message`, `assistant/attempt`) after its `logSeq` and up to the next request's.
  */
 object ModelScript {
     /**
@@ -130,8 +130,8 @@ object ModelScript {
 
 /**
  * The main model of a replayed session: answers each request with the recording's outcome for it
- * ([ModelScript]) and gives the recording's settings from [prepare] (WP08 design §3). It does not
- * compare requests; [RequestTape] keeps them for the comparison with `requests.expected.jsonl`.
+ * ([ModelScript]) and gives the recording's settings from [prepare]. It does not compare requests;
+ * [RequestTape] keeps them for the comparison with `requests.expected.jsonl`.
  *
  * Replay failures are [AssertionError]s (they pass through the loop's `catch (e: Exception)`): a
  * request beyond the script, a level that does not clamp to the recorded one, a template that

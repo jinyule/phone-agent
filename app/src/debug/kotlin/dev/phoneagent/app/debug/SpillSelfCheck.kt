@@ -39,8 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.TimeSource
 
 /**
- * Debug-only WP14 C device scenarios (design §8 C, 1–6): the agent display's port in its
- * [SpillWatch], one step per broadcast:
+ * Debug checks for the agent display's port wrapped in [SpillWatch], one step per broadcast:
  *
  * ```
  * adb shell am broadcast -n dev.phoneagent/dev.phoneagent.app.debug.HelperSelfCheckReceiver \
@@ -54,7 +53,7 @@ import kotlin.time.TimeSource
  *   watch, so that a script can start an app on the main display while it runs.
  * - `observe`: a snapshot (the late check runs first).
  * - `handoff`, `takeback`: the task's app to the user and back.
- * - `touches` (scenario 6, a measurement): for `text` ms (default 4000), how many touch-interaction
+ * - `touches` (a measurement): for `text` ms (default 4000), how many touch-interaction
  *   starts and ends and clicks reach the service, per display, and whether touch exploration is on.
  * - `release`: the display released.
  *
@@ -69,7 +68,7 @@ internal object SpillSelfCheck {
     private const val POLL_MS = 100L
     private const val TOUCHES_MS = 4_000L
     private const val LATE = "an app opened on the user's screen after the last action"
-    private val task = TaskId("wp14c-device")
+    private val task = TaskId("spill-self-check")
     private var port: ScreenPort? = null
     private var holding: HoldingPort? = null
     private var ticket: HandoffTicket? = null
@@ -214,8 +213,8 @@ internal object SpillSelfCheck {
     }
 
     /**
-     * Scenario 6, a measurement: the events of the user's touches that reach the service, per type
-     * and display, while the script taps the main display.
+     * Measures the touch events that reach the service, per type and display, while the script
+     * taps the main display.
      */
     private suspend fun touches(
         context: Context,

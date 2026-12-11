@@ -14,9 +14,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * A virtual display rendering into this process's `ImageReader`, used by [HelperSelfCheck] to
- * prove on a device that frames really arrive. The real `SurfaceManager` and the frame pipeline
- * are WP14; this is debug-only scaffolding and deliberately minimal (latest frame, no rate limit).
+ * A virtual display rendering into this process's `ImageReader`, used by [HelperSelfCheck] to prove
+ * on a device that frames really arrive. This debug display keeps only the newest frame and applies
+ * no rate limit.
  */
 internal class DebugAgentDisplay(
     private val core: IPrivilegedCore,

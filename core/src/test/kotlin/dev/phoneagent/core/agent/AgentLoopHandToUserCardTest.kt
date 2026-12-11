@@ -39,11 +39,11 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 
 /**
- * The card of the real hand_to_user (WP06) as the loop shows it: a result hand_to_user reported
- * itself is settled (FAILED for a decline, even when no screen could be read afterwards, and for
- * a hand-over that moved nothing), except a take-back that failed after the user's turn
- * (NOT_TAKEN_BACK: the app stays with the user), which shows UNKNOWN, as does the ERROR the runtime
- * writes when handOff threw instead (a failed take-back: where the app is is unknown).
+ * The card of the real hand_to_user as the loop shows it: a result hand_to_user reported itself is
+ * settled (FAILED for a decline, even when no screen could be read afterwards, and for a hand-over
+ * that moved nothing), except a take-back that failed after the user's turn (NOT_TAKEN_BACK: the
+ * app stays with the user), which shows UNKNOWN, as does the ERROR the runtime writes when handOff
+ * threw instead (a failed take-back: where the app is is unknown).
  */
 class AgentLoopHandToUserCardTest {
     private val c1 = ToolCallId("c1")

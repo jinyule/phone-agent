@@ -8,7 +8,7 @@ import dev.phoneagent.app.helper.MainArrival
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** What the user's taps on the main display keep for the spill watch (WP14 design §4.2). */
+/** What the user's taps on the main display keep for the spill watch. */
 class UserTapsTest {
     private val taps = UserTaps(OWN)
 
