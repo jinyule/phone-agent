@@ -2,29 +2,39 @@ package dev.phoneagent.app.adapters.screen
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
- * Where the second read of a late phase ([lateRead]) is made: in the port's own scope, not in the
- * action's, so the action can stop waiting for it (at its deadline, or when it is stopped) without
- * waiting for a blocking accessibility call to return. At most one read runs here at a time: its
- * place is taken by the caller before the read is started and given back once the read ended,
- * however it ended (it returned or threw, or was cancelled, before it ran too); while it is taken,
- * no other read is started ([unavailable]). A read given up is cancelled and what it found is
- * dropped. Cancelling does not end a blocking call: once cancelled, the read makes no more
- * blocking calls but those of the step it is in ([ScreenObserver.capture] checks before each
- * call it makes into the platform, but for two lookups of the system that make a few in a row;
- * and one call may make more than one request of the system inside the framework, as the query
- * of a text field's labels on API 36 does), so it ends once the call it is blocked in returns,
- * and gives its place back then. Until then, no other read is started, and the read may go on
- * using the accessibility connection alongside the port's next reads: the
- * framework's node cache is locked for each use but not kept fresh, so a node that blocked
- * query brings back late may be cached after a newer read or an event that cleared it.
+ * Where the port's reads of the display are made ([read]): in the port's own scope, not in the
+ * caller's, so a caller can stop waiting for one (its timeout, the tool's budget, a stop, the late
+ * phase's deadline) without waiting for a blocking accessibility call to return. Each read
+ * ([ScreenObserver.capture]) holds all the blocking calls of one read of the display; what it
+ * found is registered by the caller, once it has it, so a read given up registers nothing.
+ *
+ * At most one read runs here at a time: its place is taken by the caller before the read is
+ * started and given back once the read ended, however it ended (it returned or threw, or was
+ * cancelled, before it ran too); while it is taken, the next read waits for it, and that wait is
+ * cancelled with its caller. A read given up is cancelled and what it found is dropped.
+ * Cancelling does not end a blocking call: once cancelled, the read makes no more blocking calls
+ * but those of the step it is in ([ScreenObserver.capture] checks before each call it makes into
+ * the platform, but for two lookups of the system that make a few in a row; and one call may make
+ * more than one request of the system inside the framework, as the query of a text field's labels
+ * on API 36 does), so it ends once the call it is blocked in returns, and gives its place back
+ * then. Until then no other read of this port is made; but the port's calls are no longer under
+ * way, so a port of another task on the same display (`LeasedScreen`), or of another display, may
+ * read alongside it on the same accessibility connection: the framework's node cache is locked
+ * for each use but not kept fresh, so a node that blocked query brings back late may be cached
+ * after such a read or after an event that cleared it.
  *
  * @param io dispatcher of the blocking calls ([AndroidScreen.Options.io]).
  */
@@ -32,49 +42,45 @@ internal class IsolatedReads(
     io: CoroutineDispatcher,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + io)
-    private val running = AtomicBoolean()
+    private val running = MutableStateFlow(false)
 
     /** Whether [close] was called. */
     val closed: Boolean get() = !scope.isActive
 
     /**
-     * Why no second read can be made now, for the log: the port is closed, or a read given up has
-     * not ended; `null` when one can.
+     * What [block], made in the port's scope once no other read runs there, returned; it threw,
+     * the same is thrown here. The place is taken here, before the read is started, after the
+     * wait for the one before to end. A caller that stops waiting (cancelled, its timeout) cancels
+     * the read as it is cancelled, and does not wait for it to end; a read that ends once its
+     * caller was cancelled gives the caller nothing. Once the port is [closed], [block] is made in the
+     * caller, as no read can be started in the port's scope any more (no call is made then:
+     * the port is closed once its last call returned).
      */
-    val unavailable: String?
-        get() =
-            when {
-                closed -> "the port is closed"
-                running.get() -> "an abandoned read is still running"
-                else -> null
-            }
-
-    /**
-     * What [capture], made in the port's scope, found; `null` when no read was started, as one has
-     * not ended. The place is taken here, before the read is started. A caller that stops waiting
-     * (cancelled, its timeout) cancels the read and does not wait for it to end; what it throws in
-     * time is thrown here.
-     */
-    suspend fun captured(capture: suspend () -> Capture): Capture? {
-        if (!running.compareAndSet(false, true)) return null
+    @OptIn(ExperimentalCoroutinesApi::class) // Deferred.getCompleted, once the read completed.
+    suspend fun <T> read(block: suspend () -> T): T {
+        if (closed) return block()
+        while (!running.compareAndSet(expect = false, update = true)) running.first { !it }
         val reading =
             scope.async {
                 // Cancelled after it began to run, before the read: no blocking call is made.
                 ensureActive()
-                capture()
+                block()
             }
-        reading.invokeOnCompletion { running.set(false) }
-        try {
-            return reading.await()
-        } finally {
-            reading.cancel()
+        reading.invokeOnCompletion { running.value = false }
+        return suspendCancellableCoroutine { waiting ->
+            // A caller stopped stops the read at once, not once the caller has its turn again:
+            // the read makes no blocking call after its next check.
+            waiting.invokeOnCancellation { reading.cancel() }
+            reading.invokeOnCompletion { cause ->
+                if (cause == null) waiting.resume(reading.getCompleted()) else waiting.resumeWithException(cause)
+            }
         }
     }
 
     /**
-     * No read is started any more ([closed]). Called only once the port's last call returned: a
-     * read still running then was given up, and so cancelled, by that call. Cancelling the scope
-     * here is a fallback for a read that was not.
+     * No read is started in the port's scope any more ([closed]). Called only once the port's last
+     * call returned: a read still running then was given up, and so cancelled, by that call.
+     * Cancelling the scope here is a fallback for a read that was not.
      */
     override fun close() {
         scope.cancel()

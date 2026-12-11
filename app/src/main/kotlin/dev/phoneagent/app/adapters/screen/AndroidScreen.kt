@@ -57,8 +57,13 @@ import kotlin.time.TimeSource
  *   secure content is **not detected**: frames come back with it blacked out and snapshots never
  *   carry `SECURE`.
  *
- * Calls are serialized by the caller (ScreenPort contract). The extra read after a tap or ENTER
- * is made in the port's own scope ([IsolatedReads]), which [close] cancels.
+ * Calls are serialized by the caller (ScreenPort contract). Every read of the display (a
+ * snapshot, the read before an action or a launch and its read back, the extra read after a tap
+ * or ENTER) is made in the port's own scope ([IsolatedReads]), which [close] cancels: a call whose
+ * caller stops waiting (a timeout, a stop) ends then, also while a blocking call of the read has
+ * not returned, and that read registers nothing; the port's next read waits for it to end. Other
+ * blocking calls an action makes between its reads (a look at the windows just before a touch,
+ * at the focused field before ENTER) are made in the call and hold it until they return.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -101,6 +106,7 @@ internal class AndroidScreen(
     val tuning: PolicyTuning get() = options.tuning
 
     private val displayId = surface.displayId
+    private val reads = IsolatedReads(options.io)
     private val parts =
         PortParts(
             surface = surface,
@@ -114,8 +120,10 @@ internal class AndroidScreen(
                     options.snapshotIds,
                     SnapshotHistory(options.timings.snapshotsKept),
                     options.timings,
+                    isolate = { reads.read(it) },
                 ),
             options = options,
+            reads = reads,
         )
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =
@@ -310,10 +318,10 @@ internal class AndroidScreen(
     val closed: Boolean get() = parts.reads.closed
 
     /**
-     * Ends the port: later taps and ENTERs get no extra read. Called only once the port's last
-     * call returned (its task is forgotten): a tap's extra read still blocked in a call then was
-     * given up and cancelled by that tap; it ends once the call returns, makes no other, and
-     * registers nothing ([IsolatedReads.close]).
+     * Ends the port: later taps and ENTERs get no extra read, and a read is made in the call that
+     * asks for it. Called only once the port's last call returned (its task is forgotten): a read
+     * still blocked in a call then was given up and cancelled by the call that made it; it ends
+     * once the blocked call returns, makes no other, and registers nothing ([IsolatedReads.close]).
      */
     override fun close() {
         parts.reads.close()

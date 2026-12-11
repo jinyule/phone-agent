@@ -42,8 +42,8 @@ private const val BLOCKED_MS = 15_000L
  * The extra read after a tap is made off the action: when one of its blocking accessibility calls
  * does not return (here a window query that takes [BLOCKED_MS], the virtual clock moving on while
  * it blocks), the tap still ends at its deadline with its first read back, and the read given up
- * registers nothing when the call returns at last. While it has not ended, no other extra read is
- * made; a stop or the port's closing does not wait for it either.
+ * registers nothing when the call returns at last. While it has not ended, the port's next read
+ * waits for it; a stop or the port's closing does not wait for it either.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -75,6 +75,9 @@ class AbandonedLateReadTest {
 
     /** The next picker lookup blocks ([blockPickers]). */
     private var pickersArmed = false
+
+    /** How many window queries were made while the blocked call had not returned. */
+    private var queriedWhileBlocked = 0
 
     /** The blocking calls made by the port after the blocked call returned, in order. */
     private val callsAfter = mutableListOf<String>()
@@ -148,7 +151,7 @@ class AbandonedLateReadTest {
     }
 
     private fun TestScope.blocked() {
-        host.onWindows = { if (unblocked) callsAfter += "windowsOn" }
+        host.onWindows = { if (unblocked) callsAfter += "windowsOn" else queriedWhileBlocked++ }
         try {
             testScheduler.advanceTimeBy(BLOCKED_MS)
             unblocked = true
@@ -200,7 +203,7 @@ class AbandonedLateReadTest {
         }
 
     @Test
-    fun noExtraReadIsMadeWhileOneGivenUpIsStillBlocked() =
+    fun theNextTapWaitsForAReadGivenUpToEndThenReadsLateAsUsual() =
         runTest(timeout = 10.seconds) {
             val (port, top) = screen()
             val first = port.tapClose(top)
@@ -208,21 +211,16 @@ class AbandonedLateReadTest {
 
             val second = port.tapClose(requireNotNull(first.after))
 
-            assertFalse("still blocked", returned.isCompleted)
-            assertEquals(SnapshotId("s5"), second.after?.id)
-            assertEquals("no wait, nothing to note", emptySet<OutcomeNote>(), second.notes)
-            assertEquals(
-                "late wait skipped: an abandoned read is still running; s5 returned",
-                lateWaitLogs().last(),
-            )
-            withTimeout(BLOCKED_MS) { returned.await() }
-            val third = port.tapClose(requireNotNull(second.after))
+            assertTrue("the read given up ended first", returned.isCompleted)
+            assertEquals("no window query of the next tap while it was blocked", 0, queriedWhileBlocked)
             assertEquals(
                 "its place is back once it ended",
-                "late wait: a window changed; the second read ${third.after?.id} returned",
+                "late wait: a window changed; the second read ${second.after?.id} returned",
                 lateWaitLogs().last(),
             )
-            assertEquals(3, clicks)
+            // s4 is the read the second tap was judged again on, s5 its first read back.
+            assertEquals("no id taken by the read given up", SnapshotId("s6"), second.after?.id)
+            assertEquals(2, clicks)
         }
 
     @Test

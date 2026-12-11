@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -12,19 +13,23 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
-private const val RUNNING = "an abandoned read is still running"
+/** How long a cell waits for a read that should be made at once; it fails, not hangs, past it. */
+private const val AT_ONCE_MS = 1_000L
 
 /**
  * [IsolatedReads] holds one place for a read: taken by the caller before the read is started, given
  * back once the read ended however it ended, cancelled before it ran included; while it is taken
- * no other read is started.
+ * the next read waits for it, and that wait ends with its caller. Once closed, a read is made in
+ * the caller.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -35,18 +40,16 @@ class IsolatedReadsTest {
     private fun TestScope.reads(): IsolatedReads = IsolatedReads(StandardTestDispatcher(testScheduler))
 
     @Test
-    fun aReadsPlaceIsTakenBeforeTheReadRuns() =
+    fun aReadIsMadeOffTheCallerAndItsResultGivenBack() =
         runTest(timeout = 10.seconds) {
             val reads = reads()
             var ran = 0
-            val action = launch(start = CoroutineStart.UNDISPATCHED) { reads.captured { found.also { ran++ } } }
+            val action = async(start = CoroutineStart.UNDISPATCHED) { reads.read { found.also { ran++ } } }
 
             assertEquals("started, not run yet", 0, ran)
-            assertEquals(RUNNING, reads.unavailable)
             runCurrent()
             assertEquals(1, ran)
-            assertNull("its place is back once it ended", reads.unavailable)
-            assertEquals(true, action.isCompleted)
+            assertSame(found, action.await())
         }
 
     @Test
@@ -55,20 +58,22 @@ class IsolatedReadsTest {
             val reads = reads()
             var ran = 0
             // The action resumes as soon as it is cancelled, before the read it started had its turn.
-            val action = launch(UnconfinedTestDispatcher(testScheduler)) { reads.captured { found.also { ran++ } } }
-            assertEquals(RUNNING, reads.unavailable)
+            val action = launch(UnconfinedTestDispatcher(testScheduler)) { reads.read { found.also { ran++ } } }
 
             action.cancel()
             runCurrent()
 
             assertEquals("never ran", 0, ran)
-            assertNull("its place is back", reads.unavailable)
-            assertSame(found, reads.captured { found.also { ran++ } })
+            assertSame(
+                "its place is back",
+                found,
+                withTimeoutOrNull(AT_ONCE_MS) { reads.read { found.also { ran++ } } },
+            )
             assertEquals(1, ran)
         }
 
     @Test
-    fun noMoreThanOneReadIsInFlightAtATime() =
+    fun theNextReadWaitsForOneGivenUpToEndAndNoMoreThanOneIsInFlight() =
         runTest(timeout = 10.seconds) {
             val reads = reads()
             var inFlight = 0
@@ -84,19 +89,56 @@ class IsolatedReadsTest {
                 found
             }
             // A read that goes on after it was given up, as one blocked in a call does.
-            val given = launch { reads.captured { counted { withContext(NonCancellable) { gate.await() } } } }
+            val given = launch { reads.read { counted { withContext(NonCancellable) { gate.await() } } } }
             runCurrent()
             given.cancel()
             runCurrent()
+            assertTrue("given up at once", given.isCompleted)
 
-            val second = reads.captured { counted {} }
+            val second = async { reads.read { counted {} } }
+            runCurrent()
 
-            assertNull("not started while the first one runs", second)
+            assertFalse("not started while the first one runs", second.isCompleted)
             assertEquals(1, most)
             gate.complete(Unit)
             runCurrent()
-            assertNull(reads.unavailable)
-            assertSame(found, reads.captured { counted {} })
+            assertSame(found, second.await())
             assertEquals(1, most)
+        }
+
+    @Test
+    fun aWaitForThePlaceEndsWithItsCaller() =
+        runTest(timeout = 10.seconds) {
+            val reads = reads()
+            val gate = CompletableDeferred<Unit>()
+            val given = launch { reads.read { withContext(NonCancellable) { gate.await() }.let { found } } }
+            runCurrent()
+            given.cancel()
+            var ran = 0
+            val waiting = launch { reads.read { found.also { ran++ } } }
+            runCurrent()
+
+            waiting.cancel()
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(waiting.isCompleted)
+            assertEquals("a wait given up makes no read", 0, ran)
+            assertSame("the place is free", found, withTimeoutOrNull(AT_ONCE_MS) { reads.read { found } })
+        }
+
+    @Test
+    fun onceClosedAReadIsMadeInTheCaller() =
+        runTest(timeout = 10.seconds) {
+            val reads = reads()
+            reads.close()
+            var ran = 0
+
+            val read = reads.read { found.also { ran++ } }
+
+            assertTrue(reads.closed)
+            assertSame(found, read)
+            assertEquals("made at once, in the caller", 1, ran)
         }
 }

@@ -26,7 +26,13 @@ import kotlin.time.TimeSource
  * again every [ScreenTimings.noWindowPollMs] until a window shows, for [ScreenTimings.noWindowWaitMs]
  * in all, the reads' own time on [ScreenSystem.uptimeMs] included; still none then, the snapshot
  * carries [ScreenFlag.NO_WINDOW]. The main display is read once.
+ *
+ * Each read it registers, and each read before an action ([readBack], [baseline]), is captured
+ * through [isolate], which the port makes off the call ([IsolatedReads.read]): a caller that stops
+ * waiting does not wait for a blocking call of the read, and what the read finds then is not
+ * registered. [capture] itself is made where it is called.
  */
+@Suppress("LongParameterList") // The surface and its system, ids, history, timings, and where reads are made.
 internal class ScreenObserver(
     private val surface: SurfaceRef,
     private val system: ScreenSystem,
@@ -34,6 +40,7 @@ internal class ScreenObserver(
     private val snapshotIds: () -> SnapshotId,
     val history: SnapshotHistory,
     private val timings: ScreenTimings = ScreenTimings(),
+    private val isolate: suspend (read: suspend () -> Capture) -> Capture = { it() },
 ) {
     /** The windows found to show secure content, each captured within [ScreenTimings.screenshotWaitMs]. */
     val secure: SecureWindows = SecureWindows(timings.screenshotWaitMs)
@@ -62,7 +69,7 @@ internal class ScreenObserver(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
-    ): ReadBack = register(capture(host, geometry), detail)
+    ): ReadBack = register(isolate { capture(host, geometry) }, detail)
 
     /**
      * Reads the display (again while the agent display shows no window, see the class comment):
@@ -73,8 +80,8 @@ internal class ScreenObserver(
      * read of the tree as can be, not after the wait for that capture. What that capture found is
      * kept in the result. Reads [secure] but
      * changes nothing of this observer, so a capture that is given up may still run on another
-     * thread while the next read is made; what it found is then dropped ([register] is not
-     * called).
+     * thread once its caller stopped waiting (the port's next read waits for it to end,
+     * [IsolatedReads]); what it found is then dropped ([register] is not called).
      *
      * Cancelled, it makes no more blocking calls: right before each one that follows another
      * without a suspension between them, it checks whether it is cancelled, and stops there. The
@@ -183,7 +190,7 @@ internal class ScreenObserver(
         detail: SnapshotDetail,
         started: TimeMark = TimeSource.Monotonic.markNow(),
     ): Baseline {
-        val capture = capture(host, geometry, beforeAction = true)
+        val capture = isolate { capture(host, geometry, beforeAction = true) }
         val read = capture.read
         val fingerprint = analyzer.fingerprint(read.pkg, capture.activity, read.provisional(detail), ocr = null)
         return Baseline(capture, detail, fingerprint, started)

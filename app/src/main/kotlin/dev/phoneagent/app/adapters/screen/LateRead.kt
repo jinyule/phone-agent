@@ -52,15 +52,17 @@ internal class LateSteps(
  * Reads the display back after a tap or ENTER ([LateSteps.read]). When that read shows no change
  * since [baseline], the late phase follows: it waits for a window to come up or change and for the
  * display to settle again ([LateSteps.awaitWindow]), then reads it again, all by [deadline]. The
- * second read's blocking calls are made in [reads], which the action stops waiting for at
- * [deadline]; it is registered ([LateSteps.register]) only once it is back by then (checked again
- * on [deadline] itself, whether or not the wait's timeout fired first), and then always returned,
- * so a read given up changes no snapshot, ref or secure mark.
+ * blocking calls of both reads are made in [reads] ([IsolatedReads.read]): the action stops
+ * waiting for the second at [deadline], and for either when it is stopped from outside. The
+ * second read is registered ([LateSteps.register]) only once it is back by then (checked again on
+ * [deadline] itself, whether or not the wait's timeout fired first), and then always returned, so
+ * a read given up changes no snapshot, ref or secure mark.
  *
  * Returns that second read, or the first when it showed a change, when no window came, when
- * [reads] cannot make one ([IsolatedReads.unavailable]: there is then no wait), when what was left
- * until [deadline] after the first read is shorter than that read took (no wait either), or when
- * [deadline] passed first (the wait, the settle or the read is given up). The first read comes
+ * [reads] is closed (there is then no wait: no read is made off the action any more), when what
+ * was left until [deadline] after the first read is shorter than that read took (no wait either),
+ * or when [deadline] passed first (the wait, the settle or the read is given up, the wait for a
+ * read given up before to end included). The first read comes
  * with [OutcomeNote.LATE_READ_UNFINISHED] when a window did come up or change but the display was
  * not settled and read again by [deadline]. Only the deadline's own timeout is caught: a
  * cancellation from outside ends the action, and the second read with it. Logs which read the late
@@ -77,14 +79,14 @@ internal suspend fun lateRead(
     val firstTook = deadline.elapsedNow() - readFrom
     if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return ReadAfter(first)
     val left = -deadline.elapsedNow()
-    val unavailable = reads.unavailable
-    val skipped = unavailable != null || left < firstTook
+    val closed = reads.closed
+    val skipped = closed || left < firstTook
     var windowCame = false
     val second = if (skipped) null else secondRead(left, deadline, reads, steps) { windowCame = true }
     val said =
         when {
-            unavailable != null -> {
-                "late wait skipped: $unavailable; ${first.id} returned"
+            closed -> {
+                "late wait skipped: the port is closed; ${first.id} returned"
             }
 
             skipped -> {
@@ -147,7 +149,7 @@ private suspend fun secondRead(
     onWindow: () -> Unit,
 ): ScreenSnapshot? =
     withTimeoutOrNull(left) {
-        if (steps.awaitWindow(onWindow)) reads.captured(steps.capture) else null
+        if (steps.awaitWindow(onWindow)) reads.read(steps.capture) else null
     }?.takeUnless { deadline.hasPassedNow() }?.let(steps.register)
 
 /** The screen an action reports as after it, with what its outcome notes about that read. */
