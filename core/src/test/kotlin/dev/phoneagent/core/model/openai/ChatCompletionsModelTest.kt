@@ -18,9 +18,11 @@ import dev.phoneagent.core.model.openai.Kit.json
 import dev.phoneagent.core.model.openai.Kit.next
 import dev.phoneagent.core.model.openai.Kit.send
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +36,7 @@ import okhttp3.OkHttpClient
 import okio.BufferedSink
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -280,6 +283,8 @@ class ChatCompletionsModelTest {
             assertEquals("r1", deltas.reasoning)
         }
 
+    // The join is timed on a real dispatcher: virtual time would skip the limit while the read blocks.
+    @Suppress("InjectDispatcher")
     @Test
     fun `cancelling the caller cancels the HTTP call`() =
         runTest {
@@ -308,9 +313,15 @@ class ChatCompletionsModelTest {
                     .build()
             val firstDelta = CompletableDeferred<Unit>()
             try {
-                val job = launch { model(client = client).send(Kit.request()) { firstDelta.complete(Unit) } }
+                // Not a child of the test: a call that keeps reading past the limit would otherwise hold
+                // the test open until runTest's own timeout, which then stands in for the assertion.
+                val job =
+                    backgroundScope.launch { model(client = client).send(Kit.request()) { firstDelta.complete(Unit) } }
                 firstDelta.await()
-                job.cancelAndJoin()
+                job.cancel()
+                // Bounded: a read that nothing interrupts would keep the join waiting until the release.
+                val joined = withContext(Dispatchers.Default) { withTimeoutOrNull(JOIN_LIMIT_MS) { job.join() } }
+                assertNotNull(joined, "the cancelled call was still reading after $JOIN_LIMIT_MS ms")
                 assertTrue(job.isCancelled)
                 assertEquals(0L, canceled.count, "the HTTP call was cancelled")
                 assertEquals(1L, release.count, "the read ended before the server finished the body")
@@ -347,6 +358,9 @@ class ChatCompletionsModelTest {
 
     private companion object {
         const val STALL_LIMIT_S = 30L
+
+        /** How long a cancelled call may take to stop reading; far less than [STALL_LIMIT_S]. */
+        const val JOIN_LIMIT_MS = 5_000L
         const val CUT_LENGTH = 100_000L
     }
 }

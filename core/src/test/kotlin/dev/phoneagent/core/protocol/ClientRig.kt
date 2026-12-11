@@ -4,6 +4,7 @@ package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.Interceptors
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.ReplayChecker
 import dev.phoneagent.core.agent.RequestPlan
 import dev.phoneagent.core.ids.SessionId
@@ -48,8 +49,9 @@ import kotlin.time.TimeSource
  * time), launched the way the app is to launch them (design §3.1): the driver as the plan's model,
  * wrapped in a strict [ReplayChecker] (every request must be rebuilt from the log, AGENTS §3.1;
  * without [replay], unwrapped, for a test that counts the log's reads), the MCP instructions as
- * system blocks, [ClientConfig.loopConfig], [interceptors] (the defaults). Task n lives in
- * `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict Allow, intents by risk class.
+ * system blocks, [ClientConfig.loopConfig] over [loopBase] (the product's loop), [interceptors]
+ * (the defaults). Task n lives in `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict
+ * Allow, intents by risk class.
  */
 @Suppress("LongParameterList") // Every parameter has a default; tests name the few they change.
 internal class ClientRig(
@@ -66,6 +68,8 @@ internal class ClientRig(
     val replay: Boolean = true,
     /** The loop's extensions of every task. */
     val interceptors: Interceptors = Interceptors(),
+    /** The product's loop configuration the client's settings go over. */
+    val loopBase: LoopConfig = LoopConfig(),
     /** Stands in for each task's model (the driver), inside the replay check. */
     val wrapModel: (ChatModel) -> ChatModel = { it },
     /** What the tasks' session files are read and written through, over [storage]. */
@@ -141,7 +145,7 @@ internal class ClientRig(
                 intents = intents,
                 screen = screen,
                 clock = clock,
-                config = config.loopConfig(),
+                config = config.loopConfig(loopBase),
                 interceptors = interceptors,
                 timeSource = timeSource,
             )

@@ -219,7 +219,7 @@ class TaskService : Service() {
         private const val CHANNEL = "task"
         private const val WAKE_TAG = "PhoneAgent:task"
         private const val MARGIN_MS = 10 * 60_000L
-        private val WAKE_MS =
+        internal val WAKE_MS: Long =
             maxOf(
                 LoopConfig.DEFAULT_CONFIRM_TIMEOUT_MS,
                 LoopConfig.DEFAULT_QUESTION_TIMEOUT_MS,

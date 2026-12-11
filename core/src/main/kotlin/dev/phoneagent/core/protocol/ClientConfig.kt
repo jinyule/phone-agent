@@ -36,9 +36,17 @@ public data class ClientConfig(
         }
     }
 
-    /** [base] with this task's step limit and waits for the user. */
+    /**
+     * [base] with this task's step limit and waits for the user, and no total deadline of a model
+     * request: the task's model waits for the computer's next call, and [idleMs] bounds that wait.
+     */
     public fun loopConfig(base: LoopConfig = LoopConfig()): LoopConfig =
-        base.copy(maxStepsPerTurn = maxSteps, confirmTimeoutMs = waitForUserMs, handoffTimeoutMs = waitForUserMs)
+        base.copy(
+            maxStepsPerTurn = maxSteps,
+            confirmTimeoutMs = waitForUserMs,
+            handoffTimeoutMs = waitForUserMs,
+            modelRequestDeadlineMs = null,
+        )
 
     /** Defaults and ranges. */
     public companion object {

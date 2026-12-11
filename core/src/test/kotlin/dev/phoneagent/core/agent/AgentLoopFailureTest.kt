@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -464,7 +465,7 @@ class AgentLoopFailureTest {
             loop.followup(text("go"))
             model.awaitStarted(1)
             loop.followup(text("queued"))
-            advanceUntilIdle()
+            runCurrent()
             harness.storage.failAppend = true
             loop.stop(StopCause.USER)
             assertEquals(Phase.Stopped(StopCause.USER), loop.awaitStopped())

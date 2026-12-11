@@ -269,7 +269,7 @@ class AgentLoopInterruptTest {
             loop.followup(text("go"))
             model.awaitStarted(1)
             loop.followup(text("queued"))
-            advanceUntilIdle()
+            runCurrent()
             loop.stop(StopCause.USER)
             assertEquals(Phase.Stopped(StopCause.USER), loop.awaitStopped())
 
