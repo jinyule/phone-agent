@@ -10,4 +10,4 @@
 =====
 
 --- part 1: text ---
-现在没有可操作的屏幕（后台屏还没准备好），这一步没有执行。稍后再试；一直这样就 end_not_done(cause=blocked)。
+现在没有可操作的屏幕（后台屏还没准备好），这一步没有执行。稍后再试；一直这样就 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。

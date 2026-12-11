@@ -72,7 +72,7 @@ internal object AppNames {
     val NO_CATALOG: ToolResult =
         ToolResult.failure(
             ToolStatus.ERROR,
-            "这台手机上拿不到 App 列表。可以直接用包名打开（phone_launch app=com.example.app），否则 end_not_done(cause=blocked)。",
+            "这台手机上拿不到 App 列表。可以直接用包名打开（phone_launch app=com.example.app），否则 ${ToolResults.END_BLOCKED}。",
         )
 
     /** [text] for matching: no whitespace, lower case. */

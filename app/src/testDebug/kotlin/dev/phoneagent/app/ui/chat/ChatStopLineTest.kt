@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +16,7 @@ import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.ChatState
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.command
@@ -117,6 +119,32 @@ class ChatStopLineTest {
         compose.onNodeWithText(ended).assertExists()
         compose.onNodeWithText(going).assertDoesNotExist()
         assertEquals("the next message started a new task", 2, tasks)
+    }
+
+    /**
+     * A command to a task a computer opened, or started with a command of its own, stops the
+     * computer's work and starts a new task (the composer says so): its stops say only why, its
+     * display kept; the user's own task's say that the next message continues it.
+     */
+    @Test
+    fun aStopOfATaskTheComputerOpenedSaysOnlyWhy() {
+        var view by mutableStateOf(TaskView())
+        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
+
+        val wrong =
+            TaskOrigin.entries.flatMap { origin ->
+                StopCause.entries.mapNotNull { cause ->
+                    view = stopped(cause, lost = false).copy(origin = origin)
+                    compose.waitForIdle()
+                    val going = text(stopText(cause, continues = true))
+                    val ended = text(stopText(cause, continues = false))
+                    val said = listOf(going, ended).map { compose.onAllNodesWithText(it).fetchSemanticsNodes().size }
+                    val expected = if (origin == TaskOrigin.CHAT) listOf(1, 0) else listOf(0, 1)
+                    if (said == expected) null else "$cause $origin: $said"
+                }
+            }
+
+        assertEquals(emptyList<String>(), wrong)
     }
 
     @Test

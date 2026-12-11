@@ -21,7 +21,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertTrue
@@ -36,8 +39,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A well-formed token of low entropy (no secret scanner mistakes it for one). */
 internal val TOKEN = "test-token" + "A".repeat(TokenDigest.TOKEN_LENGTH - "test-token".length)
@@ -74,13 +79,14 @@ internal fun awaitUntil(
 }
 
 /**
- * Where a test runs [hub]'s [ToolServerHub.serve]: on one thread of its own, shut down by [close]
- * once the hub has closed its server. The server's connections run elsewhere (the hub's IO).
+ * Where a test runs [hub]'s [ToolServerHub.serve]: on [thread], one of its own unless the hub's main
+ * work is to share it, shut down by [close] (or [settle]) once the hub has closed its server. The
+ * server's connections run elsewhere (the hub's IO).
  */
 internal class Serving(
     private val hub: ToolServerHub,
+    private val thread: ExecutorService = Executors.newSingleThreadExecutor(),
 ) {
-    private val thread = Executors.newSingleThreadExecutor()
     private val threads = thread.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + threads)
 
@@ -100,6 +106,29 @@ internal class Serving(
         }
         assertTrue("the serving thread is held", entered.await(HOLD_S, TimeUnit.SECONDS))
         return AutoCloseable { gate.countDown() }
+    }
+
+    /**
+     * Returns once the serving thread has run [turns] tasks put to it one after another, so work it
+     * had queued, and the work each of those queued in turn, up to [turns] deep, has run.
+     */
+    fun drain(turns: Int) {
+        repeat(turns) { thread.submit {}.get(HOLD_S, TimeUnit.SECONDS) }
+    }
+
+    /**
+     * Cancels every serve started here and waits up to [timeoutMs] for them all to end, the serving
+     * thread still running meanwhile; then shuts the thread down, also when they did not end, and
+     * fails if they did not.
+     */
+    fun settle(timeoutMs: Long) {
+        try {
+            scope.cancel()
+            val ended = runBlocking { withTimeoutOrNull(timeoutMs) { scope.coroutineContext.job.join() } }
+            if (ended == null) throw AssertionError("the serves did not end within $timeoutMs ms")
+        } finally {
+            threads.close()
+        }
     }
 
     /** Stops serving and waits until the server is closed. */
@@ -166,6 +195,9 @@ internal class RecordingSlot : SharedTaskSlot {
     @Volatile
     var served: ExternalTasks? = null
 
+    /** How many times the slot was served a server's tasks (not `null`). */
+    val servings = AtomicInteger()
+
     /** Whether a computer's task takes the slot when it asks. */
     @Volatile
     var claims: Boolean = false
@@ -186,6 +218,7 @@ internal class RecordingSlot : SharedTaskSlot {
 
     override fun serve(tasks: ExternalTasks?): Job? {
         served = tasks
+        if (tasks != null) servings.incrementAndGet()
         return null
     }
 

@@ -56,7 +56,7 @@ class WaitNoWindowTest {
 
     private companion object {
         const val HAND_OFF_FAILED =
-            "先用 phone_observe 重读一次。若已等过且这次仍没有可读窗口，调用 end_not_done，cause 用 blocked，summary 说明卡在哪里。"
+            "先用 phone_observe 重读一次。若已等过且这次仍没有可读窗口，调用 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。"
         const val PAGE_WAY_OUT = "交接不了，就调用 end_not_done，cause 用 blocked，summary 说明卡在哪里"
         const val UNCHECKED = "等了 1 秒，截止时这块屏没有可读的窗口，条件无法核实：按页面上的提示打开 App、请用户处理或者结束。"
     }

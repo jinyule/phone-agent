@@ -40,7 +40,7 @@ OPENED_FOR_USER
 
 RATE_LIMITED
 --- part 1: text ---
-已点击 @e7，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 end_not_done(cause=blocked)。
+已点击 @e7，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。
 --- part 2: screen (note) ---
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
 

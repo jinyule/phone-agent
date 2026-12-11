@@ -5,6 +5,8 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskStatus
+import dev.phoneagent.app.task.TaskView
+import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
@@ -37,8 +39,9 @@ internal fun kindText(kind: HandoffKind): Int =
     }
 
 /**
- * Why a run stopped; when the task [continues], each also says that the next message continues it
- * (not for a task whose agent display was lost: the problem shown says what the next message does).
+ * Why a run stopped; when the task [continues] (the next command goes into it,
+ * `TaskView.takesCommands`), each also says that the next message continues it. Otherwise the
+ * composer's hint or the problem shown says what the next message does.
  */
 @StringRes
 internal fun stopText(
@@ -107,6 +110,17 @@ internal fun taskStatusText(status: TaskStatus): Int? =
         TaskStatus.WAITING_HANDOFF -> R.string.task_waiting_handoff
         TaskStatus.WAITING_UNLOCK -> R.string.task_waiting_lock
     }
+
+/**
+ * What the chat's status row says of [view]: that the model request is being retried while the
+ * run works on a retry (`ChatState.retrying`), else [taskStatusText].
+ */
+@StringRes
+internal fun statusLineText(view: TaskView): Int? {
+    val chat = view.chat
+    val retrying = chat != null && chat.retrying && chat.phase is Phase.Running
+    return if (retrying) R.string.chat_model_retrying else taskStatusText(view.status)
+}
 
 /** [money] as digits with two decimals (`Money.minor` is hundredths of the unit, whatever the currency). */
 internal fun amountDigits(money: Money): String =

@@ -230,6 +230,29 @@ class ModelServicesTest {
     }
 
     @Test
+    fun aResetThatCanDeleteNeitherUsableSettingsNorAKeyTheyDoNotUseSaysBothAreLeft() {
+        val used = SecretRef("api-key/custom/saved")
+        val settings = gatewaySettings(used)
+        write(settings)
+        services.credentials.put(used, KEY)
+        services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
+        val keys = keyDir.toPath()
+        val writable = Files.getPosixFilePermissions(keys)
+        Files.setPosixFilePermissions(keys, writable.filterNot { it.name.endsWith("_WRITE") }.toSet())
+        val reset =
+            try {
+                resetWhile(files) { !it.name.endsWith("_WRITE") }
+            } finally {
+                Files.setPosixFilePermissions(keys, writable)
+            }
+        val ready = SettingsState.Ready(settings, mapOf(SettingsFixtures.gateway.id to CredentialStatus.PRESENT))
+        assertEquals(
+            listOf<Any>(ResetResult(ready, setOf(ResetLeftover.SETTINGS, ResetLeftover.KEYS)), 2),
+            listOf(reset, keyDir.listFiles()!!.size),
+        )
+    }
+
+    @Test
     fun aResetThatCannotDeleteBrokenSettingsShowsThemBrokenAndDeletesNoKey() {
         services.credentials.put(SettingsFixtures.REF, KEY)
         services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")

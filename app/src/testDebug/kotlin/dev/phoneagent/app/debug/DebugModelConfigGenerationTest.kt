@@ -201,20 +201,34 @@ class DebugModelConfigGenerationTest {
     fun aBrokenRequestAfterACountWentUnsavedSaysBothUntilARequestSaves() {
         assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
         var refusing = true
+        val atMark = CountDownLatch(1)
         val config =
             DebugModelConfig(
                 app.services,
-                app.countWritten { if (refusing) throw IOException("refused") },
+                app.countWritten {
+                    if (refusing) throw IOException("refused")
+                    atMark.countDown()
+                    check(release.await(WAIT_S, TimeUnit.SECONDS)) { "the mark's write was not let go" }
+                },
             )
         assertEquals("error: $UNSAVED" to true, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
         val restarted = DebugModelConfig(app.services, DebugRetries(app.saved))
         assertEquals("error: $UNSAVED" to true, statusOf(restarted) to pending(restarted))
         assertEquals("broken" to true, app.submit(NEW, ""","retries":"0"""", config) to pending(config))
         app.refusedWith(IllegalStateException::class.java)
+        // The saved settings already name NEW, so the write hook now stops at the mark.
         refusing = false
         val hold = app.provider.holdTrials()
         val saving = checkNotNull(config.submit(app.request(NEW, ""","retries":$COUNT""")))
         try {
+            assertTrue("the mark's write was reached", atMark.await(WAIT_S, TimeUnit.SECONDS))
+            val initial = Json.parseToJsonElement(config.status()).jsonObject
+            assertEquals(
+                "the first running status keeps retriesUnsaved",
+                mapOf("state" to "running", "retriesUnsaved" to "true"),
+                initial.mapValues { it.value.jsonPrimitive.content },
+            )
+            release.countDown()
             assertTrue("the trial was reached", hold.arrived(WAIT_S))
             val running = Json.parseToJsonElement(config.status()).jsonObject
             assertEquals(
@@ -225,6 +239,7 @@ class DebugModelConfigGenerationTest {
             assertNull(config.submit(app.request(MAIN, "")))
             assertEquals("busy" to true, statusOf(config) to pending(config))
         } finally {
+            release.countDown()
             hold.release()
             runBlocking { withTimeout(WAIT) { saving.join() } }
         }

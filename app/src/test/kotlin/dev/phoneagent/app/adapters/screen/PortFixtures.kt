@@ -73,8 +73,8 @@ internal class TestSystem : ScreenSystem {
 }
 
 /**
- * Fingerprint over what is visible (no refs, parents or view ids, like core's), and the diff WP06
- * makes: the two screens are paired only by ref, so a ref that changes is one removal and one addition.
+ * Like the core analyzer, fingerprints visible content without refs, parents or view ids.
+ * The diff pairs elements by ref, so changing a ref yields one removal and one addition.
  */
 internal class RefDiffAnalyzer : SnapshotAnalyzer {
     override fun fingerprint(

@@ -32,8 +32,8 @@ internal object SurfaceScreenChecks {
 
     /**
      * Observes again after the take-back, as its caller must: accessibility may list the app's
-     * window on the agent display a little after the helper has it on top (seen once under load,
-     * run9), so the first read that is not Settings is noted and the read repeated for [READ_WAIT_MS].
+     * window on the agent display a little after the helper has it on top, as observed under load.
+     * If the first read does not show Settings, log that read and retry for up to [READ_WAIT_MS].
      */
     suspend fun readAgain(
         screen: AndroidScreen?,
@@ -57,8 +57,8 @@ internal object SurfaceScreenChecks {
     }
 
     /**
-     * Scenario 2: a click by ref on the row named [rowName]… opens the next page, a tap by point is
-     * injected, BACK works, HOME fails.
+     * Checks that a click by ref on the row starting with [rowName] opens the next page, a tap by
+     * point is injected, BACK works, and HOME fails.
      */
     suspend fun input(
         port: AndroidScreen?,
@@ -97,7 +97,10 @@ internal object SurfaceScreenChecks {
         steps.check("home fails", home.status is ActionOutcome.Status.Failed, describeOutcome(home))
     }
 
-    /** Scenario 3: a frame from the ImageReader, of the display's size and not all black; D1's side check. */
+    /**
+     * Checks that the ImageReader frame matches the display size and is not all black.
+     * Logs whether the accessibility service can also take a screenshot of the display.
+     */
     suspend fun frame(
         port: AndroidScreen?,
         displayId: Int?,
@@ -124,7 +127,8 @@ internal object SurfaceScreenChecks {
     }
 
     /**
-     * Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back.
+     * Checks that SET_TEXT can be read back, including when the test driver types on the main
+     * display at the same time.
      * The search page belongs to another app and may come up after the tap has settled, so the
      * screen is read again until it is that page ([SEARCH_PACKAGE], [SEARCH_ACTIVITY]) with its
      * text field, for at most [READ_WAIT_MS] from the start of the search, its first read included;

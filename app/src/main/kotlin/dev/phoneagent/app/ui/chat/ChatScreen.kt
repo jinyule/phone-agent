@@ -28,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatEntry
@@ -46,9 +49,11 @@ import dev.phoneagent.core.ports.ConfirmCard
  * above the status; a task on the main display says so at the top. Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
- * Once the task's agent display is lost ([TaskView.displayLost]), its stops say only why, also
- * after another problem is shown or while the next message is on its way: the problem of the loss
- * says that the next message starts a new task.
+ * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
+ * its model failures do not say to send a message to continue: for a task the computer opened the
+ * composer's hint says that a command starts a new task; once the task's agent display is lost the
+ * problem of the loss says so, also after another problem is shown or while the next message is on
+ * its way.
  */
 @Composable
 internal fun ChatScreen(
@@ -61,7 +66,7 @@ internal fun ChatScreen(
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         view.mainDisplay?.let { MainBanner(it) }
         val entries = chat?.entries.orEmpty()
-        val continues = !view.displayLost
+        val continues = view.takesCommands
         val list = rememberLazyListState()
         LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
         LazyColumn(
@@ -72,7 +77,7 @@ internal fun ChatScreen(
             if (entries.isEmpty()) {
                 item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
             }
-            itemsIndexed(entries) { _, entry -> Entry(entry, continues) }
+            itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
@@ -82,11 +87,15 @@ internal fun ChatScreen(
     }
 }
 
-/** [entry] of the conversation; a stop says that the next message continues the task when it [continues]. */
+/**
+ * [entry] of the conversation; a stop says that the next message continues the task when it
+ * [continues]; a model failure offers [onModels] when the settings are where to act.
+ */
 @Composable
 private fun Entry(
     entry: ChatEntry,
     continues: Boolean,
+    onModels: () -> Unit,
 ) {
     when (entry) {
         is ChatEntry.UserText -> {
@@ -104,6 +113,10 @@ private fun Entry(
 
         is ChatEntry.Step -> {
             StepCardView(entry)
+        }
+
+        is ChatEntry.ModelFailed -> {
+            ModelFailure(entry, continues, onModels)
         }
 
         is ChatEntry.Stopped -> {
@@ -246,6 +259,10 @@ private fun Problem(
     }
 }
 
+/**
+ * What the task is doing, read out when it changes (a retry may come and go while the screen
+ * reader is elsewhere), with stop or new task.
+ */
 @Composable
 private fun Status(
     view: TaskView,
@@ -257,8 +274,11 @@ private fun Status(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val said = taskStatusText(view.status)
-        Text(if (said == null) "" else stringResource(said), modifier = Modifier.weight(1f))
+        val said = statusLineText(view)
+        Text(
+            if (said == null) "" else stringResource(said),
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
         if (view.stoppable) {
             OutlinedButton(onClick = actions::stop, modifier = Modifier.testTag(ChatTags.STOP)) {
                 Text(stringResource(R.string.chat_stop))
@@ -289,7 +309,7 @@ private fun Composer(
         when {
             view.origin == TaskOrigin.COMPUTER -> R.string.chat_computer_hint
             answering -> R.string.chat_answer_hint
-            view.origin == TaskOrigin.RUN -> R.string.chat_computer_hint
+            !view.origin.takesCommands -> R.string.chat_computer_hint
             else -> R.string.chat_input_hint
         }
     Row(

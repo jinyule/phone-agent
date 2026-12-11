@@ -65,11 +65,11 @@ internal class AskUserTool(
             }
 
             AskResult.Expired -> {
-                ToolResult.failure(ToolStatus.ERROR, "用户一直没有回答（已超时）。不要替用户猜答案：按已经知道的继续，或者 end_not_done(cause=blocked)。")
+                ToolResult.failure(ToolStatus.ERROR, "用户一直没有回答（已超时）。不要替用户猜答案：按已经知道的继续，或者 ${ToolResults.END_BLOCKED}。")
             }
 
             AskResult.Unavailable -> {
-                ToolResult.failure(ToolStatus.ERROR, "现在没有人能回答（无人值守的任务）。按最稳妥的方式继续，做不了就 end_not_done(cause=blocked)。")
+                ToolResult.failure(ToolStatus.ERROR, "现在没有人能回答（无人值守的任务）。按最稳妥的方式继续，做不了就 ${ToolResults.END_BLOCKED}。")
             }
         }
 

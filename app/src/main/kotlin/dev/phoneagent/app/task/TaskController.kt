@@ -213,6 +213,14 @@ internal data class TaskView(
     val stoppable: Boolean
         get() = starting || queued > 0 || handed > 0 || chat?.stoppable == true
 
+    /**
+     * Whether a command sent now goes into the task shown ([TaskController.send]): not into one the
+     * computer opened ([TaskOrigin.takesCommands]), nor once its agent display is lost; such a
+     * command starts a new task.
+     */
+    val takesCommands: Boolean
+        get() = origin.takesCommands && !displayLost
+
     /** What the task is doing; the chat's status row and the task's notification both say this. */
     val status: TaskStatus
         get() {
@@ -864,7 +872,7 @@ internal class TaskController(
         problem: (TaskProblem) -> Unit,
     ): TaskRuntime? {
         val origin = current.value.origin
-        if (origin != TaskOrigin.CHAT || (fromRun != null && fromRun == runShown)) {
+        if (!origin.takesCommands || (fromRun != null && fromRun == runShown)) {
             leave(pausing = origin == TaskOrigin.COMPUTER)
         }
         showing.stopping

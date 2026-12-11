@@ -47,9 +47,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /**
- * A session written as a script on the JVM (WP08 design §10): the replies of a [FakeChatModel],
- * the screens of a [ScriptedScreen] and what the user does. Record mode runs it through the
- * product loop and writes the fixture named [name]; nothing here is device or account data.
+ * A session scripted on the JVM with [FakeChatModel] replies, [ScriptedScreen] snapshots and
+ * user actions. Record mode runs it through the product loop and writes the fixture named [name].
+ * All inputs are synthetic.
  */
 @Suppress("LongParameterList") // Callers name every argument; the last four have defaults.
 class AuthoredScenario(
@@ -338,16 +338,16 @@ object AuthoredScenarios {
     private fun thinking(text: String) = block(ReasoningKind.ANTHROPIC_THINKING, "thinking", text, summary = text)
 
     /**
-     * The Anthropic path (AGENTS §3.7, model-layer §5): the main requests ask for an output cap of
-     * 4096 and reasoning HIGH, and `prepare` gives the server-side context management the Claude
-     * API runs with by default (compaction with the product's instructions). Guards:
+     * The main requests on the Anthropic path ask for a 4096 output cap and HIGH reasoning.
+     * The model's `prepare` uses the Claude API's default server-side context management with
+     * the product's compaction instructions (see `docs/design/model-layer.md` §5). Guards:
      * - thinking blocks sent back with their replies, and a compaction block kept in the history;
      * - a reply cut by a network failure mid-stream and retried in the same step: the prefix is
-     *   UI-only and stays out of the retry (review D2);
+     *   UI-only and stays out of the retry;
      * - a stale thinking signature (PrefixBindingMismatch): the default recovery records
      *   `context/reasoning-dropped` up to the reply that holds it, and the retry leaves out that
-     *   reply's thinking block and nothing else (D4);
-     * - the output cap and the level in every request (R1, R3).
+     *   reply's thinking block and leaves everything else in place;
+     * - the output cap and reasoning level in every request.
      */
     val ANTHROPIC_THINKING: AuthoredScenario =
         AuthoredScenario(
@@ -482,9 +482,10 @@ object AuthoredScenarios {
         )
 
     /**
-     * 自主 (AUTONOMOUS), the loosest level: deleting a cart item runs without asking; paying still
-     * asks (SPEND, with the amount), is approved, and the re-read screen allows it. Guards the
-     * DELETE row (a rule that asked here too would fail it: review P4) and the SPEND row.
+     * 自主 (AUTONOMOUS), the loosest level. Deleting a cart item runs without confirmation
+     * (DELETE). Paying still asks for confirmation with the amount (SPEND), gets approved, and
+     * runs after the re-read screen allows it. Guards the DELETE and SPEND rows of the policy
+     * matrix at this level: a rule that asked before deleting here would fail it.
      */
     val CART_AUTONOMOUS: AuthoredScenario =
         AuthoredScenario(
@@ -589,13 +590,13 @@ object AuthoredScenarios {
         }
 
     /**
-     * Client pruning on an OpenAI path (phase1 §3.8 "客户端裁剪", WP17 B): the product's
-     * PressurePrune at 60 % of the main model's window. Five looks with a screenshot; the fifth
-     * reply reports more input than 60 % of the window, so the next step writes `compaction/start`,
-     * a `compaction/prune` per pruned result and `compaction/end` before its request, and that
-     * request shows the two oldest results with their screenshot and screen text replaced by the
-     * placeholders (three of each kept, the defaults). Guards that prunes reach an OpenAI request
-     * (`deriveMessages` rewrites the pruned results in place) and are rebuilt from the log.
+     * Client pruning on an OpenAI path uses PressurePrune at 60 % of the main model's window
+     * (see `docs/design/phase1-architecture.md` §3.8, "客户端裁剪"). Each of five looks includes
+     * a screenshot. The fifth reply reports more input than 60 % of the window. Before its
+     * request, the next step writes `compaction/start`, a `compaction/prune` per pruned result and
+     * `compaction/end`. The request keeps the three newest screenshots and screen texts by default
+     * and replaces the two oldest of each with placeholders. Guards that `deriveMessages` rebuilds
+     * the OpenAI request from the log and rewrites the pruned results in place.
      */
     val PRUNE_RESPONSES: AuthoredScenario =
         AuthoredScenario(
@@ -611,9 +612,10 @@ object AuthoredScenarios {
 
     /**
      * The same session on the Anthropic path: PressurePrune writes the same compaction records,
-     * and every request is the one before it with the new turn appended, no placeholder (AGENTS
-     * §3.7, model-layer §5; the server trims old content). Guards iron rule 7 at the replay layer:
-     * `deriveMessages` applies no compaction once the latest request header is Anthropic (review D3).
+     * and every request is the one before it with the new turn appended, without placeholders.
+     * The server trims old content (see `docs/design/model-layer.md` §5). Guards `AGENTS.md` §3
+     * iron rule 7 at the replay layer: `deriveMessages` applies no compaction once the latest
+     * request header is Anthropic.
      */
     val PRUNE_ANTHROPIC_APPEND_ONLY: AuthoredScenario =
         AuthoredScenario(

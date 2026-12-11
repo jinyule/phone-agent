@@ -26,11 +26,17 @@ import kotlinx.serialization.json.put
  * [ScreenPresenter.mask] like screen text, since it may quote what is on screen.
  */
 internal object ToolResults {
+    /**
+     * How a result says "end blocked": it names both required arguments of `end_not_done`, so the
+     * call made as written is valid.
+     */
+    const val END_BLOCKED = "end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）"
+
     /** The task has no surface yet ([dev.phoneagent.core.tool.ToolContext.screen] is `null`). */
     val NO_SCREEN: ToolResult =
         ToolResult.failure(
             ToolStatus.ERROR,
-            "现在没有可操作的屏幕（后台屏还没准备好），这一步没有执行。稍后再试；一直这样就 end_not_done(cause=blocked)。",
+            "现在没有可操作的屏幕（后台屏还没准备好），这一步没有执行。稍后再试；一直这样就 $END_BLOCKED。",
         )
 
     /** Arguments failed the boundary check; [message] lists the problems and the usage. */
@@ -232,7 +238,7 @@ internal object ToolResults {
             }
 
             ActionOutcome.Effect.RATE_LIMITED -> {
-                "$done，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 end_not_done(cause=blocked)。"
+                "$done，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 $END_BLOCKED。"
             }
 
             ActionOutcome.Effect.SECURE_PAGE -> {
