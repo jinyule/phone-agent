@@ -6,6 +6,7 @@ import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -102,6 +103,47 @@ class ComputerTaskTest {
             assertTrue("the phone's task is done", tasks.claim())
             assertEquals("the phone's idle task is stopped", listOf(StopCause.USER), phone.run.stops)
             assertEquals(TaskView(origin = TaskOrigin.COMPUTER), tasks.view.value)
+        }
+
+    @Test
+    fun commandsGivenBackStayForTheComposerWhenAComputersTaskTakesTheSlot() =
+        runTest {
+            val tasks = controller()
+            phoneTaskDone(tasks)
+            phone.run.phase.value = Phase.Stopped(StopCause.USER)
+            phone.resumeFailure = SessionBusyException("the run before still writes the log")
+            tasks.send("go on")
+            runCurrent()
+            assertEquals(listOf("go on"), tasks.view.value.unsent.commands)
+
+            assertTrue(tasks.claim())
+            assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
+            assertEquals(listOf("go on"), tasks.view.value.unsent.commands)
+            assertEquals(listOf("go on"), tasks.takeUnsent())
+        }
+
+    /**
+     * The composer takes commands given back by their count; a count that went back after they were
+     * taken could equal one it took at already, and the next command given back would wait unseen.
+     */
+    @Test
+    fun theCountOfCommandsGivenBackOutlivesANewTaskAndAComputersTaskOnceTheyAreTaken() =
+        runTest {
+            val tasks = controller()
+            phoneTaskDone(tasks)
+            phone.run.phase.value = Phase.Stopped(StopCause.USER)
+            phone.resumeFailure = SessionBusyException("the run before still writes the log")
+            tasks.send("go on")
+            runCurrent()
+            assertEquals(listOf("go on"), tasks.takeUnsent())
+            val taken = Unsent(emptyList(), given = 1)
+            assertEquals(taken, tasks.view.value.unsent)
+
+            tasks.newTask()
+            runCurrent()
+            assertEquals("a new task", TaskView(unsent = taken), tasks.view.value)
+            assertTrue(tasks.claim())
+            assertEquals("a computer's task", TaskView(origin = TaskOrigin.COMPUTER, unsent = taken), tasks.view.value)
         }
 
     @Test

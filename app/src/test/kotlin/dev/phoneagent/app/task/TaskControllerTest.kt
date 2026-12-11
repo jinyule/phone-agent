@@ -412,6 +412,33 @@ class TaskControllerTest {
         }
 
     @Test
+    fun aStopShowsWhileTheReadOfAnUnknownPromptHangs() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            task.gate = gate
+            try {
+                task.append(
+                    ApprovalAsked(prompt, ConfirmCard(ToolCallId("call-1"), ConfirmReason.SPEND, "pay"), 100),
+                    silently = true,
+                )
+                task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+                runCurrent()
+                task.run.phase.value = Phase.Stopped(StopCause.USER)
+                runCurrent()
+                assertEquals(
+                    Phase.Stopped(StopCause.USER),
+                    tasks.view.value.chat
+                        ?.phase,
+                )
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
     fun recordsAppendedWhileTheLogIsReadStayInTheView() =
         runTest {
             val tasks = controller()

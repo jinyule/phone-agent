@@ -23,6 +23,7 @@ import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.InMemoryStoragePort
@@ -30,9 +31,11 @@ import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -40,6 +43,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withTimeout
 
 /**
  * Builds and runs one [AgentLoop] inside a `runTest` scope: virtual time for timeouts and the
@@ -117,9 +121,36 @@ internal class LoopHarness(
     /** Failures that escaped the loop's coroutines (bugs); tests that provoke one assert on it. */
     val uncaught = mutableListOf<Throwable>()
 
-    suspend fun start(): AgentLoop = AgentLoop.start(setup, SESSION, settings, loopScope)
+    /** The loops started here ([start], [resume]), in order. */
+    private val loops = mutableListOf<AgentLoop>()
 
-    suspend fun resume(): AgentLoop = AgentLoop.resume(setup, loopScope)
+    suspend fun start(): AgentLoop = AgentLoop.start(setup, SESSION, settings, loopScope).also { loops += it }
+
+    suspend fun resume(afterStop: Boolean = false): AgentLoop =
+        AgentLoop.resume(setup, loopScope, afterStop).also { loops += it }
+
+    /** The coroutines of the loops started here that still run. */
+    fun running(): List<Job> =
+        loopScope.coroutineContext.job.children
+            .toList()
+
+    /**
+     * Runs [body]; then, also when it failed, opens [gate], stops every loop started here, and
+     * waits at most [JOIN_MS] (virtual time) for their coroutines to end, so a failed assertion
+     * reports itself instead of leaving a call stuck on [gate].
+     */
+    suspend fun releasing(
+        gate: CompletableDeferred<Unit>,
+        body: suspend () -> Unit,
+    ) {
+        try {
+            body()
+        } finally {
+            gate.complete(Unit)
+            loops.forEach { it.stop(StopCause.USER) }
+            withTimeout(JOIN_MS) { running().forEach { it.join() } }
+        }
+    }
 
     /** The log as persisted (decoded from storage). */
     suspend fun records(): List<SessionRecord> = SessionStore.read(files).records
@@ -129,6 +160,7 @@ internal class LoopHarness(
     companion object {
         val TASK = TaskId("task-1")
         val SESSION = SessionId("session-1")
+        const val JOIN_MS = 5_000L
         val ATTENDED = TaskStarted(SecurityLevel.STANDARD, unattended = false)
         val UNATTENDED = TaskStarted(SecurityLevel.STANDARD, unattended = true)
 

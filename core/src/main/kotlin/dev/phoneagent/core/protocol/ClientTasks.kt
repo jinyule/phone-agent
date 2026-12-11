@@ -11,6 +11,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.SessionFollower
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
@@ -123,7 +124,11 @@ public interface ClientCall {
  *   with the client's name, so the first turn has the user input the loop needs.
  * - A call given up ([ClientCall.cancel]) is answered [ClientAnswer.GivenUp]: a queued one leaves
  *   the queue; a running one stops the run with [StopCause.USER], the task stays and the next call
- *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]).
+ *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]); input queued on the stopped run
+ *   is dropped, also when its stop was given up at the deadline. A stop given up at its deadline
+ *   lets the next call resume the task at once, unless a write of the stopped run is still under
+ *   way: then the log cannot be opened yet (`SessionBusyException`), the task ends, its queued
+ *   calls are answered [ClientTexts.notRun], and the next call opens a new task.
  *   `session/resumed` makes the policy forget the screen, so a screen action needs an observe first.
  * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
  *   tool ending it, a failure), or any other stop. Calls still queued then are answered
@@ -144,6 +149,8 @@ public interface ClientCall {
  * - Opening while the phone's one task slot is taken by a task of its own (the launcher gives
  *   `null`): the call is answered [ClientTexts.busy] and nothing is opened; the next call tries
  *   again. Once open, the task holds the slot, so later calls never meet it taken.
+ * - A stop given up at its deadline records no result for the call that was running: when that
+ *   call was not the one given up (a [pause], [close]), it is answered with an internal error.
  * - A call answered [ClientTexts.queueFull], [ClientTexts.paused], [ClientTexts.notRun] or
  *   [ClientTexts.busy] gets the text only once its line is in the audit file of [audit]; when the
  *   line cannot be written it gets an internal error instead. The audit is the one of its storage,
@@ -280,14 +287,29 @@ public class ClientTasks(
         return queued
     }
 
-    /** Resumes [task] when its run was stopped for a call given up. */
+    /**
+     * Resumes [task] when its run was stopped for a call given up; that stop came in this process,
+     * so the input queued before it is dropped (`afterStop`). Ends the task instead, answering its
+     * queued calls [ClientTexts.notRun], while a write of that run still holds the log.
+     */
     private suspend fun revive(task: ClientTask) {
         if (!task.stopped) return
         task.stopped = false
-        val runtime = AgentLoop.resume(task.launch.setup, scope)
-        task.runtime = runtime
-        watch(task, runtime)
-        runtime.followup(input(texts.continued))
+        val runtime =
+            try {
+                AgentLoop.resume(task.launch.setup, scope, afterStop = true)
+            } catch (ignored: SessionBusyException) {
+                // The run given up at its stop deadline still writes the log: the task cannot go on.
+                null
+            }
+        if (runtime == null) {
+            task.finish()
+            for (left in task.driver.close()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+        } else {
+            task.runtime = runtime
+            watch(task, runtime)
+            runtime.followup(input(texts.continued))
+        }
     }
 
     /** Settles [task] once [runtime] stopped, its driver closed, or its turn ended under a running call. */

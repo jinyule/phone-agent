@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.task.ComputerSession
 import dev.phoneagent.app.task.SurfacePlan
 import dev.phoneagent.app.task.TaskSession
@@ -17,6 +18,8 @@ import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.assembly.assembleClient
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -136,6 +140,32 @@ class AppClientLauncherTest {
         assertNull(setup.surfaces)
         assertTrue(setup.apps != null)
     }
+
+    /** Why a snapshot of [screen] failed. */
+    private suspend fun refusal(screen: ScreenPort): String? =
+        try {
+            screen.snapshot()
+            null
+        } catch (unavailable: ScreenUnavailableException) {
+            unavailable.message
+        }
+
+    @Test
+    fun theTasksScreenCallsHoldTheMainDisplaysLeaseOfTheProcess() =
+        runBlocking {
+            val screen = checkNotNull(launch()!!.setup.screen)
+            assertEquals("the call reaches the port", "the accessibility service is not connected", refusal(screen))
+            assertTrue(SurfaceLeases.PROCESS.take(Display.DEFAULT_DISPLAY))
+            try {
+                assertEquals("display 0 is in use by another call", refusal(screen))
+                assertFalse(
+                    "a refused call does not give the holder's lease back",
+                    SurfaceLeases.PROCESS.take(Display.DEFAULT_DISPLAY),
+                )
+            } finally {
+                SurfaceLeases.PROCESS.give(Display.DEFAULT_DISPLAY)
+            }
+        }
 
     @Test
     fun theTaskShownHoldsNoDisplayAndHasNoneToLose() =

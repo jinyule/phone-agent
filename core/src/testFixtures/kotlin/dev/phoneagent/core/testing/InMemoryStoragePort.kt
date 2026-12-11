@@ -11,7 +11,9 @@ import java.io.IOException
  * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, [failing] for the
  * writes and appends of some paths only, or [syncFailures] /
  * [appendFailures] to make only the next n calls throw; [beforeAppend] runs inside every append
- * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time).
+ * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time);
+ * [beforeAppendOf] runs inside every append too, with the bytes it appends, [beforeClose] inside
+ * every close of an appender and [beforeRead] inside every [read], with the path.
  * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet, [linesRead]
  * the line ends [read] and [readFrom] returned per path.
  *
@@ -31,7 +33,10 @@ class InMemoryStoragePort : StoragePort {
     var syncFailures = 0
     var appendFailures = 0
     var beforeAppend: suspend () -> Unit = {}
+    var beforeAppendOf: suspend (ByteArray) -> Unit = {}
     var beforeSync: suspend () -> Unit = {}
+    var beforeClose: suspend () -> Unit = {}
+    var beforeRead: suspend (String) -> Unit = {}
 
     /** Syncs that succeeded so far (an injected failure does not count). */
     var syncCount = 0
@@ -50,7 +55,10 @@ class InMemoryStoragePort : StoragePort {
         return left > 0
     }
 
-    override suspend fun read(path: StoragePath): ByteArray? = files[path.value]?.copyOf()?.also { counted(path, it) }
+    override suspend fun read(path: StoragePath): ByteArray? {
+        beforeRead(path.value)
+        return files[path.value]?.copyOf()?.also { counted(path, it) }
+    }
 
     override suspend fun readFrom(
         path: StoragePath,
@@ -85,6 +93,7 @@ class InMemoryStoragePort : StoragePort {
         return object : StorageAppender {
             override suspend fun append(bytes: ByteArray) {
                 beforeAppend()
+                beforeAppendOf(bytes)
                 if (failAppend || path.value in failing || consume(::appendFailures)) {
                     // A torn write: half of the bytes reach the file before the failure.
                     files[path.value] = files.getValue(path.value) + bytes.copyOf(bytes.size / 2)
@@ -100,6 +109,7 @@ class InMemoryStoragePort : StoragePort {
             }
 
             override suspend fun close() {
+                beforeClose()
                 openAppenders--
             }
         }

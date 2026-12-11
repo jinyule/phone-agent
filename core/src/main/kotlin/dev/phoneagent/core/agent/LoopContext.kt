@@ -8,10 +8,13 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.SessionWriters
 import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.TurnEndReason
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import java.io.IOException
 
 /** What the parts of one task's loop share. Only the driver coroutine mutates turn state. */
@@ -19,7 +22,7 @@ internal class LoopContext(
     val setup: AgentSetup,
     val log: LoopLog,
     val inbox: Inbox,
-    val phase: MutableStateFlow<Phase>,
+    private val phaseFlow: MutableStateFlow<Phase>,
     private val events: MutableSharedFlow<LoopEvent>,
     /** No user is watching (from `task/start`, fixed for the task): prompts are unavailable. */
     val unattended: Boolean,
@@ -28,9 +31,20 @@ internal class LoopContext(
     val config: LoopConfig get() = setup.config
     val texts: LoopTexts get() = setup.config.texts
 
+    /** The phase this runtime shows; the loop's parts change it only through [show]. */
+    val phase: StateFlow<Phase> = phaseFlow
+
     /** Publishes [event] to observers without ever suspending (slow collectors lose the oldest). */
     fun emit(event: LoopEvent) {
         events.tryEmit(event)
+    }
+
+    /**
+     * Shows [shown], unless this runtime shows [Phase.Stopped] already: a stop that ran out of
+     * time shows it while the driver may still go on (see [AgentLoop]), and the phase stays.
+     */
+    fun show(shown: Phase) {
+        phaseFlow.update { if (it is Phase.Stopped) it else shown }
     }
 }
 
@@ -90,6 +104,9 @@ internal fun phaseAfter(reason: TurnEndReason?): Phase =
  * The task's session store, as the loop writes it: every append is published as
  * [LoopEvent.Recorded]. After a write or flush failure the store refuses writes; [reopen] replaces
  * it with a freshly opened one (which repairs a torn last line) so the failure can be recorded.
+ * Every store it opens writes as the first one's writer generation (`SessionWriters`): once that
+ * generation is fenced, given up ([abandon]) or taken over by a later run, nothing more is written
+ * through any of them.
  */
 internal class LoopLog(
     private val setup: AgentSetup,
@@ -117,24 +134,52 @@ internal class LoopLog(
 
     /** Closes the store; a failure to close is ignored because the log is being given up anyway. */
     suspend fun close() {
+        closeQuietly(store)
+    }
+
+    private suspend fun closeQuietly(closing: SessionStore) {
         try {
-            store.close()
+            closing.close()
         } catch (ignored: IOException) {
             // Closing only releases the handle; everything appended is already with the OS.
         }
     }
 
-    /** Closes the current store and opens the log again; `false` when it cannot be opened. */
-    suspend fun reopen(): Boolean {
-        close()
-        val opened =
-            try {
-                SessionStore.open(setup.files, setup.clock)
-            } catch (ignored: IOException) {
-                // Storage itself is failing: nothing more can be recorded; the next open repairs the log.
-                null
-            }
-        opened?.let { store = it.store }
-        return opened != null
+    /**
+     * Gives the log up (`SessionStore.abandon`): its writer generation is fenced, so the write in
+     * flight ends, nothing written after this call reaches the log, and [reopen] opens it no more.
+     * Never waits.
+     */
+    fun abandon() {
+        store.abandon()
     }
+
+    /**
+     * Closes the current store and opens the log again in its writer generation; `false` when it
+     * cannot be opened or the generation was fenced before or while it opened (a store opened
+     * meanwhile is closed, not used; any write through it would be refused anyway).
+     */
+    suspend fun reopen(): Boolean {
+        val writer = store.writer
+        if (writer.revoked != null) return false
+        close()
+        val opened = openAgain(writer)
+        val fenced = writer.revoked != null
+        when {
+            opened == null -> Unit
+            fenced -> closeQuietly(opened)
+            else -> store = opened
+        }
+        return opened != null && !fenced
+    }
+
+    /** Opens the log again as [writer]; `null` when it cannot be opened. */
+    private suspend fun openAgain(writer: SessionWriters.Writer): SessionStore? =
+        try {
+            SessionStore.reopen(writer, setup.files, setup.clock).store
+        } catch (ignored: IOException) {
+            // Storage itself is failing, or the generation was fenced: nothing more can be
+            // recorded; the next open repairs the log.
+            null
+        }
 }

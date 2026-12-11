@@ -6,6 +6,8 @@ import android.content.Context
 import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.LeasedScreen
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.adapters.surface.FakeDevice
 import dev.phoneagent.app.adapters.surface.FakeSource
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
@@ -20,6 +22,8 @@ import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
@@ -90,9 +94,42 @@ class AppTaskPlanTest {
 
             val plan = session.plan as SurfacePlan.Agent
             assertEquals(plan.task, session.setup.taskId)
-            assertTrue(session.setup.screen is SpillWatch)
+            assertTrue((session.setup.screen as LeasedScreen).port is SpillWatch)
             assertEquals(SurfaceRef(12, SurfaceKind.AGENT), session.setup.screen?.surface)
             assertSame(surfaces, session.setup.surfaces)
+            job.cancelAndJoin()
+        }
+
+    /** Why a snapshot of [screen] failed. */
+    private suspend fun refusal(screen: ScreenPort): String? =
+        try {
+            screen.snapshot()
+            null
+        } catch (unavailable: ScreenUnavailableException) {
+            unavailable.message
+        }
+
+    @Test
+    fun aTaskOnItsAgentDisplayHoldsThatDisplaysLeaseForItsCalls() =
+        runTest {
+            val leases = SurfaceLeases()
+            val launcher =
+                AppTaskLauncher(
+                    context,
+                    services,
+                    steps =
+                        StartSteps(
+                            planner = DisplayPlanner(surfaces(), io = StandardTestDispatcher(testScheduler)),
+                        ),
+                    leases = leases,
+                )
+            val screen = checkNotNull((launcher.start(CoroutineScope(job)).session as AppTaskSession).setup.screen)
+            val free = refusal(screen)
+
+            assertTrue(leases.take(Display.DEFAULT_DISPLAY))
+            assertEquals("the main display's lease does not hold it", free, refusal(screen))
+            assertTrue(leases.take(12))
+            assertEquals("display 12 is in use by another call", refusal(screen))
             job.cancelAndJoin()
         }
 

@@ -285,6 +285,8 @@ class HandoffNoticeTest {
             val recreated = started(oldAction)
             val afterStart = handoffShown()
             fresh.send("b")
+            // As the chat does after each command; the instance stopped itself, having seen no work.
+            recreated.startCommand(0, 2)
             idle()
             later.append(TurnStarted(1))
             later.append(command("b"))

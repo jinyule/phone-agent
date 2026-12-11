@@ -80,9 +80,13 @@ internal data class ChatState(
     val stoppable: Boolean
         get() = phase is Phase.Running || phase is Phase.Waiting
 
-    /** Whether the task is at work: a turn is open in the log, or the runtime runs or waits. */
+    /**
+     * Whether the task is at work: the runtime runs or waits, or a turn is open in the log and the
+     * runtime has not stopped. A turn left open by a stopped run (its log failed, or its stop was
+     * given up at the deadline) is no work: the next run ends it as after a crash.
+     */
     val busy: Boolean
-        get() = openTurn || stoppable
+        get() = stoppable || (openTurn && phase !is Phase.Stopped)
 
     /** Whether [record] comes with no record missed before it (its seq is at most one past [lastSeq]). */
     fun follows(record: SessionRecord): Boolean = record.seq <= lastSeq + 1

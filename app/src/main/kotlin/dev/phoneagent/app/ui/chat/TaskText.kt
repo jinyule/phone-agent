@@ -86,6 +86,7 @@ internal fun problemText(problem: TaskProblem): Int =
         TaskProblem.NO_MODEL -> R.string.task_problem_no_model
         TaskProblem.KEY_MISSING -> R.string.task_problem_key_missing
         TaskProblem.STORAGE -> R.string.task_problem_storage
+        TaskProblem.STILL_SAVING -> R.string.task_problem_still_saving
         TaskProblem.UNEXPECTED -> R.string.task_problem_unexpected
         TaskProblem.DISPLAY_LOST -> R.string.task_problem_display_lost
     }

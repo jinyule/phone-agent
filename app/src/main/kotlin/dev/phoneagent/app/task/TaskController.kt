@@ -9,6 +9,7 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -32,7 +34,12 @@ import java.io.IOException
  * new runtime on the same log), and its log.
  */
 internal interface TaskSession {
-    /** Opens the next run of the task on its log, running in [scope]; it waits for the next command. */
+    /**
+     * Opens the next run of the task on its log, running in [scope]; it waits for the next command.
+     * Called only after the task's run stopped in this process (no task outlives it here): the
+     * input that run had queued before its stop is dropped, also when the stop was given up at its
+     * deadline (`AgentLoop.resume`'s `afterStop`).
+     */
     suspend fun resume(scope: CoroutineScope): TaskRuntime
 
     /** The task's log as written so far. Throws [IOException] when it cannot be read. */
@@ -88,6 +95,13 @@ internal enum class TaskProblem {
     /** The session log could not be created, opened or read. */
     STORAGE,
 
+    /**
+     * The run before has not let go of the task's log yet: one of its writes is still under way
+     * (`SessionBusyException`), so the next run cannot open it. The command is given back
+     * ([TaskView.unsent]); sending it again once that write ended works.
+     */
+    STILL_SAVING,
+
     /** Anything else; only its class was logged. */
     UNEXPECTED,
 
@@ -96,6 +110,25 @@ internal enum class TaskProblem {
      * command starts a new task.
      */
     DISPLAY_LOST,
+}
+
+/**
+ * Commands given back for the composer.
+ *
+ * @property commands the commands, oldest first.
+ * @property given how many commands were given back so far, those taken included; it only grows,
+ *   so a command given back after the composer took the commands before is told apart from them,
+ *   also when the commands are equal to those taken.
+ */
+internal data class Unsent(
+    val commands: List<String> = emptyList(),
+    val given: Long = 0,
+) {
+    /** These with [command] given back after them. */
+    operator fun plus(command: String): Unsent = Unsent(commands + command, given + 1)
+
+    /** These taken: no commands, and the count kept. */
+    fun taken(): Unsent = copy(commands = emptyList())
 }
 
 /**
@@ -111,8 +144,6 @@ internal enum class TaskProblem {
  * @property question the question asked before the task starts, waiting for its answer.
  * @property mainDisplay where the current task runs when that is the main display, in front of
  *   the user; `null` on an agent display or without a task.
- * @property returned the command whose start the user cancelled, for the composer to take back,
- *   until the next command.
  * @property task the current task's id, `null` without a task; its prompts' ids count anew in each
  *   task, so a prompt is named by both.
  * @property displayLost whether the current task's agent display was lost, so that the next
@@ -120,6 +151,11 @@ internal enum class TaskProblem {
  * @property origin who opened the task.
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
+ * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
+ *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one whose
+ *   start was cancelled (by the user at its question, or by a stop); kept, also across
+ *   [TaskController.newTask] and a computer's task taking the slot, until
+ *   [TaskController.takeUnsent] takes them, once.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -129,16 +165,17 @@ internal data class TaskView(
     val handed: Int = 0,
     val question: StartQuestion? = null,
     val mainDisplay: SurfacePlan.Main? = null,
-    val returned: String? = null,
     val task: TaskId? = null,
     val displayLost: Boolean = false,
     val origin: TaskOrigin = TaskOrigin.CHAT,
     val working: Boolean = false,
+    val unsent: Unsent = Unsent(),
 ) {
     /**
-     * Whether the task has work: a command on its way, a turn open, or a run that runs or waits.
-     * A computer's task has work only while it has a call queued or running: its turn stays open
-     * while it waits for the computer's next call, which is no work of the phone's.
+     * Whether the task has work: a command on its way, a turn open (not one a stopped run left
+     * open, [ChatState.busy]), or a run that runs or waits. A computer's task has work only while it
+     * has a call queued or running: its turn stays open while it waits for the computer's next call,
+     * which is no work of the phone's.
      */
     val busy: Boolean
         get() =
@@ -216,11 +253,13 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * command waits for it as for the computer's run.
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
- * opens all wait under the lock, with no time limit, until the stopped run is [Phase.Stopped]. This
- * relies on a stop always getting there in bounded time: the run's work ends when cancelled and
- * its log's close returns (`AgentLoop.shutDown` then sets the phase in a `finally`). A run that
- * never gets there keeps the lock: the commands after it wait for good, the task stays busy, and
- * only ending the process frees it.
+ * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
+ * within its stop deadline (`LoopConfig.stopDeadlineMs`), also when the run's work ignores its
+ * cancellation or its log hangs: it then writes nothing more and leaves the log as a crash leaves
+ * it, and the next command opens the next run as usual, which repairs the log first. While a write
+ * of the run given up is still under way, the next run cannot open the log: the command is given
+ * back ([TaskProblem.STILL_SAVING]) and can be sent again. Left open (phase1 §3.7): the log is
+ * owned within this process only.
  *
  * Threading: [scope] runs on one thread (the main thread in the app), and every method is called
  * there but [claimForClient], which moves there; the controller's state is touched nowhere else.
@@ -279,26 +318,35 @@ internal class TaskController(
     /**
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
      * opens the next run after a stop. [TaskView.busy] holds from this call on. A computer's task
-     * does not take it: the computer is paused, and the command goes to a new task.
+     * does not take it: the computer is paused, and the command goes to a new task. A command the
+     * next run cannot take yet because the run before still writes the log, or whose start is
+     * cancelled, is given back ([TaskView.unsent]), not dropped.
      */
     fun send(text: String) {
         val command = text.trim()
         if (command.isEmpty()) return
         val sentAfter = stops
-        current.update { it.copy(queued = it.queued + 1, problem = null, returned = null) }
+        current.update { it.copy(queued = it.queued + 1, problem = null) }
         scope.launch {
             lock.withLock {
+                var givenBack = false
                 try {
-                    val target = runtimeForCommand(sentAfter)
+                    val target =
+                        runtimeForCommand(sentAfter) { problem ->
+                            givenBack = problem == TaskProblem.STILL_SAVING
+                            shownProblem(problem)
+                        }
                     if (target != null) {
                         current.update { it.copy(handed = it.handed + 1) }
                         target.followup(UserInput(listOf(Part.Text(command))))
                     } else if (startCancelled) {
                         startCancelled = false
-                        current.update { it.copy(returned = command) }
+                        givenBack = true
                     }
                 } finally {
-                    current.update { it.copy(queued = it.queued - 1) }
+                    current.update {
+                        it.copy(queued = it.queued - 1, unsent = if (givenBack) it.unsent + command else it.unsent)
+                    }
                 }
             }
         }
@@ -309,6 +357,9 @@ internal class TaskController(
         id: Long,
         option: StartOption,
     ): Boolean = questions.answer(id, option)
+
+    /** Takes the commands given back ([TaskView.unsent]), for the composer to show again; once. */
+    fun takeUnsent(): List<String> = current.getAndUpdate { it.copy(unsent = it.unsent.taken()) }.unsent.commands
 
     /** Answers prompt [id] with [reply]; `false` when the prompt no longer takes it. */
     fun answer(
@@ -350,10 +401,10 @@ internal class TaskController(
     /**
      * Forgets the task unless it is busy, so the next command starts a new one. Its run is stopped
      * first ([StopCause.USER]; a computer's task after pausing the computer) and waited for until
-     * [Phase.Stopped], by when it has closed its log and ended its coroutines; only then is the task
-     * closed ([TaskSession.close]) and does the
-     * view stop following it. A command sent while the run is waited for stays counted
-     * ([TaskView.queued]) and goes to the new task.
+     * [Phase.Stopped], by when it has closed its log and ended its coroutines, or, past the stop
+     * deadline, given them up (its log then takes no more writes); only then is the task closed
+     * ([TaskSession.close]) and does the view stop following it. A command sent while the run is
+     * waited for stays counted ([TaskView.queued]) and goes to the new task.
      */
     fun newTask() {
         scope.launch {
@@ -373,8 +424,9 @@ internal class TaskController(
         val task = session
         dropShown()
         task?.close()
-        // Commands sent meanwhile are counted outside the lock and go to the new task.
-        current.update { TaskView(queued = it.queued) }
+        // Commands sent meanwhile are counted outside the lock and go to the new task; commands
+        // given back stay for the composer.
+        current.update { TaskView(queued = it.queued, unsent = it.unsent) }
     }
 
     /** Stops following the task the chat shows and forgets it; waits for nothing and closes nothing. */
@@ -442,7 +494,7 @@ internal class TaskController(
      * on its way, the controller is busy with one, no computer's tasks are served, or the latest run
      * of those served before has not stopped: the task shown before is stopped (not waited for) and
      * dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows [shown] and
-     * its runs from now on.
+     * its runs from now on. Commands given back ([TaskView.unsent]) stay for the composer.
      */
     override suspend fun claimForClient(
         task: TaskId,
@@ -463,7 +515,8 @@ internal class TaskController(
                     session = shown
                     computer = task
                     val working = served?.working?.value == true
-                    current.value = TaskView(origin = TaskOrigin.COMPUTER, working = working)
+                    // Commands given back stay for the composer.
+                    current.update { TaskView(origin = TaskOrigin.COMPUTER, working = working, unsent = it.unsent) }
                 }
                 !taken
             } finally {
@@ -473,32 +526,37 @@ internal class TaskController(
 
     /**
      * The run that takes a command sent after stop number [sentAfter]: the current one, or the next
-     * one opened; `null` when none opens or a stop came after the command. Waits for a stop to take
-     * effect first. A task whose agent display was lost is forgotten first, and a new one started.
+     * one opened; `null` when none opens (told to [problem]) or a stop came after the command.
+     * Waits for a stop to take effect first. A task whose agent display was lost is forgotten
+     * first, and a new one started.
      */
-    private suspend fun runtimeForCommand(sentAfter: Int): TaskRuntime? {
+    private suspend fun runtimeForCommand(
+        sentAfter: Int,
+        problem: (TaskProblem) -> Unit,
+    ): TaskRuntime? {
         if (current.value.origin == TaskOrigin.COMPUTER) leaveComputer()
         stopping?.takeIf { it === runtime }?.phase?.first { it is Phase.Stopped }
         if (sentAfter != stops) return null
         if (displayLost) forget()
         val running = runtime
-        val target = if (running != null && running.phase.value !is Phase.Stopped) running else opened()
+        val target = if (running != null && running.phase.value !is Phase.Stopped) running else opened(problem)
         return target?.takeIf { sentAfter == stops }
     }
 
     /**
      * Opens the task's next run (its first one when there is no task) and shows it; a stop that
-     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start cancelled (by
-     * the user, or by a stop) opens nothing and shows no problem; the commands sent meanwhile are
-     * dropped, when a stop cancelled it only those sent before the stop.
+     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. The run is taken as the
+     * current one, and given that stop, as soon as it is open: before the view reads its log. A
+     * start cancelled (by the user, or by a stop) opens nothing and shows no problem; the commands
+     * sent meanwhile are dropped, when a stop cancelled it only those sent before the stop.
      */
-    private suspend fun opened(): TaskRuntime? {
+    private suspend fun opened(problem: (TaskProblem) -> Unit): TaskRuntime? {
         val known = session
         opening = true
         current.update { it.copy(starting = true) }
         try {
             val next =
-                guarded(shownProblem) {
+                guarded(problem) {
                     if (known != null) StartedTask(known, known.resume(scope)) else newTaskUnlessCancelled()
                 }
             next?.let { watch(it.session, it.runtime) }
@@ -559,10 +617,12 @@ internal class TaskController(
     }
 
     /**
-     * Shows [next], the current run of [task], in place of the run before; the task's follower
-     * ([ChatFollower]) also follows the loss of its agent display.
+     * Makes [next] the current run of [task] and shows it in place of the run before; the task's
+     * follower ([ChatFollower]) also follows the loss of its agent display. Returns without waiting
+     * for the view's read of the log (it runs in the follower, outside the command lock), so a stop
+     * reaches the run and shows while that read still hangs.
      */
-    private suspend fun watch(
+    private fun watch(
         task: TaskSession,
         next: TaskRuntime,
     ) {
@@ -599,6 +659,10 @@ internal suspend fun <T : Any> guarded(
         throw cancelled
     } catch (unavailable: TaskUnavailableException) {
         problem(unavailable.reason)
+        null
+    } catch (busy: SessionBusyException) {
+        Log.i(TAG, "task log still written by the run before (${busy.javaClass.name})")
+        problem(TaskProblem.STILL_SAVING)
         null
     } catch (io: IOException) {
         Log.w(TAG, "task log unusable (${io.javaClass.name})")

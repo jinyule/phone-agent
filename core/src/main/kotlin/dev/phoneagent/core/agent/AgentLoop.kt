@@ -25,6 +25,7 @@ import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.tool.ToolRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -40,6 +41,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /**
@@ -100,6 +104,19 @@ public data class AgentSetup(
  * then it closes the turn, writes `task/stopped` last and closes the log, and shows
  * [Phase.Stopped]. This runtime then ignores all input; the task goes on, after any stop, in a
  * new runtime from [resume] on the same log.
+ *
+ * Deadline: a stop ends within [LoopConfig.stopDeadlineMs], counted from the first stop claimed
+ * (by [stop]; by a log failure: [StopCause.ERROR]; by the shutdown itself when the driver ended on
+ * an exception and nothing was claimed: [StopCause.SHUTDOWN]) or from the scope's cancellation,
+ * whichever comes first, measured at that moment with [AgentSetup.timeSource] (a watch that runs
+ * late waits only what is left). When the shutdown has not ended by then (a driver that ignores its cancellation, a
+ * write or flush that hangs), the runtime gives up: its writer generation of the log is fenced
+ * (`SessionStore.abandon`), so the write under way, if any, ends and nothing later is written, and
+ * [phase] shows [Phase.Stopped] for good. The log then ends as a crash leaves it: the legal prefix
+ * the stuck point left, stop records already written (inbox cleared, `turn/end`) kept, without
+ * `task/stopped`; [resume] repairs it as it repairs a crash. The write under way stays this run's:
+ * a [resume] while it is under way is refused (`SessionBusyException`), a later one reads the log
+ * as it left it. Whatever was stuck goes on to its end and writes nothing more.
  */
 public class AgentLoop private constructor(
     setup: AgentSetup,
@@ -122,8 +139,10 @@ public class AgentLoop private constructor(
     private val loop =
         LoopContext(setup, log, inbox, phaseFlow, eventFlow, settingsOf(records).unattended)
 
+    private val stopping = StopClaim(setup.timeSource)
+
     // Stopping: stop() claimed a cause, or the scope was cancelled (SHUTDOWN, claimed later).
-    private val prompts: Prompts = Prompts(loop) { driver.stopped || driverJob.isCancelled }
+    private val prompts: Prompts = Prompts(loop) { stopping.stopped || driverJob.isCancelled }
     private val intake = Intake(inbox, { log.append(it) }) { stop(StopCause.ERROR) }
     private val driver: Driver =
         Driver(
@@ -131,14 +150,28 @@ public class AgentLoop private constructor(
             prompts,
             intake,
             records.mapNotNull { (it.event as? TurnStarted)?.turn }.lastOrNull() ?: 0,
+            stopping,
         )
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val shutDownDone = CompletableDeferred<Unit>()
+
+    /**
+     * How this runtime ended, claimed once by whichever comes first: its shutdown or the stop
+     * deadline. Only the claimer shows [Phase.Stopped]; the other one does nothing.
+     */
+    private val ended = AtomicReference<StopEnding?>(null)
+
+    /** How this runtime ended: `null` while it runs or stops. */
+    internal val ending: StopEnding? get() = ended.get()
     private val intakeJob: Job
     private val driverJob: Job
 
     init {
         val loopScope = CoroutineScope(scope.coroutineContext + job)
+        val deadlineMs = setup.config.stopDeadlineMs
+        // Undispatched: inside its `try` at once, so a cancelled scope always starts the deadline.
+        loopScope.launch(start = CoroutineStart.UNDISPATCHED) { watchStop(deadlineMs) }
         intakeJob = loopScope.launch { intake.run() }
         // Undispatched: the driver is inside its `try` before anything can cancel it, so a stop
         // always reaches the shutdown.
@@ -165,11 +198,11 @@ public class AgentLoop private constructor(
     }
 
     override fun changeLevel(level: SecurityLevel) {
-        if (!driver.stopped) intake.changeLevel(level)
+        if (!stopping.stopped) intake.changeLevel(level)
     }
 
     override fun stop(cause: StopCause) {
-        if (driver.claimStop(cause)) driverJob.cancel()
+        if (stopping.claim(cause)) driverJob.cancel()
     }
 
     override fun answer(
@@ -182,7 +215,7 @@ public class AgentLoop private constructor(
         entry: InboxEntry,
         wake: Boolean,
     ) {
-        if (!driver.stopped) intake.submit(queue, entry, wake)
+        if (!stopping.stopped) intake.submit(queue, entry, wake)
     }
 
     /**
@@ -191,10 +224,11 @@ public class AgentLoop private constructor(
      * order: the accepted input not recorded yet, the inbox cleared, the interrupted turn closed
      * (prefix, `prompt/withdrawn`, CANCELLED results, `step/end`, `turn/end(STOPPED)`), then
      * `task/stopped(cause)` and the log closed, so nothing can follow it. Shows [Phase.Stopped] even
-     * when that fails.
+     * when that fails, unless the deadline ended the runtime first ([watchStop]); after it every
+     * write here is refused.
      */
     private suspend fun shutDown() {
-        val cause = driver.finalCause()
+        val cause = stopping.finalCause()
         try {
             intake.close()
             intakeJob.cancelAndJoin()
@@ -204,8 +238,34 @@ public class AgentLoop private constructor(
             recordStop(cause)
             log.close()
         } finally {
-            phaseFlow.value = Phase.Stopped(cause)
+            if (ended.compareAndSet(null, StopEnding.CLOSED)) phaseFlow.value = Phase.Stopped(cause)
+            shutDownDone.complete(Unit)
             job.complete()
+        }
+    }
+
+    /**
+     * Waits for the first stop claimed, or for the scope's cancellation; then gives the shutdown
+     * what is left of [deadlineMs] counted from that moment ([StopClaim.stoppingFor], not from when
+     * this runs again). When the shutdown has not ended by then, this ends the runtime, unless the
+     * shutdown claimed the end first ([ended]; the two can meet at the same instant): the log is
+     * fenced (the write under way ends, nothing later is written), and only then [Phase.Stopped]
+     * shown. The order bears load: whoever sees Stopped may open the next run on this log at once,
+     * and must find this one fenced already. A shutdown that ends later finds every write refused
+     * and shows nothing.
+     */
+    private suspend fun watchStop(deadlineMs: Long) {
+        try {
+            stopping.await()
+        } finally {
+            withContext(NonCancellable) {
+                val left = deadlineMs.milliseconds - stopping.stoppingFor()
+                val closed = withTimeoutOrNull(left) { shutDownDone.await() } != null
+                if (!closed && ended.compareAndSet(null, StopEnding.GIVEN_UP)) {
+                    log.abandon()
+                    phaseFlow.value = Phase.Stopped(stopping.finalCause())
+                }
+            }
         }
     }
 
@@ -268,28 +328,39 @@ public class AgentLoop private constructor(
          * turn end `FAILED`, an unfinished stop gets `task/stopped(ERROR)`; then `session/resumed`
          * and [AgentSetup.rules].
          * Nothing continues on its own: the task waits for the user's input, and queued input stays
-         * queued until the next followup or steer. Throws what `SessionStore.open` throws, and
-         * [IllegalArgumentException] when the log belongs to another task. When it throws or is
-         * cancelled after opening the log, it closes the log again.
+         * queued until the next followup or steer, unless [afterStop]. Throws what
+         * `SessionStore.open` throws, and [IllegalArgumentException] when the log belongs to another
+         * task. When it throws or is cancelled after opening the log, it closes the log again.
+         *
+         * [afterStop]: the run before this one on the log was stopped in this process. Only the
+         * caller knows that, and passes it only then: after the process ended, queued input stays
+         * queued. With it, the input queued before that stop is dropped from both queues and
+         * recorded so (`inbox/spliced`, after `session/resumed` and before any new input), as that
+         * stop's shutdown records it: a stop given up at its deadline may have recorded nothing.
          */
         public suspend fun resume(
             setup: AgentSetup,
             scope: CoroutineScope,
+            afterStop: Boolean = false,
         ): AgentLoop {
             val opened = SessionStore.open(setup.files, setup.clock)
             val handover = StoreHandover(opened.store)
             try {
-                return handover.to(adopt(setup, opened, scope))
+                return handover.to(adopt(setup, opened, scope, afterStop))
             } finally {
                 handover.release()
             }
         }
 
-        /** Repairs the reopened log of [opened] and hands its store to a new loop. */
+        /**
+         * Repairs the reopened log of [opened], drops the queued input when [afterStop], and hands
+         * its store to a new loop.
+         */
         private suspend fun adopt(
             setup: AgentSetup,
             opened: SessionStore.Opened,
             scope: CoroutineScope,
+            afterStop: Boolean,
         ): AgentLoop {
             val store = opened.store
             val owner = store.header.taskId
@@ -300,10 +371,20 @@ public class AgentLoop private constructor(
             for (repair in repairs) store.append(repair.event, sources = repair.sources)
             store.append(SessionResumed(opened.log.truncatedTail?.bytes ?: 0))
             setup.rules?.let { store.append(it) }
+            if (afterStop) Inbox.restore(store.records()) { store.append(it) }.clear()
             store.flush()
             return AgentLoop(setup, store, store.records(), scope)
         }
     }
+}
+
+/** How an [AgentLoop] ended. */
+internal enum class StopEnding {
+    /** Its shutdown ran to the end: the turn closed, `task/stopped` written (when the log took it), the log closed. */
+    CLOSED,
+
+    /** The stop deadline passed first: the log was fenced and left as a crash leaves it. */
+    GIVEN_UP,
 }
 
 /** Owns a store until it is handed [to] a loop; [release] closes it if it never was. */

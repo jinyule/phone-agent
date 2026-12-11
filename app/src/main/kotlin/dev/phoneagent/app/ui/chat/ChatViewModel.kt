@@ -42,6 +42,12 @@ internal interface ChatActions {
 
     /** Starts over with an empty chat (only when the task has no work). */
     fun newTask()
+
+    /**
+     * Takes the commands given back to the composer (`TaskView.unsent`, oldest first), once: the
+     * run before still wrote the task's log when they were sent, or their start was cancelled.
+     */
+    fun takeUnsent(): List<String>
 }
 
 /**
@@ -91,6 +97,8 @@ internal class ChatViewModel(
     override fun newTask() {
         tasks.newTask()
     }
+
+    override fun takeUnsent(): List<String> = tasks.takeUnsent()
 
     companion object {
         /** Builds the view model on the process's task and the app's agent displays. */
