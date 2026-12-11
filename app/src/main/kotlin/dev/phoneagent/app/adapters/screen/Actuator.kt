@@ -16,6 +16,8 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiElement
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
@@ -275,6 +277,8 @@ internal class Actuator(
         val start = stroke.points.first()
         val held = if (ownAt(start)) Result.Refused else look.at(start)?.let { stale(what, start, it) }
         if (held != null) return held
+        // A stop that came while the display was looked at ends it here, nothing sent.
+        currentCoroutineContext().ensureActive()
         // The agent display takes no accessibility gesture, only the helper's injection: nothing
         // is sent, as for a refused one.
         val answer =
@@ -307,6 +311,8 @@ internal class Actuator(
             }
 
             else -> {
+                // As before the system's: a stop while the display was looked at again ends it.
+                currentCoroutineContext().ensureActive()
                 injected(injector, displayId, stroke, what, agentDisplay)
             }
         }

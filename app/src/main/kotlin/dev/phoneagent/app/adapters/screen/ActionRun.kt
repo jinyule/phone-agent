@@ -314,6 +314,8 @@ internal class ActionRun(
             }
 
             else -> {
+                // The field was looked at once the check answered: a stop then ends it here.
+                currentCoroutineContext().ensureActive()
                 actuator.key(key, field)
             }
         }
@@ -408,6 +410,8 @@ internal class ActionRun(
                     ?: (if (focusMoved()) moved("typing into the focused field", FOCUS_MOVED) else null)
                     ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
                         watch.ignore(before.systemBars)
+                        // The focus was looked at once the check answered: a stop then ends it here.
+                        currentCoroutineContext().ensureActive()
                         typeInto(field, shown, action, watch)
                     }
             }
