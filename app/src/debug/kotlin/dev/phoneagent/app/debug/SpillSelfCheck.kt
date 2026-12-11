@@ -160,7 +160,7 @@ internal object SpillSelfCheck {
         val start = TimeSource.Monotonic.markNow()
         val outcome =
             try {
-                watched.act(UiAction.Scroll(null, direction), null)
+                watched.act(UiAction.Scroll(null, direction), null, judged = null)
             } finally {
                 holding?.holdMs = 0
             }
@@ -287,7 +287,8 @@ private class HoldingPort(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = port.act(action, on).also { delay(holdMs) }
+        judged: SnapshotId?,
+    ): ActionOutcome = port.act(action, on, judged).also { delay(holdMs) }
 }
 
 /** The name of a touch or click event type, `null` for other types. */

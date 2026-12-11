@@ -92,7 +92,7 @@ class SpillWatchTest {
         runTest {
             comingUp(spill)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -112,7 +112,7 @@ class SpillWatchTest {
             // The app's first page asks for a permission: the system's dialog is on top of its task.
             comingUp(spill.copy(packageName = PERMISSIONS, basePackage = CHAT))
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(listOf(PERMISSIONS, CHAT), held.mutes())
             assertEquals(true, helper.muted[PERMISSIONS])
@@ -124,7 +124,7 @@ class SpillWatchTest {
         runTest {
             comingUp(spill.copy(basePackage = CHAT))
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(listOf(CHAT), held.mutes())
             assertEquals(1, helper.calls.count { it.startsWith("setAudioMuted $CHAT") })
@@ -144,7 +144,7 @@ class SpillWatchTest {
     @Test
     fun theWatchAndTheTapsRecordedLastTheConfiguredWindowFromTheActionsStart() =
         runTest {
-            watch(SurfaceConfig(spillWindowMs = 2_500)).act(tap, null)
+            watch(SurfaceConfig(spillWindowMs = 2_500)).act(tap, null, judged = null)
 
             assertEquals(listOf(2_500), helper.watches)
             assertEquals("the watch opens before the action", "watchMainScreen 2500", helper.calls.first())
@@ -156,10 +156,18 @@ class SpillWatchTest {
     @Test
     fun withNothingNewOnTheMainDisplayTheOutcomeIsTheActions() =
         runTest {
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(inner.done, outcome)
             assertEquals(listOf("watchMainScreen 6000", "mainArrivals $SINCE"), helper.calls)
+        }
+
+    @Test
+    fun anActionGoesToTheDisplaysPortWithTheScreensItWasPlannedAndAllowedOn() =
+        runTest {
+            watch().act(tap, SnapshotId("s1"), SnapshotId("s2"))
+
+            assertEquals(listOf(SnapshotId("s1") to SnapshotId("s2")), inner.planned)
         }
 
     @Test
@@ -168,7 +176,7 @@ class SpillWatchTest {
             helper.arrivals += spill.copy(at = SINCE - 1)
             helper.top[FakeHelperCore.MAIN_DISPLAY] = 7
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -184,7 +192,7 @@ class SpillWatchTest {
                 during()
             }
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -197,7 +205,7 @@ class SpillWatchTest {
             system.homes = setOf(OTHER)
             comingUp(spill.copy(packageName = OTHER))
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -208,7 +216,7 @@ class SpillWatchTest {
         runTest {
             comingUp(spill.copy(packageName = system.ownPackage))
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -224,7 +232,7 @@ class SpillWatchTest {
                 userTap(SINCE + 400, CHAT)
             }
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
             assertSame("the action's own screen and diff", inner.done.after, outcome.after)
@@ -240,7 +248,7 @@ class SpillWatchTest {
             helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             comingUp(spill.copy(taskId = 3, from = SpillJudge.MAIN, sameTask = true))
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -252,7 +260,7 @@ class SpillWatchTest {
             helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             comingUp(spill.copy(taskId = 3, from = SpillJudge.MAIN, sameTask = true, at = SINCE + 200), spill)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
             assertEquals(listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
@@ -267,7 +275,7 @@ class SpillWatchTest {
             // From recents, or from the launcher: the system brings the agent's task to the user.
             comingUp(spill.copy(taskId = 9, packageName = MAIL, from = AGENT))
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -281,7 +289,7 @@ class SpillWatchTest {
             held.mute(MAIL)
             comingUp(spill.copy(taskId = 9, packageName = PERMISSIONS, basePackage = MAIL, from = AGENT))
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(emptyList<String>(), held.mutes())
             assertEquals(false, helper.muted[MAIL])
@@ -299,7 +307,7 @@ class SpillWatchTest {
                 during()
             }
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
             assertEquals(listOf(MAIL), held.mutes())
@@ -312,7 +320,7 @@ class SpillWatchTest {
             // Muted by another task's display, or not at all: not this display's to unmute.
             comingUp(spill.copy(taskId = 9, packageName = MAIL, from = AGENT))
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("setAudioMuted") })
         }
@@ -335,7 +343,7 @@ class SpillWatchTest {
         runTest {
             longActionWithASpillOn(SpillJudge.MAIN)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
@@ -346,7 +354,7 @@ class SpillWatchTest {
         runTest {
             longActionWithASpillOn(OTHER_AGENT)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
@@ -358,7 +366,7 @@ class SpillWatchTest {
             helper.move = { _, _ -> false }
             comingUp(spill)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(inner.done, outcome)
             assertEquals(emptyList<String>(), held.mutes())
@@ -378,7 +386,7 @@ class SpillWatchTest {
                 host.flow.emit(A11yEvent(AGENT, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, CHAT, null))
             }
 
-            watch().act(tap, null)
+            watch().act(tap, null, judged = null)
 
             assertEquals(3, looks)
             // On top after two polls (100 ms); its event at 150 ms, then 300 ms of quiet.
@@ -391,7 +399,7 @@ class SpillWatchTest {
             helper.move = { _, _ -> true }
             comingUp(spill)
 
-            val outcome = watch(SurfaceConfig(takeBackWaitMs = 1_000)).act(tap, null)
+            val outcome = watch(SurfaceConfig(takeBackWaitMs = 1_000)).act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             // The wait on top, then the settle cap of a display without events.
@@ -404,7 +412,7 @@ class SpillWatchTest {
             comingUp(spill)
             helper.fail = "gone"
 
-            assertEquals(inner.done, watch().act(tap, null))
+            assertEquals(inner.done, watch().act(tap, null, judged = null))
             assertEquals(listOf("act"), inner.calls)
         }
 
@@ -414,7 +422,7 @@ class SpillWatchTest {
             comingUp(spill)
             helper.onCall = { call -> if (call.startsWith("mainArrivals")) helper.fail = "gone" }
 
-            assertEquals(inner.done, watch().act(tap, null))
+            assertEquals(inner.done, watch().act(tap, null, judged = null))
         }
 
     @Test
@@ -423,7 +431,7 @@ class SpillWatchTest {
             comingUp(spill)
             helper.onCall = { call -> if (call.startsWith("moveTask")) helper.fail = "gone" }
 
-            assertEquals(inner.done, watch().act(tap, null))
+            assertEquals(inner.done, watch().act(tap, null, judged = null))
             assertEquals("it was asked", listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
             assertEquals(emptyList<String>(), held.mutes())
         }
@@ -436,7 +444,7 @@ class SpillWatchTest {
             inner.after = false
             comingUp(spill)
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(listOf("snapshot FULL r1", "act", "snapshot FULL r2"), inner.calls)
             assertEquals(SnapshotId("r2"), outcome.after?.id)
@@ -452,7 +460,7 @@ class SpillWatchTest {
         at: Long,
         vararg arrivals: MainArrival,
     ) {
-        act(tap, null)
+        act(tap, null, judged = null)
         helper.arrivals += arrivals
         arrivals.lastOrNull()?.let { helper.top[FakeHelperCore.MAIN_DISPLAY] = it.taskId }
         system.now = SINCE + at
@@ -466,7 +474,7 @@ class SpillWatchTest {
             val watch = watch()
             watch.thenComingUp(3_000, late)
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), outcome.status)
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
@@ -509,9 +517,9 @@ class SpillWatchTest {
         runTest {
             val watch = watch()
             watch.thenComingUp(3_000, late)
-            watch.act(tap, null)
+            watch.act(tap, null, judged = null)
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("act", "snapshot FULL r1", "act"), inner.calls)
@@ -524,7 +532,7 @@ class SpillWatchTest {
             val watch = watch()
             watch.thenComingUp(6_000, late)
 
-            assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), watch.act(tap, null).status)
+            assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), watch.act(tap, null, judged = null).status)
         }
 
     @Test
@@ -533,7 +541,7 @@ class SpillWatchTest {
             val watch = watch()
             watch.thenComingUp(6_001, late)
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(emptyList<String>(), moves)
@@ -558,7 +566,7 @@ class SpillWatchTest {
             watch.thenComingUp(3_000, late)
             userTap(SINCE + 1_500, OTHER)
 
-            assertEquals(ActionOutcome.Status.Ok, watch.act(tap, null).status)
+            assertEquals(ActionOutcome.Status.Ok, watch.act(tap, null, judged = null).status)
             assertEquals(emptyList<String>(), moves)
         }
 
@@ -569,7 +577,7 @@ class SpillWatchTest {
             watch.thenComingUp(3_000, late)
             userTap(SINCE + 2_500, CHAT)
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(emptyList<String>(), moves)
@@ -583,11 +591,11 @@ class SpillWatchTest {
             helper.move = { _, _ -> false }
             comingUp(spill)
             val watch = watch()
-            watch.act(tap, null)
+            watch.act(tap, null, judged = null)
             inner.during = {}
             system.now = SINCE + 1_000
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("moveTask 7 $AGENT"), moves)
@@ -615,7 +623,7 @@ class SpillWatchTest {
             watch.thenComingUp(3_000, late)
             helper.fail = "gone"
 
-            val outcome = watch.act(tap, null)
+            val outcome = watch.act(tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("act", "act"), inner.calls)
@@ -629,7 +637,7 @@ class SpillWatchTest {
             held.handed = 9
             comingUp(spill)
 
-            val outcome = watch().act(tap, null)
+            val outcome = watch().act(tap, null, judged = null)
 
             assertEquals(inner.done, outcome)
             assertEquals(emptyList<String>(), helper.calls)
@@ -648,7 +656,7 @@ class SpillWatchTest {
             helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             helper.top[display] = 9
             val watch = watch(display = checkNotNull(surfaces.displayOf(task)))
-            watch.act(tap, null)
+            watch.act(tap, null, judged = null)
 
             val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
             // With the app, the user opens app 5 and comes back to it.

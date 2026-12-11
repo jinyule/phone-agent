@@ -1,0 +1,3 @@
+a swipe kept on the display within the slop: NotDone(reason=on the display this swipe ends within the touch slop of where it starts, which makes it a tap or a long press there, so it was not made; use phone_tap for those)
+a swipe moving within the slop: NotDone(reason=on the display this swipe ends within the touch slop of where it starts, which makes it a tap or a long press there, so it was not made; use phone_tap for those)
+a swipe once the display takes touches otherwise: StaleRef(reason=MOVED)

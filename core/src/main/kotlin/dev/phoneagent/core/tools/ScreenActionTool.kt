@@ -54,9 +54,18 @@ internal abstract class ScreenActionTool(
         ctx: ToolContext,
     ): ToolResult {
         val screen = ctx.screen ?: return ToolResults.NO_SCREEN
-        return when (val acted = screenCall { screen.act(plan.action, plan.on) }) {
-            is ScreenCall.Done -> ToolResults.outcome(plan.done, acted.value, plan.on, presenter)
-            is ScreenCall.Unavailable -> ToolResults.unavailable(acted.error, presenter)
+        // The tool does not know the screen the policy judged; the runtime passes it in place of null.
+        return when (val acted = screenCall { screen.act(plan.action, plan.on, judged = null) }) {
+            is ScreenCall.Done -> {
+                // A stale result names where a swipe starts, or the point a tap was aimed at.
+                val swiped = (plan.action as? UiAction.Swipe)?.let { swipeFrom(it.from) }
+                val aimed = swiped ?: ((plan.action as? UiAction.Tap)?.target as? Target.Point)?.let(::tapAt)
+                ToolResults.outcome(plan.done, acted.value, plan.on, presenter, aimed)
+            }
+
+            is ScreenCall.Unavailable -> {
+                ToolResults.unavailable(acted.error, presenter)
+            }
         }
     }
 }

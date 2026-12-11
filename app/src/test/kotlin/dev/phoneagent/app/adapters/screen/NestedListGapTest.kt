@@ -109,7 +109,7 @@ class NestedListGapTest {
         val cy = if (titleFirst) 0 else 1
 
         val diff = RefDiffAnalyzer().diff(s1, s2)
-        val outcome = port.act(UiAction.Tap(Target.Ref(s1.button("Like").ref)), s1.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(s1.button("Like").ref)), s1.id, judged = null)
 
         assertStale(outcome.status)
         assertTrue("no gesture", host.gestures.isEmpty())
@@ -121,7 +121,7 @@ class NestedListGapTest {
         // The scopes are as before: a row away from the gap and the toolbar keep their refs.
         assertEquals("Cy's Follow", s1.button("Follow", cy).ref, s2.button("Follow", cy).ref)
         assertEquals("the toolbar's Search", s1.button("Search").ref, s2.button("Search").ref)
-        val follow = port.act(UiAction.Tap(Target.Ref(s1.button("Follow", cy).ref)), s1.id)
+        val follow = port.act(UiAction.Tap(Target.Ref(s1.button("Follow", cy).ref)), s1.id, judged = null)
         assertEquals(ActionOutcome.Status.Ok, follow.status)
     }
 

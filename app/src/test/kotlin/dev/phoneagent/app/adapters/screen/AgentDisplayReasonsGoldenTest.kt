@@ -222,14 +222,15 @@ class AgentDisplayReasonsGoldenTest {
     private suspend fun TestScope.touches(): List<String> {
         val lines = ArrayList<String>()
         launcher()
-        lines += "HOME: ${describe(port().act(UiAction.Key(SystemKey.HOME), null).status)}"
+        lines += "HOME: ${describe(port().act(UiAction.Key(SystemKey.HOME), null, judged = null).status)}"
         val point = UiAction.Tap(Target.Point(500, 500))
         val swipe = UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), durationMs = 300)
-        lines += "tap a point without the helper: ${describe(port(injector = null).act(point, null).status)}"
-        lines += "swipe without the helper: ${describe(port(injector = null).act(swipe, null).status)}"
+        lines +=
+            "tap a point without the helper: ${describe(port(injector = null).act(point, null, judged = null).status)}"
+        lines += "swipe without the helper: ${describe(port(injector = null).act(swipe, null, judged = null).status)}"
         helper.strokeAnswer = false
-        lines += "tap a point, the helper does not inject: ${describe(port().act(point, null).status)}"
-        lines += "swipe, the helper does not inject: ${describe(port().act(swipe, null).status)}"
+        lines += "tap a point, the helper does not inject: ${describe(port().act(point, null, judged = null).status)}"
+        lines += "swipe, the helper does not inject: ${describe(port().act(swipe, null, judged = null).status)}"
         helper.strokeAnswer = true
 
         val refusing = button("Pay", Rect(0, 200, 500, 300))
@@ -238,7 +239,7 @@ class AgentDisplayReasonsGoldenTest {
         val screen = port()
         val planned = screen.snapshot()
         lines += "tap by ref, the app answers the click false: " +
-            describe(screen.act(UiAction.Tap(planned.ref("Pay")), planned.id).status)
+            describe(screen.act(UiAction.Tap(planned.ref("Pay")), planned.id, judged = null).status)
         return lines
     }
 
@@ -254,7 +255,7 @@ class AgentDisplayReasonsGoldenTest {
         show(APP, field)
         val screen = port()
         val planned = screen.snapshot()
-        val outcome = screen.act(UiAction.Type(planned.ref("Amount"), "42"), planned.id)
+        val outcome = screen.act(UiAction.Type(planned.ref("Amount"), "42"), planned.id, judged = null)
         return "type into a field that refuses SET_TEXT: ${describe(outcome.status)}"
     }
 
@@ -301,19 +302,24 @@ class AgentDisplayReasonsGoldenTest {
 
         calm()
         whenTapped { spillAt(300) }
-        lines += line("; an app comes up on the main display", watched().act(point, null))
+        lines += line("; an app comes up on the main display", watched().act(point, null, judged = null))
 
         calm()
         val screen = watched()
-        screen.act(point, null)
+        screen.act(point, null, judged = null)
         spillAt(2_000)
         clock.now = 3_000
-        lines += line(" after an app came up on the main display after the last tap", screen.act(point, null))
+        lines +=
+            line(" after an app came up on the main display after the last tap", screen.act(point, null, judged = null))
 
         // Last: the user's tap stays recorded.
         calm()
         whenTapped { spillAt(300, tapped = true) }
-        lines += line("; an app comes up on the main display and the user taps it", watched().act(point, null))
+        lines +=
+            line(
+                "; an app comes up on the main display and the user taps it",
+                watched().act(point, null, judged = null),
+            )
         helper.onCall = {}
         return lines
     }

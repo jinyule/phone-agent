@@ -27,13 +27,13 @@ class SpillWatchTakenTest {
         takenTop: String,
     ) {
         rig.inner.during = { rig.up(rig.spill.copy(packageName = top, basePackage = base)) }
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
         rig.system.now = SINCE + 10_000
         rig.inner.during = {
             rig.helper.arrivals +=
                 rig.spill.copy(packageName = takenTop, basePackage = base, from = AGENT, at = SINCE + 10_300)
         }
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
     }
 
     @Test
@@ -70,14 +70,14 @@ class SpillWatchTakenTest {
         runTest(timeout = 30.seconds) {
             val watch = rig.watch(this)
             rig.inner.during = { rig.up(rig.spill.copy(packageName = PERMISSIONS, basePackage = CHAT)) }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 10_000
             rig.held.mute(MAIL)
             rig.inner.during = {
                 rig.helper.arrivals += rig.spill.copy(9, MAIL, basePackage = MAIL, from = AGENT, at = SINCE + 10_300)
             }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(listOf(PERMISSIONS, CHAT), rig.held.mutes())
         }
@@ -89,7 +89,7 @@ class SpillWatchTakenTest {
             // which reads it again; an app moved back meanwhile is muted after that.
             rig.held.muteMoved(9, listOf(MAIL))
             val watch = rig.watch(this)
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 5_999
             var read = false
             rig.helper.onCall = { call ->
@@ -101,7 +101,7 @@ class SpillWatchTakenTest {
             }
             rig.inner.during = { rig.up(rig.spill.copy(packageName = MAIL, basePackage = MAIL, at = SINCE + 6_100)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             watch.snapshot(SnapshotOptions())
 
             assertEquals(1, rig.helper.calls.count { it == "setAudioMuted $MAIL false" })
@@ -119,7 +119,7 @@ class SpillWatchTakenTest {
                 rig.up(rig.spill.copy(taskId = 9, packageName = MAIL, from = AGENT, at = SINCE + 7_000))
             }
 
-            rig.watch(this).act(rig.tap, null)
+            rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
             assertEquals(false, rig.helper.muted[MAIL])
@@ -137,7 +137,7 @@ class SpillWatchTakenTest {
                 rig.up(rig.spill.copy(taskId = 9, packageName = NEW_PAGE, from = AGENT, at = SINCE + 7_000))
             }
 
-            rig.watch(this).act(rig.tap, null)
+            rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
             assertEquals(mapOf(MAIL to false, NEW_PAGE to false), rig.helper.muted)

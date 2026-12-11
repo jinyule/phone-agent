@@ -72,20 +72,27 @@ internal object SurfaceScreenChecks {
             steps.fail("input", "no screen or no row named '$rowName…': $seen; clickable rows: $rows")
             return
         }
-        val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id)
+        val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id, judged = null)
         val moved = clicked.status == ActionOutcome.Status.Ok && clicked.after?.activity != top.activity
         steps.check("click by ref", moved, describeOutcome(clicked))
-        val back = port.act(UiAction.Key(SystemKey.BACK), null)
+        val back = port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
         steps.check("back", back.status == ActionOutcome.Status.Ok, describeOutcome(back))
         val again = port.snapshot()
-        val tapped = again.find { it.name == row.name }?.let { port.act(UiAction.Tap(centerOf(it)), again.id) }
+        val tapped =
+            again.find { it.name == row.name }?.let {
+                port.act(
+                    UiAction.Tap(centerOf(it)),
+                    again.id,
+                    judged = null,
+                )
+            }
         steps.check(
             "tap by point",
             tapped?.status == ActionOutcome.Status.Ok,
             tapped?.let(::describeOutcome) ?: "row gone",
         )
-        port.act(UiAction.Key(SystemKey.BACK), null)
-        val home = port.act(UiAction.Key(SystemKey.HOME), null)
+        port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
+        val home = port.act(UiAction.Key(SystemKey.HOME), null, judged = null)
         steps.check("home fails", home.status is ActionOutcome.Status.Failed, describeOutcome(home))
     }
 
@@ -127,10 +134,10 @@ internal object SurfaceScreenChecks {
             steps.fail("type", "no screen or no search: ${top?.let(::describeScreen)}")
             return
         }
-        port.act(UiAction.Tap(Target.Ref(search.ref)), top.id)
+        port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
         val page = port.snapshot()
         val field = page.find { it.role == ElementRole.INPUT }
-        val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id) }
+        val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id, judged = null) }
         steps.check(
             "type",
             typed?.status == ActionOutcome.Status.Ok,
@@ -148,7 +155,7 @@ internal object SurfaceScreenChecks {
     ) {
         repeat(MAX_BACKS) {
             if (port.snapshot().pkg == pkg) return
-            port.act(UiAction.Key(SystemKey.BACK), null)
+            port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
         }
     }
 }

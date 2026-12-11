@@ -151,7 +151,8 @@ class FactRecorder(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = call(DevicePort.ACT) { analyzer.analyzed(port.act(action, on)) }
+        judged: SnapshotId?,
+    ): ActionOutcome = call(DevicePort.ACT) { analyzer.analyzed(port.act(action, on, judged)) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         call(DevicePort.LAUNCH) { analyzer.analyzed(port.launch(target)) }

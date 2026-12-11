@@ -61,8 +61,10 @@ public data class ActionOutcome(
         ) : Status
 
         /**
-         * The target ref no longer matches an element, or not reliably: nothing was done on the
-         * device, and the model must use a fresh screen. [reason] says why.
+         * The target ref no longer matches an element, or not reliably; or, for a tap at a point,
+         * something else at the point would take it now; or a touch would land on the soft
+         * keyboard: nothing was done on the device, and the model must use a fresh screen.
+         * [reason] says why.
          */
         @Serializable
         @SerialName("stale_ref")
@@ -75,43 +77,67 @@ public data class ActionOutcome(
     /**
      * Why a ref planned on an earlier snapshot was not found again ([Status.StaleRef]). [hint] is
      * what the model is told, in English, with the target as "it"; it quotes nothing of the screen.
+     * KEYBOARD and COVERED are told otherwise: tool results tell of them in words of their own, at
+     * a point or at an element, so their hints only describe them (logs, tests) and never reach
+     * the model.
      */
     @Serializable
     public enum class StaleReason(
         /** The model-facing explanation (tools show it with the stale result). */
         public val hint: String,
     ) {
-        /** The snapshot the action was planned on is no longer remembered. */
-        FORGOTTEN("the screen it was planned on is too old to check against"),
+        /** The snapshot the action was planned on, or the one the policy judged it on, is no longer remembered. */
+        FORGOTTEN("the screen it was planned or allowed on is too old to check against"),
 
         /** What tells it apart outside lists changed (a label of its window), or its window is gone. */
         WINDOW_CHANGED("the screen around it changed since it was planned"),
 
         /** A label of its row changed, or the row is gone. */
-        ROW_CHANGED(
-            "its row changed since it was planned; if that row's text keeps changing, use its position instead",
-        ),
+        ROW_CHANGED("its row changed since it was planned; read the screen again and use its new ref"),
 
         /** It, or the element now alike, was read only in part or sits in a row cut down to its controls. */
         UNRELIABLE(
             "it cannot be told apart reliably, because the screen was read only in part or its row is cut off; " +
-                "scroll it into view or use its position instead",
+                "if its row is cut off, scroll it into view, then read the screen again; " +
+                "a touch at its position will not reach it either",
         ),
 
         /**
-         * It is there, but not where it was when planned; or a press on it would now go elsewhere
-         * than the planned snapshot gives it: to another element, to one where that gave none, or
-         * to none where that gave one. Also a touch at a point the planned snapshot gives (a tap
-         * at coordinates, a swipe, a tap by ref made as a touch) when the display is no longer
-         * the size that snapshot was read at.
+         * It is there, but not where it was when planned, or where the screen the policy judged the
+         * action on gives it, when that is another; or that screen gives its ref to another element
+         * of the screen now; or a press on it would now go elsewhere than the planned snapshot, or
+         * that screen, gives it: to another element, to one where that gave none, or to none where
+         * that gave one. Also a touch at a point the planned snapshot gives (a tap at coordinates,
+         * a swipe, a tap by ref made as a touch) when the display is no longer the size that
+         * snapshot was read at.
          */
-        MOVED("it moved or changed since it was planned"),
+        MOVED("it moved or changed since it was planned or allowed"),
 
         /** Several elements are alike and none can be told for it. */
         AMBIGUOUS("several elements now match it"),
 
-        /** Nothing on the screen now is it. */
-        NOT_FOUND("it is no longer on the screen"),
+        /** Nothing on the screen now is it, or the screen the policy judged the action on did not show it. */
+        NOT_FOUND("it is not on the screen now, or was not on the one it was allowed on"),
+
+        /**
+         * The touch, at a point or at its center, would land on the soft keyboard, whatever the
+         * screen it was planned on showed there: the policy judges what lies under the keyboard,
+         * never its keys.
+         */
+        KEYBOARD("the soft keyboard covers it, so a touch would press a key"),
+
+        /**
+         * The touch, at a point or at its center, may land on a window the policy never saw into
+         * there, whatever the screen it was planned on showed: one the screen read leaves out or
+         * cannot read (another app's accessibility overlay, a status or navigation bar, the
+         * split-screen divider), one the read ran out of nodes to visit in or before, or, the
+         * touch otherwise reaching what each screen showed at its point, one the read got only in
+         * part, whatever takes the touch there (a node it missed may take a touch anywhere in its
+         * window), or one holding nothing the policy judged at that point.
+         */
+        COVERED(
+            "it cannot be confirmed that a touch there would land on window content that was checked",
+        ),
     }
 
     /** Observed effect of the action. */

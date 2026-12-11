@@ -211,7 +211,7 @@ class LeftOutPairingTest {
         val like = planned.elements.single { it.resourceId == "like" }
         val moved = changed != cell.reversed
         screen.show(shape, inSecond = moved && !grownShape, grown = moved && grownShape)
-        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref), long = cell.long), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref), long = cell.long), planned.id, judged = null)
         val fresh = outcome.after ?: port.snapshot(options)
         val freshLike = fresh.elements.single { it.resourceId == "like" }
         val diff = RefDiffAnalyzer().diff(planned, fresh)

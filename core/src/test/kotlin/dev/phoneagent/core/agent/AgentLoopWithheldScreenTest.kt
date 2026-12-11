@@ -472,7 +472,8 @@ class AgentLoopWithheldScreenTest {
         override suspend fun act(
             action: UiAction,
             on: SnapshotId?,
-        ): ActionOutcome = if (act) throw failure else scripted.act(action, on)
+            judged: SnapshotId?,
+        ): ActionOutcome = if (act) throw failure else scripted.act(action, on, judged)
 
         override suspend fun launch(target: LaunchTarget): ActionOutcome {
             if (act) throw failure

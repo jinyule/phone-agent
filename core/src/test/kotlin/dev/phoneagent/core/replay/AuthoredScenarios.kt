@@ -194,6 +194,34 @@ object AuthoredScenarios {
         )
 
     /**
+     * A swipe the port finds stale where it starts (`StaleRef`, MOVED: something else would take it
+     * there now, or the display takes touches otherwise than when it was judged) without touching
+     * the device; the result the model reads names the swipe and its start, not a ref. One port
+     * action.
+     */
+    val SWIPE_STALE: AuthoredScenario =
+        AuthoredScenario(
+            name = "swipe-stale",
+            description = "A swipe up the list of chats comes back stale where it starts; the model looks again.",
+            info = model("test-anthropic", "claude-test", ModelProtocol.ANTHROPIC_MESSAGES),
+            stimuli = listOf(followup("往下翻翻会话列表")),
+            replies = { model ->
+                model
+                    .calls(call("c1", "phone_observe", """{"reason":"看看现在的屏幕"}"""))
+                    .calls(
+                        call(
+                            "c2",
+                            "phone_swipe",
+                            """{"x1":500,"y1":800,"x2":500,"y2":300,"durationMs":300,"reason":"往下翻会话列表"}""",
+                        ),
+                    ).answers("这次滑动没有执行，起点那里变了。我先重新看一下屏幕。")
+            },
+            screens = {
+                ScriptedScreen(chats).answers(ActionOutcome(Status.StaleRef(StaleReason.MOVED), Effect.UNKNOWN))
+            },
+        )
+
+    /**
      * Types a reply and sends it: the send asks first (OUTWARD, Confirm), the user approves, the
      * policy checks the re-read screen S′ (Allow) and the tap runs. Four verdicts.
      */
@@ -603,6 +631,7 @@ object AuthoredScenarios {
         listOf(
             OBSERVE_TAP,
             REFUSED_AND_MOVED,
+            SWIPE_STALE,
             CONFIRM_SEND_APPROVED,
             REFUSED_FINANCE_APP,
             COLD_LAUNCH_NOT_RESTARTED,

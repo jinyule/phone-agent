@@ -90,7 +90,7 @@ class RefContextTest {
             host.show(card("Ada"))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Like").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Like").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("Ada's Like is new", s2.named("Like").ref in s1.refs())
@@ -131,7 +131,7 @@ class RefContextTest {
             host.show(product("Lamp", "40 EUR", wrapped))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Buy now").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Buy now").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("the Lamp's Buy now is new", s2.named("Buy now").ref in s1.refs())
@@ -165,7 +165,7 @@ class RefContextTest {
             host.show(*page("Lamp", "In stock"))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Buy now").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Buy now").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("the bar's buttons are new", s2.named("Buy now").ref in s1.refs())
@@ -217,7 +217,7 @@ class RefContextTest {
             host.show(cutCard("Ada", deep))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Like").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Like").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("Ada's Like is new", s2.named("Like").ref in s1.refs())
@@ -257,7 +257,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             host.show(flat(listOf("Lamp", "Toaster")))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Kettle").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Kettle").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertNothingTouched()
@@ -271,7 +271,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             host.show(flat(listOf("Lamp")))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Kettle").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Kettle").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertNothingTouched()
@@ -285,7 +285,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             host.show(flat(listOf("Lamp", "Kettle", "Toaster")))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Toaster").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addAfter("Toaster").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertNothingTouched()
@@ -383,14 +383,17 @@ class RefContextTest {
             val s1 = port.snapshot()
             val adds = s1.elements.filter { it.name == "Add to cart" }
 
-            val stale = port.act(UiAction.Tap(Target.Ref(adds.last().ref)), s1.id)
+            val stale = port.act(UiAction.Tap(Target.Ref(adds.last().ref)), s1.id, judged = null)
 
             assertStale(stale.status)
             assertNothingTouched()
-            assertEquals(ActionOutcome.Status.Ok, port.act(UiAction.Tap(Target.Ref(adds.first().ref)), s1.id).status)
             assertEquals(
                 ActionOutcome.Status.Ok,
-                port.act(UiAction.Tap(Target.Ref(s1.named("Search").ref)), s1.id).status,
+                port.act(UiAction.Tap(Target.Ref(adds.first().ref)), s1.id, judged = null).status,
+            )
+            assertEquals(
+                ActionOutcome.Status.Ok,
+                port.act(UiAction.Tap(Target.Ref(s1.named("Search").ref)), s1.id, judged = null).status,
             )
         }
 
@@ -462,7 +465,7 @@ class RefContextTest {
             host.show(residue("Cy"))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(cut.ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(cut.ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(
@@ -504,7 +507,7 @@ class RefContextTest {
             val card = showCard()
             val ref = s1.elements.single { ElementState.CLICKABLE in it.states }.ref
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(ref)), s1.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertTrue(card.clicked)
@@ -540,7 +543,7 @@ class RefContextTest {
             host.show(toolbar(), feed.list(people.drop(1), top = LIST_TOP - 50), bottomBar())
 
             val s2 = port.snapshot()
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Settings").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Settings").ref)), s1.id, judged = null)
 
             for (name in listOf("Inbox", "Search", "Home", "Settings")) {
                 assertEquals(name, s1.named(name).ref, s2.named(name).ref)
@@ -560,7 +563,7 @@ class RefContextTest {
             host.show(feed.list(listOf("Ada", "Cy"), top = 300))
 
             val s2 = port.snapshot()
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Ada").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Ada").ref)), s1.id, judged = null)
 
             assertEquals(s1.likeOf("Ada").ref, s2.likeOf("Ada").ref)
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -602,7 +605,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             val ok = showDialog()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("OK").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("OK").ref)), s1.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertTrue(ok.clicked)
@@ -629,7 +632,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             val small = showOptions()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Small").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Small").ref)), s1.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertTrue(small.clicked)
@@ -667,7 +670,7 @@ class RefContextTest {
             val s1 = port.snapshot()
             val small = showSizes()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Small").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.named("Small").ref)), s1.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertTrue(small.clicked)

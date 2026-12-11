@@ -1,5 +1,6 @@
 package dev.phoneagent.core.agent
 
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
@@ -46,8 +47,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * counts them on the screen the call names. A tap, typing or scrolling names the plan screen, by
  * ref, by point or with no target alike: the rules refuse, before approval, any screen but the
  * newest recorded one (`call.stale_screen`). The executor finds a ref again among that screen's
- * elements as it was read; a point, or no target, is pressed on the live display, counting on no
- * recorded one. A swipe or a key names no screen, so the newest screen serves it as well.
+ * elements as it was read; a point, or no target, names no element, and what takes a tap at a
+ * point is shown at every detail. A swipe or a key names no screen, so the newest screen serves it
+ * as well.
+ *
+ * The screen a call is allowed on ([Ruling.Run.judged]: the one of its first verdict, or the S'
+ * of the re-check that allowed it, none when that read failed) goes with it to the screen port
+ * (`ScreenPort.act`); it is not recorded, as the log gives it (see `ScreenPort.act`).
  */
 internal class Gate(
     private val loop: LoopContext,
@@ -79,7 +85,7 @@ internal class Gate(
     ): Ruling =
         when (val verdict = judged.verdict) {
             Verdict.Allow -> {
-                Ruling.Run(judged.seq)
+                Ruling.Run(judged.seq, judged.screen)
             }
 
             is Verdict.Refuse -> {
@@ -133,9 +139,10 @@ internal class Gate(
     )
 
     /**
-     * Records the policy's verdict on [call] and returns the stricter of it and [requested] with
-     * the record's seq. Allow comes out only when the policy allowed, so [Judged.seq] is then the
-     * call's latest verdict, an Allow: the one `tool/started` names.
+     * Records the policy's verdict on [call], judged on [screen], and returns the stricter of it and
+     * [requested] with the record's seq and [screen]'s id. Allow comes out only when the policy
+     * allowed, so [Judged.seq] is then the call's latest verdict, an Allow: the one `tool/started`
+     * names.
      */
     private suspend fun judge(
         call: ToolCall,
@@ -149,12 +156,13 @@ internal class Gate(
         val context = policyContextOf(loop.log.records(), setup.taskId, screen, approved)
         val verdict = setup.policy.evaluate(call, intent, context)
         val record = loop.log.append(PolicyVerdictRecorded(call.id, context.level, intent, verdict))
-        return Judged(if (strictness(requested) > strictness(verdict)) requested else verdict, record.seq)
+        return Judged(if (strictness(requested) > strictness(verdict)) requested else verdict, record.seq, screen?.id)
     }
 
     private class Judged(
         val verdict: Verdict,
         val seq: Long,
+        val screen: SnapshotId?,
     )
 
     /**
@@ -215,9 +223,10 @@ internal class Gate(
 
 /** What the [Gate] decided for a call. */
 internal sealed interface Ruling {
-    /** The call may run, on the Allow recorded at [verdictSeq]. */
+    /** The call may run, on the Allow recorded at [verdictSeq], judged on the screen [judged] (`null`: none). */
     class Run(
         val verdictSeq: Long,
+        val judged: SnapshotId?,
     ) : Ruling
 
     /** The call does not run; [result] stands in for it (refused, handed off, or not approved). */

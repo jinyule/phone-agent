@@ -85,9 +85,9 @@ class AgentDisplayInputTest {
 
             val results =
                 listOf(
-                    actuator.tapAt(PixelPoint(10f, 10f), long = false),
-                    actuator.tapAt(PixelPoint(10f, 10f), long = true),
-                    actuator.tap(centerOf(plain), press = null, long = false, probe = unchanged),
+                    actuator.tapAt(PixelPoint(10f, 10f), long = false, look = LastLook.NONE),
+                    actuator.tapAt(PixelPoint(10f, 10f), long = true, look = LastLook.NONE),
+                    actuator.tap(centerOf(plain), press = null, long = false, probe = unchanged, look = LastLook.NONE),
                     actuator.swipe(PixelPoint(500f, 1500f), PixelPoint(500f, 500f), durationMs = 300),
                     actuator.scroll(target(list), Direction.DOWN),
                 )
@@ -105,7 +105,7 @@ class AgentDisplayInputTest {
     @Test
     fun withoutTheHelperOrWhenItRefusesATouchIsNotDoneAndNoGestureIsTried() =
         runTest {
-            val none = onAgent(injector = null).tapAt(PixelPoint(10f, 10f), long = false)
+            val none = onAgent(injector = null).tapAt(PixelPoint(10f, 10f), long = false, look = LastLook.NONE)
             val refused = onAgent(RecordingInjector(accept = false)).swipe(PixelPoint(1f, 1f), PixelPoint(2f, 2f), 100)
 
             assertEquals(Actuator.Result.NotDone("the tap needs the privileged helper on the background display"), none)
@@ -125,7 +125,10 @@ class AgentDisplayInputTest {
                     }
                 button.log.answer = { _, _ -> false }
 
-                val result = onAgent(injector).tap(centerOf(button), press = button, long = long, probe = unchanged)
+                val result =
+                    onAgent(
+                        injector,
+                    ).tap(centerOf(button), press = button, long = long, probe = unchanged, look = LastLook.NONE)
 
                 assertTrue("$result", result is Actuator.Result.NotDone)
             }
@@ -225,7 +228,15 @@ class AgentDisplayInputTest {
         val element = UiElement(ElementRef("e1"), ElementRole.INPUT, bounds = Bounds(0, 100, 999, 150))
         val identity = ElementIdentity(1, ElementRole.INPUT, resourceId = null, name = "Amount", context = null)
         val read = ReadElement(element, NodeTarget(field, Rect(bounds)), NodePlace(1, APP, null, 0), true, identity)
-        val aim = Aim.AtElement(read, Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref)))
+        val aim =
+            Aim.AtElement(
+                read,
+                Planned(
+                    SnapshotId("s1"),
+                    element.ref,
+                    Seen(listOf(element), emptyList(), listOf(element.ref), SnapshotDetail.BRIEF),
+                ),
+            )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)
     }

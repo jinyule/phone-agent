@@ -104,19 +104,25 @@ internal class RefDiffAnalyzer : SnapshotAnalyzer {
     }
 }
 
-/** A port on the main display of [host], with I/O on the test scheduler. */
+/** A port on the main display of [host], with I/O on the test scheduler; [injector] after a refused gesture. */
 internal fun TestScope.mainPort(
     host: FakeHost,
     system: ScreenSystem = TestSystem(),
     analyzer: SnapshotAnalyzer = RefDiffAnalyzer(),
     timings: ScreenTimings = ScreenTimings(),
+    injector: InputInjector? = null,
 ): AndroidScreen =
     AndroidScreen(
         surface = SurfaceRef(0, SurfaceKind.MAIN),
         connection = { host },
         system = system,
         analyzer = analyzer,
-        options = AndroidScreen.Options(timings = timings, io = StandardTestDispatcher(testScheduler)),
+        options =
+            AndroidScreen.Options(
+                timings = timings,
+                injector = injector,
+                io = StandardTestDispatcher(testScheduler),
+            ),
     )
 
 /** Shows [nodes] under a full-display root in window 1 of [pkg], above [extra] windows. */

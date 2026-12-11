@@ -33,6 +33,9 @@ class ScriptedScreen(
     /** Every action with the snapshot it was planned on. */
     val actions = mutableListOf<Pair<UiAction, SnapshotId?>>()
 
+    /** The snapshot every action was allowed on (`ScreenPort.act`'s `judged`), in order. */
+    val judged = mutableListOf<SnapshotId?>()
+
     /** Every launch. */
     val launches = mutableListOf<LaunchTarget>()
 
@@ -63,8 +66,10 @@ class ScriptedScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome {
         actions += action to on
+        this.judged += judged
         return outcomes.removeFirstOrNull() ?: performed()
     }
 

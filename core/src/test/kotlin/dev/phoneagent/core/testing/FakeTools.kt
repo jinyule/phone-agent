@@ -70,6 +70,7 @@ class FakeScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome {
         unavailable?.let { throw it }
         acts += action to on

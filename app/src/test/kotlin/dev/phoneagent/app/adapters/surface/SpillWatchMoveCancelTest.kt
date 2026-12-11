@@ -68,7 +68,7 @@ class SpillWatchMoveCancelTest {
                 if (reads == at) caller?.cancel()
                 rig.host
             }
-        val acting = launch { watch.act(rig.tap, null) }
+        val acting = launch { watch.act(rig.tap, null, judged = null) }
         caller = acting
         acting.join()
         assertEquals("the action cancelled", true, acting.isCancelled)
@@ -110,7 +110,7 @@ class SpillWatchMoveCancelTest {
         }
         val watch = rig.watch(this)
         var effect: ActionOutcome.Effect? = null
-        val acting = launch { effect = watch.act(rig.tap, null).effect }
+        val acting = launch { effect = watch.act(rig.tap, null, judged = null).effect }
         caller = acting
         acting.join()
         assertEquals("the action cancelled", cancel, acting.isCancelled)
@@ -170,7 +170,7 @@ class SpillWatchMoveCancelTest {
 
             val thrown =
                 try {
-                    watch.act(rig.tap, null)
+                    watch.act(rig.tap, null, judged = null)
                     null
                 } catch (expected: LocalReadFault) {
                     // The injected fault, as the caller gets it (a copy, its stack recovered).
@@ -206,7 +206,7 @@ class SpillWatchMoveCancelTest {
                     if (reads == failAt) throw fault
                     rig.host
                 }
-            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, watch.act(rig.tap, null).effect)
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, watch.act(rig.tap, null, judged = null).effect)
             rig.up(second)
             repeat(UserTaps.KEPT) { rig.userTap(SINCE + 450 + it, OTHER) }
             rig.system.now = SINCE + 500
@@ -233,7 +233,7 @@ class SpillWatchMoveCancelTest {
     fun aCallerCancelledAsTheMoveBackWatchesTheDisplayLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
             val watch = rig.watch(this)
-            val caller = launch { watch.act(rig.tap, null) }
+            val caller = launch { watch.act(rig.tap, null, judged = null) }
             rig.host.onEvents = { caller.cancel() }
 
             caller.join()
@@ -260,7 +260,7 @@ class SpillWatchMoveCancelTest {
             }
             val unmute = "setAudioMuted $TAKEN false"
             val watch = rig.watch(this)
-            val caller = launch { watch.act(rig.tap, null) }
+            val caller = launch { watch.act(rig.tap, null, judged = null) }
             rig.helper.onCall = { if (it == unmute) caller.cancel() }
 
             caller.join()
@@ -280,7 +280,7 @@ class SpillWatchMoveCancelTest {
     fun aCallerCancelledWhileTheFirstSpillMovesMovesNoOtherAndMutesTheFirst() =
         runTest(timeout = 30.seconds) {
             val watch = rig.watch(this)
-            val caller = launch { watch.act(rig.tap, null) }
+            val caller = launch { watch.act(rig.tap, null, judged = null) }
             rig.helper.onCall = { if (it == moveFirst) caller.cancel() }
 
             caller.join()
@@ -294,7 +294,7 @@ class SpillWatchMoveCancelTest {
     fun aSpillNotTriedForACancelIsMovedByTheNextLookInItsWindow() =
         runTest(timeout = 30.seconds) {
             val watch = rig.watch(this)
-            val caller = launch { watch.act(rig.tap, null) }
+            val caller = launch { watch.act(rig.tap, null, judged = null) }
             rig.helper.onCall = { if (it == moveFirst) caller.cancel() }
             caller.join()
             assertEquals("the move back cut short", listOf(moveFirst), rig.moves)
@@ -318,7 +318,7 @@ class SpillWatchMoveCancelTest {
                     if (afterFirst) readsAfterFirst++
                     rig.host
                 }
-            val caller = launch { watch.act(rig.tap, null) }
+            val caller = launch { watch.act(rig.tap, null, judged = null) }
             rig.helper.onCall = {
                 if (it == moveFirst) {
                     afterFirst = true
@@ -358,7 +358,7 @@ class SpillWatchMoveCancelTest {
                     rig.host
                 }
             rig.helper.onCall = { if (it == moveFirst) reading = true }
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -383,7 +383,7 @@ class SpillWatchMoveCancelTest {
                     rig.host
                 }
             var effect: ActionOutcome.Effect? = null
-            val acting = launch { effect = watch.act(rig.tap, null).effect }
+            val acting = launch { effect = watch.act(rig.tap, null, judged = null).effect }
             caller = acting
 
             acting.join()
@@ -426,7 +426,7 @@ class SpillWatchMoveCancelTest {
                 }
             val watch = watch(system, rig.helper)
             var effect: ActionOutcome.Effect? = null
-            val acting = launch { effect = watch.act(rig.tap, null).effect }
+            val acting = launch { effect = watch.act(rig.tap, null, judged = null).effect }
             caller = acting
 
             acting.join()
@@ -461,7 +461,7 @@ class SpillWatchMoveCancelTest {
                         }
                 }
             val watch = watch(rig.system, helper)
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -507,7 +507,7 @@ class SpillWatchMoveCancelTest {
                         }
                 }
             val watch = watch(rig.system, helper)
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -551,7 +551,7 @@ class SpillWatchMoveCancelTest {
                         }
                 }
             val watch = watch(rig.system, helper)
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -589,7 +589,7 @@ class SpillWatchMoveCancelTest {
                     }
                     rig.host
                 }
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -620,7 +620,7 @@ class SpillWatchMoveCancelTest {
                 }
             }
             val watch = rig.watch(this)
-            val acting = launch { watch.act(rig.tap, null) }
+            val acting = launch { watch.act(rig.tap, null, judged = null) }
             caller = acting
 
             acting.join()
@@ -652,7 +652,7 @@ class SpillWatchMoveCancelTest {
 
             val thrown =
                 try {
-                    watch.act(rig.tap, null)
+                    watch.act(rig.tap, null, judged = null)
                     null
                 } catch (expected: LocalReadFault) {
                     // The injected fault, as the caller gets it (a copy, its stack recovered).

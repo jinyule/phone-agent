@@ -1,0 +1,7 @@
+tap a point; another app's window comes up after the check: stale: MOVED
+tap a point; the keyboard comes up after the check: stale: KEYBOARD
+tap a point; the window's root can no longer be read after the check: stale: COVERED
+tap a point; the system refuses the gesture and another app's window comes up: stale: MOVED
+tap a point; the system refuses the gesture and there is no helper: failed: the tap gesture was not accepted by the system
+tap a point; the system takes the gesture, then cancels it: failed: the system cancelled the tap gesture after taking it, so it may have happened; it was not made again. Look at the screen before trying again
+tap a point; the gesture is not answered in time: failed: the tap gesture did not end in time, so it may have happened; it was not made again. Look at the screen before trying again

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Size
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.robolectric.Shadows.shadowOf
@@ -91,7 +92,10 @@ internal class FakeHost(
     val flow = MutableSharedFlow<A11yEvent>(extraBufferCapacity = 64)
     val gestures = ArrayList<Pair<Int, List<Stroke>>>()
     val globalActions = ArrayList<Int>()
-    var acceptGestures = true
+
+    /** How the system answers a gesture, after [gestureAnswerMs]. */
+    var gestureAnswer = GestureAnswer.COMPLETED
+
     var acceptGlobal = true
     var shot: Screenshot = Screenshot.Failed(0)
 
@@ -109,6 +113,9 @@ internal class FakeHost(
     /** Called after every gesture, e.g. to change the tree as the app would. */
     var onGesture: () -> Unit = {}
 
+    /** How long a gesture takes to be answered, after [onGesture]. */
+    var gestureAnswerMs: Long = 0
+
     /** Called each time [events] is read, before it is returned. */
     var onEvents: () -> Unit = {}
 
@@ -125,10 +132,11 @@ internal class FakeHost(
     override suspend fun dispatchStrokes(
         displayId: Int,
         strokes: List<Stroke>,
-    ): Boolean {
+    ): GestureAnswer {
         gestures += displayId to strokes
         onGesture()
-        return acceptGestures
+        delay(gestureAnswerMs)
+        return gestureAnswer
     }
 
     override fun performGlobalAction(action: Int): Boolean {

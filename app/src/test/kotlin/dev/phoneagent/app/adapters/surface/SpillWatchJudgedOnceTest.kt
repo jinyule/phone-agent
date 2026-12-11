@@ -24,7 +24,7 @@ class SpillWatchJudgedOnceTest {
     /** The first action brings this app's page up on the main display at [SpillRig.spill]'s time: not a spill. */
     private suspend fun SpillWatch.ownPageFirst() {
         rig.inner.during = { rig.up(rig.spill.copy(taskId = 2, packageName = rig.system.ownPackage)) }
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
         rig.inner.during = {}
     }
 
@@ -99,12 +99,12 @@ class SpillWatchJudgedOnceTest {
             rig.helper.move = { _, _ -> false }
             rig.inner.during = { rig.up(rig.spill) }
             val watch = rig.watch(this)
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.inner.during = {}
             rig.system.now = SINCE + 2_000
 
             watch.snapshot(SnapshotOptions())
-            val outcome = watch.act(rig.tap, null)
+            val outcome = watch.act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
             assertEquals(ActionOutcome.Status.Ok, outcome.status)

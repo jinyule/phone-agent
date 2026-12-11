@@ -9,6 +9,7 @@ package dev.phoneagent.app.adapters.screen
 
 import android.annotation.SuppressLint
 import android.graphics.Rect
+import android.graphics.Region
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.Bounds
@@ -93,22 +94,64 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * What a read found about the windows of the display.
  *
  * @property packages package of each content window by window id (`null` when its root is
- *   unreadable), the status and navigation bars included: the own-UI guard needs every window.
- * @property bounds bounds in pixels of each content window by id, top-most first, bars included.
- * @property top id of the top-most application window with a readable package, or `null`.
- * @property appOnTop the top-most application window, `null` when there is none: what a launch is
- *   confirmed by.
+ *   unreadable), the status and navigation bars included.
+ * @property top the top-most application windows ([TopWindows]).
  * @property front package of the window keys act on: the focused content window, else the
  *   top-most one (`null` when unknown).
  * @property bars ids of the status and navigation bar windows, which the read leaves out.
+ * @property touch every window of the display a touch may land on, top-most first
+ *   ([ScreenReader.touchWindows]): the soft keyboard and the other windows the read leaves out too.
+ * @property partial ids of the content windows of the display some node of which the read did not
+ *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
+ *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
+ *   elements the read did get are paired as any other's, and pressed by ref through the node
+ *   action of the element that takes the press; no touch checked as a press ([PointCheck]) is made
+ *   on it: a tap at a point, a swipe that presses where it starts, the touch at the center of a
+ *   press by ref no element takes (a long press of a control that takes only clicks). A swipe that
+ *   does not press, and the port's own swipe for a scroll, are made on it as on any window.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
-    val bounds: List<Pair<Int, Rect>>,
-    val top: Int?,
-    val appOnTop: AppOnTop?,
+    val top: TopWindows,
     val front: String?,
     val bars: Set<Int>,
+    val touch: List<TouchWindow>,
+    val partial: Set<Int> = emptySet(),
+)
+
+/**
+ * A window a touch may land on: its [id], the part of the display where it takes the touches
+ * ([area], in pixels; empty when where it lies is not known, [located]), the package of its root
+ * ([pkg], `null` when unreadable), whether it is the soft [keyboard], and whether the read walked
+ * its [tree], so that what it holds is on the screen the policy judges: not for the windows the
+ * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
+ * divider, the status and navigation bars), for one whose root could not be read, nor for one
+ * some node of which the node budget ([ScreenReader.MAX_NODES]) left unvisited, the budget having
+ * run out in it or before it; one it just sufficed for was walked. A walked window may still lack
+ * nodes cut at the depth limit or children that could not be read ([TreeRead.partial]).
+ */
+internal class TouchWindow(
+    val id: Int,
+    val area: Region,
+    val keyboard: Boolean,
+    val pkg: String?,
+    val tree: Boolean,
+) {
+    /** Whether where it takes touches is known: a window with no area could be anywhere. */
+    val located: Boolean get() = !area.isEmpty
+}
+
+/**
+ * The top-most application windows of a read.
+ *
+ * @property readable id of the top-most application window with a readable package, or `null`:
+ *   the window the read's package comes from.
+ * @property app the top-most application window, `null` when there is none: what a launch is
+ *   confirmed by.
+ */
+internal class TopWindows(
+    val readable: Int?,
+    val app: AppOnTop?,
 )
 
 /**
@@ -139,20 +182,17 @@ internal class TreeRead(
     /** Package of each content window by window id, bars included. */
     val windowPackages: Map<Int, String?> get() = windows.packages
 
-    /** Bounds in pixels of each content window by id, top-most first, bars included. */
-    val windowBounds: List<Pair<Int, Rect>> get() = windows.bounds
-
     /** Id of the window [pkg] comes from, or `null` when there is none. */
-    val topWindow: Int? get() = windows.top
+    val topWindow: Int? get() = windows.top.readable
 
     /**
      * Package of the top-most application window, `null` when there is none or its package cannot
-     * be read ([ScreenReader.topPackage], [WindowFacts.appOnTop]).
+     * be read ([ScreenReader.topPackage], [TopWindows.app]).
      */
-    val topApplication: String? get() = windows.appOnTop?.pkg
+    val topApplication: String? get() = windows.top.app?.pkg
 
     /** Whether there is a top-most application window and its package cannot be read. */
-    val topUnreadable: Boolean get() = windows.appOnTop.let { it != null && it.pkg == null }
+    val topUnreadable: Boolean get() = windows.top.app.let { it != null && it.pkg == null }
 
     /** Package of the window keys act on (`null` when unknown). */
     val frontPackage: String? get() = windows.front
@@ -162,6 +202,15 @@ internal class TreeRead(
 
     /** Whether the display had no content window, bars aside: nothing for the read to walk. */
     val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
+
+    /** Ids of the windows read in part ([WindowFacts.partial]). */
+    val partial: Set<Int> get() = windows.partial
+
+    /**
+     * Every window a touch may land on, top-most first, the soft keyboard and this app's own
+     * overlays included: what a touch reaches ([TouchWindows]) and whether it is this app's.
+     */
+    val touchWindows: List<TouchWindow> get() = windows.touch
 
     /**
      * The elements [detail] shows, with [refs] (one per element of the read) as their refs; each
@@ -191,19 +240,27 @@ internal class TreeRead(
  * [OPAQUE_LEAF_SHARE] of the display (canvas, video, WebView without accessibility) so tree
  * quality can see them. [SnapshotDetail.FULL] shows every visible node.
  *
+ * A node alike to a kept one above it is left out, as nested views often repeat one text in one
+ * box: alike is the same window, role, name, value and bounds, and the same as to reacting to the
+ * user at all, taking clicks, taking long clicks and being enabled.
+ *
  * The status and navigation bars are left out ([isSystemBar]): their clock and icons change on
  * their own and would make every screen look changed. Other system windows (dialogs, heads-up
  * notifications, the notification shade, pickers) are kept, and so is every window of this app,
- * whatever its shape. Which window lies where is recorded for the bars too ([TreeRead.windowBounds]).
+ * whatever its shape. Which window takes touches where is recorded for every window, those left
+ * out included ([TreeRead.touchWindows]).
  *
  * Window filtering, ordering and the depth limit are adapted from Mika's ScreenReader (Apache-2.0,
  * see NOTICE). Modified by PhoneAgent contributors.
  */
 internal object ScreenReader {
-    /** Deepest node visited; deeper subtrees are cut (runaway custom views). */
+    /** Deepest node visited; deeper subtrees are cut (runaway custom views), their window read in part. */
     const val MAX_DEPTH: Int = 80
 
-    /** Most nodes visited per read; the rest of the tree is cut. */
+    /**
+     * Most nodes visited per read; the rest of the tree is cut, and a window left with nodes
+     * unvisited counts as not walked ([TouchWindow.tree]).
+     */
     const val MAX_NODES: Int = 4000
 
     /** Share of the display from which an unnamed leaf view is shown in [SnapshotDetail.BRIEF]. */
@@ -252,6 +309,29 @@ internal object ScreenReader {
         windows.filter { it.type !in SKIPPED_WINDOW_TYPES }.sortedByDescending { it.layer }
 
     /**
+     * Every window of [windows] a touch may land on, top-most first: all of them, those the read
+     * leaves out included (the soft keyboard, accessibility overlays of any app, this one's too,
+     * the magnifier, the split-screen divider), as each of those takes the touches made on it.
+     * The system gives accessibility services the windows that take touches, and some that may
+     * take none (the focused window, the split-screen divider); those count as taking them where
+     * their region says. Each one's [TouchWindow.area] is the region on the screen the system
+     * gives for it (`getRegionInScreen`, API 30), the part of it that takes touches and is not
+     * under a window above, holes left open; an empty region is a window whose place is not known
+     * (its bounds are the bounds of that region, so they are empty too). Each one's package is
+     * [packageOf] it, and whether its tree was walked is [walked] it.
+     */
+    fun touchWindows(
+        windows: List<AccessibilityWindowInfo>,
+        packageOf: (AccessibilityWindowInfo) -> String?,
+        walked: (AccessibilityWindowInfo) -> Boolean,
+    ): List<TouchWindow> =
+        windows.sortedByDescending { it.layer }.map { window ->
+            val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            val area = Region().also(window::getRegionInScreen)
+            TouchWindow(window.id, area, keyboard, packageOf(window), walked(window))
+        }
+
+    /**
      * Whether [window] is a status or navigation bar: a system window spanning the display along
      * one edge, at most [BAR_SHARE] thick, that is not [ownPackage]'s (a floating control of this
      * app may have that shape).
@@ -282,14 +362,14 @@ internal object ScreenReader {
         val bars = all.filter { isSystemBar(it, geometry, ownPackage) }.map { it.id }.toSet()
         val walker = Walker(geometry)
         val packages = LinkedHashMap<Int, String?>()
-        val windowBounds = ArrayList<Pair<Int, Rect>>()
         for (window in all) {
             packages[window.id] = window.root?.packageName?.toString()
-            windowBounds += window.id to Rect().also(window::getBoundsInScreen)
         }
         val content = all.filter { it.id !in bars }
         var pkg: String? = null
         var topWindow: Int? = null
+        val walked = HashSet<Int>()
+        val partial = HashSet<Int>()
         for (window in content) {
             val root = window.root
             val windowPackage = packages[window.id]
@@ -298,7 +378,14 @@ internal object ScreenReader {
                 topWindow = window.id
             }
             if (root != null) {
+                // A window some node of which the node budget left unvisited was not walked: the
+                // budget ran out in it, or before it.
+                val unvisited = walker.unvisited
+                val missed = walker.missed
                 walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0), above = null)
+                if (walker.unvisited == unvisited) walked += window.id
+                // A window some node of which was not walked for any reason was read in part.
+                if (walker.missed != missed) partial += window.id
             }
         }
         val (elements, nodes) = walker.finish()
@@ -311,11 +398,18 @@ internal object ScreenReader {
             windows =
                 WindowFacts(
                     packages = packages,
-                    bounds = windowBounds,
-                    top = topWindow,
-                    appOnTop = appOnTop?.let { AppOnTop(packages[it.id]) },
+                    top = TopWindows(topWindow, appOnTop?.let { AppOnTop(packages[it.id]) }),
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
+                    partial = partial,
+                    touch =
+                        touchWindows(
+                            windows,
+                            packageOf = {
+                                if (it.id in packages) packages[it.id] else it.root?.packageName?.toString()
+                            },
+                            walked = { it.id in walked },
+                        ),
                 ),
         )
     }
@@ -371,6 +465,17 @@ internal object ScreenReader {
         // Indices in [walked] of the nodes being visited, outermost first.
         private val path = ArrayList<Int>()
         private var visited = 0
+
+        /** How many nodes were not visited because the node budget was spent. */
+        var unvisited = 0
+            private set
+
+        /**
+         * How many nodes were not walked: deeper than [MAX_DEPTH], left by the node budget, or a
+         * child that could not be read.
+         */
+        var missed = 0
+            private set
         private var treeDepth = 0
         private val seen = HashSet<List<Any?>>()
 
@@ -380,7 +485,10 @@ internal object ScreenReader {
             place: NodePlace,
             above: Int?,
         ) {
-            if (treeDepth > MAX_DEPTH || visited >= MAX_NODES) {
+            val spent = visited >= MAX_NODES
+            if (treeDepth > MAX_DEPTH || spent) {
+                missed++
+                if (spent) unvisited++
                 markCut()
                 return
             }
@@ -417,7 +525,12 @@ internal object ScreenReader {
             treeDepth++
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
-                if (child == null) markUnread() else visit(child, childPlace, me)
+                if (child == null) {
+                    missed++
+                    markUnread()
+                } else {
+                    visit(child, childPlace, me)
+                }
             }
             treeDepth--
             path.removeAt(path.lastIndex)
@@ -491,8 +604,22 @@ internal object ScreenReader {
             val unique =
                 pixels != null &&
                     bounds != null &&
-                    // Nested views often repeat the same text in the same box; keep the outermost.
-                    seen.add(listOf(place.windowId, role, name, value, interactive, bounds))
+                    // Nested views often repeat the same text in the same box; keep the outermost. Views
+                    // that differ in taking clicks or long clicks or in being enabled are all kept: a
+                    // press may reach any of them, so the snapshot and the policy must have each.
+                    seen.add(
+                        listOf(
+                            place.windowId,
+                            role,
+                            name,
+                            value,
+                            interactive,
+                            node.isClickable,
+                            node.isLongClickable,
+                            node.isEnabled,
+                            bounds,
+                        ),
+                    )
             if (!unique) return null
             val index = kept.size
             val element =

@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.screen
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -14,7 +15,6 @@ import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +30,15 @@ private class PressCase(
     val long: Boolean,
     val expected: String?,
     val screen: () -> AccessibilityNodeInfo,
+)
+
+/**
+ * A [screen] shown and read between the snapshot a press is planned on and the press, as the one
+ * the policy judged the press on; the port is told so only when [told].
+ */
+private class JudgedOn(
+    val screen: () -> AccessibilityNodeInfo,
+    val told: Boolean = true,
 )
 
 /**
@@ -128,7 +137,8 @@ class PressTargetTest {
      * Presses the label by ref on a snapshot at [detail], and checks the press went where that
      * snapshot gives it: the node of that element took the click (and no other node any action),
      * or, with none, one gesture at the label's center, held as a press of its kind is. With
-     * [then], that screen is shown between the snapshot and the press. The snapshot is taken on
+     * [judged], its screen is shown and read after the snapshot as the one the policy judged the
+     * press on. With [then], that screen is shown last, before the press. The snapshot is taken on
      * [port]. Returns the element the snapshot gives the press to.
      */
     private suspend fun TestScope.pressGoesWhereTheSnapshotSays(
@@ -136,13 +146,19 @@ class PressTargetTest {
         long: Boolean,
         then: (() -> AccessibilityNodeInfo)? = null,
         port: AndroidScreen = mainPort(host),
+        judged: JudgedOn? = null,
     ): UiElement? {
         val planned = port.snapshot(SnapshotOptions(detail = detail))
         val target = planned.elements.single { it.resourceId == "label" }
         val expected = planned.pressed(target, long)
+        val allowed =
+            judged?.let {
+                host.show(it.screen())
+                port.snapshot(SnapshotOptions(detail = detail)).id.takeIf { _ -> it.told }
+            }
         then?.let { host.show(it()) }
 
-        val outcome = port.act(UiAction.Tap(Target.Ref(target.ref), long = long), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(target.ref), long = long), planned.id, allowed)
 
         assertEquals(ActionOutcome.Status.Ok, outcome.status)
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
@@ -155,10 +171,8 @@ class PressTargetTest {
                     .single()
                     .second
                     .single()
-            // At the center cell of the planned label, as a tap there: on the fixtures' 1000 x 2000
-            // display a cell is a pixel across and two down, and a tap aims at its middle.
-            val center = target.bounds.center()
-            assertEquals(PixelPoint(center.x + 0.5f, center.y * 2f + 1f), stroke.points.single())
+            // The pixel of the label's center cell.
+            assertEquals(GEOMETRY.toPixel(target.bounds.center()), stroke.points.single())
             assertEquals(if (long) TIMINGS.longPressMs else TIMINGS.tapMs, stroke.durationMs)
         } else {
             assertEquals("$detail: the snapshot's element took it", listOf(expected.resourceId), actedIds)
@@ -232,8 +246,8 @@ class PressTargetTest {
     @Test
     fun anElementThatDoesNotCoverTheCenterIsNotPressedEdgesIncluded() =
         runTest {
-            // The label's center in 0–999 is (299, 249); an edge on it covers it, though the pixel the
-            // gesture would go to, (300, 500), lies just past the right edge in pixels.
+            // The label's center in 0–999 is (299, 249), made at the pixel (299, 499); an edge on it
+            // covers it.
             val label = Rect(100, 400, 500, 600)
             pressEach(
                 listOf(
@@ -282,26 +296,46 @@ class PressTargetTest {
             }
         }
 
-    @Test
-    fun aLongPressByRefMakesNoNodeActionOnANodeTheSnapshotLeavesOut() =
-        runTest {
-            // A clickable row holding, in the same box, one that also takes long clicks: the two are
-            // alike to the read, which keeps the outer one, so the snapshot has no element for a long
-            // press and the press is held at the label's center. On a device, the touch there still
-            // goes to the innermost view under it, which may be the inner one (phase1 3.3).
-            for (detail in SnapshotDetail.entries) {
-                made.clear()
-                host.gestures.clear()
-                val outer = layout("outer") { isClickable = true }
-                val inner =
-                    layout("inner") {
-                        isClickable = true
-                        isLongClickable = true
-                    }
-                host.show(outer.with(inner.with(label())))
+    /**
+     * A clickable row holding, in the same box, one that also takes long clicks: alike to the read
+     * but for that state, so the read keeps both, and the snapshot, and with it the
+     * policy, has the inner one a touch at the label would reach on a device.
+     */
+    private fun rowAroundOneThatAlsoTakesLongClicks(): AccessibilityNodeInfo =
+        layout("outer") { isClickable = true }.with(
+            layout("inner") {
+                isClickable = true
+                isLongClickable = true
+            }.with(label()),
+        )
 
-                assertNull(detail.name, pressGoesWhereTheSnapshotSays(detail, long = true))
-            }
+    @Test
+    fun aLongPressByRefGoesToTheInnerOfTwinsWhenOnlyItTakesLongClicks() =
+        runTest {
+            val long = PressCase("long", long = true, expected = "inner") { rowAroundOneThatAlsoTakesLongClicks() }
+            pressEach(listOf(long))
+        }
+
+    @Test
+    fun aPressByRefGoesToTheInnerOfTwinsThatDifferInWhetherTheyTakeLongClicks() =
+        runTest {
+            val short = PressCase("short", long = false, expected = "inner") { rowAroundOneThatAlsoTakesLongClicks() }
+            pressEach(listOf(short))
+        }
+
+    @Test
+    fun aPressByRefGoesToTheEnabledInnerOfTwinsWhoseOuterIsDisabled() =
+        runTest {
+            pressEach(
+                listOf(
+                    PressCase("short", long = false, expected = "inner") {
+                        layout("outer") {
+                            isClickable = true
+                            isEnabled = false
+                        }.with(layout("inner") { isClickable = true }.with(label()))
+                    },
+                ),
+            )
         }
 
     @Test
@@ -528,7 +562,12 @@ class PressTargetTest {
                     val target = planned.elements.single { it.resourceId == "label" }
                     host.show(case.acted())
 
-                    val outcome = port.act(UiAction.Tap(Target.Ref(target.ref), long = case.long), planned.id)
+                    val outcome =
+                        port.act(
+                            UiAction.Tap(Target.Ref(target.ref), long = case.long),
+                            planned.id,
+                            judged = null,
+                        )
 
                     val acted = made.filter { it.log.actions.isNotEmpty() }.map { it.viewIdResourceName }
                     wanted += "${case.name} in $detail: ${case.from} -> ${case.to}, $stale, nodes [], gestures 0"
@@ -554,6 +593,106 @@ class PressTargetTest {
                     assertEquals("${case.name} in $detail", case.from, expected?.resourceId)
                 }
             }
+        }
+
+    /**
+     * Shows [planned] and reads the snapshot a press on the label is planned on at [detail], then
+     * shows [judged] and reads the screen the policy judged it on (the re-check's S′ after an
+     * approval), then shows [planned] again and presses the label by ref ([long]: a long press).
+     */
+    private suspend fun TestScope.pressJudgedOn(
+        planned: () -> AccessibilityNodeInfo,
+        judged: () -> AccessibilityNodeInfo,
+        detail: SnapshotDetail,
+        long: Boolean,
+    ): ActionOutcome {
+        val port = mainPort(host)
+        host.show(planned())
+        val on = port.snapshot(SnapshotOptions(detail = detail))
+        host.show(judged())
+        val allowed = port.snapshot(SnapshotOptions(detail = detail))
+        host.show(planned())
+        val target = on.elements.single { it.resourceId == "label" }
+        return port.act(UiAction.Tap(Target.Ref(target.ref), long = long), on.id, allowed.id)
+    }
+
+    @Test
+    fun aPressByRefTheJudgedScreenGivesToAnotherElementIsStaleAndNotMade() =
+        runTest {
+            // The screen went back to the planned one after the policy judged S′: the rule gives
+            // the press where the planned snapshot does, not where the policy judged it.
+            val stale = ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.MOVED)
+            val wanted = ArrayList<String>()
+            val seen = ArrayList<String>()
+            for (case in movedPresses) {
+                for (detail in SnapshotDetail.entries) {
+                    made.clear()
+                    host.gestures.clear()
+
+                    val outcome = pressJudgedOn(case.planned, case.acted, detail, case.long)
+
+                    val acted = made.filter { it.log.actions.isNotEmpty() }.map { it.viewIdResourceName }
+                    wanted += "${case.name} in $detail: $stale, nodes [], gestures 0"
+                    seen += "${case.name} in $detail: ${outcome.status}, nodes $acted, gestures ${host.gestures.size}"
+                }
+            }
+            assertEquals(wanted, seen)
+        }
+
+    @Test
+    fun aPressByRefGoesAheadWhenTheJudgedScreenGivesItWhereThePlannedOneDoes() =
+        runTest {
+            for (case in movedPresses) {
+                for (detail in SnapshotDetail.entries) {
+                    made.clear()
+                    host.gestures.clear()
+                    host.show(case.planned())
+
+                    val expected = pressGoesWhereTheSnapshotSays(detail, case.long, judged = JudgedOn(case.planned))
+
+                    assertEquals("${case.name} in $detail", case.from, expected?.resourceId)
+                }
+            }
+        }
+
+    @Test
+    fun withNoJudgedScreenAPressGoesWhereThePlannedOneSaysWhateverWasReadSince() =
+        runTest {
+            for (case in movedPresses) {
+                for (detail in SnapshotDetail.entries) {
+                    made.clear()
+                    host.gestures.clear()
+                    host.show(case.planned())
+
+                    val expected =
+                        pressGoesWhereTheSnapshotSays(
+                            detail,
+                            case.long,
+                            then = case.planned,
+                            judged = JudgedOn(case.acted, told = false),
+                        )
+
+                    assertEquals("${case.name} in $detail", case.from, expected?.resourceId)
+                }
+            }
+        }
+
+    @Test
+    fun aPressByRefOnAScreenThePortNoLongerKnowsAsJudgedIsStaleAndNotMade() =
+        runTest {
+            host.show(layout("row") { isClickable = true }.with(label(textBox)))
+            val port = mainPort(host)
+            val planned = port.snapshot()
+            val target = planned.elements.single { it.resourceId == "label" }
+
+            val outcome = port.act(UiAction.Tap(Target.Ref(target.ref)), planned.id, SnapshotId("s99"))
+
+            assertEquals(ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.FORGOTTEN), outcome.status)
+            assertEquals(
+                emptyList<String?>(),
+                made.filter { it.log.actions.isNotEmpty() }.map { it.viewIdResourceName },
+            )
+            assertTrue("no gesture", host.gestures.isEmpty())
         }
 
     @Test

@@ -17,13 +17,15 @@ import dev.phoneagent.core.ports.UiAction
 /**
  * The agent display's own port: each action runs [during] and gives [done], whose screen `s1` is
  * read at FULL ([after] false: none); the screens it reads are `r1`, `r2` and so on. [calls]
- * lists what it was asked, with the id of each screen read.
+ * lists what it was asked, with the id of each screen read; [planned] the screens each action was
+ * planned and allowed on.
  */
 internal class FakeAgentPort(
     displayId: Int,
 ) : ScreenPort {
     override val surface = SurfaceRef(displayId, SurfaceKind.AGENT)
     val calls = ArrayList<String>()
+    val planned = ArrayList<Pair<SnapshotId?, SnapshotId?>>()
     var during: () -> Unit = {}
     var after = true
     var clock: () -> Long = { 0 }
@@ -69,7 +71,11 @@ internal class FakeAgentPort(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = acted("act")
+        judged: SnapshotId?,
+    ): ActionOutcome {
+        planned += on to judged
+        return acted("act")
+    }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = acted("launch")
 

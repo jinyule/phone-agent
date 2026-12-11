@@ -46,12 +46,12 @@ class SpillWatchOwnLaunchTest {
         link: Long,
         next: Long,
     ): ActionOutcome {
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
         rig.system.now = link
         rig.host.userTaps.ownLaunch(link, SETTINGS)
         rig.system.now = next
         rig.inner.during = { rig.up(settings.copy(at = link + 400)) }
-        return act(rig.tap, null)
+        return act(rig.tap, null, judged = null)
     }
 
     @Test
@@ -102,7 +102,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(rig.spill)
             }
 
-            val outcome = watch().act(rig.tap, null)
+            val outcome = watch().act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
@@ -120,7 +120,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -139,7 +139,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -155,7 +155,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
             }
 
-            val outcome = watch().act(rig.tap, null)
+            val outcome = watch().act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
@@ -176,7 +176,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN, sameTask = true))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
         }
@@ -196,7 +196,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(taskId = 9, at = SINCE + 300))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -212,7 +212,7 @@ class SpillWatchOwnLaunchTest {
                 rig.system.now = SINCE + 100 + VALID_MS + 3_000
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
         }
@@ -226,7 +226,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(at = SINCE + 100 + VALID_MS + 1))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
         }
@@ -246,11 +246,11 @@ class SpillWatchOwnLaunchTest {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
                 rig.up(settings.copy(at = SINCE + 400))
             }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 1_000
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 1_300)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -268,7 +268,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
             }
 
-            watch().act(rig.tap, null)
+            watch().act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -286,11 +286,11 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(at = SINCE + 6_050))
                 rig.system.now = SINCE + 6_100
             }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 6_200
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_400)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
@@ -309,7 +309,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(at = SINCE + 210, from = SpillJudge.MAIN, sameTask = true))
                 rig.system.now = SINCE + 250
             }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             val first = rig.moves.toList()
             rig.up(rig.spill.copy(taskId = 7, at = SINCE + 400))
             rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN))
@@ -333,7 +333,7 @@ class SpillWatchOwnLaunchTest {
                 rig.up(settings.copy(at = SINCE + 200))
                 rig.system.now = SINCE + 250
             }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.up(rig.spill.copy(taskId = 7, at = SINCE + 400))
             rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN))
             rig.up(settings.copy(at = SINCE + 460, from = SpillJudge.MAIN, sameTask = true))
@@ -354,14 +354,14 @@ class SpillWatchOwnLaunchTest {
             // needs the helper to record outside a window too.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 7_000
             rig.host.userTaps.ownLaunch(SINCE + 7_000, SETTINGS)
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 8
             rig.system.now = SINCE + 7_500
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 7_800)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
         }
@@ -376,14 +376,14 @@ class SpillWatchOwnLaunchTest {
             // start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 5_900
             rig.host.userTaps.ownLaunch(SINCE + 5_900, SETTINGS)
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 8
             rig.system.now = SINCE + 6_200
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_400)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
         }
@@ -399,14 +399,14 @@ class SpillWatchOwnLaunchTest {
             // 1300 ms after the start: the start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 5_000
             rig.host.userTaps.ownLaunch(SINCE + 5_000, SETTINGS)
             rig.up(settings.copy(at = SINCE + 5_300))
             rig.system.now = SINCE + 6_100
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_300)) }
 
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
         }

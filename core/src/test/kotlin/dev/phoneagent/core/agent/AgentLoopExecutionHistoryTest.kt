@@ -89,7 +89,7 @@ class AgentLoopExecutionHistoryTest {
             // no screen (AgentLoopScreenBoundaryTest).
             val send =
                 FakeTool("send", risk = RiskClass.OUTWARD) { _, ctx ->
-                    ctx.screen!!.act(UiAction.Key(SystemKey.ENTER), on = null)
+                    ctx.screen!!.act(UiAction.Key(SystemKey.ENTER), on = null, judged = null)
                     ToolResult.ok("发了")
                 }
             val model =

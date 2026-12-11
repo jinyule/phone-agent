@@ -120,13 +120,13 @@ class AndroidScreenDeviceTest {
             val home = openSettings()
             val row = home.find { it.name?.startsWith("Network & internet") == true }
 
-            val tapped = screen.act(UiAction.Tap(Target.Ref(row.ref)), home.id)
+            val tapped = screen.act(UiAction.Tap(Target.Ref(row.ref)), home.id, judged = null)
             log("tap @${row.ref} '${row.name}': ${tapped.describe()}")
             assertEquals(ActionOutcome.Status.Ok, tapped.status)
             assertEquals(ActionOutcome.Effect.CHANGED, tapped.effect)
             assertTrue(tapped.after!!.elements.none { it.name?.startsWith("Network & internet Mobile") == true })
 
-            val back = screen.act(UiAction.Key(SystemKey.BACK), on = null)
+            val back = screen.act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
             log("back: ${back.describe()}")
             assertEquals(ActionOutcome.Status.Ok, back.status)
             // Planned like the model would, on the page at rest: right after BACK the homepage may still
@@ -135,7 +135,12 @@ class AndroidScreenDeviceTest {
             val rowAgain = again.find { it.name?.startsWith("Network & internet") == true }
 
             // A short drag moves the rows without paging them all away (Scroll pages a whole screen).
-            val dragged = screen.act(UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 600), DRAG_MS), again.id)
+            val dragged =
+                screen.act(
+                    UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 600), DRAG_MS),
+                    again.id,
+                    judged = null,
+                )
             log("drag up by a fifth: ${dragged.describe()}")
             assertEquals(ActionOutcome.Status.Ok, dragged.status)
             assertEquals(ActionOutcome.Effect.CHANGED, dragged.effect)
@@ -156,7 +161,7 @@ class AndroidScreenDeviceTest {
             assertTrue("some named row stayed on screen and moved", moved.isNotEmpty())
             moved.forEach { (was, now) -> assertEquals("ref of '${was.name}'", was.ref, now.ref) }
 
-            val scrolled = screen.act(UiAction.Scroll(null, Direction.DOWN), on = null)
+            val scrolled = screen.act(UiAction.Scroll(null, Direction.DOWN), on = null, judged = null)
             log("scroll down: ${scrolled.describe()}")
             assertEquals(ActionOutcome.Status.Ok, scrolled.status)
             assertEquals(ActionOutcome.Effect.CHANGED, scrolled.effect)
@@ -175,7 +180,7 @@ class AndroidScreenDeviceTest {
             assertTrue("the bars are not part of the screen", scrolled.after!!.elements.none { it.window in bars })
 
             // The row planned on the screen before scrolling has moved: refused without touching the device.
-            val stale = screen.act(UiAction.Tap(Target.Ref(rowAgain.ref)), again.id)
+            val stale = screen.act(UiAction.Tap(Target.Ref(rowAgain.ref)), again.id, judged = null)
             log("tap @${rowAgain.ref} planned on ${again.id} after scrolling: ${stale.describe()}")
             assertTrue("stale: ${stale.status}", stale.status is ActionOutcome.Status.StaleRef)
         }
@@ -186,7 +191,7 @@ class AndroidScreenDeviceTest {
             val home = openSettings()
             val search = home.find { it.resourceId == "search_action_bar" }
 
-            val opened = screen.act(UiAction.Tap(Target.Ref(search.ref)), home.id)
+            val opened = screen.act(UiAction.Tap(Target.Ref(search.ref)), home.id, judged = null)
             log("tap search: ${opened.describe()}")
             assertEquals(ActionOutcome.Status.Ok, opened.status)
             // The search screen belongs to another package; QUERY_ALL_PACKAGES makes its activity visible.
@@ -196,21 +201,26 @@ class AndroidScreenDeviceTest {
                 ?.filter { it.role == ElementRole.INPUT }
                 ?.forEach { log("  field $it") }
 
-            val typed = screen.act(UiAction.Type(null, "wifi"), on = null)
+            val typed = screen.act(UiAction.Type(null, "wifi"), on = null, judged = null)
             log("type 'wifi' into the focused field: ${typed.describe()}")
             assertEquals(ActionOutcome.Status.Ok, typed.status)
             val field = typed.after!!.find { it.role == ElementRole.INPUT }
             log("  field after: $field")
             assertEquals("wifi", field.value)
 
-            val appended = screen.act(UiAction.Type(Target.Ref(field.ref), " hotspot", append = true), typed.after!!.id)
+            val appended =
+                screen.act(
+                    UiAction.Type(Target.Ref(field.ref), " hotspot", append = true),
+                    typed.after!!.id,
+                    judged = null,
+                )
             log("append ' hotspot': ${appended.describe()}")
             assertEquals(ActionOutcome.Status.Ok, appended.status)
             assertEquals("wifi hotspot", appended.after!!.find { it.role == ElementRole.INPUT }.value)
 
             // Typing shows results as it goes; what tells a submitted search is the keyboard going away.
             assertTrue("keyboard shown before submitting", ScreenFlag.KEYBOARD in appended.after!!.flags)
-            val submitted = screen.act(UiAction.Type(null, "battery", submit = true), on = null)
+            val submitted = screen.act(UiAction.Type(null, "battery", submit = true), on = null, judged = null)
             log("type 'battery' and submit: ${submitted.describe()}")
             assertEquals(ActionOutcome.Status.Ok, submitted.status)
             assertEquals("battery", submitted.after!!.find { it.role == ElementRole.INPUT }.value)
@@ -218,19 +228,19 @@ class AndroidScreenDeviceTest {
 
             // Submitting hid the keyboard, and a field without it has no editor action: tap it first.
             val searchField = submitted.after!!.find { it.role == ElementRole.INPUT }
-            val refocused = screen.act(UiAction.Tap(Target.Ref(searchField.ref)), submitted.after!!.id)
+            val refocused = screen.act(UiAction.Tap(Target.Ref(searchField.ref)), submitted.after!!.id, judged = null)
             log("tap the search field again: ${refocused.describe()}")
             assertEquals(ActionOutcome.Status.Ok, refocused.status)
-            val retyped = screen.act(UiAction.Type(null, "display"), on = null)
+            val retyped = screen.act(UiAction.Type(null, "display"), on = null, judged = null)
             log("type 'display' into the focused field: ${retyped.describe()}")
             assertEquals(ActionOutcome.Status.Ok, retyped.status)
             assertTrue("keyboard shown before ENTER", ScreenFlag.KEYBOARD in retyped.after!!.flags)
-            val entered = screen.act(UiAction.Key(SystemKey.ENTER), on = null)
+            val entered = screen.act(UiAction.Key(SystemKey.ENTER), on = null, judged = null)
             log("ENTER: ${entered.describe()}")
             assertEquals(ActionOutcome.Status.Ok, entered.status)
             assertEquals("display", entered.after!!.find { it.role == ElementRole.INPUT }.value)
             assertTrue("ENTER submitted the search and hid the keyboard", keyboardGoesAway(entered.after!!))
-            screen.act(UiAction.Key(SystemKey.BACK), on = null)
+            screen.act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
         }
 
     /**
@@ -286,7 +296,11 @@ class AndroidScreenDeviceTest {
     fun theInputConnectionLevelTypesWithoutSetText() =
         runBlocking<Unit> {
             val home = openSettings()
-            screen.act(UiAction.Tap(Target.Ref(home.find { it.resourceId == "search_action_bar" }.ref)), home.id)
+            screen.act(
+                UiAction.Tap(Target.Ref(home.find { it.resourceId == "search_action_bar" }.ref)),
+                home.id,
+                judged = null,
+            )
             val host = AgentAccessibility.host.value!!
             val field = Aims.focusedEditable(host.windowsOn(Display.DEFAULT_DISPLAY))
             assertNotNull("the search field has input focus", field)
@@ -305,7 +319,7 @@ class AndroidScreenDeviceTest {
             val manager = context.getSystemService(ClipboardManager::class.java)
             val paste = EntryLevels.paste(field, AndroidClipboard(manager)) { error("not reached") }.send(request)
             log("paste level from the background: $paste")
-            screen.act(UiAction.Key(SystemKey.BACK), on = null)
+            screen.act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
         }
 
     @Test
@@ -346,7 +360,7 @@ class AndroidScreenDeviceTest {
                     if (screen.snapshot().pkg ==
                         testPackage
                     ) {
-                        screen.act(UiAction.Key(SystemKey.BACK), on = null)
+                        screen.act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
                     }
                 }
             }
@@ -500,7 +514,7 @@ class AndroidScreenDeviceTest {
             assertNull(frame)
             assertTrue(ScreenFlag.SECURE in after.flags)
 
-            val back = screen.act(UiAction.Key(SystemKey.BACK), on = null)
+            val back = screen.act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
             log("back from the secure page: ${back.describe()}")
         }
 
@@ -543,10 +557,10 @@ class AndroidScreenDeviceTest {
             opened.await()
             val ownScreen = screen.snapshot()
             log("own screen: ${describe(ownScreen)}")
-            val tap = screen.act(UiAction.Tap(Target.Point(500, 500)), on = null)
+            val tap = screen.act(UiAction.Tap(Target.Point(500, 500)), on = null, judged = null)
             log("tap on own screen: ${tap.describe()}")
             assertTrue(tap.status is ActionOutcome.Status.Refused)
-            val home = screen.act(UiAction.Key(SystemKey.HOME), on = null)
+            val home = screen.act(UiAction.Key(SystemKey.HOME), on = null, judged = null)
             log("HOME on own screen: ${home.describe()}")
             assertTrue(home.status is ActionOutcome.Status.Refused)
             shell("input keyevent KEYCODE_HOME")

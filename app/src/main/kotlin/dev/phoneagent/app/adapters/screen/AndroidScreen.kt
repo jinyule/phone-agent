@@ -3,10 +3,11 @@ package dev.phoneagent.app.adapters.screen
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
-import dev.phoneagent.core.ports.PressRules
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -31,9 +32,12 @@ import java.util.concurrent.atomic.AtomicLong
  * - snapshots read the display's windows ([ScreenReader]); ids come from [Options.snapshotIds],
  *   refs are carried from screen to screen ([RefCarrier]), quality and fingerprint come from the
  *   [SnapshotAnalyzer];
- * - actions re-read the tree first and find ref targets again with the same identity ([RefMatcher]);
- *   a target that no longer matches yields `StaleRef` with its [ActionOutcome.StaleReason]
- *   without touching the device (the log gets the reason, the ref and the screen id only);
+ * - actions re-read the tree first and find ref targets again with the same identity ([RefMatcher]):
+ *   on the screen the action was planned on and, when the policy allowed it on another (`judged`,
+ *   the re-check's S′ after an approval), on that one too, which must give the same element and,
+ *   for a press, the same element to press ([JudgedScreen]); a target that no longer matches yields
+ *   `StaleRef` with its [ActionOutcome.StaleReason] without touching the device (the log gets the
+ *   reason, the ref and the screen ids only);
  * - after an action the display settles on accessibility events ([ChangeWatch]) and is read back
  *   at the detail of the screen the action was based on;
  * - on the agent display a snapshot or read-back that finds no window is read again for a while,
@@ -65,17 +69,25 @@ internal class AndroidScreen(
      * @property injector privileged input: the last fallback on the main display, the only touch
      *   input on the agent display (WP14 D2); `null` without the helper.
      * @property io dispatcher for the blocking accessibility calls.
-     * @property press the press rules the policy judges swipes by (`PolicyTuning.press` of the
-     *   assembly's tuning): a swipe on the main display is not made when the display now samples
-     *   more slowly than they allowed for ([GestureSamples.slowerThan]). Must be the policy's own.
+     * @property tuning the policy's tuning, the very one the assembly gives its policy
+     *   (`ProductConfig.tuning`), so the port judges a swipe by what the policy judged it by: its
+     *   press rules ([PolicyTuning.press]; a swipe on the main display is not made when the display
+     *   now samples more slowly than they allowed for, [GestureSamples.slowerThan]), and how many
+     *   cells either way of a swipe's start a touch may go down in on a screen that does not say
+     *   how its display takes touches, when whether the swipe presses there is asked of that screen
+     *   ([PolicyTuning.unknownReachCells], [NamedScreens.presses]). Its values are checked when it
+     *   is built.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
         val snapshotIds: () -> SnapshotId = sequentialSnapshotIds(),
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
-        val press: PressRules = PressRules(),
+        val tuning: PolicyTuning = PolicyTuning(),
     )
+
+    /** The policy's tuning the port judges swipes by ([Options.tuning]). */
+    val tuning: PolicyTuning get() = options.tuning
 
     private val displayId = surface.displayId
     private val parts =
@@ -104,11 +116,13 @@ internal class AndroidScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome =
         withContext(options.io) {
             val host = host()
             val geometry = geometry(host)
             val planned = on?.let(parts.observer.history::get)
+            val allowed = JudgedScreen.of(on, judged, parts.observer.history)
             // The screen the action was planned on; only without one named, the latest. A named
             // screen that was forgotten gives no diff rather than a diff against another screen.
             val base = if (on == null) parts.observer.history.newest() else planned
@@ -116,14 +130,19 @@ internal class AndroidScreen(
             if (action is UiAction.SetWheel) {
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
-                when (val resolved = Aims.resolve(targetOf(action), on, planned, baseline.read, geometry)) {
+                val screens = NamedScreens(on, planned, allowed)
+                val presses = pressesOf(action, screens, baseline, geometry)
+                when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
-                        ActionRun(parts, host, geometry, baseline, base?.snapshot).perform(action, resolved.aim)
+                        val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
+                        val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn)
+                        run.perform(action, resolved.aim)
                     }
 
                     is Resolution.Stale -> {
-                        // Only the ref, the screen id and the reason: nothing of what the screen shows.
-                        Log.i(TAG, "${targetOf(action)?.let(::refOf)} planned on $on is stale: ${resolved.reason}")
+                        // Only the ref or the point, the screen id and the reason: nothing of what the screen shows.
+                        val what = targetOf(action)?.let(::named)
+                        Log.i(TAG, "$what planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
                         Outcomes.stale(resolved.reason)
                     }
 
@@ -131,6 +150,31 @@ internal class AndroidScreen(
                         Outcomes.failed(resolved.reason)
                     }
                 }
+            }
+        }
+
+    /**
+     * The presses [action] may make at a point, to be checked there before it is made: a tap's,
+     * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
+     * read, as the policy judges it ([NamedScreens.presses]); none for other actions.
+     */
+    private fun pressesOf(
+        action: UiAction,
+        screens: NamedScreens,
+        baseline: Baseline,
+        geometry: DisplayGeometry,
+    ): Set<Press> =
+        when (action) {
+            is UiAction.Tap -> {
+                setOf(if (action.long) Press.LONG else Press.SHORT)
+            }
+
+            is UiAction.Swipe -> {
+                screens.presses(action, parts, baseline, geometry)
+            }
+
+            is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
+                emptySet()
             }
         }
 
@@ -221,16 +265,17 @@ internal class AndroidScreen(
             return { SnapshotId("s${next.getAndIncrement()}") }
         }
 
-        private fun refOf(target: Target): String? = (target as? Target.Ref)?.let { "@${it.ref}" }
-
-        private fun targetOf(action: UiAction): Target? =
-            when (action) {
-                is UiAction.Tap -> action.target
-                is UiAction.Type -> action.target
-                is UiAction.Scroll -> action.target
-                is UiAction.Swipe -> action.from
-                is UiAction.SetWheel -> action.target
-                is UiAction.Key -> null
+        /** How a log line names [target]: `@ref`, or `(x,y)` for a point. */
+        private fun named(target: Target): String =
+            when (target) {
+                is Target.Ref -> "@${target.ref}"
+                is Target.Point -> "(${target.x},${target.y})"
             }
+
+        /** " (allowed on [judged])" for a log line, when the policy judged another screen than [on]. */
+        fun allowedOn(
+            on: SnapshotId?,
+            judged: SnapshotId?,
+        ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
     }
 }

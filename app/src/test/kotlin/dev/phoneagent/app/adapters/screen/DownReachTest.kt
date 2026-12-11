@@ -42,7 +42,7 @@ class DownReachTest {
         )
 
     @Test
-    fun aTouchAtACellIsAimedAtTheCellsCenterInPixelsUnrounded() {
+    fun aTouchAtACellIsAimedAtOneWholePixelOfTheCellNearestItsMiddle() {
         val aims =
             listOf(
                 DisplayGeometry(720, 1600).toPixel(Target.Point(49, 450)),
@@ -53,11 +53,11 @@ class DownReachTest {
             )
         assertEquals(
             listOf(
-                PixelPoint(35.64f, 720.8f),
-                PixelPoint(719.64f, 0.8f),
-                PixelPoint(44.64f, 302.5305f),
-                PixelPoint(433.62f, 1033.2f),
-                PixelPoint(1.504f, 2398.8f),
+                PixelPoint(35f, 720f),
+                PixelPoint(719f, 0f),
+                PixelPoint(44f, 302f),
+                PixelPoint(434f, 1033f),
+                PixelPoint(1f, 2398f),
             ),
             aims,
         )
@@ -69,11 +69,11 @@ class DownReachTest {
             val cells = listOf(Target.Point(49, 450), Target.Point(999, 999), Target.Point(48, 0))
             val geometry = DisplayGeometry(720, 1600)
             assertEquals(
-                listOf(36 to 721, 719 to 1599, 35 to 1),
+                listOf(35 to 720, 719 to 1599, 35 to 0),
                 cells.map { helperDown(geometry, it) },
             )
             assertEquals(
-                listOf(PixelPoint(35.64f, 720.8f), PixelPoint(719f, 1599f), PixelPoint(34.92f, 0.8f)),
+                listOf(PixelPoint(35f, 720f), PixelPoint(719f, 1599f), PixelPoint(35f, 0f)),
                 cells.map { gestureDown(geometry, it) },
             )
         }
@@ -127,7 +127,7 @@ class DownReachTest {
             Actuator(host, SurfaceRef(BACKGROUND, SurfaceKind.AGENT), geometry, ScreenTimings(), HelperInput(helper)) {
                 false
             }
-        actuator.tapAt(geometry.toPixel(point), long = false)
+        actuator.tapAt(geometry.toPixel(point), long = false, look = LastLook.NONE)
         val (xs, ys, _) = helper.strokes.single()
         return xs.first() to ys.first()
     }
@@ -139,7 +139,7 @@ class DownReachTest {
     ): PixelPoint {
         val host = FakeHost(sizes = mapOf(0 to Size(geometry.width, geometry.height)))
         val actuator = Actuator(host, SurfaceRef(0, SurfaceKind.MAIN), geometry, ScreenTimings(), null) { false }
-        actuator.tapAt(geometry.toPixel(point), long = false)
+        actuator.tapAt(geometry.toPixel(point), long = false, look = LastLook.NONE)
         return host.gestures
             .single()
             .second

@@ -218,7 +218,7 @@ class NoWindowReadTest {
                     // An event right after the tap, so the display settles after the quiet time.
                     host.flow.tryEmit(contentChanged().copy(displayId = AGENT))
                 }
-                val outcome = screen.act(UiAction.Tap(Target.Point(500, 500)), null)
+                val outcome = screen.act(UiAction.Tap(Target.Point(500, 500)), null, judged = null)
                 results += "$name: ${outcome.after?.shown()}"
                 emptyUntil.remove(AGENT)
             }

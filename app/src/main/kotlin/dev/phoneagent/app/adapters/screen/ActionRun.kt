@@ -6,18 +6,20 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
 
 /**
  * What every run of one [AndroidScreen] shares.
  *
- * @param options the port's options: its [timings], its [injector], and the press rules the policy
- *   judges swipes by ([AndroidScreen.Options.press]).
+ * @param options the port's options: its [timings], its [injector], and the policy's tuning, by
+ *   which it judges swipes as the policy does ([AndroidScreen.Options.tuning]).
  */
 internal class PortParts(
     val surface: SurfaceRef,
@@ -32,8 +34,18 @@ internal class PortParts(
     /** Privileged input, `null` without the helper ([AndroidScreen.Options.injector]). */
     val injector: InputInjector? = options.injector
 
+    /** The press rules the policy judges swipes by (`PolicyTuning.press` of [AndroidScreen.Options.tuning]). */
+    val press: PressRules = options.tuning.press
+
+    /**
+     * How many cells either way of a touch's point the policy judges it by on a screen that does
+     * not say how its display takes touches (`PolicyTuning.unknownReachCells` of
+     * [AndroidScreen.Options.tuning]).
+     */
+    val unknownReachCells: Int = options.tuning.unknownReachCells
+
     /** How often the display samples a gesture, as far as this port has seen. */
-    val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, options.press)
+    val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, press)
 }
 
 /**
@@ -42,12 +54,17 @@ internal class PortParts(
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
- * does ([NodeActions.press]) is stale (MOVED) and not made. So is a touch at a point the planned
- * snapshot gives (a tap at coordinates, a swipe, a tap by ref made as a touch at the element's
- * center) when the display is no longer the size that snapshot was read at ([resized]). A swipe
- * on the main display is not made either when the display now samples gestures more slowly than
- * that snapshot says ([GestureSamples.slowerThan]); the screen read after any action says the
- * slowest sample seen ([GestureSamples.stamped]).
+ * does, or than the one the policy judged it on does ([NodeActions.press]), is stale (MOVED) and
+ * not made. So is a touch at a point the planned snapshot gives (a tap at coordinates, a swipe, a
+ * tap by ref made as a touch at the element's center) when the display is no longer the size that
+ * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
+ * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
+ * ([PointCheck]). A swipe is not made either when the display takes touches otherwise than on
+ * the screen the policy judged it on, [judgedOn], when the action begins ([touchChanged]), or
+ * otherwise than then just before any level makes it ([touchNow]), nor, on the main display, when
+ * the display now samples gestures more slowly than the snapshot it was planned on says
+ * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
+ * ([GestureSamples.stamped]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -55,6 +72,7 @@ internal class ActionRun(
     private val geometry: DisplayGeometry,
     private val baseline: Baseline,
     private val compareWith: ScreenSnapshot?,
+    private val judgedOn: ScreenSnapshot? = null,
 ) {
     private val displayId = parts.surface.displayId
     private val timings = parts.timings
@@ -63,7 +81,7 @@ internal class ActionRun(
     private val agentDisplay = parts.surface.kind == SurfaceKind.AGENT
     private val actuator =
         Actuator(host, parts.surface, geometry, timings, parts.injector) {
-            Aims.windowPackageAt(before, it) == ownPackage
+            Aims.ownAt(before, it, ownPackage)
         }
 
     /**
@@ -75,13 +93,30 @@ internal class ActionRun(
     private val resized: Boolean =
         compareWith?.touch?.let { it.widthPx != geometry.width || it.heightPx != geometry.height } == true
 
+    /**
+     * The display takes touches otherwise than [judgedOn] says it did when the policy judged the
+     * action on it (its [ScreenSnapshot.touch]), as the read the action began with found it
+     * ([takesTouchesOtherwise]). Such a swipe is not made; nor is one the display changed for
+     * since, which is looked at again just before every level makes it ([touchNow]).
+     */
+    private val touchChanged: Boolean = takesTouchesOtherwise(judgedOn?.touch, geometry.touch)
+
+    /** The windows at a touch's pixel, looked at again just before it is made ([PointCheck.lastLook]). */
+    private val look = LastLook { PointCheck.lastLook(before, host.windowsOn(displayId), it) }
+
     /** Performs [action] aimed at [aim]. */
     suspend fun perform(
         action: UiAction,
         aim: Aim,
-    ): ActionOutcome =
-        when {
-            Aims.onOwnUi(aim, ownPackage) -> {
+    ): ActionOutcome {
+        // A tap at a point, or a swipe that presses where it starts.
+        val point = (aim as? Aim.AtPixel)?.takeIf { it.presses.isNotEmpty() }
+        val stale =
+            point?.let { at ->
+                at.touches.firstNotNullOfOrNull { PointCheck.check(at.screens, before, it, ownPackage) }
+            }
+        return when {
+            Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
             }
 
@@ -97,6 +132,12 @@ internal class ActionRun(
                 moved("a point planned on ${compareWith?.id}", resizedFrom(compareWith, geometry))
             }
 
+            point != null && stale != null -> {
+                // Only the coordinates and the reason: nothing of what the screen shows.
+                val what = if (action is UiAction.Swipe) "the swipe from" else "the tap at"
+                staleBy("$what (${point.point.x},${point.point.y})", stale, "what takes it there")
+            }
+
             else -> {
                 ChangeWatch.watching(host.events, displayId, timings) { watch ->
                     watch.ignore(before.systemBars)
@@ -104,6 +145,7 @@ internal class ActionRun(
                 }
             }
         }
+    }
 
     private suspend fun gesture(
         action: UiAction,
@@ -113,7 +155,7 @@ internal class ActionRun(
             is UiAction.Tap -> {
                 // A tap by ref is a press ([press]); a tap always has a target.
                 val pixel = (aim as? Aim.AtPixel)?.pixel ?: error("a tap here is at a pixel")
-                actuator.tapAt(pixel, action.long)
+                actuator.tapAt(pixel, action.long, look)
             }
 
             is UiAction.Scroll -> {
@@ -121,16 +163,12 @@ internal class ActionRun(
                 if (aim == Aim.Anywhere && before.frontPackage == ownPackage) {
                     Actuator.Result.Refused
                 } else {
-                    actuator.scroll(container(aim), action.direction)
+                    actuator.scroll(containerOf(aim, before, geometry, ownPackage), action.direction)
                 }
             }
 
             is UiAction.Swipe -> {
-                if (parts.samples.slowerThan(compareWith, host, displayId)) {
-                    Actuator.Result.NotDone(SAMPLED_SLOWER)
-                } else {
-                    actuator.swipe(geometry.toPixel(action.from), geometry.toPixel(action.to), action.durationMs)
-                }
+                swipe(action, aim)
             }
 
             is UiAction.Key -> {
@@ -139,6 +177,41 @@ internal class ActionRun(
 
             is UiAction.Type, is UiAction.SetWheel -> {
                 error("${action::class.simpleName} is not a gesture")
+            }
+        }
+
+    /**
+     * Makes [action], aimed at [aim], unless the display now takes touches otherwise than when it
+     * was judged ([touchChanged], MOVED) or, on the main display, samples gestures more slowly
+     * ([GestureSamples.slowerThan]); the actuator does not make one within the slop on the
+     * display's pixels either ([Actuator.swipe]).
+     */
+    private suspend fun swipe(
+        action: UiAction.Swipe,
+        aim: Aim,
+    ): Actuator.Result =
+        when {
+            touchChanged -> {
+                // Only sizes, slops and times: nothing of what the screen shows.
+                val why = touchFrom(judgedOn, geometry)
+                Log.i(AndroidScreen.TAG, "the swipe judged on ${judgedOn?.id} is stale: ${StaleReason.MOVED} ($why)")
+                Actuator.Result.Stale(StaleReason.MOVED)
+            }
+
+            parts.samples.slowerThan(compareWith, host, displayId) -> {
+                Actuator.Result.NotDone(SAMPLED_SLOWER)
+            }
+
+            else -> {
+                // Before every level: the display as judged; and one that presses where it starts
+                // is looked at there again, as a tap is.
+                val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
+                val atStart =
+                    LastLook { pixel ->
+                        touchNow(host, displayId, geometry, judgedOn) ?: if (pressing) look.at(pixel) else null
+                    }
+                val from = geometry.toPixel(action.from)
+                actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
             }
         }
 
@@ -158,52 +231,43 @@ internal class ActionRun(
     }
 
     /**
-     * Presses [aim] where the planned snapshot gives the press ([NodeActions.press]); a press the
-     * fresh read gives elsewhere touches nothing and is stale (MOVED). Without a node to press, it
-     * is a touch at the planned element's center cell, aimed as a tap at that cell is
-     * ([DisplayGeometry.toPixel]): the touch the policy judged the press by, not made when the
-     * display was [resized]. On an element only one or two cells wide, that aim may lie a pixel
-     * beside it, in the cell next to it, which the policy judged too; the element's pixel center
-     * is on it but may lie in a cell the policy did not judge.
+     * Presses [aim] where the planned snapshot, and the judged one, give the press
+     * ([NodeActions.press]); a press the fresh read gives elsewhere, or a touch at the center that
+     * would reach something else there now, touches nothing and is stale (MOVED). Without a node to
+     * press, it is a touch at the one pixel of the element's center cell, as a tap at that cell is
+     * made ([PointCheck.center], [DisplayGeometry.toPixel]): the touch the policy judged the press
+     * by, checked at that pixel, and not made when the display was [resized].
      */
     private suspend fun press(
         action: UiAction.Tap,
         aim: Aim.AtElement,
-    ): ActionOutcome =
-        when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
-            Press.Elsewhere -> {
-                moved("@${aim.planned.ref} planned on ${aim.planned.on}", "the press")
+    ): ActionOutcome {
+        // No node takes it: a touch at the center, which a turned display puts elsewhere.
+        if (resized && NodeActions.pressTarget(aim.element, before, baseline.detail, action.long) == null) {
+            val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
+            return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
+        }
+        val center = PointCheck.center(aim.element, action.long, geometry)
+        return when (val press = NodeActions.press(aim, before, baseline.detail, center, ownPackage)) {
+            is Press.Elsewhere -> {
+                // Only the ref, the screen id and the reason: nothing of what the screen shows.
+                val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
+                staleBy("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", press.reason, "the press")
             }
 
             is Press.To -> {
-                val node = press.element?.node
-                if (node == null && resized) {
-                    val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
-                    moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
-                } else {
-                    ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                        watch.ignore(before.systemBars)
-                        val probe =
-                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                                host.windowsOn(displayId)
-                            }
-                        val center =
-                            geometry.toPixel(
-                                aim.planned.element.bounds
-                                    .center(),
-                            )
-                        finish(actuator.tap(center, node, action.long, probe), watch, timings.settleCapMs)
-                    }
+                ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                    watch.ignore(before.systemBars)
+                    val probe =
+                        WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                            host.windowsOn(displayId)
+                        }
+                    val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
+                    finish(result, watch, timings.settleCapMs)
                 }
             }
         }
-
-    private fun container(aim: Aim): NodeTarget? =
-        when (aim) {
-            is Aim.AtElement -> Aims.scrollableAround(aim.element, geometry) ?: aim.element.target
-            is Aim.AtPixel -> Aims.scrollableAt(before, aim.pixel)?.target
-            Aim.Anywhere -> Aims.mainScrollable(before, parts.system.ownPackage)?.target
-        }
+    }
 
     private fun fieldFor(aim: Aim): Pair<AccessibilityNodeInfo?, String> =
         when (aim) {
@@ -333,7 +397,14 @@ internal class ActionRun(
         watch: ChangeWatch,
         settleMs: Long,
     ): ActionOutcome {
-        if (result == Actuator.Result.Refused) return Outcomes.OWN_UI
+        // Nothing was touched: nothing to wait for or read back.
+        val untouched =
+            when (result) {
+                Actuator.Result.Refused -> Outcomes.OWN_UI
+                is Actuator.Result.Stale -> Outcomes.stale(result.reason)
+                is Actuator.Result.Done, is Actuator.Result.NotDone -> null
+            }
+        if (untouched != null) return untouched
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
@@ -353,8 +424,8 @@ internal class ActionRun(
                 )
             }
 
-            Actuator.Result.Refused -> {
-                error("refusals return before the display is read")
+            Actuator.Result.Refused, is Actuator.Result.Stale -> {
+                error("refusals and stale touches return before the display is read")
             }
         }
     }
@@ -376,8 +447,14 @@ private const val SAMPLED_SLOWER =
 private fun moved(
     subject: String,
     why: String,
+): ActionOutcome = staleBy(subject, StaleReason.MOVED, why)
+
+/** [subject] is stale for [reason], logged with [why]: only refs, ids and coordinates, nothing the screen shows. */
+private fun staleBy(
+    subject: String,
+    reason: StaleReason,
+    why: String,
 ): ActionOutcome {
-    val reason = StaleReason.MOVED
     Log.i(AndroidScreen.TAG, "$subject is stale: $reason ($why)")
     return Outcomes.stale(reason)
 }
@@ -390,6 +467,80 @@ private fun resizedFrom(
     val then = planned?.touch
     return "the display is ${geometry.width}x${geometry.height}, not ${then?.widthPx}x${then?.heightPx}"
 }
+
+/** The container a scroll aimed at [aim] on [before] scrolls; `null` for the screen. */
+private fun containerOf(
+    aim: Aim,
+    before: TreeRead,
+    geometry: DisplayGeometry,
+    ownPackage: String,
+): NodeTarget? =
+    when (aim) {
+        is Aim.AtElement -> Aims.scrollableAround(aim.element, geometry) ?: aim.element.target
+        is Aim.AtPixel -> Aims.scrollableAt(before, aim.pixel)?.target
+        Aim.Anywhere -> Aims.mainScrollable(before, ownPackage)?.target
+    }
+
+/**
+ * How [geometry]'s display takes touches next to how the one [judged] was read from did
+ * ([ActionRun]'s `touchChanged`): sizes, slops and times only.
+ */
+private fun touchFrom(
+    judged: ScreenSnapshot?,
+    geometry: DisplayGeometry,
+): String = "the display takes touches as ${said(geometry.touch)}, not ${said(judged?.touch)}"
+
+/**
+ * The display takes touches otherwise than [then] says, [now] being how it takes them: another
+ * size, touch slop or long-press time, or none said now. Whether a swipe is a press, and which,
+ * was judged by those ([PressRules]). Nothing is compared when [then] is `null` (a screen that does
+ * not say how its display took touches), nor is how often the display samples a gesture
+ * ([GestureSamples.slowerThan]).
+ */
+private fun takesTouchesOtherwise(
+    then: TouchSurface?,
+    now: TouchSurface?,
+): Boolean =
+    then != null &&
+        (
+            now == null || now.widthPx != then.widthPx || now.heightPx != then.heightPx ||
+                now.touchSlopPx != then.touchSlopPx || now.longPressTimeoutMs != then.longPressTimeoutMs
+        )
+
+/**
+ * Why a swipe judged on [judgedOn] must not be made now, read from display [displayId] of [host]
+ * just before a level makes it (the gesture, the helper after the system refused the gesture, the
+ * helper on the agent display): it is no longer the size the swipe's pixels were worked out for
+ * ([geometry]), or it takes touches otherwise than when the action began ([geometry]'s touch,
+ * [takesTouchesOtherwise]); MOVED either way, `null` when neither. The action began only on a
+ * display taking touches as the screen the swipe was judged on says ([ActionRun]'s `touchChanged`),
+ * so this is how it took them then as well; when that screen does not say, the display still
+ * takes touches as it did when the action began. Only sizes, slops and times are logged, nothing
+ * of what the screen shows.
+ */
+private fun touchNow(
+    host: ScreenHost,
+    displayId: Int,
+    geometry: DisplayGeometry,
+    judgedOn: ScreenSnapshot?,
+): StaleReason? {
+    val size = host.displaySize(displayId)
+    val now = size?.let { host.touchOf(displayId, it) }
+    val resizedSince = size == null || size.width != geometry.width || size.height != geometry.height
+    if (!resizedSince && !takesTouchesOtherwise(geometry.touch, now)) return null
+    val sized = size?.let { "${it.width}x${it.height}" } ?: "gone"
+    Log.i(
+        AndroidScreen.TAG,
+        "the swipe judged on ${judgedOn?.id} is stale just before it is made: ${StaleReason.MOVED} " +
+            "(the display is $sized and takes touches as ${said(now)}, " +
+            "not ${geometry.width}x${geometry.height} and ${said(geometry.touch)})",
+    )
+    return StaleReason.MOVED
+}
+
+/** [touch]'s size, touch slop and long-press time, or "unknown". */
+private fun said(touch: TouchSurface?): String =
+    touch?.run { "${widthPx}x$heightPx, slop $touchSlopPx px, long press $longPressTimeoutMs ms" } ?: "unknown"
 
 /**
  * [ClickProbe] over the action's open [watch]: within [ScreenTimings.quietMs], an event the click

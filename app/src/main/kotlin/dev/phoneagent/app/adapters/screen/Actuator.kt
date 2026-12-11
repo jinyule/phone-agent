@@ -2,17 +2,22 @@ package dev.phoneagent.app.adapters.screen
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 
 /**
  * Taps, scrolls, swipes and keys on one display, each with its fallback chain (phase1 §3.3):
@@ -60,15 +65,24 @@ internal class Actuator(
 
         /** Not performed: it would have touched this app's own UI. */
         data object Refused : Result
+
+        /**
+         * Not performed: a look just before the touch ([LastLook]) found it would no longer reach
+         * what was checked, for [reason].
+         */
+        data class Stale(
+            val reason: StaleReason,
+        ) : Result
     }
 
     /** Which fallback level performed an action. */
     enum class Via { NODE, GESTURE, INJECTED }
 
     /**
-     * Taps (or long-presses) an element: the click (long click) action of [press], the node the press
-     * goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the element's
-     * center as the policy judged the press (`ActionRun.press`). A press
+     * Taps (or long-presses) an element: the click (long click) action of [press], the node the
+     * press goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the pixel
+     * at the element's center cell the caller checked first for what takes a touch there
+     * ([PointCheck.center]), the touch the policy judged the press by (`ActionRun.press`). A press
      * given to [press] is never followed by a gesture (ADR 2026-11-12-no-touch-after-refused-press):
      * the policy judged [press], not what a touch at the center would reach (a sibling over it, a
      * window come since). Apps may answer the action `false` although it ran, so a `false` after
@@ -85,9 +99,10 @@ internal class Actuator(
         press: AccessibilityNodeInfo?,
         long: Boolean,
         probe: ClickProbe,
+        look: LastLook,
     ): Result {
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
-        if (press == null) return tapAt(center, long)
+        if (press == null) return tapAt(center, long, look)
         val asked = probe.nowMs()
         val clicked = press.performAction(action)
         val answeredInMs = probe.nowMs() - asked
@@ -118,21 +133,43 @@ internal class Actuator(
         }
     }
 
-    /** Taps (or long-presses) the pixel [point] with a gesture. */
+    /**
+     * Taps (or long-presses) the pixel [point] with a gesture, after [look] found it still
+     * reaches what was checked there, just before the touch and again before the helper makes it
+     * for a gesture the system refused.
+     */
     suspend fun tapAt(
         point: PixelPoint,
         long: Boolean,
+        look: LastLook,
     ): Result {
         val hold = if (long) timings.longPressMs else timings.tapMs
-        return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap")
+        return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap", look)
     }
 
-    /** Swipes from [from] to [to] in [durationMs]. */
+    /**
+     * Swipes from [from] to [to] in [durationMs], after [look] found it may still be made at
+     * [from]. Both ends are kept on the display. A swipe judged by the press [rules] (one the
+     * model asked for; `null` for the port's own, a scroll's) that then ends where it starts, or
+     * within the touch slop of it, on the whole pixels the touch goes down and up on, is a tap or
+     * a long press there ([withinSlop]), not the swipe that was judged, and is not made, by any
+     * level ([SWIPE_IN_SLOP]).
+     */
     suspend fun swipe(
         from: PixelPoint,
         to: PixelPoint,
         durationMs: Long,
-    ): Result = gesture(Stroke(listOf(clamp(from), clamp(to)), startMs = 0, durationMs = durationMs), "swipe")
+        look: LastLook = LastLook.NONE,
+        rules: PressRules? = null,
+    ): Result {
+        val down = clamp(from)
+        val up = clamp(to)
+        return if (rules != null && withinSlop(down, up, geometry, rules)) {
+            Result.NotDone(SWIPE_IN_SLOP)
+        } else {
+            gesture(Stroke(listOf(down, up), startMs = 0, durationMs = durationMs), "swipe", look)
+        }
+    }
 
     /**
      * Scrolls [container] (or the screen when `null`) so that content in [direction] comes into
@@ -219,38 +256,58 @@ internal class Actuator(
             }
         }
 
+    /**
+     * Makes [stroke] by the first level that takes it: an accessibility gesture, else the helper;
+     * on the agent display, the helper only. A [look] is taken just before the first level. The
+     * gesture goes by the system's answer ([GestureAnswer]):
+     * - completed, it is done;
+     * - refused, nothing was sent: [look] is taken again, and one that finds the touch would no
+     *   longer reach what was checked makes no touch ([Result.Stale]); else the helper makes it;
+     * - cancelled after the system took it, or not answered within the stroke's time and
+     *   [ScreenTimings.gestureSlackMs], it may have happened: it is never made again, and the
+     *   result says so ([Result.NotDone]).
+     */
     private suspend fun gesture(
         stroke: Stroke,
         what: String,
+        look: LastLook = LastLook.NONE,
     ): Result {
-        if (ownAt(stroke.points.first())) return Result.Refused
-        // The agent display takes no accessibility gesture, only the helper's injection.
-        val dispatched =
-            !agentDisplay &&
+        val start = stroke.points.first()
+        val held = if (ownAt(start)) Result.Refused else look.at(start)?.let { stale(what, start, it) }
+        if (held != null) return held
+        // The agent display takes no accessibility gesture, only the helper's injection: nothing
+        // is sent, as for a refused one.
+        val answer =
+            if (agentDisplay) {
+                GestureAnswer.REFUSED
+            } else {
                 withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
                     host.dispatchStrokes(displayId, listOf(stroke))
-                } == true
+                }
+            }
+        // On the agent display nothing came in between since the look just taken.
+        val again = if (answer == GestureAnswer.REFUSED && !agentDisplay) look.at(start) else null
         return when {
-            dispatched -> {
+            answer == GestureAnswer.COMPLETED -> {
                 Result.Done(Via.GESTURE)
             }
 
-            injector?.stroke(displayId, stroke) == true -> {
-                Result.Done(Via.INJECTED)
-            }
-
-            agentDisplay && injector == null -> {
-                Result.NotDone(
-                    "the $what needs the privileged helper on the background display",
+            answer == GestureAnswer.CANCELLED -> {
+                mayHaveHappened(
+                    "the system cancelled the $what gesture after taking it",
                 )
             }
 
-            agentDisplay -> {
-                Result.NotDone("the privileged helper did not inject the $what")
+            answer == null -> {
+                mayHaveHappened("the $what gesture did not end in time")
+            }
+
+            again != null -> {
+                stale(what, start, again)
             }
 
             else -> {
-                Result.NotDone("the $what gesture was not accepted by the system")
+                injected(injector, displayId, stroke, what, agentDisplay)
             }
         }
     }
@@ -271,6 +328,102 @@ internal class Actuator(
     private companion object {
         /** HOME on the agent display (WP14 D16): there is no launcher there, the model switches apps itself. */
         const val NO_HOME = "there is no home screen on the background display; use phone_launch to switch apps"
+
+        /**
+         * A swipe that, on the display's pixels, ends within the touch slop of where it starts
+         * ([swipe]): fixed text, saying nothing of the screen.
+         */
+        const val SWIPE_IN_SLOP =
+            "on the display this swipe ends within the touch slop of where it starts, which makes it a " +
+                "tap or a long press there, so it was not made; use phone_tap for those"
+    }
+}
+
+/**
+ * Whether a swipe from [down] to [up], both on the display of [geometry], ends where it starts or
+ * within the slop of it by [rules] ([PressRules.withinSlopInPixels]) once both are rounded to the
+ * whole pixels the touch goes down and up on. A display that does not say how it takes touches is
+ * taken to have no touch slop of its own, so that only [PressRules.slop] counts; one too small to
+ * say one of ([TouchSurface.MIN_SIDE_PX]) only by its ends, and no [TouchSurface] is made for it.
+ */
+private fun withinSlop(
+    down: PixelPoint,
+    up: PixelPoint,
+    geometry: DisplayGeometry,
+    rules: PressRules,
+): Boolean {
+    val dx = up.x.roundToInt() - down.x.roundToInt()
+    val dy = up.y.roundToInt() - down.y.roundToInt()
+    if (dx == 0 && dy == 0) return true
+    val sized = geometry.width >= TouchSurface.MIN_SIDE_PX && geometry.height >= TouchSurface.MIN_SIDE_PX
+    val touch =
+        geometry.touch ?: if (sized) TouchSurface(geometry.width, geometry.height, 0, rules.longPressMs) else null
+    return touch?.let { rules.withinSlopInPixels(dx, dy, it) } == true
+}
+
+/**
+ * [stroke] made on [displayId] by the [helper], when there is one; [what] it is, on the agent
+ * display when [agentDisplay].
+ */
+private suspend fun injected(
+    helper: InputInjector?,
+    displayId: Int,
+    stroke: Stroke,
+    what: String,
+    agentDisplay: Boolean,
+): Actuator.Result =
+    if (helper?.stroke(displayId, stroke) == true) {
+        Actuator.Result.Done(Actuator.Via.INJECTED)
+    } else {
+        notInjected(what, agentDisplay, helper = helper != null)
+    }
+
+/** A gesture that may have happened, for the reason [why] says: it is not made again. */
+private fun mayHaveHappened(why: String): Actuator.Result.NotDone =
+    Actuator.Result.NotDone(
+        "$why, so it may have happened; it was not made again. Look at the screen before trying again",
+    )
+
+/**
+ * A [what] neither the system nor the helper made, on the agent display when [agentDisplay];
+ * [helper] when there is one.
+ */
+private fun notInjected(
+    what: String,
+    agentDisplay: Boolean,
+    helper: Boolean,
+): Actuator.Result.NotDone =
+    Actuator.Result.NotDone(
+        when {
+            agentDisplay && !helper -> "the $what needs the privileged helper on the background display"
+            agentDisplay -> "the privileged helper did not inject the $what"
+            else -> "the $what gesture was not accepted by the system"
+        },
+    )
+
+/** Logs that the [what] at [at] is stale just before it, for [reason], and says so. */
+private fun stale(
+    what: String,
+    at: PixelPoint,
+    reason: StaleReason,
+): Actuator.Result {
+    // Only the pixel and the reason: nothing of what the screen shows.
+    Log.i(AndroidScreen.TAG, "the $what at (${at.x.toInt()},${at.y.toInt()}) is stale just before it: $reason")
+    return Actuator.Result.Stale(reason)
+}
+
+/**
+ * A look at the display just before a touch at a pixel is made ([Actuator.tapAt]): why it must
+ * not be made now, or `null`.
+ */
+internal fun interface LastLook {
+    /** Why a touch at [pixel] must not be made now, or `null`. */
+    fun at(pixel: PixelPoint): StaleReason?
+
+    /** Ways to look. */
+    companion object {
+        /** No look: the touch is made. */
+        val NONE: LastLook = LastLook { null }
     }
 }
 
@@ -294,13 +447,24 @@ internal class NodeTarget(
 
 /** Where a press by ref goes ([NodeActions.press]). */
 internal sealed interface Press {
-    /** To [element] of the action's read, the one the planned snapshot gives it to; `null`: a gesture at the center. */
+    /**
+     * To [element] of the action's read, the one the planned snapshot gives it to; `null`: a
+     * gesture at [center], the pixel checked for it ([PointCheck.center]).
+     */
     class To(
         val element: ReadElement?,
+        val center: PixelPoint,
     ) : Press
 
-    /** The action's read gives it to another element than the planned snapshot does: it is not made. */
-    data object Elsewhere : Press
+    /**
+     * Not made, for [reason]: MOVED, the action's read gives it to another element than the
+     * planned snapshot does, or a touch at the center would reach something else there now;
+     * KEYBOARD, that touch would land on the soft keyboard; COVERED, on a window the policy never
+     * saw into there ([PointCheck]).
+     */
+    data class Elsewhere(
+        val reason: StaleReason,
+    ) : Press
 }
 
 /** Node-level decisions of [Actuator], free of service state. */
@@ -323,10 +487,10 @@ internal object NodeActions {
      *
      * Ancestors are those of the snapshot [detail] shows of [read] ([TreeRead.project]: each
      * [UiElement.parent] up), not the accessibility tree's: the rule the policy applies to the
-     * planned snapshot (on the re-check after an approval, it judges the screen S′ read for that
-     * instead; phase1 §3.3), and the action's read is at that snapshot's detail. When the screen
-     * changed since, so that the two give the press to different elements, [press] does not make
-     * it. A node the read leaves out (invisible, too small, or alike to the nearest kept one
+     * planned snapshot (on the re-check after an approval, to the screen S′ read for that, at the
+     * same detail; phase1 §3.3), and the action's read is at that snapshot's detail. When the
+     * screen changed since, so that the read gives the press to another element than either does,
+     * [press] does not make it. A node the read leaves out (invisible, too small, or alike to the nearest kept one
      * above) or [detail] does not show gets no node action and is not counted: the limit counts
      * elements of the snapshot, however many accessibility parents lie between, and is the 8 the
      * policy takes.
@@ -363,27 +527,36 @@ internal object NodeActions {
 
     /**
      * Where a press by ref on [aim] goes in [read], the action's read at [detail]: [Press.To] the
-     * element [pressTarget] gives it to in [read] when that is the element of the planned snapshot
-     * the same rule gives it to there (both none: a press at the center), else [Press.Elsewhere].
-     * The fresh element is told for a planned one by [Planned.carried], the pairing the ref was
-     * found by.
+     * element [pressTarget] gives it to in [read] when that is the element the same rule gives it
+     * to on the planned snapshot, and on the one the policy judged when that is another
+     * ([Aim.AtElement.plans]; both none: [center], the touch at the center of the element, a long
+     * press or not ([PointCheck.center]), when it would reach there what each of those screens
+     * shows, [PointCheck]; [ownPackage] is this app's), else [Press.Elsewhere]. The fresh element
+     * is told for an element of each by that screen's [Planned.carried], the pairing the ref was
+     * found by there.
      */
     fun press(
         aim: Aim.AtElement,
         read: TreeRead,
         detail: SnapshotDetail,
-        long: Boolean,
+        center: Touch,
+        ownPackage: String,
     ): Press {
-        val planned = aim.planned
-        val expected = pressTarget(planned.element, planned.elements, long)
+        val long = center.long
         val actual = pressTarget(aim.element, read, detail, long)
+        val at = read.elements.indexOfFirst { it === actual }
         val agrees =
-            if (actual == null) {
-                expected == null
-            } else {
-                expected != null && planned.carried[read.elements.indexOfFirst { it === actual }] == expected.ref
+            aim.plans.all { planned ->
+                val expected = pressTarget(planned.element, planned.elements, long)
+                if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
-        return if (agrees) Press.To(actual) else Press.Elsewhere
+        val screens = aim.plans.map(Planned::seen)
+        val atCenter = if (actual == null) PointCheck.check(screens, read, center, ownPackage) else null
+        return when {
+            !agrees -> Press.Elsewhere(StaleReason.MOVED)
+            atCenter != null -> Press.Elsewhere(atCenter)
+            else -> Press.To(actual, center.pixel)
+        }
     }
 
     /**

@@ -280,18 +280,6 @@ class PromptSurfaceTest {
         }
 
     @Test
-    fun `results - every reason a ref went stale`() =
-        runTest {
-            val text =
-                ActionOutcome.StaleReason.entries
-                    .map { reason ->
-                        val outcome = ActionOutcome(ActionOutcome.Status.StaleRef(reason), ActionOutcome.Effect.UNKNOWN)
-                        "$reason\n" + run("phone_tap", """{"screen":"s12","ref":"e7"}""", outcome)
-                    }.joinToString("\n\n=====\n\n")
-            Golden.assertMatches("results/tap-stale-reasons.expected.txt", text)
-        }
-
-    @Test
     fun `results - every effect of a done tap`() =
         runTest {
             val tap = """{"screen":"s12","ref":"e7"}"""
@@ -664,7 +652,7 @@ class PromptSurfaceTest {
  * sits as well as what the model reads. Without the `--- part` lines a file is the parts joined
  * by line breaks.
  */
-private fun ToolResult.surface(): String =
+internal fun ToolResult.surface(): String =
     content
         .mapIndexed { index, part ->
             val kind =

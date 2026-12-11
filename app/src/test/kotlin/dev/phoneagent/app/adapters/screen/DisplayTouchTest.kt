@@ -97,7 +97,7 @@ class DisplayTouchTest {
         runTest {
             fake.show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = port(host).act(UiAction.Key(SystemKey.BACK), on = null)
+            val outcome = port(host).act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
 
             assertEquals(touch, outcome.after?.touch)
         }

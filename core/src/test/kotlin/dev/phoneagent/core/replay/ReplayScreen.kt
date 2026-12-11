@@ -64,6 +64,7 @@ class ReplayScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome {
         val step =
             next(DevicePort.ACT) { recorded ->

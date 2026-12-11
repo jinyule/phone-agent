@@ -45,7 +45,7 @@ class SpillSameMillisecondTest {
         val move = rig.helper.move
         rig.helper.move = { task, display -> if (left-- > 0) false else move(task, display) }
         rig.inner.during = { rig.up(page) }
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
         rig.inner.during = {}
         rig.system.now = SINCE + 1_000
         rig.up(second)
@@ -64,7 +64,7 @@ class SpillSameMillisecondTest {
                 rig.up(rig.spill.copy(basePackage = CHAT, taskId = 8))
             }
 
-            rig.watch(this).act(rig.tap, null)
+            rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
         }
@@ -105,7 +105,7 @@ class SpillSameMillisecondTest {
             val watch = rig.watch(this)
             rig.helper.move = { _, _ -> false }
             rig.inner.during = { rig.up(page) }
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.inner.during = {}
             rig.system.now = page.at
             rig.up(page.copy())

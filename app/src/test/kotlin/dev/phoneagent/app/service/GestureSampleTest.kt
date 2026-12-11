@@ -92,7 +92,7 @@ class GestureSampleTest {
             val first = port.snapshot(SnapshotOptions()).touch
             val slow = port.snapshot(SnapshotOptions()).touch
             val faster = port.snapshot(SnapshotOptions()).touch
-            val after = port.act(UiAction.Key(SystemKey.BACK), on = null).after?.touch
+            val after = port.act(UiAction.Key(SystemKey.BACK), on = null, judged = null).after?.touch
 
             assertEquals(listOf(16, 66, 66, 66), listOf(first, slow, faster, after).map { it?.gestureSampleMs })
             assertEquals(TOUCH, first?.copy(gestureSampleMs = null))
@@ -107,7 +107,12 @@ class GestureSampleTest {
             val port = port(sampling(fake) { samples.removeFirst() }, SurfaceRef(0, SurfaceKind.MAIN))
             val planned = port.snapshot(SnapshotOptions())
 
-            val outcome = port.act(UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300), planned.id)
+            val outcome =
+                port.act(
+                    UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
+                    planned.id,
+                    judged = null,
+                )
 
             assertTrue("${outcome.status}", outcome.status is ActionOutcome.Status.Failed)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), fake.gestures)

@@ -85,7 +85,7 @@ class SystemBarsTest {
             val planned = port.snapshot()
             host.onGesture = { showApp("10:09") }
 
-            val outcome = port.act(UiAction.Tap(Target.Point(800, 525)), planned.id)
+            val outcome = port.act(UiAction.Tap(Target.Point(800, 525)), planned.id, judged = null)
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
         }
@@ -211,8 +211,9 @@ class SystemBarsTest {
 
         assertFalse(ScreenReader.isSystemBar(own, GEOMETRY, OWN))
         assertTrue("its window is read", read.elements.any { it.element.name == "Stop task" })
-        assertEquals(OWN, Aims.windowPackageAt(read, PixelPoint(950f, 1925f)))
-        assertEquals("a bar is still known as a window", SYSTEM_UI, Aims.windowPackageAt(read, PixelPoint(500f, 30f)))
+        assertTrue("its window is this app's", Aims.ownAt(read, PixelPoint(950f, 1925f), OWN))
+        val atTheBar = TouchWindows.at(read.touchWindows, PixelPoint(500f, 30f)).map { it.pkg }
+        assertEquals("a bar is still known as a window", listOf(SYSTEM_UI), atTheBar)
         assertEquals(setOf(STATUS_BAR), read.systemBars)
     }
 

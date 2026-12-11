@@ -1,6 +1,6 @@
 FORGOTTEN
 --- part 1: text ---
-编号过期了（the screen it was planned on is too old to check against），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（the screen it was planned or allowed on is too old to check against），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
@@ -12,19 +12,19 @@ WINDOW_CHANGED
 
 ROW_CHANGED
 --- part 1: text ---
-编号过期了（its row changed since it was planned; if that row's text keeps changing, use its position instead），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（its row changed since it was planned; read the screen again and use its new ref），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
 UNRELIABLE
 --- part 1: text ---
-编号过期了（it cannot be told apart reliably, because the screen was read only in part or its row is cut off; scroll it into view or use its position instead），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it cannot be told apart reliably, because the screen was read only in part or its row is cut off; if its row is cut off, scroll it into view, then read the screen again; a touch at its position will not reach it either），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
 MOVED
 --- part 1: text ---
-编号过期了（it moved or changed since it was planned），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it moved or changed since it was planned or allowed），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
@@ -36,4 +36,16 @@ AMBIGUOUS
 
 NOT_FOUND
 --- part 1: text ---
-编号过期了（it is no longer on the screen），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it is not on the screen now, or was not on the one it was allowed on），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+
+=====
+
+KEYBOARD
+--- part 1: text ---
+键盘盖住了这个元素的中心，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。
+
+=====
+
+COVERED
+--- part 1: text ---
+无法确认这个元素的中心会落在已核对的窗口内容上，这一步没有执行。返回和回主屏请用 phone_key。先 phone_observe 读最新一屏，再用新的 screen 和编号。

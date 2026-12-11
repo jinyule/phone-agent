@@ -223,7 +223,7 @@ class AndroidScreenTest {
                 true
             }
 
-            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id)
+            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
@@ -287,7 +287,7 @@ class AndroidScreenTest {
             val latest = screen.snapshot()
             host.onGesture = { show(button("OK", Rect(0, 1000, 500, 1100)), button("Done", Rect(0, 1200, 500, 1300))) }
 
-            val outcome = screen.act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = screen.act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
 
             assertEquals(listOf("Done"), outcome.diff?.added?.map { it.name })
             assertEquals(latest.id, outcome.diff?.base)
@@ -298,7 +298,7 @@ class AndroidScreenTest {
         runTest {
             show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
 
             assertNull(outcome.diff)
             assertEquals(0, analyzer.diffs)
@@ -312,7 +312,7 @@ class AndroidScreenTest {
             val screen = screen()
             val planned = screen.snapshot()
 
-            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id)
+            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id, judged = null)
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
         }
@@ -328,7 +328,7 @@ class AndroidScreenTest {
             val moved = tracked(button("OK", Rect(0, 1020, 500, 1120)))
             show(moved)
 
-            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id)
+            val outcome = screen.act(UiAction.Tap(planned.ref("OK")), planned.id, judged = null)
 
             assertStale(outcome.status)
             assertTrue(allNodes.all { it.log.actions.isEmpty() })
@@ -344,15 +344,15 @@ class AndroidScreenTest {
             val screen = screen()
             val planned = screen.snapshot()
 
-            val forgotten = screen.act(UiAction.Tap(planned.ref("OK")), SnapshotId("s99"))
+            val forgotten = screen.act(UiAction.Tap(planned.ref("OK")), SnapshotId("s99"), judged = null)
             assertStale(forgotten.status)
             assertEquals(
                 ActionOutcome.Status.Failed("element @${planned.ref("OK").ref.value} needs the screen id it came from"),
-                screen.act(UiAction.Tap(planned.ref("OK")), on = null).status,
+                screen.act(UiAction.Tap(planned.ref("OK")), on = null, judged = null).status,
             )
             assertEquals(
                 ActionOutcome.Status.Failed("screen s1 has no element @e7"),
-                screen.act(UiAction.Tap(Target.Ref(ElementRef("e7"))), planned.id).status,
+                screen.act(UiAction.Tap(Target.Ref(ElementRef("e7"))), planned.id, judged = null).status,
             )
         }
 
@@ -364,7 +364,7 @@ class AndroidScreenTest {
             val old = screen.snapshot()
             repeat(ScreenTimings().snapshotsKept) { screen.snapshot() }
 
-            assertStale(screen.act(UiAction.Tap(old.ref("OK")), old.id).status)
+            assertStale(screen.act(UiAction.Tap(old.ref("OK")), old.id, judged = null).status)
         }
 
     @Test
@@ -375,9 +375,9 @@ class AndroidScreenTest {
             val screen = screen()
             val planned = screen.snapshot()
 
-            val byRef = screen.act(UiAction.Tap(planned.ref("Stop task")), planned.id)
-            val byPoint = screen.act(UiAction.Tap(Target.Point(250, 525)), on = null)
-            val typing = screen.act(UiAction.Type(planned.ref("Stop task"), "x"), planned.id)
+            val byRef = screen.act(UiAction.Tap(planned.ref("Stop task")), planned.id, judged = null)
+            val byPoint = screen.act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
+            val typing = screen.act(UiAction.Type(planned.ref("Stop task"), "x"), planned.id, judged = null)
 
             for (outcome in listOf(byRef, byPoint, typing)) {
                 assertEquals(
@@ -394,12 +394,12 @@ class AndroidScreenTest {
         runTest {
             show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             val (display, strokes) = host.gestures.single()
             assertEquals(0, display)
-            assertEquals(listOf(PixelPoint(250.5f, 1051f)), strokes.single().points)
+            assertEquals(listOf(PixelPoint(250f, 1051f)), strokes.single().points)
         }
 
     @Test
@@ -426,13 +426,13 @@ class AndroidScreenTest {
                 screen(
                     displayId = 5,
                     injector = injector,
-                ).act(UiAction.Tap(Target.Point(250, 525)), on = null)
+                ).act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
             val (display, stroke) = injected.single()
             assertEquals(5, display)
-            assertEquals(listOf(PixelPoint(250.5f, 1051f)), stroke.points)
+            assertEquals(listOf(PixelPoint(250f, 1051f)), stroke.points)
             assertEquals(5, outcome.after?.surface?.displayId)
         }
 
@@ -449,7 +449,7 @@ class AndroidScreenTest {
                 )
             show(small, list)
 
-            val outcome = screen().act(UiAction.Scroll(null, Direction.DOWN), on = null)
+            val outcome = screen().act(UiAction.Scroll(null, Direction.DOWN), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(AccessibilityAction.ACTION_SCROLL_DOWN.id), list.log.ids)
@@ -461,7 +461,7 @@ class AndroidScreenTest {
         runTest {
             show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen().act(UiAction.Key(SystemKey.BACK), on = null)
+            val outcome = screen().act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(AccessibilityService.GLOBAL_ACTION_BACK), host.globalActions)
@@ -483,7 +483,7 @@ class AndroidScreenTest {
             val planned = screen.snapshot()
 
             // The fake field never shows the new text, so every level is tried in order.
-            val outcome = screen.act(UiAction.Type(planned.ref("Name"), "Ada"), planned.id)
+            val outcome = screen.act(UiAction.Type(planned.ref("Name"), "Ada"), planned.id, judged = null)
 
             assertEquals(
                 ActionOutcome.Status.Failed(
@@ -508,11 +508,11 @@ class AndroidScreenTest {
 
             assertEquals(
                 ActionOutcome.Status.Failed("that element is not a text field; tap it first"),
-                screen.act(UiAction.Type(planned.ref("OK"), "x"), planned.id).status,
+                screen.act(UiAction.Type(planned.ref("OK"), "x"), planned.id, judged = null).status,
             )
             assertEquals(
                 ActionOutcome.Status.Failed("there is no text field at that point"),
-                screen.act(UiAction.Type(Target.Point(250, 525), "x"), on = null).status,
+                screen.act(UiAction.Type(Target.Point(250, 525), "x"), on = null, judged = null).status,
             )
         }
 
@@ -521,7 +521,7 @@ class AndroidScreenTest {
         runTest {
             show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen().act(UiAction.SetWheel(Target.Point(1, 1), "7"), on = null)
+            val outcome = screen().act(UiAction.SetWheel(Target.Point(1, 1), "7"), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Failed("set_wheel is not supported on this screen yet"), outcome.status)
         }
@@ -533,7 +533,7 @@ class AndroidScreenTest {
             assertEquals("the accessibility service is not connected", (offline as ScreenUnavailableException).message)
 
             val gone = screen(displayId = 8)
-            val error = failureOf { gone.act(UiAction.Key(SystemKey.HOME), on = null) }
+            val error = failureOf { gone.act(UiAction.Key(SystemKey.HOME), on = null, judged = null) }
             assertEquals("display 8 does not exist", (error as ScreenUnavailableException).message)
         }
 
@@ -745,7 +745,7 @@ class AndroidScreenTest {
 
             var returned: ActionOutcome? = null
             var ended: Throwable? = null
-            val acting = launch { returned = screen.act(UiAction.Tap(planned.ref("OK")), planned.id) }
+            val acting = launch { returned = screen.act(UiAction.Tap(planned.ref("OK")), planned.id, judged = null) }
             acting.invokeOnCompletion { ended = it }
             runCurrent()
             assertTrue("the tap reached the device", host.gestures.isNotEmpty() || ok.log.actions.isNotEmpty())
@@ -797,7 +797,7 @@ class AndroidScreenTest {
 
                     val tapping = screen()
                     val planned = tapping.snapshot(SnapshotOptions(detail = detail))
-                    val tapped = tapping.act(UiAction.Tap(planned.ref("OK")), planned.id).after
+                    val tapped = tapping.act(UiAction.Tap(planned.ref("OK")), planned.id, judged = null).after
 
                     host.sizes = mapOf(0 to Size(GEOMETRY.width, GEOMETRY.height))
                     system.onStart = {

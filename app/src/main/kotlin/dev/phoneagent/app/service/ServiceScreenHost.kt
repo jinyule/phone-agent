@@ -27,6 +27,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.annotation.RequiresApi
 import androidx.core.util.size
 import dev.phoneagent.app.adapters.screen.A11yEvent
+import dev.phoneagent.app.adapters.screen.GestureAnswer
 import dev.phoneagent.app.adapters.screen.ImeConnection
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
@@ -149,7 +150,7 @@ internal class ServiceScreenHost(
     override suspend fun dispatchStrokes(
         displayId: Int,
         strokes: List<Stroke>,
-    ): Boolean {
+    ): GestureAnswer {
         val builder = GestureDescription.Builder().setDisplayId(displayId)
         for (stroke in strokes) {
             val path = Path()
@@ -162,14 +163,14 @@ internal class ServiceScreenHost(
             val callback =
                 object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription) {
-                        if (cont.isActive) cont.resume(true)
+                        if (cont.isActive) cont.resume(GestureAnswer.COMPLETED)
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription) {
-                        if (cont.isActive) cont.resume(false)
+                        if (cont.isActive) cont.resume(GestureAnswer.CANCELLED)
                     }
                 }
-            if (!service.dispatchGesture(gesture, callback, null) && cont.isActive) cont.resume(false)
+            if (!service.dispatchGesture(gesture, callback, null) && cont.isActive) cont.resume(GestureAnswer.REFUSED)
         }
     }
 

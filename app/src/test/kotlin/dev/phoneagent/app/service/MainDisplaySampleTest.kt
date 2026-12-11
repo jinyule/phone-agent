@@ -10,6 +10,7 @@ import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.APP
 import dev.phoneagent.app.adapters.screen.AndroidScreen
 import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.GestureAnswer
 import dev.phoneagent.app.adapters.screen.HelperInput
 import dev.phoneagent.app.adapters.screen.ImeConnection
 import dev.phoneagent.app.adapters.screen.InputInjector
@@ -32,9 +33,9 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ConfirmReason
-import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
@@ -101,7 +102,7 @@ class MainDisplaySampleTest {
             val planned = port.snapshot(SnapshotOptions())
             refreshRate(15f)
 
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.NAVIGATE to null, decide(planned))
             assertEquals(ActionOutcome.Status.Failed(SAMPLED_SLOWER), outcome.status)
@@ -136,13 +137,13 @@ class MainDisplaySampleTest {
         runTest {
             refreshRate(60f)
             sampleKnown = false
-            val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN), press = PressRules(gestureFrameMs = 70))
+            val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN), tuning = PolicyTuning(gestureFrameMs = 70))
             val snapshot = port.snapshot(SnapshotOptions())
             assertEquals(null, snapshot.touch?.gestureSampleMs)
             sampleKnown = true
             refreshRate(15f)
 
-            val outcome = port.act(held, snapshot.id)
+            val outcome = port.act(held, snapshot.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(MAIN_DISPLAY), fake.gestures.map { it.first })
@@ -157,7 +158,7 @@ class MainDisplaySampleTest {
             refreshRate(60f)
 
             val planned = port.snapshot(SnapshotOptions())
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.DELETE to ConfirmReason.DELETE, decide(planned))
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -173,7 +174,7 @@ class MainDisplaySampleTest {
             val planned = port.snapshot(SnapshotOptions())
             refreshRate(15f)
 
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.NAVIGATE to null, decide(planned))
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -199,7 +200,7 @@ class MainDisplaySampleTest {
         sampleKnown = true
         refreshRate(now)
         val gestures = fake.gestures.size
-        val outcome = port.act(held, snapshot.id)
+        val outcome = port.act(held, snapshot.id, judged = null)
         return outcome.status to fake.gestures.size - gestures
     }
 
@@ -225,13 +226,18 @@ class MainDisplaySampleTest {
     private fun TestScope.port(
         surface: SurfaceRef,
         injector: InputInjector? = null,
-        press: PressRules = PressRules(),
+        tuning: PolicyTuning = PolicyTuning(),
     ) = AndroidScreen(
         surface = surface,
         connection = { onDisplay(real) },
         system = TestSystem(),
         analyzer = RefDiffAnalyzer(),
-        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler), press = press),
+        options =
+            AndroidScreen.Options(
+                injector = injector,
+                io = StandardTestDispatcher(testScheduler),
+                tuning = tuning,
+            ),
     )
 
     /**
@@ -262,7 +268,7 @@ class MainDisplaySampleTest {
             override suspend fun dispatchStrokes(
                 displayId: Int,
                 strokes: List<Stroke>,
-            ): Boolean = fake.dispatchStrokes(displayId, strokes)
+            ): GestureAnswer = fake.dispatchStrokes(displayId, strokes)
 
             override fun performGlobalAction(action: Int): Boolean = fake.performGlobalAction(action)
 

@@ -133,7 +133,7 @@ class AgentLoopScreenBoundaryTest {
     fun `a write that ran without reading the screen back hides the screen from before it`() =
         runTest {
             val policy = ScriptedPolicy()
-            val tap = writing("tap") { it.act(UiAction.Key(SystemKey.BACK), on = null) }
+            val tap = writing("tap") { it.act(UiAction.Key(SystemKey.BACK), on = null, judged = null) }
             val screen = ScriptedScreen(snapshotOf("s1")).answers(unchanged)
             val harness = harness(listOf(look, tap), listOf("look", "tap", "press"), screen, policy)
             val loop = harness.start()
@@ -147,7 +147,7 @@ class AgentLoopScreenBoundaryTest {
     fun `an action or a launch without a read-back hides even the screen its call read first`() =
         runTest {
             for (move in listOf<suspend (ScreenPort) -> Unit>(
-                { it.act(UiAction.Key(SystemKey.BACK), on = null) },
+                { it.act(UiAction.Key(SystemKey.BACK), on = null, judged = null) },
                 { it.launch(LaunchTarget.App("com.example.chat")) },
             )) {
                 val policy = ScriptedPolicy()
@@ -170,7 +170,7 @@ class AgentLoopScreenBoundaryTest {
     fun `control - an action's read-back is the next call's screen`() =
         runTest {
             val policy = ScriptedPolicy()
-            val tap = writing("tap") { it.act(UiAction.Key(SystemKey.BACK), on = null) }
+            val tap = writing("tap") { it.act(UiAction.Key(SystemKey.BACK), on = null, judged = null) }
             val screen = ScriptedScreen(snapshotOf("s1"), snapshotOf("s3"))
             val harness = harness(listOf(look, tap), listOf("look", "tap", "press"), screen, policy)
             val loop = harness.start()

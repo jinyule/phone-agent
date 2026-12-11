@@ -32,11 +32,11 @@ class SpillWatchLateOrderTest {
      * call runs [atWatch]; reading the first watch's arrivals takes 2 ms.
      */
     private suspend fun SpillWatch.secondAction(
-        second: suspend SpillWatch.() -> ActionOutcome = { act(rig.tap, null) },
+        second: suspend SpillWatch.() -> ActionOutcome = { act(rig.tap, null, judged = null) },
         afterFirst: () -> Unit = {},
         atWatch: () -> Unit = {},
     ): ActionOutcome {
-        act(rig.tap, null)
+        act(rig.tap, null, judged = null)
         afterFirst()
         rig.system.now = SINCE + 3_000
         var watches = 0
@@ -129,11 +129,11 @@ class SpillWatchLateOrderTest {
             movesAnsweredWhereTheTaskWas()
             rig.inner.during = { rig.up(rig.spill) }
             val watch = rig.watch(this)
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.inner.during = {}
             rig.system.now = SINCE + 3_000
 
-            val outcome = watch.act(rig.tap, null)
+            val outcome = watch.act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
@@ -148,7 +148,7 @@ class SpillWatchLateOrderTest {
             rig.helper.onCall = {}
             rig.system.now = SINCE + 4_000
 
-            val outcome = watch.act(rig.tap, null)
+            val outcome = watch.act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
@@ -189,7 +189,7 @@ class SpillWatchLateOrderTest {
             // Taken 1 ms before the first window ends, the late check reads 2 ms later: the spill there is in
             // the second watch's window only, and that watch judges it.
             val watch = rig.watch(this)
-            watch.act(rig.tap, null)
+            watch.act(rig.tap, null, judged = null)
             rig.system.now = SINCE + 5_999
             var read = false
             rig.helper.onCall = { call ->
@@ -200,7 +200,7 @@ class SpillWatchLateOrderTest {
                 }
             }
 
-            val outcome = watch.act(rig.tap, null)
+            val outcome = watch.act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)

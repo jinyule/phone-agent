@@ -43,7 +43,7 @@ class SpillWatchMoveRecheckTest {
         runTest(timeout = 30.seconds) {
             userTakesTheSecondWhileTheFirstMoves()
 
-            rig.watch(this).act(rig.tap, null)
+            rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
             assertEquals(null, rig.helper.muted[OTHER])
@@ -55,7 +55,7 @@ class SpillWatchMoveRecheckTest {
         runTest(timeout = 30.seconds) {
             userTakesTheSecondWhileTheFirstMoves()
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
         }
@@ -67,7 +67,7 @@ class SpillWatchMoveRecheckTest {
             // The move back starts by listening to the display's events: the tap comes then.
             rig.host.onEvents = { rig.userTap(SINCE + 400, CHAT) }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
             assertEquals(emptyList<String>(), rig.held.mutes())
@@ -80,7 +80,7 @@ class SpillWatchMoveRecheckTest {
             rig.inner.during = { rig.up(rig.spill) }
             rig.host.onEvents = { rig.userTap(SINCE + 400, OTHER) }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
@@ -94,7 +94,7 @@ class SpillWatchMoveRecheckTest {
             rig.inner.during = { rig.up(rig.spill) }
             rig.host.onEvents = { rig.userTap(rig.spill.at - 1, CHAT) }
 
-            rig.watch(this).act(rig.tap, null)
+            rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
         }
@@ -106,7 +106,7 @@ class SpillWatchMoveRecheckTest {
             rig.inner.during = { rig.up(rig.spill) }
             rig.host.onEvents = { rig.host.userTaps.ownLaunch(SINCE + 100, CHAT) }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(emptyList<String>(), rig.moves)
             assertEquals(emptyList<String>(), rig.held.mutes())
@@ -125,7 +125,7 @@ class SpillWatchMoveRecheckTest {
                 if (call == "moveTask 7 $AGENT") rig.host.userTaps.ownLaunch(SINCE + 100, OTHER)
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
             assertEquals(listOf(CHAT), rig.held.mutes())
@@ -155,7 +155,7 @@ class SpillWatchMoveRecheckTest {
                     rig.host
                 }
 
-            val outcome = watch.act(rig.tap, null)
+            val outcome = watch.act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
             assertEquals("both tasks left", emptyList<String>(), rig.moves)

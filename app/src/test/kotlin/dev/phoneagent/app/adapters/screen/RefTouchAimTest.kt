@@ -62,7 +62,7 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val bar = planned.elements.single { it.name == BAR }
 
-            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id, judged = null)
 
             val down =
                 host.gestures
@@ -72,7 +72,7 @@ class RefTouchAimTest {
                     .points
                     .first()
             assertEquals("取消", downOn(halves, size, down))
-            assertEquals(PixelPoint(539.46f, 1047.6f), down)
+            assertEquals(PixelPoint(539f, 1047f), down)
             assertEquals(IntentKind.NAVIGATE to null, decide(tapOn(planned, bar.ref.value), planned))
             assertEquals(IntentKind.DELETE to ConfirmReason.DELETE, decide(tapAt(planned, 750, 436), planned))
         }
@@ -88,11 +88,11 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val bar = planned.elements.single { it.name == BAR }
 
-            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id, judged = null)
 
             val (xs, ys, _) = helper.strokes.single()
             assertEquals("取消", downOn(halves, size, PixelPoint(xs.first().toFloat(), ys.first().toFloat())))
-            assertEquals(180 to 729, xs.first() to ys.first())
+            assertEquals(180 to 728, xs.first() to ys.first())
             assertEquals(IntentKind.NAVIGATE to null, decide(tapOn(planned, bar.ref.value), planned))
             assertEquals(IntentKind.DELETE to ConfirmReason.DELETE, decide(tapAt(planned, 375, 455), planned))
         }
@@ -118,7 +118,7 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val element = planned.elements.single { it.name == THIN }
 
-            port.act(UiAction.Tap(Target.Ref(element.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(element.ref)), planned.id, judged = null)
 
             val down =
                 host.gestures
@@ -129,7 +129,7 @@ class RefTouchAimTest {
                     .first()
             assertEquals(500 to 501, element.bounds.left to element.bounds.right)
             assertEquals("删除", downOn(parts + (THIN to Rect(541, 1000, 543, 1100)), size, down))
-            assertEquals(PixelPoint(540.54f, 1047.6f), down)
+            assertEquals(PixelPoint(540f, 1047f), down)
             assertEquals(IntentKind.DELETE to ConfirmReason.DELETE, decide(tapOn(planned, element.ref.value), planned))
         }
 

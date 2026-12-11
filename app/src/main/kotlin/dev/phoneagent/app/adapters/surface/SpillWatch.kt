@@ -90,7 +90,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * packages.
  */
 internal class SpillWatch(
-    private val port: ScreenPort,
+    /** The port of [held]'s display it watches over. */
+    val port: ScreenPort,
     held: HeldDisplay,
     connection: () -> ScreenHost?,
     system: ScreenSystem,
@@ -123,7 +124,8 @@ internal class SpillWatch(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = watched { port.act(action, on) }
+        judged: SnapshotId?,
+    ): ActionOutcome = watched { port.act(action, on, judged) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
 

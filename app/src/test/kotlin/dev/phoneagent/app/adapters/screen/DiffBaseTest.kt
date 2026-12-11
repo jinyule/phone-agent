@@ -25,7 +25,14 @@ class DiffBaseTest {
             host.show(button("Bob", Rect(0, 1000, 500, 1100)))
             repeat(ScreenTimings().snapshotsKept) { port.snapshot() }
 
-            val outcome = port.act(UiAction.Tap(Target.Point(250, 525)), on = s1.id)
+            // A swipe that moves off the button, not a press: a tap at a point, or a swipe staying on
+            // what it went down on, would be checked against s1, and is stale when it is forgotten.
+            val outcome =
+                port.act(
+                    UiAction.Swipe(Target.Point(250, 525), Target.Point(250, 700), 300),
+                    on = s1.id,
+                    judged = null,
+                )
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertNull(outcome.diff)
@@ -52,7 +59,7 @@ class DiffBaseTest {
             val latest = port.snapshot()
             host.onGesture = { host.show(people("Alice", "Bob")) }
 
-            val outcome = port.act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = port.act(UiAction.Tap(Target.Point(250, 525)), on = null, judged = null)
 
             assertEquals(listOf("Bob"), outcome.diff?.added?.map { it.name })
             assertEquals(latest.id, outcome.diff?.base)

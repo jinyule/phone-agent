@@ -5,8 +5,11 @@ import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
+import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.LeasedScreen
 import dev.phoneagent.app.adapters.screen.RefDiffAnalyzer
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
@@ -24,6 +27,9 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class TaskPartsTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
+
+    /** A tuning of the policy other than the default. */
+    private val tuning = PolicyTuning(unknownReachCells = 1, gestureFrameMs = 70)
 
     @Test
     fun eachNewSessionHasItsOwnIdAndTheDirectoryNamedAfterIt() {
@@ -48,9 +54,31 @@ class TaskPartsTest {
 
     @Test
     fun aTaskDrivesTheMainDisplayWithoutHandOffSurfaces() {
-        val device = TaskDevice.of(context, SurfacePlan.Main(reason = null), TaskId("test-task"), RefDiffAnalyzer())
+        val device =
+            TaskDevice.of(
+                context,
+                SurfacePlan.Main(reason = null),
+                TaskId("test-task"),
+                RefDiffAnalyzer(),
+                tuning,
+            )
         assertEquals(SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN), device.screen.surface)
         assertNull(device.surfaces)
         assertTrue(device.apps is AndroidAppCatalog)
+    }
+
+    @Test
+    fun aTasksScreenJudgesSwipesByThePolicysTuningItIsGiven() {
+        val device =
+            TaskDevice.of(
+                context,
+                SurfacePlan.Main(reason = null),
+                TaskId("test-task"),
+                RefDiffAnalyzer(),
+                tuning,
+            )
+
+        val port = (device.screen as LeasedScreen).port as AndroidScreen
+        assertSame(tuning, port.tuning)
     }
 }

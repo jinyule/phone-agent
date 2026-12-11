@@ -80,7 +80,7 @@ class RowIdentityTest {
             val s1 = port.snapshot()
             host.show(shop(listOf("Lamp"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Kettle").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Kettle").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(adds.getValue("Lamp").clicked)
@@ -98,7 +98,7 @@ class RowIdentityTest {
             host.show(shop(listOf("Lamp"), top = 300 + ROW_PX))
 
             val s2 = port.snapshot()
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Kettle").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Kettle").ref)), s1.id, judged = null)
 
             assertFalse("Lamp's button is new", s2.addOf("Lamp").ref in s1.refs())
             assertStale(outcome.status)
@@ -145,7 +145,12 @@ class RowIdentityTest {
             val pause = button("Pause", Rect(400, 1400, 600, 1500), viewId = "pause")
             host.show(player("0:15", pause = pause))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Pause" }.ref)), s1.id)
+            val outcome =
+                port.act(
+                    UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Pause" }.ref)),
+                    s1.id,
+                    judged = null,
+                )
 
             assertStale(outcome.status)
             assertFalse(pause.clicked)
@@ -160,7 +165,12 @@ class RowIdentityTest {
             val s1 = port.snapshot()
             host.show(player("0:12", title = "Another song"))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Pause" }.ref)), s1.id)
+            val outcome =
+                port.act(
+                    UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Pause" }.ref)),
+                    s1.id,
+                    judged = null,
+                )
 
             assertStale(outcome.status)
             assertTrue(host.gestures.isEmpty())
@@ -175,7 +185,7 @@ class RowIdentityTest {
             val s1 = port.snapshot()
             host.show(shop(listOf("Lamp", "Kettle", "Toaster"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Toaster").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.addOf("Toaster").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertTrue(adds.values.none { it.clicked })
@@ -211,7 +221,7 @@ class RowIdentityTest {
             val s1 = port.snapshot()
             host.show(feed.list(listOf("${prefix}Ada"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("${prefix}Bob").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("${prefix}Bob").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(feed.likes.getValue("${prefix}Ada").clicked)
@@ -233,7 +243,7 @@ class RowIdentityTest {
             val adasLike = button("Like", Rect(700, 300, 1000, 400), viewId = "like")
             host.show(card("Ada", adasLike))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(adasLike.clicked)
@@ -261,7 +271,7 @@ class RowIdentityTest {
             val adasLike = button("Like", Rect(800, 1000, 1000, 1100), viewId = "like")
             host.show(page("@Ada", adasLike))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(bobsLike)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(bobsLike)), s1.id, judged = null)
             val s2 = port.snapshot()
 
             assertStale(outcome.status)
@@ -283,7 +293,7 @@ class RowIdentityTest {
             val s1 = port.snapshot()
             host.show(feed.list(listOf("Ada"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(feed.likes.getValue("Ada").clicked)

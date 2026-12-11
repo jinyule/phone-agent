@@ -57,6 +57,7 @@ class AgentLoopFailedActionTest {
         override suspend fun act(
             action: UiAction,
             on: SnapshotId?,
+            judged: SnapshotId?,
         ): ActionOutcome {
             reached++
             return move()
@@ -113,7 +114,11 @@ class AgentLoopFailedActionTest {
     @Test
     fun `an action or a launch the budget cut off hides the screen its call read first`() =
         runTest {
-            for (move in listOf<suspend (ScreenPort) -> Unit>({ it.act(back, on = null) }, { it.launch(chat) })) {
+            for (move in listOf<
+                suspend (
+                    ScreenPort,
+                ) -> Unit,
+            >({ it.act(back, on = null, judged = null) }, { it.launch(chat) })) {
                 val policy = ScriptedPolicy()
                 val screen = ScriptedMoves { awaitCancellation() }
                 val harness = harness(tap(timeoutMs = 1_000, moves = move), screen, policy)
@@ -136,7 +141,7 @@ class AgentLoopFailedActionTest {
         runTest {
             val policy = ScriptedPolicy()
             val screen = ScriptedMoves { throw ScreenUnavailableException("display 7 gone, sk-test-not-a-real-key") }
-            val harness = harness(tap { it.act(back, on = null) }, screen, policy)
+            val harness = harness(tap { it.act(back, on = null, judged = null) }, screen, policy)
             val loop = harness.start()
             loop.followup(text("看了再点"))
             loop.awaitPhase(Phase.Done)
@@ -156,7 +161,8 @@ class AgentLoopFailedActionTest {
         runTest {
             val policy = ScriptedPolicy()
             val screen = ScriptedMoves { awaitCancellation() }
-            val harness = harness(tap { withTimeoutOrNull(500) { it.act(back, on = null) } }, screen, policy)
+            val harness =
+                harness(tap { withTimeoutOrNull(500) { it.act(back, on = null, judged = null) } }, screen, policy)
             val loop = harness.start()
             loop.followup(text("看了再点"))
             loop.awaitPhase(Phase.Done)
@@ -184,7 +190,7 @@ class AgentLoopFailedActionTest {
                     withContext(NonCancellable) { delay(2_000) }
                     done
                 }
-            val harness = harness(tap(timeoutMs = 1_000) { it.act(back, on = null) }, screen, policy)
+            val harness = harness(tap(timeoutMs = 1_000) { it.act(back, on = null, judged = null) }, screen, policy)
             val loop = harness.start()
             loop.followup(text("看了再点"))
             loop.awaitPhase(Phase.Done)
@@ -203,7 +209,7 @@ class AgentLoopFailedActionTest {
                     acting.complete(Unit)
                     awaitCancellation()
                 }
-            val harness = harness(tap(timeoutMs = 1_000) { it.act(back, on = null) }, screen, policy)
+            val harness = harness(tap(timeoutMs = 1_000) { it.act(back, on = null, judged = null) }, screen, policy)
             val loop = harness.start()
             loop.followup(text("看了再点"))
             acting.await()
@@ -235,7 +241,8 @@ class AgentLoopFailedActionTest {
                     acting.complete(Unit)
                     awaitCancellation()
                 }
-            val harness = harness(tap(timeoutMs = 1_000) { it.act(back, on = null) }, screen, ScriptedPolicy())
+            val harness =
+                harness(tap(timeoutMs = 1_000) { it.act(back, on = null, judged = null) }, screen, ScriptedPolicy())
             val loop = harness.start()
             loop.followup(text("看了再点"))
             acting.await()
