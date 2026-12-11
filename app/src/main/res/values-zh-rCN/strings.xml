@@ -15,6 +15,8 @@
     <string name="settings_broken_title">模型设置无法使用</string>
     <string name="settings_broken_where">位置：%1$s</string>
     <string name="settings_broken_explain">什么都没有删除。重置会删掉已保存的服务商和它们的 key，然后需要重新设置模型。</string>
+    <string name="reset_left_settings">设置文件没能删掉，旧设置还在。请再试一次，或者在系统设置里清除本应用的存储。</string>
+    <string name="reset_left_keys">有些已保存的 key 没能删掉。它们已经不再使用，应用下次加载设置时会再试一次。</string>
     <string name="settings_reset">重置模型设置</string>
     <string name="settings_current">当前设置</string>
     <string name="settings_none">还没有设置模型。</string>
@@ -39,6 +41,8 @@
     <string name="settings_problem_main_without_tools">主模型没有通过工具调用测试。</string>
     <string name="settings_problem_vision_without_images">看图模型不能接收图片。</string>
     <string name="settings_problem_main_context_too_small">主模型的上下文长度太小，没法执行任务。</string>
+    <string name="settings_problem_context_below_server_threshold">有模型的上下文长度没有超过服务端压缩对话的阈值。</string>
+    <string name="settings_problem_key_in_settings">有服务商的 API key 出现在它的地址、请求头或模型名里。请重置，再重新设置这个服务商，这些地方不要填 key。</string>
 
     <!-- Model settings: form -->
     <string name="form_title">设置模型</string>
@@ -49,10 +53,12 @@
     <string name="form_auth_key">API Key</string>
     <string name="form_key">API Key</string>
     <string name="form_key_keep">留空则保留为这个地址保存的 key。</string>
+    <string name="hint_key_kept_across_protocols">换了协议也沿用这个地址已保存的 key，按新协议的方式发送。</string>
     <string name="form_base_url">地址（base URL）</string>
     <string name="form_protocol">协议</string>
     <string name="form_protocol_chat">Chat Completions</string>
     <string name="form_protocol_responses">Responses</string>
+    <string name="form_protocol_anthropic">Anthropic Messages</string>
     <string name="form_main_model">主模型</string>
     <string name="form_light_model">轻量模型（可选）</string>
     <string name="form_vision_model">看图模型（可选）</string>
@@ -63,17 +69,20 @@
     <string name="hint_short_key">这么短的 key 会让回复常被误拒；本地服务不需要认证时请选“无”。</string>
     <string name="hint_use_preset">这是 %1$s 的官方地址，建议改用对应的预设。</string>
     <string name="hint_use_preset_action">改用预设</string>
+    <string name="hint_server_side_on">使用 Claude API 时，请求会打开服务端的上下文压缩；模型支持时，还会打开拒答后由服务端换用的备用模型。</string>
 
     <!-- Model settings: what keeps a form from being tested -->
     <string name="problem_main_model_missing">请填写主模型。</string>
     <string name="problem_model_id_invalid">有模型名太长或含控制字符。</string>
     <string name="problem_key_missing">请填写 API Key，或者选“无”。</string>
     <string name="problem_key_not_header_safe">API Key 里有无法发送的字符。</string>
+    <string name="problem_key_in_other_field">模型名、地址或请求头里也有这个 API Key。请从那里删掉：这些内容会原样发出、显示和保存。</string>
     <string name="problem_base_url_invalid">地址要写成 https://host[:端口][/path]，端口在 1 到 65535 之间，末尾不带斜杠；只有本地服务可以用 http。</string>
     <string name="problem_header_invalid">有请求头的名字像凭据，或者值无法发送。</string>
     <string name="problem_unknown_preset">不认识这个预设。</string>
     <string name="problem_protocol_unsupported">这个协议还不能调用。</string>
     <string name="problem_context_invalid">上下文长度太小。请填写主模型的上下文长度（token 数），或者留空。</string>
+    <string name="problem_context_below_compaction">在 Claude API 上，对话超过 %1$d 个 token 时由服务端压缩。请填写更大的上下文长度，或者留空。</string>
     <string name="problem_vision_needs_images">看图模型必须能接收图片。</string>
     <string name="problem_not_sendable">地址或某个请求头无法发送。没有保存任何内容。</string>
 
@@ -87,6 +96,8 @@
     <string name="result_not_run">未进行</string>
     <string name="result_no_listing">服务商没有模型列表接口；试调用会检查地址。</string>
     <string name="result_not_listed">模型列表里没有这个模型。</string>
+    <string name="result_window_below_floor">模型列表给 %1$s 的上下文长度太小，跑不起来。列表给的：%2$d；最少需要：%3$d。请换一个模型。</string>
+    <string name="result_window_below_floor_hidden">模型列表给 %1$s 的上下文长度太小，跑不起来。请换一个模型。</string>
     <string name="result_saved">已保存。</string>
     <string name="result_not_saved_key">测试都通过了，但 key 没能保存。之前的设置保持不变。</string>
     <string name="result_not_saved_settings">测试都通过了，但设置没能写入。之前的设置保持不变。</string>
@@ -100,6 +111,10 @@
     <string name="size_bytes">%1$d 字节</string>
     <string name="reason_credential_echoed">回复里出现了 key，所以被拒绝。请换一个 key；服务不需要 key 时请选“无”。</string>
     <string name="reason_credential_in_trial">这个 key 本身就是试调用请求的一部分，任何正确的回复都会重复它。请换一个 key；服务不需要 key 时请选“无”。</string>
+    <string name="trial_not_finished">回复没有正常结束（停止原因：%1$s），试调用不算通过。请再试一次。</string>
+    <string name="trial_no_tool_call">模型直接用文字回答，没有调用工具。文字长度：%1$d。请换一个能调用工具的模型。</string>
+    <string name="trial_written_as_text">模型把工具调用写进了回答文字里，没有真正调用工具。请换一个能调用工具的模型。</string>
+    <string name="trial_wrong_arguments">模型调用了工具，但没有带上要求它回传的 token。请再试一次，或换一个模型。</string>
 
     <!-- Model errors, by kind -->
     <string name="kind_auth">key 被拒绝。</string>

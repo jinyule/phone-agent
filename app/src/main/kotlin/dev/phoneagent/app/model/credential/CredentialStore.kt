@@ -12,11 +12,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.security.MessageDigest
 
 /**
  * The API keys of the configured providers (model-layer §2, §4.1), one file per [SecretRef] in
- * [dir], sealed by [cipher]. The app keeps [dir] in `noBackupFilesDir`, while the non-secret
+ * [directory], sealed by [cipher]. The app keeps it in `noBackupFilesDir`, while the non-secret
  * settings live in `filesDir`: the manifest turns backup and device transfer off, but if settings
  * ever arrive without their keys (a restore, a cleared Keystore), every key reads as
  * [CredentialStatus.UNREADABLE] or [CredentialStatus.MISSING] and the UI asks for it again. A key
@@ -27,12 +30,25 @@ import java.security.MessageDigest
  * open. Files are named by the SHA-256 of the ref and replaced atomically ([writeAtomically]).
  *
  * Keys never reach logs, exception messages or `toString`: failures name the ref only.
+ *
+ * [directory] is resolved when a key is first read, written or listed, not when the store is made:
+ * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status],
+ * [statusAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
  */
 internal class CredentialStore(
-    private val dir: File,
+    private val directory: Lazy<File>,
     private val cipher: SecretCipher,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : CredentialResolver {
+    /** A store in [dir], which is already known. */
+    constructor(
+        dir: File,
+        cipher: SecretCipher,
+        io: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(lazyOf(dir), cipher, io)
+
+    private val dir: File get() = directory.value
+
     /**
      * Stores [key] under [ref], replacing what was there. Throws when it cannot be sealed (Keystore)
      * or written ([IOException]); the previous file then stays.
@@ -70,17 +86,47 @@ internal class CredentialStore(
         }
 
     /**
+     * The [status] of the key under [ref], and whether [test] holds for it, from one decryption: a
+     * key is [CredentialStatus.PRESENT] only when this very read tested it. A key that cannot be
+     * read is never tested (`false`).
+     */
+    fun statusAnd(
+        ref: SecretRef,
+        test: (String) -> Boolean,
+    ): Pair<CredentialStatus, Boolean> =
+        when (val read = read(ref)) {
+            is Read.Key -> {
+                try {
+                    CredentialStatus.PRESENT to test(read.plain.toString(Charsets.UTF_8))
+                } finally {
+                    read.plain.fill(0)
+                }
+            }
+
+            Read.Missing -> {
+                CredentialStatus.MISSING to false
+            }
+
+            Read.Unreadable -> {
+                CredentialStatus.UNREADABLE to false
+            }
+        }
+
+    /**
      * Deletes every stored key whose ref is not in [keep]: what a save interrupted between writing
      * a new key and the settings, or between the settings and deleting the old key, leaves behind.
-     * Only called once settings have loaded successfully.
+     * Only called once settings have loaded successfully. Returns whether none of them is left: a
+     * key that could not be deleted, or not even looked up, stays, unused, for the next call. No
+     * directory means no keys; a directory that cannot be listed or reached (its parent not
+     * searchable) may still hold some, so that is `false`.
      */
-    fun retainOnly(keep: Set<SecretRef>) {
+    fun retainOnly(keep: Set<SecretRef>): Boolean {
         val kept = keep.mapTo(HashSet()) { fileOf(it).name }
-        dir
-            .listFiles()
-            .orEmpty()
+        val files = filesIn(dir) ?: return false
+        return files
             .filter { STORED_NAME.matches(it.name.removeSuffix(TEMP_SUFFIX)) && it.name !in kept }
-            .forEach { it.delete() }
+            .map(::deleted)
+            .all { it }
     }
 
     /**
@@ -127,18 +173,15 @@ internal class CredentialStore(
     private fun decoded(
         ref: SecretRef,
         bytes: ByteArray,
-    ): Read = CredentialFormat.decode(bytes)?.let { opened(it, ref) } ?: Read.Unreadable
-
-    private fun opened(
-        sealed: Sealed,
-        ref: SecretRef,
-    ): Read =
-        try {
+    ): Read {
+        val sealed = CredentialFormat.decode(bytes) ?: return Read.Unreadable
+        return try {
             Read.Key(cipher.open(sealed, aad(ref)))
         } catch (ignoredUnreadable: CipherUnreadable) {
             // Reported as a status; its class-only message adds nothing for the user.
             Read.Unreadable
         }
+    }
 
     private fun fileOf(ref: SecretRef): File = File(dir, sha256Hex(ref.value) + SUFFIX)
 
@@ -186,6 +229,32 @@ internal object CredentialFormat {
             Sealed(bytes.copyOfRange(1, 1 + IV_BYTES), bytes.copyOfRange(1 + IV_BYTES, bytes.size))
         }
 }
+
+/**
+ * Whether [file] is gone: deleted now, or not there. One that cannot be deleted, or not even looked
+ * up (its directory not searchable), may still be there.
+ */
+private fun deleted(file: File): Boolean {
+    try {
+        Files.deleteIfExists(file.toPath())
+    } catch (ignoredLeft: IOException) {
+        // Access denied included: the key may be left, and the next call tries again.
+        return false
+    }
+    return true
+}
+
+/** The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached. */
+private fun filesIn(dir: File): List<File>? =
+    try {
+        Files.newDirectoryStream(dir.toPath()).use { entries -> entries.map(Path::toFile) }
+    } catch (ignoredNone: NoSuchFileException) {
+        // No directory: no keys.
+        emptyList()
+    } catch (ignoredUnlisted: IOException) {
+        // There, or not known to be gone, but it cannot be listed: keys may be left.
+        null
+    }
 
 private fun sha256Hex(text: String): String =
     MessageDigest

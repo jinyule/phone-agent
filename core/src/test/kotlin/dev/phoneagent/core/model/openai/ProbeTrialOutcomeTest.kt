@@ -1,6 +1,7 @@
 package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueError
 import dev.phoneagent.core.model.openai.Kit.enqueueSse
@@ -48,21 +49,34 @@ class ProbeTrialOutcomeTest {
             """{"choices":[{"index":0,"delta":{},"finish_reason":"$finishReason"}]}""",
         )
 
-    private fun assertUnfinished(result: ProbeResult) {
+    private fun assertUnfinished(
+        result: ProbeResult,
+        stop: StopReason,
+    ) {
         assertTrue(result is ProbeResult.Failed, "an unfinished reply verifies nothing")
         result as ProbeResult.Failed
         assertEquals(ProbeStep.TOOL_CALL, result.step)
         assertNull(result.kind)
-        assertTrue(result.message.contains("did not finish"), result.message)
+        assertNull(result.reason)
+        assertEquals(ProbeTrialProblem.NotFinished(stop), result.trial)
+        assertTrue(result.message.contains("did not finish normally (stop reason $stop)"), result.message)
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["""{"reason":"something_new"}""", "null", "{}", """{"reason":"max_output_tokens"}"""])
+    @ValueSource(strings = ["""{"reason":"something_new"}""", "null", "{}"])
     fun `an incomplete Responses reply does not pass the trial`(details: String) =
         runTest {
             server.enqueueError(404, "{}")
             server.enqueueSse(responsesReply("response.incomplete", "incomplete", details))
-            assertUnfinished(trial(ModelProtocol.OPENAI_RESPONSES))
+            assertUnfinished(trial(ModelProtocol.OPENAI_RESPONSES), StopReason.OTHER)
+        }
+
+    @Test
+    fun `a Responses reply cut at the output limit does not pass the trial`() =
+        runTest {
+            server.enqueueError(404, "{}")
+            server.enqueueSse(responsesReply("response.incomplete", "incomplete", """{"reason":"max_output_tokens"}"""))
+            assertUnfinished(trial(ModelProtocol.OPENAI_RESPONSES), StopReason.MAX_TOKENS)
         }
 
     @Test
@@ -70,7 +84,7 @@ class ProbeTrialOutcomeTest {
         runTest {
             server.enqueueError(404, "{}")
             server.enqueueSse(chatReply("length"))
-            assertUnfinished(trial(ModelProtocol.OPENAI_CHAT_COMPLETIONS))
+            assertUnfinished(trial(ModelProtocol.OPENAI_CHAT_COMPLETIONS), StopReason.MAX_TOKENS)
         }
 
     @Test
@@ -78,7 +92,7 @@ class ProbeTrialOutcomeTest {
         runTest {
             server.enqueueError(404, "{}")
             server.enqueueSse(chatReply("something_new"))
-            assertUnfinished(trial(ModelProtocol.OPENAI_CHAT_COMPLETIONS))
+            assertUnfinished(trial(ModelProtocol.OPENAI_CHAT_COMPLETIONS), StopReason.OTHER)
         }
 
     @Test

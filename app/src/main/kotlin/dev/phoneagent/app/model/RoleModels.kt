@@ -6,7 +6,6 @@ import dev.phoneagent.app.model.settings.StoredProvider
 import dev.phoneagent.core.model.BlobSource
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelRole
-import dev.phoneagent.core.model.openai.OpenAiAdapters
 
 /**
  * The [ChatModel] of each role from one snapshot of the model settings: [ModelRole.LIGHT] and
@@ -16,12 +15,13 @@ import dev.phoneagent.core.model.openai.OpenAiAdapters
  *
  * Bound to [settings] as they were when it was created: a model it makes freezes that snapshot's
  * profile, capabilities and request options, and the adapter freezes its mapping version
- * (model-layer §2), so changing the settings later only affects instances created afterwards.
+ * (model-layer §2), so changing the settings later only affects instances created afterwards. Each
+ * model is made by the adapter of its provider's protocol ([ModelAdapters]).
  * Throws [IllegalArgumentException] for settings that would not load ([ModelSettings.problem]).
  */
 internal class RoleModels(
     settings: ModelSettings,
-    private val adapters: OpenAiAdapters,
+    private val adapters: ModelAdapters,
 ) {
     private val snapshot: ModelSettings =
         settings.copy(
@@ -49,13 +49,7 @@ internal class RoleModels(
         blobs: BlobSource,
     ): ChatModel {
         val target = target(role)
-        return adapters.model(
-            target.provider.profile,
-            target.model.id,
-            target.model.capabilities,
-            blobs,
-            target.provider.wire,
-        )
+        return adapters.model(target.provider, target.model, blobs)
     }
 }
 

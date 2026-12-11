@@ -10,12 +10,20 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 
 /**
- * [ModelSettings] in [file], replaced atomically ([writeAtomically]). Loading validates everything
- * ([ModelSettings.problem]) and never reads a broken file as empty settings.
+ * [ModelSettings] in [location], replaced atomically ([writeAtomically]). Loading validates
+ * everything ([ModelSettings.problem]) and never reads a broken file as empty settings.
+ *
+ * [location] is resolved on the first load, save or reset, not when this is made: making one does
+ * no disk I/O. Those three block; callers run them on a background thread.
  */
 internal class ModelSettingsFile(
-    private val file: File,
+    private val location: Lazy<File>,
 ) {
+    /** The settings in [file], which is already known. */
+    constructor(file: File) : this(lazyOf(file))
+
+    private val file: File get() = location.value
+
     /**
      * The settings on disk. Only a file that is not there is [SettingsLoad.Empty]; one that is there
      * but cannot be read (no permission, a directory in its place, a failed read) is broken, so

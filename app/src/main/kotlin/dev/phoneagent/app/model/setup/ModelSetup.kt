@@ -7,15 +7,17 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.settings.StoredProvider
-import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.app.model.settings.mainContextFloor
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProviderProbe
 import dev.phoneagent.core.model.openai.WireOptions
@@ -30,8 +32,10 @@ import java.util.UUID
 
 /**
  * "Test and save" of one provider form (model-layer §4.1). Every model the form names is checked
- * with core's [ProviderProbe] (list the models, then a real trial tool call), main model first,
- * each starting from the request options the previous one passed with. Only when all pass is
+ * with core's probe of the form's protocol (list the models, then a real trial tool call), main
+ * model first: [ProviderProbe] for the OpenAI protocols, each model starting from the request
+ * options the previous one passed with, and [AnthropicCheck] for Anthropic Messages, which
+ * negotiates nothing and saves no request options. Only when all pass is
  * anything written, in this order: the new key, then the settings (atomically), then the keys
  * no saved provider uses any more, then the caller is told what was saved. A crash in between
  * leaves only keys nobody references, which the next successful load deletes
@@ -49,7 +53,7 @@ import java.util.UUID
 internal class ModelSetup(
     private val credentials: CredentialStore,
     private val file: ModelSettingsFile,
-    private val probeWith: (CredentialResolver) -> ProviderProbe,
+    private val checks: ProviderChecks,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val newGeneration: () -> String = { UUID.randomUUID().toString().take(GENERATION_CHARS) },
 ) {
@@ -67,9 +71,9 @@ internal class ModelSetup(
         onSaved: (ModelSettings) -> Unit,
     ): SetupOutcome {
         val kept = withContext(io) { keptRef(form, current) }
-        val problems = FormCheck.problems(form, hasStoredKey = kept != null)
-        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems)
         val typed = form.typedKey.takeIf { form.auth == AuthChoice.API_KEY && it.isNotEmpty() }
+        val problems = FormCheck.problems(form, hasStoredKey = kept != null, key = sentKey(typed, kept))
+        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems, FormCheck.compactionFloor(form))
         val ref = typed?.let { SecretRef("api-key/${form.providerId}/${newGeneration()}") } ?: kept
         val credential = ref?.let { Credential.ApiKey(it) } ?: Credential.None
         val profile = form.profile(credential)
@@ -78,9 +82,15 @@ internal class ModelSetup(
         // read the socket): the caller may be the main thread, where Android refuses network.
         val run =
             withContext(io) {
-                val probe = probeWith(TrialCredentials(ref, typed, credentials))
+                val trialCredentials = TrialCredentials(ref, typed, credentials)
+                val trial =
+                    if (profile.protocol == ModelProtocol.ANTHROPIC_MESSAGES) {
+                        AnthropicTrial(profile, checks.anthropic(trialCredentials))
+                    } else {
+                        OpenAiTrial(profile, checks.openAi(trialCredentials))
+                    }
                 try {
-                    Trials(form, profile, probe, onModel, stored).run()
+                    Trials(form, profile, trial, onModel, stored).run()
                 } catch (ignoredUnsendable: IllegalArgumentException) {
                     // The HTTP client refused the address or a header the profile accepted (core checks
                     // both like the client does, so this is a disagreement): a form problem, not a crash.
@@ -101,6 +111,24 @@ internal class ModelSetup(
     ): SecretRef? =
         storedKeyRef(form, current)?.takeIf {
             form.typedKey.isEmpty() && credentials.status(it) == CredentialStatus.PRESENT
+        }
+
+    /** The key a run sends: [typed], else the stored one [kept] names. */
+    private suspend fun sentKey(
+        typed: String?,
+        kept: SecretRef?,
+    ): String? = typed ?: kept?.let { storedKey(it) }
+
+    /**
+     * The stored key [ref] names as it is sent ([asSent]), or `null` when it cannot be read: the
+     * trial then fails reading it, before it sends anything.
+     */
+    private suspend fun storedKey(ref: SecretRef): String? =
+        try {
+            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = false) }?.let(::asSent)
+        } catch (ignoredUnreadable: ModelError.Auth) {
+            // Reported by the trial, which reads it the same way; there is no key to compare.
+            null
         }
 
     /** The writes of a passed [run], as one step that cancellation does not cut short. */
@@ -175,70 +203,87 @@ internal class ModelSetup(
 }
 
 /**
- * The checks of one form, model by model; stops at the first failure. [stored] is the provider as
- * saved before, whose models' context windows are kept when nothing newer names them.
+ * The checks of one form, model by model, with [trial]; stops at the first failure. [stored] is the
+ * provider as saved before, whose models' context windows are kept when nothing newer names them.
  */
 private class Trials(
     private val form: ProviderForm,
     private val profile: ProviderProfile,
-    private val probe: ProviderProbe,
+    private val trial: ProtocolTrial,
     private val onModel: (ModelId) -> Unit,
     private val stored: StoredProvider?,
 ) {
     suspend fun run(): TrialRun {
-        var wire = WireOptions.defaultsFor(profile)
         val checks = mutableListOf<ModelCheck>()
         for (name in form.models) {
             val model = ModelId(name)
             onModel(model)
-            when (val result = probe.testAndSave(profile, model, initial(name), wire = wire)) {
-                is ProbeResult.Failed -> {
-                    checks += ModelCheck(model, rolesOf(name), result, null)
+            // One floor for every model, whatever its role: a smaller window would not load once the
+            // model is the main one. Core fails a listed window below it before the trial.
+            when (val report = trial.check(model, initial(name), mainContextFloor(profile, model))) {
+                is CheckReport.Failed -> {
+                    checks += ModelCheck(model, rolesOf(name), report, null)
                     return TrialRun.Failed(checks)
                 }
 
-                is ProbeResult.Passed -> {
-                    wire = result.wire
-                    checks += ModelCheck(model, rolesOf(name), result, listed(name, result))
+                is CheckReport.Passed -> {
+                    checks += ModelCheck(model, rolesOf(name), report, listed(name, report))
                 }
             }
         }
-        return TrialRun.Passed(checks, wire)
+        return TrialRun.Passed(checks, trial.wire)
     }
 
-    /** What the trial starts from: tools (it calls one), and the form's values. */
-    private fun initial(name: String) =
-        ModelCapabilities(
-            tools = true,
-            vision = name == visionTarget() && form.visionImages,
-            contextTokens = contextTokens(name, listed = null),
-        )
+    private fun entryOf(
+        name: String,
+        passed: CheckReport.Passed,
+    ): ListedEntry? = passed.models?.firstOrNull { it.id.value == name }
 
-    /** The verified capabilities, with what the listing says about the model where the form did not. */
+    /**
+     * What the trial starts from: what the protocol knows about the model ([ProtocolTrial.known]),
+     * else tools (it calls one); with the form's values.
+     */
+    private fun initial(name: String): ModelCapabilities {
+        val known = trial.known(ModelId(name))
+        val vision = known?.vision == true || (name == visionTarget() && form.visionImages)
+        val window = contextTokens(name, listed = null)
+        return known?.copy(vision = vision, contextTokens = window)
+            ?: ModelCapabilities(tools = true, vision = vision, contextTokens = window)
+    }
+
+    /**
+     * The verified capabilities, with what the listing says about the model where the form did
+     * not, and what the protocol knows where the listing does not.
+     */
     private fun listed(
         name: String,
-        passed: ProbeResult.Passed,
+        passed: CheckReport.Passed,
     ): ModelCapabilities {
-        val entry = passed.models?.firstOrNull { it.id.value == name }
-        val vision =
-            if (name == visionTarget()) form.visionImages || entry?.vision == true else entry?.vision ?: false
+        val entry = entryOf(name, passed)
+        val said = entry?.vision ?: trial.known(ModelId(name))?.vision
+        val vision = if (name == visionTarget()) form.visionImages || said == true else said ?: false
         return passed.capabilities.copy(vision = vision, contextTokens = contextTokens(name, entry?.contextTokens))
     }
 
     /**
      * The context window saved for [name] (the rule of [ProviderForm.contextTokens]): the form's
-     * value for the main model (checked against [MIN_CONTEXT_TOKENS] by [FormCheck]), else the
-     * first of the provider's [listed] value and the stored one that is at least
-     * [MIN_CONTEXT_TOKENS], else the default. A smaller one would not load once [name] is the main
-     * model ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
+     * value for the main model (checked against the floor by [FormCheck]), else the first of the
+     * provider's [listed] value (a smaller one has already failed the check: [ShortWindow]), the
+     * one the protocol knows and the stored one that is at least the floor, else the default. The
+     * floor is the main model's ([mainContextFloor]) for every model: a smaller window would not
+     * load once [name] is the main model
+     * ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
      */
     private fun contextTokens(
         name: String,
         listed: Int?,
-    ): Int =
-        form.contextTokens.takeIf { name == form.mainModel.trim() }
-            ?: listOfNotNull(listed, storedContextTokens(name)).firstOrNull { it >= MIN_CONTEXT_TOKENS }
+    ): Int {
+        val floor = mainContextFloor(profile, ModelId(name))
+        val known = trial.known(ModelId(name))?.contextTokens
+        return form.contextTokens.takeIf { name == form.mainModel.trim() }
+            ?: listOfNotNull(listed, known, storedContextTokens(name)).firstOrNull { it >= floor }
             ?: ProviderForm.DEFAULT_CONTEXT_TOKENS
+    }
 
     private fun storedContextTokens(name: String): Int? =
         stored
@@ -266,8 +311,74 @@ private sealed interface TrialRun {
 
     class Passed(
         override val checks: List<ModelCheck>,
-        val wire: WireOptions,
+        val wire: WireOptions?,
     ) : TrialRun
+}
+
+/** One protocol's check of a model, and what a passed run of them saves. */
+private interface ProtocolTrial {
+    /** The request options to save after the checks so far passed; `null` for a protocol that saves none. */
+    val wire: WireOptions?
+
+    /** What the protocol knows about [model] before any check (its preset's capabilities), or `null`. */
+    fun known(model: ModelId): ModelCapabilities?
+
+    /**
+     * Checks [model], starting from [capabilities]; a listed window below [floor] fails it at the
+     * listing, before the trial ([ShortWindow]).
+     */
+    suspend fun check(
+        model: ModelId,
+        capabilities: ModelCapabilities,
+        floor: Long,
+    ): CheckReport
+}
+
+/** The OpenAI protocols: each model starts from the request options the previous one passed with. */
+private class OpenAiTrial(
+    private val profile: ProviderProfile,
+    private val probe: ProviderProbe,
+) : ProtocolTrial {
+    override var wire: WireOptions = WireOptions.defaultsFor(profile)
+        private set
+
+    override fun known(model: ModelId): ModelCapabilities? = null
+
+    override suspend fun check(
+        model: ModelId,
+        capabilities: ModelCapabilities,
+        floor: Long,
+    ): CheckReport =
+        when (val result = probe.testAndSave(profile, model, capabilities, wire = wire, contextFloor = floor)) {
+            is ProbeResult.Failed -> {
+                CheckReport.of(result)
+            }
+
+            is ProbeResult.Passed -> {
+                wire = result.wire
+                CheckReport.of(result)
+            }
+        }
+}
+
+/**
+ * Anthropic Messages: the recommended settings of the endpoint and model
+ * ([dev.phoneagent.core.model.anthropic.AnthropicSettings.defaultsFor]), nothing negotiated, and
+ * nothing but the models saved. The preset's models start from its capabilities on any endpoint.
+ */
+private class AnthropicTrial(
+    private val profile: ProviderProfile,
+    private val probe: AnthropicCheck,
+) : ProtocolTrial {
+    override val wire: WireOptions? get() = null
+
+    override fun known(model: ModelId): ModelCapabilities? = AnthropicPresets.capabilities(model)
+
+    override suspend fun check(
+        model: ModelId,
+        capabilities: ModelCapabilities,
+        floor: Long,
+    ): CheckReport = CheckReport.of(probe.testAndSave(profile, model, capabilities, floor))
 }
 
 /**
@@ -307,7 +418,7 @@ private class TrialCredentials(
 internal data class ModelCheck(
     val model: ModelId,
     val roles: Set<ModelRole>,
-    val result: ProbeResult,
+    val result: CheckReport,
     val capabilities: ModelCapabilities?,
 )
 
@@ -320,9 +431,14 @@ internal sealed interface SetupOutcome {
      */
     data object SettingsBroken : SetupOutcome
 
-    /** The form cannot be tested; nothing was sent or written. */
+    /**
+     * The form cannot be tested; nothing was sent or written. [contextFloor] is the smallest
+     * context window the main model takes when [problems] holds
+     * [FormProblem.CONTEXT_BELOW_COMPACTION] (its text names the threshold one below), else `null`.
+     */
     data class Invalid(
         val problems: List<FormProblem>,
+        val contextFloor: Long? = null,
     ) : SetupOutcome
 
     /** A model failed its check (the last of [checks]); nothing was written. */

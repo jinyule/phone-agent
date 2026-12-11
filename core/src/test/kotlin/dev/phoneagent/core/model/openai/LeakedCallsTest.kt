@@ -219,10 +219,14 @@ class LeakedCallsTest {
                     "pa-1",
                     wire("qwen", setOf(LeakedCallFormat.TOOL_CALL_TAG)),
                 )
-            assertTrue(result is ProbeResult.Failed, result.toString())
-            result as ProbeResult.Failed
-            assertEquals(ProbeStep.TOOL_CALL, result.step)
-            assertNull(result.kind)
-            assertTrue(result.message.contains("text"), result.message)
+            assertEquals(
+                ProbeResult.Failed(
+                    ProbeStep.TOOL_CALL,
+                    null,
+                    "the model wrote the trial call into its answer text instead of calling the tool",
+                    trial = ProbeTrialProblem.WrittenAsText,
+                ),
+                result,
+            )
         }
 }

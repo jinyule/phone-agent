@@ -115,6 +115,50 @@ class ProviderProbeTest {
         }
 
     @Test
+    fun `a listed window below the caller's floor fails at the listing and sends no trial`() =
+        runTest {
+            fun withWindow(entry: String) =
+                MockResponse.Builder().body("""{"object":"list","data":[{"id":"test-model"$entry}]}""").build()
+
+            suspend fun floored(floor: Long? = 150_000L) =
+                probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "pa-1234", contextFloor = floor)
+            // At the floor, with no floor, not listed, without a window, without a listing: the trial runs.
+            val passing =
+                listOf(
+                    withWindow(""","context_length":150000""") to 150_000L,
+                    withWindow(""","context_length":1""") to null,
+                    MockResponse.Builder().body("""{"data":[{"id":"other","context_length":1}]}""").build() to 150_000L,
+                    withWindow("") to 150_000L,
+                    MockResponse
+                        .Builder()
+                        .code(404)
+                        .body("{}")
+                        .build() to 150_000L,
+                )
+            val results =
+                passing.map { (listed, floor) ->
+                    server.enqueue(listed)
+                    server.enqueueSse(trialCall("{\"token\":\"pa-1234\"}"))
+                    floored(floor).javaClass.simpleName
+                }
+            assertEquals(passing.map { "Passed" }, results)
+            assertEquals(2 * passing.size, server.requestCount)
+            // Below the floor: a trial that would pass is queued, and is not sent.
+            server.enqueue(withWindow(""","context_length":149999"""))
+            server.enqueueSse(trialCall("{\"token\":\"pa-1234\"}"))
+            assertEquals(
+                ProbeResult.Failed(
+                    ProbeStep.LIST_MODELS,
+                    null,
+                    "the listing gives test-model a context window of 149999; it needs at least 150000",
+                    window = WindowBelowFloor(Kit.MODEL, 149_999, 150_000L),
+                ),
+                floored(),
+            )
+            assertEquals(1 + 2 * passing.size, server.requestCount, "only the listing")
+        }
+
+    @Test
     fun `test and save turns off what the provider refuses and reports the shape that passed`() =
         runTest {
             server.enqueueError(404, "{}")
@@ -303,7 +347,11 @@ class ProviderProbeTest {
     @Test
     fun `answers that are not the trial call fail`() =
         runTest {
-            fun failure(result: ProbeResult) = (result as ProbeResult.Failed).also { assertNull(it.kind) }.message
+            fun failure(result: ProbeResult) =
+                (result as ProbeResult.Failed).also {
+                    assertNull(it.kind)
+                    assertNull(it.reason)
+                }
             server.enqueueError(404, "{}")
             server.enqueueSse(
                 Kit.sse(
@@ -311,9 +359,15 @@ class ProviderProbeTest {
                 ),
             )
             // What was wrong and how long the text was; nothing of the reply is quoted.
+            val answered = failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t"))
             assertEquals(
-                "the model answered without calling the trial tool, with 19 characters of text",
-                failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t")),
+                ProbeResult.Failed(
+                    ProbeStep.TOOL_CALL,
+                    null,
+                    "the model answered without calling the trial tool, with 19 characters of text",
+                    trial = ProbeTrialProblem.NoToolCall(19),
+                ),
+                answered,
             )
             val arguments =
                 mapOf(
@@ -323,15 +377,19 @@ class ProviderProbeTest {
                     "[\"t\"]" to "an array",
                     "{token=t" to "not JSON (8 characters)",
                 )
-            for ((args, shape) in arguments) {
-                server.enqueueError(404, "{}")
-                server.enqueueSse(trialCall(args))
-                assertEquals(
-                    "the trial tool got arguments that are $shape, not the token it was asked for",
-                    failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t")),
-                    args,
-                )
-            }
+            val failures =
+                arguments.map { (args, shape) ->
+                    server.enqueueError(404, "{}")
+                    server.enqueueSse(trialCall(args))
+                    val failed = failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t"))
+                    assertEquals(
+                        "the trial tool got arguments that are $shape, not the token it was asked for",
+                        failed.message,
+                        args,
+                    )
+                    failed.trial
+                }
+            assertEquals(List(arguments.size) { ProbeTrialProblem.WrongArguments }, failures)
         }
 
     @Test

@@ -9,6 +9,7 @@ import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.openai.ProviderPresets
 import dev.phoneagent.core.model.openai.WireOptions
 import java.io.File
@@ -56,6 +57,44 @@ internal object SettingsFixtures {
             baseUrl = "http://192.168.1.5:11434/v1",
             credential = Credential.None,
         )
+
+    val CLAUDE_REF = SecretRef("api-key/anthropic/0a1b2c3d")
+    val CLAUDE: ProviderId = ProviderId(AnthropicPresets.ID)
+    val OPUS: ModelId = AnthropicPresets.MAIN_MODEL
+    val HAIKU: ModelId = AnthropicPresets.LIGHT_MODEL
+
+    /** The Anthropic preset on the Claude API, with a key. */
+    val claude: ProviderProfile = AnthropicPresets.profile(CLAUDE, Credential.ApiKey(CLAUDE_REF))
+
+    /** A custom Anthropic Messages gateway on loopback without a key. */
+    val gateway: ProviderProfile =
+        ProviderProfile(
+            id = ProviderId("custom"),
+            displayName = "127.0.0.1",
+            protocol = ModelProtocol.ANTHROPIC_MESSAGES,
+            baseUrl = "http://127.0.0.1:3425",
+            credential = Credential.None,
+        )
+
+    /** [id] as "test and save" stores a model the Anthropic preset knows, with a window of [tokens]. */
+    fun claudeModel(
+        id: ModelId,
+        tokens: Int = 1_000_000,
+    ): StoredModel =
+        StoredModel(
+            id,
+            checkNotNull(AnthropicPresets.capabilities(id)).copy(
+                contextTokens = tokens,
+                verified = setOf(VerifiedCapability.TOOL_CALL),
+            ),
+        )
+
+    /** Settings with one Anthropic Messages provider, [profile], serving [models]; [OPUS] is the main model. */
+    fun anthropic(
+        profile: ProviderProfile = claude,
+        models: List<StoredModel> = listOf(claudeModel(OPUS), claudeModel(HAIKU)),
+        roles: Map<ModelRole, RoleBinding> = mapOf(ModelRole.MAIN to RoleBinding(profile.id, OPUS)),
+    ): ModelSettings = ModelSettings(providers = listOf(StoredProvider(profile, null, models)), roles = roles)
 
     /** Makes [file] hold [text] that this process cannot read (checked: a run as root fails here, loudly). */
     fun unreadable(

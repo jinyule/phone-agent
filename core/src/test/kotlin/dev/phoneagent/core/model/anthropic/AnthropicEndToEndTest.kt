@@ -10,6 +10,7 @@ import dev.phoneagent.core.model.CredentialKind
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.PromptBlock
@@ -66,17 +67,19 @@ import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Small live checks against an Anthropic Messages endpoint; skipped unless
- * `PA_E2E_ANTHROPIC_BASE_URL`, `PA_E2E_ANTHROPIC_KEY` and `PA_E2E_ANTHROPIC_MODEL` are set. Run
+ * Small live checks against an Anthropic Messages endpoint. `PA_E2E_ANTHROPIC_BASE_URL` turns them
+ * on (skipped without it); once on, `PA_E2E_ANTHROPIC_MODEL` is required and its absence fails
+ * every check with a fixed message; `PA_E2E_ANTHROPIC_KEY` is optional (unset or blank: no key). Run
  * against a gateway that converts Messages to another model, they check the wire format (text,
  * streaming, a tool round trip and a follow-up whose requests are derived from a session log, an
- * image, append-only history), not Claude's own behavior: thinking signatures, cache hits,
- * refusals and fallbacks are covered by the stream fixtures.
+ * image, append-only history, "test and save"), not Claude's own behavior: thinking signatures,
+ * cache hits, refusals and fallbacks are covered by the stream fixtures.
  *
- * Five model calls. One run sends at most `PA_E2E_MAX_REQUESTS` (default 6) requests; a rate limit
- * or quota error stops every remaining check, and nothing is retried. Each call prints one `e2e:`
- * line; raw streams (key masked) go to `build/e2e-anthropic/` for review. Assertion messages never
- * quote what the server sent.
+ * Five model calls, and "test and save" (a model listing and a trial call): seven requests. One
+ * run sends at most `PA_E2E_MAX_REQUESTS` (default 8) requests; a rate limit or quota error stops
+ * every remaining check, and nothing is retried. Each call prints one `e2e:` line; raw responses
+ * (key masked) go to `build/e2e-anthropic/` for review. Assertion messages never quote what the
+ * server sent.
  */
 @EnabledIfEnvironmentVariable(named = "PA_E2E_ANTHROPIC_BASE_URL", matches = ".+")
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
@@ -91,7 +94,7 @@ class AnthropicEndToEndTest {
             .client()
             .newBuilder()
             .addInterceptor { chain ->
-                if (chain.request().method == "POST" && sent.incrementAndGet() > budget) {
+                if (sent.incrementAndGet() > budget) {
                     throw IOException("e2e budget of $budget requests used up; not sending")
                 }
                 chain.proceed(chain.request())
@@ -99,7 +102,12 @@ class AnthropicEndToEndTest {
             .build()
 
     private val profile = Kit.profile(checkNotNull(env["PA_E2E_ANTHROPIC_BASE_URL"]).removeSuffix("/"))
-    private val modelId = ModelId(env.getValue("PA_E2E_ANTHROPIC_MODEL"))
+    private val modelId =
+        ModelId(
+            checkNotNull(env["PA_E2E_ANTHROPIC_MODEL"]) {
+                "PA_E2E_ANTHROPIC_MODEL is required with PA_E2E_ANTHROPIC_BASE_URL"
+            },
+        )
 
     /**
      * The preset's facts for a model it knows (the default compaction trigger must lie below the
@@ -289,6 +297,29 @@ class AnthropicEndToEndTest {
             assertTrue(text.contains("红") || text.contains("red"), "the answer names the colour (value not shown)")
         }
 
+    @Test
+    @Order(4)
+    fun `test and save lists the models and passes the trial call`() =
+        runTest(timeout = TIMEOUT) {
+            assumeFalse(stopped, "an earlier call hit a rate limit or quota; not calling again")
+            val result = Kit.adapters(Keys(key), http).probe().testAndSave(profile, modelId, capabilities)
+            val outcome =
+                when (result) {
+                    is AnthropicProbeResult.Passed -> {
+                        "passed listed=${result.candidateListed} models=${result.models?.size} " +
+                            "verified=${result.capabilities.verified}"
+                    }
+
+                    is AnthropicProbeResult.Failed -> {
+                        "failed step=${result.step} kind=${result.kind} reason=${result.reason} ${result.message}"
+                    }
+                }
+            report("e2e: test and save model=$modelId $outcome")
+            val kind = (result as? AnthropicProbeResult.Failed)?.kind
+            if (kind == ModelErrorKind.RATE_LIMITED || kind == ModelErrorKind.QUOTA_EXCEEDED) stopped = true
+            assertTrue(result is AnthropicProbeResult.Passed, "test and save passes (the e2e line says why not)")
+        }
+
     /**
      * model-layer §6: a request, without its moving cache breakpoints, has the system and tools of
      * the one before it, whose message blocks (each with its role: consecutive messages of a role
@@ -371,7 +402,7 @@ class AnthropicEndToEndTest {
 
     private companion object {
         const val ASK = "巴黎现在天气怎么样？请调用 get_weather 工具，reason 填“查天气”。"
-        const val DEFAULT_BUDGET = 6
+        const val DEFAULT_BUDGET = 8
         const val MAX_TOKENS = 4096
         const val SIDE = 64
         val TIMEOUT = 3.minutes

@@ -12,8 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
+import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.ShortWindow
+import dev.phoneagent.app.model.setup.TrialProblem
 
 /** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
 @Composable
@@ -34,6 +38,18 @@ internal fun RunResult(run: RunState) {
         RunState.Error -> {
             Text(stringResource(R.string.result_error), color = MaterialTheme.colorScheme.error)
         }
+
+        is RunState.ResetLeft -> {
+            ResetLeftovers(run)
+        }
+    }
+}
+
+/** What the last reset could not delete, one line each. */
+@Composable
+internal fun ResetLeftovers(run: RunState.ResetLeft) {
+    for (left in ResetLeftover.entries.filter { it in run.left }) {
+        Text(stringResource(resetLeftText(left)), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -41,11 +57,16 @@ internal fun RunResult(run: RunState) {
 private fun Outcome(outcome: SetupOutcome) {
     when (outcome) {
         is SetupOutcome.Invalid -> {
+            val floor = outcome.contextFloor
             for (problem in outcome.problems) {
-                Text(
-                    stringResource(problemText(problem)),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                // The one problem with a number: the threshold the check compared the window with.
+                val text =
+                    if (problem == FormProblem.CONTEXT_BELOW_COMPACTION && floor != null) {
+                        stringResource(problemText(problem), floor - 1)
+                    } else {
+                        stringResource(problemText(problem))
+                    }
+                Text(text, color = MaterialTheme.colorScheme.error)
             }
         }
 
@@ -110,5 +131,29 @@ private fun StepRow(line: StepLine) {
         Text(stringResource(pastLimitText(past.limit), stringResource(size.text, size.count)), color = color)
     }
     line.reason?.let { Text(stringResource(it), color = color) }
+    line.trial?.let { Text(trialText(it), color = color) }
+    line.window?.let { Text(windowText(it), color = color) }
     line.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
+
+/** What [window] says in the screen's language: with both numbers, or with neither when core left one out. */
+@Composable
+private fun windowText(window: ShortWindow): String {
+    val listed = window.listed
+    val floor = window.floor
+    return if (listed != null && floor != null) {
+        stringResource(R.string.result_window_below_floor, window.model.value, listed, floor)
+    } else {
+        stringResource(R.string.result_window_below_floor_hidden, window.model.value)
+    }
+}
+
+/** What [problem] says in the screen's language, with its stop reason or text length. */
+@Composable
+private fun trialText(problem: TrialProblem): String =
+    when (problem) {
+        is TrialProblem.NotFinished -> stringResource(R.string.trial_not_finished, problem.stop.name)
+        is TrialProblem.NoToolCall -> stringResource(R.string.trial_no_tool_call, problem.textChars)
+        TrialProblem.WrittenAsText -> stringResource(R.string.trial_written_as_text)
+        TrialProblem.WrongArguments -> stringResource(R.string.trial_wrong_arguments)
+    }

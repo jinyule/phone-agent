@@ -118,6 +118,26 @@ class CredentialStoreTest {
     }
 
     @Test
+    fun statusAndDecryptsOnceAndZeroesWhatItDecryptedAlsoWhenTheTestThrows() {
+        val opened = mutableListOf<ByteArray>()
+        val recording =
+            object : SecretCipher by cipher {
+                override fun open(
+                    sealed: Sealed,
+                    aad: ByteArray,
+                ): ByteArray = cipher.open(sealed, aad).also { opened += it }
+            }
+        val store = CredentialStore(dir, recording)
+        store.put(ref, KEY)
+        val tested = store.statusAnd(ref) { it == KEY }
+        val thrown = runCatching { store.statusAnd(ref) { throw TestFailed() } }.exceptionOrNull()
+        assertEquals(
+            listOf(CredentialStatus.PRESENT to true, true, 2, listOf(true, true)),
+            listOf(tested, thrown is TestFailed, opened.size, opened.map { bytes -> bytes.all { it == 0.toByte() } }),
+        )
+    }
+
+    @Test
     fun retainOnlyDeletesUnreferencedKeysAndInterruptedWrites() {
         store.put(ref, KEY)
         store.put(other, "sk-test-other-not-a-real-key")
@@ -138,7 +158,7 @@ class CredentialStoreTest {
 
     @Test
     fun retainOnlyWithoutADirectoryDoesNothing() {
-        store.retainOnly(emptySet())
+        assertTrue(store.retainOnly(emptySet()))
         assertFalse(dir.exists())
     }
 
@@ -184,4 +204,7 @@ class CredentialStoreTest {
     private companion object {
         const val KEY = "sk-test-not-a-real-key"
     }
+
+    /** What the test given to [CredentialStore.statusAnd] throws. */
+    private class TestFailed : RuntimeException()
 }

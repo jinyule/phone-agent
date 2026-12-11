@@ -14,10 +14,13 @@ import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.openai.ChatQuirks
 import dev.phoneagent.core.model.openai.LeakedCallFormat
 import dev.phoneagent.core.model.openai.WireOptions
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -82,17 +85,128 @@ class ModelSettingsTest {
         )
         val twice = provider(models = listOf(StoredModel(MAIN, verified), StoredModel(MAIN, verified)))
         assertEquals(
-            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers.deepseek"),
+            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers[0]"),
             problemOf(settings(providers = listOf(twice))),
+        )
+        val first = provider(profile = profile.copy(id = ProviderId("first")))
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers[1]"),
+            problemOf(settings(providers = listOf(first, twice))),
         )
     }
 
     @Test
-    fun aProtocolWithoutAnAdapterIsRefused() {
-        val anthropic = SettingsFixtures.local.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES)
-        val stored = provider(profile = anthropic, wire = WireOptions())
-        val settings = settings(listOf(stored), mapOf(ModelRole.MAIN to RoleBinding(anthropic.id, MAIN)))
-        assertEquals(SettingsProblemKind.UNSUPPORTED_PROTOCOL, problemOf(settings)?.kind)
+    fun everyProtocolAProfileCanUseHasAnAdapter() {
+        // UNSUPPORTED_PROTOCOL stays for a protocol core adds before the app has an adapter for it.
+        val possible =
+            ModelProtocol.entries.filter { protocol ->
+                runCatching { SettingsFixtures.local.copy(protocol = protocol) }.isSuccess
+            }
+        assertEquals(SUPPORTED_PROTOCOLS, possible.toSet())
+    }
+
+    @Test
+    fun anthropicProvidersRoundTripWithoutRequestOptions() {
+        for (profile in listOf(SettingsFixtures.claude, SettingsFixtures.gateway)) {
+            val settings =
+                SettingsFixtures.anthropic(
+                    profile = profile,
+                    roles =
+                        mapOf(
+                            ModelRole.MAIN to RoleBinding(profile.id, SettingsFixtures.OPUS),
+                            ModelRole.LIGHT to RoleBinding(profile.id, SettingsFixtures.HAIKU),
+                        ),
+                )
+            assertEquals(SettingsLoad.Loaded(settings), ModelSettingsFile.parse(text(settings)))
+            val stored = Json.parseToJsonElement(text(settings)).jsonObject
+            val provider = (stored["providers"] as JsonArray).single().jsonObject
+            assertEquals(JsonNull, provider["wire"])
+            assertEquals(JsonPrimitive(1), stored["version"])
+        }
+        assertEquals(setOf(SettingsFixtures.CLAUDE_REF), SettingsFixtures.anthropic().refs())
+    }
+
+    @Test
+    fun requestOptionsAreSavedExactlyForTheOpenAiProtocols() {
+        val claude = SettingsFixtures.anthropic().providers.single()
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
+            problemOf(SettingsFixtures.anthropic().copy(providers = listOf(claude.copy(wire = WireOptions())))),
+        )
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
+            problemOf(settings(listOf(provider().copy(wire = null)))),
+        )
+    }
+
+    @Test
+    fun aPresetMustBeOneOfItsProtocols() {
+        val claude = SettingsFixtures.anthropic().providers.single()
+        val chatClaude = claude.profile.copy(protocol = ModelProtocol.OPENAI_CHAT_COMPLETIONS)
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers[0]"),
+            problemOf(
+                SettingsFixtures.anthropic().copy(
+                    providers = listOf(claude.copy(profile = chatClaude, wire = WireOptions())),
+                ),
+            ),
+        )
+        val anthropicDeepseek =
+            profile.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES, reasoningField = null, echoReasoning = false)
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers[0]"),
+            problemOf(settings(listOf(provider(profile = anthropicDeepseek).copy(wire = null)))),
+        )
+    }
+
+    @Test
+    fun onTheClaudeApiTheMainWindowMustBeAboveTheCompactionThreshold() {
+        fun main(
+            profile: ProviderProfile,
+            tokens: Int,
+        ) = SettingsFixtures.anthropic(profile, listOf(SettingsFixtures.claudeModel(SettingsFixtures.OPUS, tokens)))
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL, "roles.MAIN"),
+            problemOf(main(SettingsFixtures.claude, 150_000)),
+        )
+        assertNull(problemOf(main(SettingsFixtures.claude, 150_001)))
+        assertNull("a gateway gets no compaction", problemOf(main(SettingsFixtures.gateway, 150_000)))
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL, "roles.MAIN"),
+            problemOf(main(SettingsFixtures.gateway, MIN_CONTEXT_TOKENS - 1)),
+        )
+        assertNull(problemOf(main(SettingsFixtures.gateway, MIN_CONTEXT_TOKENS)))
+        val unknown = ModelId("claude-opus-4-1")
+        val older =
+            SettingsFixtures.anthropic(
+                models = listOf(StoredModel(unknown, verified.copy(contextTokens = 150_000))),
+                roles = mapOf(ModelRole.MAIN to RoleBinding(SettingsFixtures.CLAUDE, unknown)),
+            )
+        assertNull("a model the preset does not know gets no compaction", problemOf(older))
+    }
+
+    @Test
+    fun onTheClaudeApiTheOtherRolesWindowsMustBeAboveTheCompactionThresholdToo() {
+        val small = SettingsFixtures.claudeModel(SettingsFixtures.HAIKU, 150_000)
+        for (role in listOf(ModelRole.LIGHT, ModelRole.VISION)) {
+            val roles =
+                mapOf(
+                    ModelRole.MAIN to RoleBinding(SettingsFixtures.CLAUDE, SettingsFixtures.OPUS),
+                    role to RoleBinding(SettingsFixtures.CLAUDE, SettingsFixtures.HAIKU),
+                )
+            val models = listOf(SettingsFixtures.claudeModel(SettingsFixtures.OPUS), small)
+            assertEquals(
+                SettingsProblem(SettingsProblemKind.CONTEXT_BELOW_SERVER_THRESHOLD, "roles.$role"),
+                problemOf(SettingsFixtures.anthropic(models = models, roles = roles)),
+            )
+            val onGateway =
+                SettingsFixtures.anthropic(
+                    SettingsFixtures.gateway,
+                    models,
+                    roles.mapValues { (_, binding) -> binding.copy(provider = SettingsFixtures.gateway.id) },
+                )
+            assertNull("a gateway gets no compaction", problemOf(onGateway))
+        }
     }
 
     @Test
@@ -108,7 +222,7 @@ class ModelSettingsTest {
         val recovers = WireOptions(chat = ChatQuirks(recoverLeakedCalls = setOf(LeakedCallFormat.TOOL_CALL_TAG)))
         for (wire in listOf(declares, recovers)) {
             assertEquals(
-                SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers.deepseek"),
+                SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
                 problemOf(settings(listOf(provider(wire = wire)))),
             )
         }

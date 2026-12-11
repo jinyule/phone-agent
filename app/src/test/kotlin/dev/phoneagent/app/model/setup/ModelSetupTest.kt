@@ -7,6 +7,8 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.app.ui.settings.StepState
+import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
@@ -16,8 +18,6 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.openai.OpenAiAdapters
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProbeStep
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,7 +65,7 @@ class ModelSetupTest {
         val check = outcome.checks.single()
         assertEquals(ModelId("main-model"), check.model)
         assertEquals(setOf(ModelRole.MAIN), check.roles)
-        assertTrue(check.result is ProbeResult.Passed)
+        assertTrue(check.result is CheckReport.Passed)
         assertEquals(
             listOf("GET /v1/models", "POST /v1/chat/completions"),
             provider.requests.map { "${it.method} ${it.path}" },
@@ -96,8 +96,8 @@ class ModelSetupTest {
     fun aFailedListingWritesNothingAndSaysWhichStep() {
         provider.listingStatus = 401
         val outcome = save(form) as SetupOutcome.Failed
-        val failed = outcome.checks.single().result as ProbeResult.Failed
-        assertEquals(ProbeStep.LIST_MODELS, failed.step)
+        val failed = outcome.checks.single().result as CheckReport.Failed
+        assertEquals(CheckStep.LIST_MODELS, failed.step)
         assertEquals(ModelErrorKind.AUTH, failed.kind)
         assertTrue(failed.message.contains("Invalid API key provided"))
         assertEquals(1, provider.requests.size)
@@ -108,7 +108,7 @@ class ModelSetupTest {
     fun aFailedTrialWritesNothingAndSaysWhichStep() {
         provider.trialStatus = 404
         val outcome = save(form) as SetupOutcome.Failed
-        assertEquals(ProbeStep.TOOL_CALL, (outcome.checks.single().result as ProbeResult.Failed).step)
+        assertEquals(CheckStep.TOOL_CALL, (outcome.checks.single().result as CheckReport.Failed).step)
         assertNothingWritten()
     }
 
@@ -159,7 +159,7 @@ class ModelSetupTest {
                         if (it.value == "small") provider.trialStatus = 400
                     }.also { assertEquals(listOf(ModelId("main-model"), ModelId("small")), checked) }
             } as SetupOutcome.Failed
-        assertEquals(listOf(true, false), outcome.checks.map { it.result is ProbeResult.Passed })
+        assertEquals(listOf(true, false), outcome.checks.map { it.result is CheckReport.Passed })
         assertNothingWritten()
     }
 
@@ -280,7 +280,8 @@ class ModelSetupTest {
         // Core now refuses what OkHttp refuses before any request, so no form reaches this; a resolver
         // stands in for a disagreement between the two, at the point the probe builds its request.
         val unsendable = CredentialResolver { _, _ -> throw IllegalArgumentException("refused like OkHttp refuses") }
-        val refusing = ModelServices(files, noBackup, cipher, probeWith = { OpenAiAdapters(unsendable).probe() })
+        val checks = ProviderChecks(openAi = { OpenAiAdapters(unsendable).probe() })
+        val refusing = ModelServices(files, noBackup, cipher, checks = checks)
         val outcome =
             runBlocking {
                 refusing.reload()
@@ -336,16 +337,48 @@ class ModelSetupTest {
     }
 
     @Test
-    fun aListedWindowTheLoopCannotTakeIsNotSavedForAnyModel() {
+    fun aListedWindowTheLoopCannotTakeFailsTheModelAndNothingIsSaved() {
         val tooSmall = MIN_CONTEXT_TOKENS - 1
         provider.listing =
             "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$tooSmall}," +
             "{\"id\":\"small\",\"context_length\":$tooSmall}]}"
-        val saved = save(form.copy(lightModel = "small")) as SetupOutcome.Saved
+        // Compared, not cast: an outcome or a check of another type fails the assertion.
+        val failed = save(form.copy(lightModel = "small")) as? SetupOutcome.Failed
         assertEquals(
-            mapOf("main-model" to ProviderForm.DEFAULT_CONTEXT_TOKENS, "small" to ProviderForm.DEFAULT_CONTEXT_TOKENS),
-            capabilities(saved).mapValues { it.value.contextTokens },
+            listOf(ShortWindow(ModelId("main-model"), tooSmall, MIN_CONTEXT_TOKENS.toLong())),
+            failed?.checks?.map { (it.result as? CheckReport.Failed)?.window },
         )
+        assertNothingWritten()
+    }
+
+    @Test
+    fun aListedWindowBelowTheFloorFailsAtTheListingWithoutATrialWhateverTheTrialWouldSay() {
+        provider.listing = "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":1}]}"
+        val seen =
+            listOf(200, 400).map { trial ->
+                provider.trialStatus = trial
+                provider.requests.clear()
+                // Compared, not cast: an outcome or a check of another type fails the assertion.
+                val result = (save(form) as? SetupOutcome.Failed)?.checks?.single()?.result
+                val failed = result as? CheckReport.Failed
+                listOf(
+                    failed?.step,
+                    failed?.kind,
+                    failed?.window,
+                    result?.let(::stepsOf)?.map { it.step to it.state },
+                    provider.requests.map { "${it.method} ${it.path}" },
+                )
+            }
+        val atTheListing =
+            listOf(
+                CheckStep.LIST_MODELS,
+                null,
+                ShortWindow(ModelId("main-model"), 1, MIN_CONTEXT_TOKENS.toLong()),
+                listOf(CheckStep.LIST_MODELS to StepState.FAILED, CheckStep.TOOL_CALL to StepState.NOT_RUN),
+                listOf("GET /v1/models"),
+            )
+        assertEquals(listOf(atTheListing, atTheListing), seen)
+        assertNothingWritten()
     }
 
     @Test

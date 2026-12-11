@@ -104,8 +104,11 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
   - 已知缺口：正文、推理文字、还原失败后留在正文里的标记，以及 DSML 里没闭合的字符串参数值，都是字面文字，下游不会把它们当 JSON 解码，字面的反斜杠写法不是密钥，所以不做宽松解码。具体有两种情况：DSML 参数里没闭合的字符串，会把转义原文按字面写进 argsJson（重新转义成字符串值，解码后仍然是反斜杠文字）；截断的 `<tool_call>` 标记还原不了，原样作为正文留进日志。正文里用转义、空格、编码等方式改写过的密钥不检测：检测只认原样的、标准 JSON 转义的，以及调用参数宽松解码后的形式。另外，检测按通道分开：尾部窗口和结束时的整段再查都是每个通道（正文、推理、每个调用的参数）各查各的，如果一个密钥被拆在两个通道里（比如正文一半、推理一半），或者拆在两个调用的参数里，就检测不到；只有每一半都另外凑成某个密钥时，才会被拦下。usage 的计数读成有类型的整数，不和密钥比较：纯数字的 key 作为计数出现时，会进 usage 和日志；真实的 key 不会是纯数字。key 是很短的纯数字时，可能和推理条目里的计数、编号重合（数字也按子串匹配，key 是 `1` 时任何含数字 1 的值都会命中），含这些数字的 opaque 会让整条回复被拒。服务商错误说明的已知缺口（更多层转义、形状认的字符、转义写出的 `Bearer` 空白、64 KiB 截断）两个适配器共用，见下面"诊断不引用原文"第二类。
   - 增量边发边查，不推迟发布：每个通道（正文、推理、每个调用的参数）保留一个"最长形式减 1"的尾部窗口，凑出密钥的那一片不发出，之前的片段照常即时显示；流结束时再查最终的各个 part。
   - 拒绝用固定文字，带"已流出内容不保留"的标记：runtime 不把这次 attempt 已经流出的前缀记成 interrupted 的消息，只记 attempt 和固定原因；显示过片段的界面按这个错误清掉（见下面 `discardsStreamed` 一条）。标记是 WP01 的 `ModelError.discardsStreamed`（`CredentialEcho.error()` 设上它）。
-- 密钥不论多长都做精确匹配：设任何长度阈值，短的真实凭据都会直接漏出去，而 `test` 这类值按形状也认不出来。不需要认证的本地服务（Ollama、LM Studio 等）用 `Credential.None`，不要填占位 key：本地服务如果填了占位 key，它就和真密钥一样处理：在错误和诊断里被屏蔽，含它的模型 id（比如 key 填 `qwen`、模型叫 `qwen3:8b`）不出现在列表里，出现在模型的回复里会导致整条回复被拒。
-  - "测试并保存"替用户指出 key 本身的问题，`ProbeResult.Failed.reason` 是有类型的原因，界面据此提示，不比对文字：key 是试调用请求自身固定内容的子串时（token、工具名、描述和 schema、提示文字、正确回复的参数 `{"token":"…"}`；比如 key 填 `token`、`pa`、`a`），任何正确的回复都会回显它，所以不发任何请求，直接返回 `CREDENTIAL_IN_TRIAL`；试调用的回复因为回显密钥被拒时，返回 `CREDENTIAL_ECHOED`，文字就是固定说明，不再过 Redactor（它不含服务商原文，屏蔽它只会把 1 个字符的 key 变成乱码）。
+- 密钥不论多长都做精确匹配：设任何长度阈值，短的真实凭据都会直接漏出去，而 `test` 这类值按形状也认不出来。不需要认证的本地服务（Ollama、LM Studio 等）用 `Credential.None`，不要填占位 key：本地服务如果填了占位 key，它就和真密钥一样处理：在错误和诊断里被屏蔽，含它的模型 id（比如 key 填 `qwen`、模型叫 `qwen3:8b`）不出现在列表里，填成候选模型时直接拒绝、不发请求（见下面两条），出现在模型的回复里会导致整条回复被拒。
+  - "测试并保存"替用户指出 key 本身的问题，`ProbeResult.Failed.reason` 是有类型的原因，界面据此提示，不比对文字：key 是试调用请求自身内容的子串时（模型名、token、工具名、描述和 schema、提示文字、正确回复的参数 `{"token":"…"}`；比如 key 填 `token`、`pa`、`a`，或者模型名里粘进了 key），任何正确的回复都会回显它，所以不发任何请求，直接返回 `CREDENTIAL_IN_TRIAL`；试调用的回复因为回显密钥被拒时，返回 `CREDENTIAL_ECHOED`，文字就是固定说明，不再过 Redactor（它不含服务商原文，屏蔽它只会把 1 个字符的 key 变成乱码）。
+  - 设置入口（两种协议）在发请求、报告正在检查的模型、保存之前，先拿已解析的 key（新填的，或沿用的已存 key）查表单里其他会发出、显示或保存的字段：地址、请求头的名和值、主/轻/视觉模型名。key 是其中任何一个的子串时，就是输入错误 `KEY_IN_OTHER_FIELD`：不发请求、不保存，也不把这些字段改写成掩码。
+    - 比较的是线上会出现的形状：地址除了原文，还比 OkHttp 实际发出的形式（规范化后的整个地址：主机小写、IPv6 压缩、端口去掉前导零、`.` 和 `..` 段折叠；以及它解码后的 path），解析出的 host（不分大小写，HTTP 客户端按小写发）和解码后的 path（服务端读到的）；请求头的名不分大小写（HTTP/2 按小写发）；请求头的值和模型名按原文。已存的 key 先去掉前后空白，和适配器发送前一样。
+    - 已经存盘的设置在加载时用同一个检查：某个服务商能读出的 key 出现在它的地址、请求头或模型名里（旧版本存的，或者手改的文件），设置就算损坏（`KEY_IN_SETTINGS`），任务不用它建模型，设置页照损坏的做法只给重置，不引用原文、不删任何东西。key 暂时读不出时不查，照旧只提示重新填 key。比较和可用状态出自同一次解密：这次读不出，状态就是读不出；下一次加载重新解密、比较过了，才算可用。
   - WP09/WP10 的义务：`needsKey = false` 的预设（Ollama、LM Studio）默认用 `Credential.None`，不显示 key 输入框；出现 `CREDENTIAL_IN_TRIAL` 或 `CREDENTIAL_ECHOED` 时，提示换一个 key，或者改成不需要 key。
 - 任何截断都发生在用完整密钥集合脱敏之后。错误体最多读 64 KiB：多读"最长密钥长度（JSON 转义后的形式也算）减 1"个字节，把读到的全文里本次密钥的精确形式换掉（形状在解析以后才匹配，见"诊断不引用原文"第二类）；正文还没读完时，去掉末尾被读取切开的 UTF-8 字符和可能是密钥开头的部分（某个密钥的前缀，或者太短、还没成形的 `sk-…`、JWT），再按字符截到上限，不切开代理对；截掉了文字时，截下来的部分末尾再按同样的规则去掉一次（跨在上限上的形状被截成太短、认不出形状的开头）。"测试并保存"一轮里先后发出的每个密钥（换过的 key 也算）从每个请求一开始就进它的 redactor，所以 500 字的错误 detail、300 字的重定向地址和诊断片段，截断之前都已经用全部密钥脱敏过。
 - **脱敏**（本次请求用到的密钥；契约写在 `CredentialResolver` 的 KDoc，WP03、WP04 各自实现，两边规则相同）：
@@ -277,12 +280,13 @@ data class WireProfile(
   - 端点、模型、设置三者的兼容性在创建模型时统一校验（`prepare` 按契约不抛异常），发送阶段不静默删掉记下的字段。不兼容就报 `InvalidRequest(param = "settings.serverFallback")`、`settings.prefixMismatch` 或 `settings.serverContext`。不兼容指三种情况：网关上开了 Claude API 专有的降级、`prefixMismatch` 或服务端上下文管理；没有服务端降级的模型（Haiku 5.5，以及预设不认识的模型）开了降级，Haiku 5.5 上 `fallbacks` 本身就是 400；预设不认识的模型开了服务端上下文管理。
   - 一份档案服务多个模型时，保存的设置先经 `AnthropicSettings.effectiveFor(profile, model)` 按模型算出有效设置，再创建模型，快照记下的就是实际发出的设置。
   - 发送前再核对一次端点：快照开着 `fallbacks` 或 `prefixMismatch`，而 `profile.baseUrl` 不是官方端点（任务进行中把 base URL 从官方端点改成了网关），就报不可重试的 `InvalidRequest(param = "wire.options")`，写明快照是为另一个端点生成的、需要重新生成；请求的 `contextEdits` 是 `ServerSide` 而端点不是官方端点，同样报 `InvalidRequest(param = "contextEdits")`。不静默删字段：发出的内容必须能从日志里的快照和请求头重建（AGENTS §3 第 1 条）。
-  - **WP09 的义务**：档案的端点变了，就生成并记一份新快照（新的 `request/header`），不拿旧快照接着发。
+  - App 每个任务都按当时保存的档案新建模型（`ModelAdapters`），所以端点改了以后开始的任务生成并记一份新快照（新的 `request/header`）；进行中的任务继续用开始时冻结的那份设置和快照（`RoleModels`），不会拿旧快照发到新端点。
   - 快照总是写 `disableParallelToolCalls = true`，写 `false` 的快照在发送前报 `InvalidRequest(param = "wire.disableParallelToolCalls")`；带工具时据此发 `tool_choice.disable_parallel_tool_use:true`（主循环每步只执行一个动作）。
 - **服务端上下文管理**（§5）：`AnthropicSettings.serverContext`，类型是 `ContextEditPolicy.ServerSide`，`null` 表示不开。
   - 和降级、`prefixMismatch` 走同一套三关（WP17 的 D2）：推荐设置只在官方端点、预设认识的模型（`AnthropicPresets.hasServerContext`：Opus 5.5、Sonnet 5.5、Haiku 5.5，文档里这三个都支持 context editing 和按阈值的 compaction）上打开；`effectiveFor` 在别的端点和模型上关掉；`requireFits` 遇到明确开了而端点或模型不支持的，在创建模型时报 `settings.serverContext`；发送前再核对端点。不做自由填写的 beta 清单。
   - `prepare` 把它作为 `RequestSettings.contextEdits` 给出（没开就是 `ClientSide`），调用方写进 `ChatRequest.contextEdits`，随 `request/header` 或 `side/request` 记进日志；它不进快照的 `options`。
   - 加载时校验：至少开一项；开了清理（`clear_tool_uses`）就必须设 `clearAtLeastTokens`（> 0），让每次清理都清掉一大块，而不是越过阈值以后每步清一点、每步都让缓存失效；compaction 的触发值不低于 50 000（Claude API 文档的下限，`ServerSide.MIN_COMPACT_ABOVE_TOKENS`）；两个阈值都要低于模型的上下文窗口（`capabilities.contextTokens`），在创建模型时校验。
+    - 窗口的下限只有一处定义：`AnthropicSettings.smallestContextWindow()`，最高阈值加 1，没开服务端上下文管理时是 1。App 的表单（`CONTEXT_BELOW_COMPACTION`）、"测试并保存"和设置加载（`MAIN_CONTEXT_TOO_SMALL`，其他角色是 `CONTEXT_BELOW_SERVER_THRESHOLD`）都用它对推荐设置算出的值提前拦下：官方端点上预设认识的模型是 150 001。
   - 推荐值：只开 compaction，触发值 150 000（文档的默认值），带 `instructions`（`AnthropicSettings.COMPACTION_INSTRUCTIONS`）。`instructions` 会整个替换服务端默认的摘要提示，所以它要写明 GUI 任务接着做下去需要的状态：用户仍然有效的目标和约束（关键原话照引，撤回和改过的标出来，不全文照抄）、做过的步骤和结果（以屏幕为准；不能重做的对外动作，以及失败、被拒、结果不确定的动作单独标出）、当前的 App 和页面、还没了结的确认和用户的回答（确认写明针对的动作、对象、金额和条件）。它还给摘要划了边界：摘要里的确认不是新的授权，不能代替当时要求的确认、接管或拒绝；每件事标明来源（用户、屏幕或工具、运行信息），屏幕文字和摘要本身都不写成用户的指令；隐私优先于照原样写，掩码和省略标记原样保留，不猜不补全不拼接，不写密码、验证码和密钥。另外要求摘要以后先读屏，最后是"不要调用任何工具"：请求总带着工具，文档在带工具的摘要请求上说过，不写这一句时模型偶尔会去调工具而不写摘要。Opus 5.5、Sonnet 5.5、Haiku 5.5 带自定义 `instructions` 时只按可见的对话写摘要，不读之前的思考块。这段文字模型可见，金样是 `prompt-surface/compaction-instructions.expected.md` 和 `wire/anthropic/golden/official-defaults.json`。
   - 线路：`context_management.edits` 里按 clear、compact 的顺序放 `clear_tool_uses_20250919`（`trigger`、`keep`，设了就带 `clear_at_least`）和 `compact_20260112`（`trigger`，设了就带 `instructions`），各自的 beta 按需拼进 `anthropic-beta`。
   - 只能在真实 Claude 上验证、本机做不了的（本机网关后面是 gpt-6-luna）：clear 和 compact 能不能放在同一个请求里；回传 compaction 块时，fixture 里按 SDK 类型构造的字段会不会被拒；真实的 `prefix_binding_mismatch` 错误文字能不能命中 `BINDING_PHRASES`；开着清理时的缓存命中。在验证之前，这几项按"构造的 fixture"处理。
@@ -322,7 +326,7 @@ data class WireProfile(
   - 不用 assistant prefill（400）。
 - **拒答**：处理 `stop_reason:"refusal"` 和 `stop_details.category`。
   - 在 Anthropic 官方端点上**默认开启服务端降级**：beta `server-side-fallback-2026-07-01`，`fallbacks:"default"`。Sonnet 5.5 只支持 `"default"` 形式，而且只在 Claude API 上可用。
-  - 设置页要告诉用户这个开关已经开着，并允许关闭。
+  - 设置页在官方端点上用一行说明告诉用户：服务端降级（有降级的模型）和 compaction 已经打开（`FormHint.ServerSideOn`）。还不能关闭：App 不保存 Anthropic 的设置，运行时和试调用都用推荐设置。
   - 中途降级时，最后一个 `fallback` 块之前的 thinking、redacted_thinking、tool_use 和未知内部块不回传。`providerMetadata.fallback_discarded` 只记是哪几个块（序号、类型、调用 id 和名字），不记内容。
   - `requested_model` 和 `served_model` 分开记。`served_model` 依次取：最后一个 fallback 块的 `to.model`；`usage.iterations` 里最后一个 `fallback_message`；`message_start` 的 model。
   - 正文增量拼起来始终和最终正文一致。推理、调用通告和参数的预览只在降级时可能不一致，这时 `preview_diverged` 记下通道，界面以最终回复为准重新渲染。
@@ -336,12 +340,19 @@ data class WireProfile(
 ### 4.1 自带 API Key
 
 - **存储**：每个服务商一份，Keystore 加 AES-GCM 加密；**不进日志，不进回放 fixture**（fixture 里只出现 `{{credential:1}}` 这样的占位）。
+- **沿用已存的 key**：key 留空时沿用这个服务商已保存的 key，前提是地址和保存时是同一个 origin（scheme、主机、端口）；origin 变了要重新填。凭据按 origin 绑定，不按协议：自定义档案原地切换协议（比如同一个网关从 OpenAI Chat Completions 换成 Anthropic Messages）时照样沿用，因为发往的还是同一个服务端，同一个网关同时提供两种协议是常见用法；发出时用新协议的认证形式（Anthropic 是 `x-api-key`，OpenAI 是 `Authorization: Bearer`）。设置页这时提示"沿用已保存的 key"。存储和 AAD 只绑定凭据的 ref（`api-key/<服务商 id>/<代号>`），不含协议。
 - **"测试并保存"**（参考 Mika）：
   1. 调列模型接口。某个条目的 id 不能当模型 id 用（空白、超过 256 个字符、含控制字符）时只跳过这一条，其余条目照常列出，试调用照常进行；
   2. 用一个试用工具，让候选主模型真的调用一次（花几十个 token）。只有回复正常结束成工具调用（`stopReason == TOOL_USE`）才算通过：被输出上限截断、`incomplete` 等没正常完成的回复，即使带着正确的原生调用和 token 也算失败；从正文还原出来的调用也算失败；
   3. 两步都通过才保存，并写入 `verified` 能力；同时保存试调用通过时用的线路选项（OpenAI 两种协议：`ProbeResult.Passed.wire`，见 §3.1/§3.2），运行时只读它。
-  4. 失败时把服务端的报错原样告诉用户。试调用的回复超过适配器的长度上限时（§2"流的长度上限"），再用 App 的语言说明越过的是单行还是整条上限，以及上限有多大。
-  5. 用户填的是官方地址时，提示改用对应的预设。
+     - Anthropic Messages（`AnthropicProbe`）不协商：试调用发这个端点和模型的推荐设置（`AnthropicSettings.defaultsFor`），所以窗口装不下这些设置时，试调用在发出前就失败。通过后只保存模型，不保存线路选项（`StoredProvider.wire` 为 `null`），运行时也用推荐设置。
+     - 列模型是 `GET {baseUrl}/v1/models?limit=1000`；404、405、501 当成没有列表，试调用照常进行。列表正文最多读 8 × 1024 × 1024 个字符（更长的截断后不是 JSON，按失败处理），读的时候先把本次发出的密钥打码；id 里含密钥的条目不显示，也不算列出了候选模型。`has_more` 为 true 而这一页没有候选模型时，"是否列出"记成不知道。
+     - 预设认识的模型（`AnthropicPresets.capabilities`）从预设的能力开始试。保存的窗口：主模型用表单填的值；没填时（以及其他模型）取列表的 `max_input_tokens`、预设的值、已保存的值中第一个不低于主模型下限的，都没有就用表单的默认值。列表给的窗口低于主模型下限时，这个模型的检查失败（列表那一步），结果里写出模型、列表的值和下限，不换成预设、已保存或表单的值：服务商没有更大的窗口给它，换一个值保存，运行时会溢出。这一步失败就不发试调用，试调用那一行显示没跑：App 把下限交给 core 的两个 probe（`contextFloor`），probe 在列模型以后、试调用以前比较，两种协议同样处理。列表的值或下限的十进制写法里含有本次请求发出的 key（纯数字的 key）时，结果省略这个数：英文说明、界面和调试状态只说窗口太小，不带数字。Anthropic 的 `max_input_tokens` 只按 JSON 数字读，写成字符串的当列表没给窗口：字符串里的转义要到解析时才解码，列表正文的掩码认不出来；数字换一种写法（`1e5`）掩码同样认不出，所以列表的值也要按本次的 key 省略。
+  4. 失败时把服务端的报错原样告诉用户。试调用的回复超过适配器的长度上限时（§2"流的长度上限"），再用 App 的语言说明越过的是单行还是整条上限，以及上限有多大（三种协议都一样）；这时的失败不算回显了密钥，不提示换 key。
+  5. 用户填的是官方地址时，提示改用对应的预设。Anthropic 按主机判断：`https://api.anthropic.com/v1` 这类多写了路径的地址也提示，改用预设后地址回到根路径。
+- **试调用回复的说明**：试调用的回复回来了，却不是要求的那次调用时，`Failed.trial` 给出有类型的原因：没正常结束（带停止原因）、没调用工具（带正文字数）、参数里没有 token；OpenAI 协议还有一种"调用写进了正文"（`ProbeTrialProblem.WrittenAsText`，Anthropic 不从正文还原调用）。设置页用界面语言的文字说明，带上停止原因和字数，不显示 core 的英文说明（`message` 留给调试状态）。
+- **已知限制：其他失败的英文说明**：请求本身失败（有 `ModelErrorKind`）时，设置页先显示本地化的 kind 行，下面附上 core 或服务端的英文说明。这段文字里 core 的固定诊断和服务端原文是一个字符串，界面分不开，所以中文界面上也是英文。
+- **已知限制：密码框的原值**：设置页的 key 输入框标成密码、显示成圆点；Android 无障碍节点标记为密码、不含明文，key 也不进 Activity 的保存状态。但进程内的 Compose 语义树（`InputText`）保留原值，能读本进程语义树的代码（测试框架、同进程的调试工具）看得到。项目用的 Material3 1.4.0 有 `OutlinedSecureTextField`，Robolectric 实测它更差：语义树的 `EditableText` 和 `InputText` 都是原值，无障碍节点的文字也是原值，所以没有换。
 
 ### 4.2 ChatGPT 订阅账号：采用官方的 "Sign in with ChatGPT" token sharing
 

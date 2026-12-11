@@ -3,18 +3,19 @@ package dev.phoneagent.app.debug
 import android.content.Context
 import android.util.Log
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.setup.AuthChoice
+import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.model.ModelProtocol
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProviderPresets
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +126,13 @@ internal class DebugModelConfig(
             scope.launch(failures(nonce)) {
                 val outcome =
                     retries.replace(request.reset, request.retries) {
-                        if (request.reset) services.reset() else services.reload()
+                        if (request.reset) {
+                            // Settings that could not be deleted end the request as `error` before
+                            // any model is called; the reset kept them and their keys.
+                            check(ResetLeftover.SETTINGS !in services.reset().left) { "the settings stay" }
+                        } else {
+                            services.reload()
+                        }
                         var showing = started
                         services.testAndSave(request.form()) { model ->
                             showing = progress(showing, state("running", nonce) { put("model", model.value) })
@@ -290,13 +297,23 @@ private fun checkOf(check: ModelCheck): JsonObject =
             },
         )
         when (val result = check.result) {
-            is ProbeResult.Passed -> {
+            is CheckReport.Passed -> {
                 result.candidateListed?.let { put("listed", it) }
             }
 
-            is ProbeResult.Failed -> {
+            is CheckReport.Failed -> {
                 result.kind?.let { put("kind", it.name) }
                 result.reason?.let { put("reason", it.name) }
+                result.window?.let {
+                    put(
+                        "window",
+                        buildJsonObject {
+                            // A number core left out (it held the key) is left out here too.
+                            it.listed?.let { listed -> put("listed", listed) }
+                            it.floor?.let { floor -> put("floor", floor) }
+                        },
+                    )
+                }
                 // Core's text: the provider's words with every key of the run masked.
                 put("message", result.message)
             }
@@ -328,6 +345,8 @@ private fun state(
  *
  * ```json
  * {"preset": "deepseek", "auth": "api_key", "apiKey": "…", "models": {"main": "deepseek-chat"}}
+ * {"preset": "anthropic", "auth": "api_key", "apiKey": "…",
+ *  "models": {"main": "claude-opus-5-5", "light": "claude-haiku-5-5"}}
  * {"baseUrl": "http://10.0.2.2:11434/v1", "protocol": "OPENAI_CHAT_COMPLETIONS", "auth": "none",
  *  "models": {"main": "qwen3:8b", "vision": "qwen2.5vl:7b"}, "visionImages": true,
  *  "retries": 0, "nonce": "eval-17", "reset": true}
@@ -372,7 +391,7 @@ internal class DebugModelRequest(
 
     /** The form this request fills in. */
     fun form(): ProviderForm {
-        val start = ProviderForm.start(preset?.let(ProviderPresets::byId)).copy(presetId = preset)
+        val start = ProviderForm.start(preset?.let(FormPreset::byId)).copy(presetId = preset)
         return start.copy(
             baseUrl = baseUrl ?: start.baseUrl,
             protocol = if (preset == null) protocol else start.protocol,

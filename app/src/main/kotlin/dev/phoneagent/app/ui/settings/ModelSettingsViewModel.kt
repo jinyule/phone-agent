@@ -7,11 +7,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
-import dev.phoneagent.core.model.openai.ProviderPreset
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,18 +22,21 @@ import kotlinx.coroutines.launch
 /** What the settings screen can ask for. */
 internal interface SettingsActions {
     /**
-     * The user changed the form (ignored while it is being tested). Naming another main model
+     * The user changed the form (ignored before it is shown, and while it is being tested). Naming another main model
      * replaces the context window with that model's ([ProviderForm.editedFrom]).
      */
     fun edit(form: ProviderForm)
 
-    /** The user picked [preset] (`null`: custom); what was typed stays (ignored while it is being tested). */
-    fun choosePreset(preset: ProviderPreset?)
+    /**
+     * The user picked [preset] (`null`: custom); what was typed stays (ignored before the form is
+     * shown, and while it is being tested).
+     */
+    fun choosePreset(preset: FormPreset?)
 
     /** "Test and save" of the current form. */
     fun testAndSave()
 
-    /** Delete the settings and every key (offered when the settings file is broken). */
+    /** Delete the settings and every key (offered when the settings file is broken); says what it could not delete. */
     fun reset()
 }
 
@@ -53,6 +57,11 @@ internal sealed interface RunState {
 
     /** Ended by something unexpected; only its class was logged. */
     data object Error : RunState
+
+    /** The last reset could not delete [left] (never empty). */
+    data class ResetLeft(
+        val left: Set<ResetLeftover>,
+    ) : RunState
 }
 
 /**
@@ -65,15 +74,26 @@ internal sealed interface RunState {
  * While a "test and save" runs ([RunState.Testing]) the form cannot change: the screen disables it
  * and edits are ignored. The form a saved run shows afterwards is therefore the one it tested,
  * never one that replaced later input.
+ *
+ * The form is set once, from the first ready settings: at once when the process has loaded them
+ * already, else when the load this view model starts ends. Until then [settings] is
+ * [SettingsState.Loading] and edits are ignored; afterwards loads change [settings] only, never
+ * the form, so a reload that ends after the screen offered the form does not replace what the
+ * user typed.
  */
 internal class ModelSettingsViewModel(
     private val services: ModelServices,
 ) : ViewModel(),
     SettingsActions {
-    /** The settings as loaded or saved. */
-    val settings: StateFlow<SettingsState> = services.state
+    private val currentSettings = MutableStateFlow<SettingsState>(SettingsState.Loading)
+
+    /** The settings as loaded or saved, once the form is set from them ([SettingsState.Loading] before). */
+    val settings: StateFlow<SettingsState> = currentSettings.asStateFlow()
 
     private val currentForm = MutableStateFlow(ProviderForm.start(null))
+
+    /** Whether the form was set from loaded settings; only on the main thread. */
+    private var formSet = false
 
     /** The form being edited. */
     val form: StateFlow<ProviderForm> = currentForm.asStateFlow()
@@ -91,20 +111,28 @@ internal class ModelSettingsViewModel(
         }
 
     init {
-        viewModelScope.launch(failures) {
-            val loaded = services.reload()
-            if (loaded is SettingsState.Ready) currentForm.value = ProviderForm.of(loaded.settings)
+        show(services.state.value)
+        viewModelScope.launch(failures) { services.state.collect(::show) }
+        viewModelScope.launch(failures) { services.reload() }
+    }
+
+    /** Shows [state]; the first ready settings also set the form. */
+    private fun show(state: SettingsState) {
+        if (state is SettingsState.Ready && !formSet) {
+            currentForm.value = ProviderForm.of(state.settings)
+            formSet = true
         }
+        currentSettings.value = state
     }
 
     override fun edit(form: ProviderForm) {
-        if (currentRun.value is RunState.Testing) return
+        if (!formSet || currentRun.value is RunState.Testing) return
         val saved = (services.state.value as? SettingsState.Ready)?.settings
         currentForm.value = form.editedFrom(currentForm.value, saved)
     }
 
-    override fun choosePreset(preset: ProviderPreset?) {
-        if (currentRun.value is RunState.Testing) return
+    override fun choosePreset(preset: FormPreset?) {
+        if (!formSet || currentRun.value is RunState.Testing) return
         currentForm.value = currentForm.value.switchedTo(preset)
     }
 
@@ -121,9 +149,9 @@ internal class ModelSettingsViewModel(
 
     override fun reset() {
         viewModelScope.launch(failures) {
-            services.reset()
+            val reset = services.reset()
             currentForm.value = ProviderForm.start(null)
-            currentRun.value = RunState.Idle
+            currentRun.value = if (reset.left.isEmpty()) RunState.Idle else RunState.ResetLeft(reset.left)
         }
     }
 

@@ -98,38 +98,53 @@ public class ProviderProbe internal constructor(
      * reported. Throws [IllegalArgumentException], before any request, when [wire] recovers leaked
      * calls in a format the route does not allow ([WireOptions.allowedLeakedCalls]).
      *
-     * A key the trial request itself contains ([TrialCall.holds]: the token, the tool's name and
-     * schema, the prompts) fails the run before any request, with
+     * A key the trial request itself contains ([TrialCall.holds]: the model's name, the token, the
+     * tool's name and schema, the prompts) fails the run before any request, with
      * [ProbeFailureReason.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
      * [ProbeFailureReason.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
      * adapters' [ReplyLimits] fails with the limit it went past ([ProbeResult.Failed.pastLimit])
      * and the fixed text, unmasked.
+     *
+     * [contextFloor] is the smallest context window the caller runs [candidate] with, or `null` to
+     * compare none. A listing that gives the candidate a smaller window fails the run at
+     * [ProbeStep.LIST_MODELS], before the trial and with no request failing
+     * ([ProbeResult.Failed.window]): the provider gives the model no larger window, so a trial
+     * would be wasted, and its result would not change that.
      */
+    @Suppress("LongParameterList") // What the run checks, then three with defaults: token, options, floor.
     public suspend fun testAndSave(
         profile: ProviderProfile,
         candidate: ModelId,
         capabilities: ModelCapabilities,
         token: String = "pa-" + UUID.randomUUID().toString().take(TOKEN_LENGTH),
         wire: WireOptions = WireOptions.defaultsFor(profile),
+        contextFloor: Long? = null,
     ): ProbeResult {
         wire.requireFits(profile)
         // Records every secret this run's requests use: what the results must not show.
         val env = adapters.env.recording()
-        return when (val first = firstStep(profile, env, token)) {
-            is FirstStep.Stopped -> first.result
-            is FirstStep.Listed -> Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
+        return when (val first = firstStep(profile, candidate, env, token)) {
+            is FirstStep.Stopped -> {
+                first.result
+            }
+
+            is FirstStep.Listed -> {
+                belowFloor(first.listing, candidate, contextFloor, Redactor(env.known()))
+                    ?: Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
+            }
         }
     }
 
     /** The secret checked against the trial request, then the listing; a failure of either stops the run. */
     private suspend fun firstStep(
         profile: ProviderProfile,
+        candidate: ModelId,
         env: AdapterEnv,
         token: String,
     ): FirstStep =
         try {
-            listedUnlessInTrial(profile, env, token)
+            listedUnlessInTrial(profile, candidate, env, token)
         } catch (e: ModelError) {
             FirstStep.Stopped(
                 ProbeResult.Failed(ProbeStep.LIST_MODELS, e.kind, Redactor(env.known()).text(e.message.orEmpty())),
@@ -138,11 +153,12 @@ public class ProviderProbe internal constructor(
 
     private suspend fun listedUnlessInTrial(
         profile: ProviderProfile,
+        candidate: ModelId,
         env: AdapterEnv,
         token: String,
     ): FirstStep {
         val secret = env.secret(profile.credential, rejected = false)
-        return if (secret != null && TrialCall.holds(secret, token)) {
+        return if (secret != null && TrialCall.holds(secret, token, candidate)) {
             FirstStep.Stopped(IN_TRIAL)
         } else {
             FirstStep.Listed(listing(profile, env, secret))
@@ -220,7 +236,7 @@ public class ProviderProbe internal constructor(
             val verified =
                 capabilities.copy(tools = true, verified = capabilities.verified + VerifiedCapability.TOOL_CALL)
             val models = listing?.models?.filter { redactor.verbatim(it.id.value) != null }
-            return problem?.let { ProbeResult.Failed(ProbeStep.TOOL_CALL, null, it) }
+            return problem?.let { (trial, text) -> ProbeResult.Failed(ProbeStep.TOOL_CALL, null, text, trial = trial) }
                 ?: ProbeResult.Passed(models, verified, listing?.let { candidate in it.ids }, wire)
         }
     }
@@ -277,26 +293,30 @@ public class ProviderProbe internal constructor(
      * as a tool step ([StopReason.TOOL_USE]) verifies anything: one cut at the output limit or
      * left incomplete fails even with the right call. A call recovered from the answer text does
      * not count either: the provider's tool channel is what is being verified. It quotes nothing
-     * from the reply (model-layer §2): it says what was wrong, and how long the text was.
+     * from the reply (model-layer §2): it says what was wrong, and how long the text was. With it
+     * comes the same in English.
      */
     private fun checkTrialCall(
         reply: ChatResponse,
         token: String,
-    ): String? {
+    ): Pair<ProbeTrialProblem, String>? {
         val call = reply.toolCalls.firstOrNull { it.name == TrialCall.TOOL }
         val stop = reply.stopReason
         return when {
             stop != StopReason.TOOL_USE && (call != null || stop != StopReason.END_TURN) -> {
-                "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
+                ProbeTrialProblem.NotFinished(stop) to
+                    "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
             }
 
             call == null -> {
                 val text = reply.parts.filterIsInstance<Part.Text>().sumOf { it.text.length }
-                "the model answered without calling the trial tool, with $text characters of text"
+                ProbeTrialProblem.NoToolCall(text) to
+                    "the model answered without calling the trial tool, with $text characters of text"
             }
 
             reply.providerMetadata?.array(RECOVERED_TOOL_CALLS)?.contains(JsonPrimitive(call.id.value)) == true -> {
-                "the model wrote the trial call into its answer text instead of calling the tool"
+                ProbeTrialProblem.WrittenAsText to
+                    "the model wrote the trial call into its answer text instead of calling the tool"
             }
 
             tokenOf(call.argsJson) == token -> {
@@ -304,7 +324,8 @@ public class ProviderProbe internal constructor(
             }
 
             else -> {
-                "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
+                ProbeTrialProblem.WrongArguments to
+                    "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
             }
         }
     }
@@ -388,19 +409,22 @@ private object TrialCall {
         )
 
     /**
-     * Whether [secret] is part of the trial's fixed content: the prompts, the tool's name,
-     * description and schema, and the arguments a correct reply sends (`{"token":"<token>"}`).
+     * Whether [secret] is part of the trial's own content: [model]'s name (sent as is, and repeated
+     * by the reply), the prompts, the tool's name, description and schema, and the arguments a
+     * correct reply sends (`{"token":"<token>"}`). Anywhere in a text counts, not only all of it.
      */
     fun holds(
         secret: String,
         token: String,
+        model: ModelId,
     ): Boolean {
         val request = request(token, CONTENT_ONLY)
         val texts =
             request.system.map { it.text } +
                 request.tools.flatMap { listOf(it.name, it.description, it.parameters.toString()) } +
                 request.messages.flatMap { message -> message.parts.filterIsInstance<Part.Text>().map { it.text } } +
-                buildJsonObject { put("token", token) }.toString()
+                buildJsonObject { put("token", token) }.toString() +
+                model.value
         return texts.any { secret in it }
     }
 }
@@ -491,6 +515,39 @@ internal object WireNegotiation {
 internal val NO_IMAGES: BlobSource = BlobSource { ref -> throw IOException("probe requests carry no images ($ref)") }
 
 /**
+ * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
+ * without a floor, a listing, the candidate in it or a window for it. A number whose text holds a
+ * secret of the run (what [redactor] masks) is left out, of the window and of the message.
+ */
+private fun belowFloor(
+    listing: Listing?,
+    candidate: ModelId,
+    floor: Long?,
+    redactor: Redactor,
+): ProbeResult.Failed? {
+    val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
+    return if (listed != null && floor != null && listed < floor) {
+        val window = WindowBelowFloor(candidate, listed.unlessMasked(redactor), floor.unlessMasked(redactor))
+        ProbeResult.Failed(
+            ProbeStep.LIST_MODELS,
+            null,
+            if (window.listed != null && window.floor != null) {
+                "the listing gives $candidate a context window of $listed; it needs at least $floor"
+            } else {
+                "the listing gives $candidate a context window below the smallest it is run with"
+            },
+            window = window,
+        )
+    } else {
+        null
+    }
+}
+
+/** This number, or `null` when its decimal text holds a secret [redactor] masks (a key of digits). */
+private fun <T : Number> T.unlessMasked(redactor: Redactor): T? =
+    takeIf { redactor.text(it.toString()) == it.toString() }
+
+/**
  * A parsed listing. [models] is what may be shown: an entry whose id holds a secret the request
  * sent ([Redactor.verbatim]) is left out rather than shown rewritten ("test and save" filters it
  * again with every secret its run sent). [ids] is every usable id as listed, for deciding whether
@@ -553,6 +610,10 @@ public sealed interface ProbeResult {
      *   `null` for every other failure.
      * @property pastLimit the limit of the adapters' [ReplyLimits] the trial reply went past, for the
      *   UI to say so without reading [message]; `null` for every other failure.
+     * @property trial what was wrong with a trial reply that came back (no [kind], no [reason]), for
+     *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
+     * @property window the listing's window for the candidate when it is below the caller's floor
+     *   (no [kind], [message] says the same in English); `null` for every other failure.
      */
     public data class Failed(
         val step: ProbeStep,
@@ -560,7 +621,39 @@ public sealed interface ProbeResult {
         val message: String,
         val reason: ProbeFailureReason? = null,
         val pastLimit: PastLimit? = null,
+        val trial: ProbeTrialProblem? = null,
+        val window: WindowBelowFloor? = null,
     ) : ProbeResult
+}
+
+/**
+ * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
+ * ([floor], the `contextFloor` of [ProviderProbe.testAndSave]): the run stopped before the trial.
+ * Either is `null` when its decimal text holds a secret the run sent (a key of digits).
+ */
+public data class WindowBelowFloor(
+    val model: ModelId,
+    val listed: Int?,
+    val floor: Long?,
+)
+
+/** What was wrong with a trial reply that came back ([ProbeResult.Failed.trial]). */
+public sealed interface ProbeTrialProblem {
+    /** The reply ended for [stop], not as the trial's tool call, so the call is not verified. */
+    public data class NotFinished(
+        val stop: StopReason,
+    ) : ProbeTrialProblem
+
+    /** The model answered with [textChars] characters of text and did not call the trial tool. */
+    public data class NoToolCall(
+        val textChars: Int,
+    ) : ProbeTrialProblem
+
+    /** The model wrote the trial call into its answer text instead of calling the tool. */
+    public data object WrittenAsText : ProbeTrialProblem
+
+    /** The trial tool got arguments without the token it was asked for. */
+    public data object WrongArguments : ProbeTrialProblem
 }
 
 /**

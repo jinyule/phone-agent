@@ -8,8 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
-import dev.phoneagent.core.model.openai.ProviderPreset
 
 /** The app's string [id] with [args], as the screen shows it. */
 internal fun text(
@@ -26,7 +26,7 @@ internal class FakeSettingsScreen(
 ) : SettingsActions {
     var form by mutableStateOf(start)
     var run by mutableStateOf(run)
-    val presets = mutableListOf<ProviderPreset?>()
+    val presets = mutableListOf<FormPreset?>()
     var tests = 0
     var resets = 0
 
@@ -38,7 +38,7 @@ internal class FakeSettingsScreen(
         this.form = form
     }
 
-    override fun choosePreset(preset: ProviderPreset?) {
+    override fun choosePreset(preset: FormPreset?) {
         presets += preset
         form = form.switchedTo(preset)
     }

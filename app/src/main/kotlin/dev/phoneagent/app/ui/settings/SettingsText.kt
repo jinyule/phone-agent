@@ -2,15 +2,18 @@ package dev.phoneagent.app.ui.settings
 
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.settings.SettingsProblemKind
+import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.FormProblem
+import dev.phoneagent.app.model.setup.KeyFailure
+import dev.phoneagent.app.model.setup.PastReplyLimit
+import dev.phoneagent.app.model.setup.ReplyLimitKind
 import dev.phoneagent.app.model.setup.SaveFailure
+import dev.phoneagent.app.model.setup.ShortWindow
+import dev.phoneagent.app.model.setup.TrialProblem
 import dev.phoneagent.core.model.ModelErrorKind
-import dev.phoneagent.core.model.openai.PastLimit
-import dev.phoneagent.core.model.openai.ProbeFailureReason
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProbeStep
-import dev.phoneagent.core.model.openai.ReplyLimit
 
 /** How one "test and save" step went. */
 internal enum class StepState {
@@ -22,24 +25,27 @@ internal enum class StepState {
 /**
  * One step of a model's "test and save" as shown (model-layer §4.1): which step, how it went, a
  * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason],
- * the limit of the reply it went past ([pastLimit]) and the provider's own [message] (already
- * masked by core). A failure past a limit has no [message]: the limit's text, in the app's
- * language, says what the fixed English text of the result would.
+ * what was wrong with the [trial] reply, the limit of the reply it went past ([pastLimit]) and
+ * the provider's own [message] (already masked by core), or the listing's [window] that is too
+ * small. With a [reason], a [trial] or a [pastLimit] there is no [message]: core's text for each
+ * is fixed English, which their own text says in the screen's language.
  */
 internal data class StepLine(
-    val step: ProbeStep,
+    val step: CheckStep,
     val state: StepState,
     @param:StringRes val note: Int? = null,
     @param:StringRes val kind: Int? = null,
     @param:StringRes val reason: Int? = null,
     val message: String? = null,
-    val pastLimit: PastLimit? = null,
+    val window: ShortWindow? = null,
+    val trial: TrialProblem? = null,
+    val pastLimit: PastReplyLimit? = null,
 )
 
 /** The two steps of [result], each with its own outcome: a failure says which step it was. */
-internal fun stepsOf(result: ProbeResult): List<StepLine> =
+internal fun stepsOf(result: CheckReport): List<StepLine> =
     when (result) {
-        is ProbeResult.Passed -> {
+        is CheckReport.Passed -> {
             val note =
                 when {
                     result.models == null -> R.string.result_no_listing
@@ -47,12 +53,19 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     else -> null
                 }
             listOf(
-                StepLine(ProbeStep.LIST_MODELS, StepState.PASSED, note),
-                StepLine(ProbeStep.TOOL_CALL, StepState.PASSED),
+                StepLine(CheckStep.LIST_MODELS, StepState.PASSED, note),
+                StepLine(CheckStep.TOOL_CALL, StepState.PASSED),
             )
         }
 
-        is ProbeResult.Failed -> {
+        is CheckReport.Failed -> {
+            // The listing's window is too small, so no trial was sent: its own text, no message.
+            result.window?.let {
+                return listOf(
+                    StepLine(CheckStep.LIST_MODELS, StepState.FAILED, window = it),
+                    StepLine(CheckStep.TOOL_CALL, StepState.NOT_RUN),
+                )
+            }
             val failed =
                 StepLine(
                     result.step,
@@ -60,34 +73,35 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     null,
                     result.kind?.let(::kindText),
                     result.reason?.let(::reasonText),
-                    result.message.takeIf { result.pastLimit == null },
-                    result.pastLimit,
+                    result.message.takeIf { result.reason == null && result.trial == null && result.pastLimit == null },
+                    trial = result.trial,
+                    pastLimit = result.pastLimit,
                 )
             when {
-                result.step == ProbeStep.LIST_MODELS -> {
-                    listOf(failed, StepLine(ProbeStep.TOOL_CALL, StepState.NOT_RUN))
+                result.step == CheckStep.LIST_MODELS -> {
+                    listOf(failed, StepLine(CheckStep.TOOL_CALL, StepState.NOT_RUN))
                 }
 
                 // The key was found in the trial's own text before any request: the listing never ran.
-                result.reason == ProbeFailureReason.CREDENTIAL_IN_TRIAL -> {
+                result.reason == KeyFailure.CREDENTIAL_IN_TRIAL -> {
                     listOf(
-                        StepLine(ProbeStep.LIST_MODELS, StepState.NOT_RUN),
+                        StepLine(CheckStep.LIST_MODELS, StepState.NOT_RUN),
                         failed,
                     )
                 }
 
                 else -> {
-                    listOf(StepLine(ProbeStep.LIST_MODELS, StepState.PASSED), failed)
+                    listOf(StepLine(CheckStep.LIST_MODELS, StepState.PASSED), failed)
                 }
             }
         }
     }
 
 @StringRes
-internal fun stepText(step: ProbeStep): Int =
+internal fun stepText(step: CheckStep): Int =
     when (step) {
-        ProbeStep.LIST_MODELS -> R.string.result_step_list_models
-        ProbeStep.TOOL_CALL -> R.string.result_step_tool_call
+        CheckStep.LIST_MODELS -> R.string.result_step_list_models
+        CheckStep.TOOL_CALL -> R.string.result_step_tool_call
     }
 
 @StringRes
@@ -99,18 +113,18 @@ internal fun stateText(state: StepState): Int =
     }
 
 @StringRes
-internal fun reasonText(reason: ProbeFailureReason): Int =
+internal fun reasonText(reason: KeyFailure): Int =
     when (reason) {
-        ProbeFailureReason.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
-        ProbeFailureReason.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
+        KeyFailure.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
+        KeyFailure.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
     }
 
 /** What a trial reply past [limit] says; its argument is the limit's size ([sizeText]). */
 @StringRes
-internal fun pastLimitText(limit: ReplyLimit): Int =
+internal fun pastLimitText(limit: ReplyLimitKind): Int =
     when (limit) {
-        ReplyLimit.LINE -> R.string.result_line_too_long
-        ReplyLimit.REPLY -> R.string.result_reply_too_long
+        ReplyLimitKind.LINE -> R.string.result_line_too_long
+        ReplyLimitKind.REPLY -> R.string.result_reply_too_long
     }
 
 /** A size as shown: [text] with [count] as its argument. */
@@ -129,6 +143,13 @@ internal fun sizeText(bytes: Long): SizeText =
 
 private const val KIB = 1024L
 private const val MIB = 1024L * KIB
+
+@StringRes
+internal fun resetLeftText(left: ResetLeftover): Int =
+    when (left) {
+        ResetLeftover.SETTINGS -> R.string.reset_left_settings
+        ResetLeftover.KEYS -> R.string.reset_left_keys
+    }
 
 @StringRes
 internal fun saveFailureText(failure: SaveFailure): Int =
@@ -162,11 +183,13 @@ internal fun problemText(problem: FormProblem): Int =
         FormProblem.MODEL_ID_INVALID -> R.string.problem_model_id_invalid
         FormProblem.KEY_MISSING -> R.string.problem_key_missing
         FormProblem.KEY_NOT_HEADER_SAFE -> R.string.problem_key_not_header_safe
+        FormProblem.KEY_IN_OTHER_FIELD -> R.string.problem_key_in_other_field
         FormProblem.BASE_URL_INVALID -> R.string.problem_base_url_invalid
         FormProblem.HEADER_INVALID -> R.string.problem_header_invalid
         FormProblem.UNKNOWN_PRESET -> R.string.problem_unknown_preset
         FormProblem.PROTOCOL_UNSUPPORTED -> R.string.problem_protocol_unsupported
         FormProblem.CONTEXT_INVALID -> R.string.problem_context_invalid
+        FormProblem.CONTEXT_BELOW_COMPACTION -> R.string.problem_context_below_compaction
         FormProblem.VISION_NEEDS_IMAGES -> R.string.problem_vision_needs_images
         FormProblem.NOT_SENDABLE -> R.string.problem_not_sendable
     }
@@ -189,4 +212,6 @@ internal fun settingsProblemText(kind: SettingsProblemKind): Int =
         SettingsProblemKind.MAIN_WITHOUT_TOOLS -> R.string.settings_problem_main_without_tools
         SettingsProblemKind.VISION_WITHOUT_IMAGES -> R.string.settings_problem_vision_without_images
         SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL -> R.string.settings_problem_main_context_too_small
+        SettingsProblemKind.CONTEXT_BELOW_SERVER_THRESHOLD -> R.string.settings_problem_context_below_server_threshold
+        SettingsProblemKind.KEY_IN_SETTINGS -> R.string.settings_problem_key_in_settings
     }

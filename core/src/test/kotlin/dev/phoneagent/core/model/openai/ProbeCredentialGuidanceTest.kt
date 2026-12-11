@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueError
@@ -46,6 +47,25 @@ class ProbeCredentialGuidanceTest {
             assertEquals(ProbeStep.TOOL_CALL, failed?.step)
             assertNull(failed?.kind, "no model error")
             assertTrue(failed?.message.orEmpty().contains("no key"), "the text points to choosing no key")
+        }
+
+    @Test
+    fun `a candidate whose name holds the key, in full or in part, fails before any request`() =
+        runTest {
+            val names = listOf(Kit.FAKE_KEY, "model-${Kit.FAKE_KEY}", "${Kit.FAKE_KEY}-latest")
+            val failed =
+                names.associateWith { name ->
+                    val result =
+                        Kit.adapters(Keys()).probe().testAndSave(
+                            Kit.profile(server.base()),
+                            ModelId(name),
+                            Kit.capabilities(),
+                        ) as? ProbeResult.Failed
+                    listOf(result?.reason, result?.step, result?.message?.contains(Kit.FAKE_KEY))
+                }
+            val inTrial = listOf(ProbeFailureReason.CREDENTIAL_IN_TRIAL, ProbeStep.TOOL_CALL, false)
+            assertEquals(names.associateWith { inTrial }, failed)
+            assertEquals(0, server.requestCount, "no request is sent")
         }
 
     @Test

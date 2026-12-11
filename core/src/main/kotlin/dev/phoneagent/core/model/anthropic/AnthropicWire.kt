@@ -78,7 +78,7 @@ public object AnthropicWire {
             "Provider ${profile.id}: ${profile.protocol} is not Anthropic Messages"
         }
         settings.requireFits(profile, model)
-        settings.serverContext?.let { requireBelowWindow(it, capabilities.contextTokens) }
+        requireBelowWindow(settings, capabilities.contextTokens)
         return profile.wire(MAPPING_VERSION).copy(
             images = if (capabilities.vision) ImageMode.INLINE else ImageMode.PLACEHOLDER,
             reasoningEffort = reasoning?.let { WireSetting(EFFORT_FIELD, effortOf(it)) },
@@ -90,14 +90,14 @@ public object AnthropicWire {
 
     /** Refuses a server-side threshold the conversation cannot reach before it overflows. */
     private fun requireBelowWindow(
-        edits: ContextEditPolicy.ServerSide,
+        settings: AnthropicSettings,
         contextTokens: Int,
     ) {
-        val highest = listOfNotNull(edits.clearToolUsesAboveTokens, edits.compactAboveTokens).max()
-        if (highest >= contextTokens) {
+        val smallest = settings.smallestContextWindow()
+        if (contextTokens < smallest) {
             invalid(
                 "settings.serverContext",
-                "a server-side threshold of $highest input tokens is not below the model's context window " +
+                "a server-side threshold of ${smallest - 1} input tokens is not below the model's context window " +
                     "of $contextTokens",
             )
         }
@@ -141,7 +141,8 @@ public object AnthropicWire {
  *   `null` sends none: the history only grows, and a long task ends in `ContextOverflow`. It must
  *   turn something on; clearing (`clear_tool_uses`) needs `clearAtLeastTokens`, so the cached
  *   prefix is given up for large clears only, not on every step past the trigger. Its thresholds
- *   must lie below the model's context window (checked when the model is made).
+ *   must lie below the model's context window (checked when the model is made, against
+ *   [smallestContextWindow]).
  */
 public data class AnthropicSettings(
     val apiVersion: String = AnthropicWire.API_VERSION,
@@ -214,6 +215,18 @@ public data class AnthropicSettings(
                     "${profile.baseUrl} with $model has none",
             )
         }
+    }
+
+    /**
+     * The smallest context window a model can have with these settings: one token above the
+     * highest server-side threshold ([serverContext]), which the conversation must be able to
+     * reach before it overflows; 1 without server-side context management. A model made with a
+     * smaller window is refused ([AnthropicAdapters.model], `settings.serverContext`). A `Long`, so
+     * a threshold of `Int.MAX_VALUE` asks for a window no model has.
+     */
+    public fun smallestContextWindow(): Long {
+        val thresholds = listOfNotNull(serverContext?.clearToolUsesAboveTokens, serverContext?.compactAboveTokens)
+        return (thresholds.maxOrNull()?.toLong() ?: 0L) + 1L
     }
 
     /** The snapshot options these settings send (every setting is written, so the log shows it). */
@@ -398,7 +411,7 @@ internal data class WireRules(
                     strict = options.flag(AnthropicWire.OPT_STRICT, AnthropicSettings.TRUE),
                     effort = effort(request),
                     inlineImages = wire.images == ImageMode.INLINE,
-                    headers = headers(wire.headers),
+                    headers = extraHeaders(wire.headers),
                 )
             options.unknown()?.let { invalid("wire.options", "unknown options $it") }
             if (!adaptive && (rules.display != null || rules.prefixMismatch != null)) {
@@ -441,7 +454,7 @@ internal data class WireRules(
          * [WireProfile] already refuses values HTTP cannot carry; should OkHttp still refuse one,
          * the error names the kind of problem, never the value.
          */
-        private fun headers(extra: Map<String, String>): Headers {
+        fun extraHeaders(extra: Map<String, String>): Headers {
             val reserved = extra.keys.filter { it.lowercase(Locale.ROOT) in RESERVED_HEADERS }
             if (reserved.isNotEmpty()) invalid("wire.headers", "headers $reserved are set by the adapter")
             return try {

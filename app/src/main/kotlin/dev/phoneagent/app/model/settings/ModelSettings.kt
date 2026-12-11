@@ -1,6 +1,5 @@
 package dev.phoneagent.app.model.settings
 
-import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -10,14 +9,15 @@ import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.openai.ProviderPresets
 import dev.phoneagent.core.model.openai.WireOptions
 import kotlinx.serialization.Serializable
 
 /**
  * The non-secret model settings (`filesDir/model-settings.json`): the providers that passed "test
- * and save", each with the request options it passed with and the models it was checked with, and
- * which model serves each role. Keys are in the credential store, referenced by
+ * and save", each with the request options it passed with (OpenAI protocols) and the models it was
+ * checked with, and which model serves each role. Keys are in the credential store, referenced by
  * [Credential.ApiKey.secretRef]. Field names are the file format: renaming one means raising
  * [version] and migrating.
  *
@@ -44,7 +44,9 @@ internal data class ModelSettings(
             }
 
             else -> {
-                providers.firstNotNullOfOrNull { it.problem() } ?: rolesProblem()
+                providers.withIndex().firstNotNullOfOrNull { (index, provider) ->
+                    provider.problemKind()?.let { SettingsProblem(it, providerAt(index)) }
+                } ?: rolesProblem()
             }
         }
 
@@ -71,14 +73,32 @@ internal data class ModelSettings(
         role: ModelRole,
         binding: RoleBinding,
     ): SettingsProblem? {
-        val capabilities = target(binding)?.second?.capabilities
+        val (provider, model) =
+            target(binding)
+                ?: return SettingsProblem(SettingsProblemKind.UNKNOWN_MODEL, "roles.$role")
+        val capabilities = model.capabilities
+        val window = capabilities.contextTokens.toLong()
         val kind =
             when {
-                capabilities == null -> SettingsProblemKind.UNKNOWN_MODEL
-                role == ModelRole.MAIN && !capabilities.canDrive() -> SettingsProblemKind.MAIN_WITHOUT_TOOLS
-                role == ModelRole.MAIN && !capabilities.fitsTheLoop() -> SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL
-                role == ModelRole.VISION && !capabilities.vision -> SettingsProblemKind.VISION_WITHOUT_IMAGES
-                else -> null
+                role == ModelRole.MAIN && !capabilities.canDrive() -> {
+                    SettingsProblemKind.MAIN_WITHOUT_TOOLS
+                }
+
+                role == ModelRole.MAIN && window < mainContextFloor(provider.profile, model.id) -> {
+                    SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL
+                }
+
+                window < serverContextFloor(provider.profile, model.id) -> {
+                    SettingsProblemKind.CONTEXT_BELOW_SERVER_THRESHOLD
+                }
+
+                role == ModelRole.VISION && !capabilities.vision -> {
+                    SettingsProblemKind.VISION_WITHOUT_IMAGES
+                }
+
+                else -> {
+                    null
+                }
             }
         return kind?.let { SettingsProblem(it, "roles.$role") }
     }
@@ -92,44 +112,55 @@ internal data class ModelSettings(
 /** Whether a model may drive tasks: it calls tools, and "test and save" saw it do so. */
 private fun ModelCapabilities.canDrive(): Boolean = tools && VerifiedCapability.TOOL_CALL in verified
 
-/** Whether the agent loop takes this window for the main model (it prunes at a share of it). */
-private fun ModelCapabilities.fitsTheLoop(): Boolean = contextTokens >= MIN_CONTEXT_TOKENS
-
 /**
  * One provider that passed "test and save".
  *
  * @property profile where and how to call it; validated when it is read.
- * @property wire the request options the trial passed with
- *   ([dev.phoneagent.core.model.openai.ProbeResult.Passed.wire]).
+ * @property wire for the OpenAI protocols, the request options the trial passed with
+ *   ([dev.phoneagent.core.model.openai.ProbeResult.Passed.wire]); `null` for Anthropic Messages,
+ *   whose requests send the recommended settings of their endpoint and model
+ *   ([dev.phoneagent.core.model.anthropic.AnthropicSettings.defaultsFor]), as its trial did. Files
+ *   written before Anthropic Messages always have them.
  * @property models the models "test and save" checked, with their capabilities.
  */
 @Serializable
 internal data class StoredProvider(
     val profile: ProviderProfile,
-    val wire: WireOptions,
+    val wire: WireOptions?,
     val models: List<StoredModel>,
 ) {
-    fun problem(): SettingsProblem? {
-        val preset = profile.preset
-        val kind =
-            when {
-                profile.protocol !in SUPPORTED_PROTOCOLS -> SettingsProblemKind.UNSUPPORTED_PROTOCOL
-                preset != null && ProviderPresets.byId(preset) == null -> SettingsProblemKind.UNKNOWN_PRESET
-                !fits() -> SettingsProblemKind.OPTIONS_DO_NOT_FIT
-                models.map { it.id }.toSet().size != models.size -> SettingsProblemKind.DUPLICATE_MODEL
-                else -> null
-            }
-        return kind?.let { SettingsProblem(it, "providers.${profile.id}") }
+    /** What is wrong with this provider alone, or `null`; [ModelSettings.problem] says where it is. */
+    fun problemKind(): SettingsProblemKind? =
+        when {
+            profile.protocol !in SUPPORTED_PROTOCOLS -> SettingsProblemKind.UNSUPPORTED_PROTOCOL
+            !knowsPreset() -> SettingsProblemKind.UNKNOWN_PRESET
+            !fits() -> SettingsProblemKind.OPTIONS_DO_NOT_FIT
+            models.map { it.id }.toSet().size != models.size -> SettingsProblemKind.DUPLICATE_MODEL
+            else -> null
+        }
+
+    /** Whether the profile names no preset, or one of its protocol's. */
+    private fun knowsPreset(): Boolean {
+        val preset = profile.preset ?: return true
+        return if (profile.protocol == ModelProtocol.ANTHROPIC_MESSAGES) {
+            preset == AnthropicPresets.ID
+        } else {
+            ProviderPresets.byId(preset) != null
+        }
     }
 
-    private fun fits(): Boolean =
-        try {
-            wire.requireFits(profile)
-            true
-        } catch (ignoredDoesNotFit: IllegalArgumentException) {
-            // Reported as a kind with the provider id; the message adds nothing the user can act on.
-            false
-        }
+    /** Whether the saved options are there exactly when the protocol has them, and fit the route. */
+    private fun fits(): Boolean {
+        val options = wire ?: return profile.protocol == ModelProtocol.ANTHROPIC_MESSAGES
+        return profile.protocol != ModelProtocol.ANTHROPIC_MESSAGES &&
+            try {
+                options.requireFits(profile)
+                true
+            } catch (ignoredDoesNotFit: IllegalArgumentException) {
+                // Reported as a kind with the provider id; the message adds nothing the user can act on.
+                false
+            }
+    }
 }
 
 /** A model "test and save" checked, by its wire name. */
@@ -146,7 +177,11 @@ internal data class RoleBinding(
     val model: ModelId,
 )
 
-/** Why settings cannot be used; [where] is the field path, never a value from the file. */
+/**
+ * Why settings cannot be used; [where] is the field path, never a value from the file: a provider
+ * is named by its place in the list ([providerAt]), not by its id, which a hand-edited file could
+ * make anything, the key included.
+ */
 internal data class SettingsProblem(
     val kind: SettingsProblemKind,
     val where: String?,
@@ -193,10 +228,30 @@ internal enum class SettingsProblemKind {
     /** The vision model does not accept images. */
     VISION_WITHOUT_IMAGES,
 
-    /** The main model's context window is below [MIN_CONTEXT_TOKENS], which the agent loop needs. */
+    /**
+     * The main model's context window is below what the agent loop needs
+     * ([dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS]) or, for Anthropic Messages, not above the
+     * server-side threshold its requests send ([mainContextFloor]).
+     */
     MAIN_CONTEXT_TOO_SMALL,
+
+    /**
+     * Another role's model has a context window not above the server-side threshold its requests
+     * send ([serverContextFloor]): the adapter would refuse to make it.
+     */
+    CONTEXT_BELOW_SERVER_THRESHOLD,
+
+    /**
+     * A provider's stored key is part of its address, a header or one of its model names: text
+     * that its requests send and the settings show as it is. Written before the save checked it,
+     * or by hand; the key is not quoted anywhere.
+     */
+    KEY_IN_SETTINGS,
 }
 
-/** The protocols the app has adapters for; Anthropic Messages arrives with its adapter (WP04). */
+/** The protocols the app has adapters for. */
 internal val SUPPORTED_PROTOCOLS: Set<ModelProtocol> =
-    setOf(ModelProtocol.OPENAI_CHAT_COMPLETIONS, ModelProtocol.OPENAI_RESPONSES)
+    setOf(ModelProtocol.OPENAI_CHAT_COMPLETIONS, ModelProtocol.OPENAI_RESPONSES, ModelProtocol.ANTHROPIC_MESSAGES)
+
+/** The [where] of the provider at [index] in [ModelSettings.providers]. */
+internal fun providerAt(index: Int): String = "providers[$index]"

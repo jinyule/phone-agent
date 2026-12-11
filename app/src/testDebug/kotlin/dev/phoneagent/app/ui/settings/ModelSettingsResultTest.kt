@@ -22,19 +22,21 @@ import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.setup.AuthChoice
+import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.FormProblem
+import dev.phoneagent.app.model.setup.KeyFailure
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
-import dev.phoneagent.core.model.openai.ProbeFailureReason
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProbeStep
 import dev.phoneagent.core.model.openai.ProviderPreset
 import dev.phoneagent.core.model.openai.ProviderPresets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,8 +50,8 @@ class ModelSettingsResultTest {
     @Test
     fun aFailedTrialShowsBothStepsSeparately() {
         val failed =
-            ProbeResult.Failed(
-                ProbeStep.TOOL_CALL,
+            CheckReport.Failed(
+                CheckStep.TOOL_CALL,
                 ModelErrorKind.INVALID_REQUEST,
                 "invalid request: no such model",
             )
@@ -68,8 +70,8 @@ class ModelSettingsResultTest {
     @Test
     fun aFailedListingSaysTheTrialDidNotRun() {
         val failed =
-            ProbeResult.Failed(
-                ProbeStep.LIST_MODELS,
+            CheckReport.Failed(
+                CheckStep.LIST_MODELS,
                 ModelErrorKind.AUTH,
                 "authentication failed: Invalid API key",
             )
@@ -84,8 +86,27 @@ class ModelSettingsResultTest {
     }
 
     @Test
+    fun aListedWindowBelowTheFloorSaysTheModelAndBothNumbersAndThatNoTrialRan() {
+        val short = ShortWindow(ModelId("listed-model"), 150_000, 150_001L)
+        val english = "the listing gives listed-model a context window of 150000; it needs at least 150001"
+        val failed = CheckReport.Failed(CheckStep.LIST_MODELS, null, english, window = short)
+        FakeSettingsScreen(
+            compose,
+            ProviderForm.start(null),
+            run = RunState.Done(SetupOutcome.Failed(listOf(check(failed)))),
+        )
+        compose.onNodeWithText(stepLine(R.string.result_step_list_models, R.string.result_failed)).assertExists()
+        compose.onNodeWithText(stepLine(R.string.result_step_tool_call, R.string.result_not_run)).assertExists()
+        val shown = text(R.string.result_window_below_floor, "listed-model", 150_000, 150_001L)
+        assertTrue(shown, listOf("listed-model", "150000", "150001").all { it in shown })
+        compose.onNodeWithText(shown).assertExists()
+        compose.onNodeWithText(english).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.result_nothing_saved)).assertExists()
+    }
+
+    @Test
     fun aKeyInTheTrialItselfSuggestsAnotherKeyOrNone() {
-        val failed = ProbeResult.Failed(ProbeStep.TOOL_CALL, null, "fixed", ProbeFailureReason.CREDENTIAL_IN_TRIAL)
+        val failed = CheckReport.Failed(CheckStep.TOOL_CALL, null, "fixed", KeyFailure.CREDENTIAL_IN_TRIAL)
         FakeSettingsScreen(
             compose,
             ProviderForm.start(null),
@@ -167,7 +188,7 @@ class ModelSettingsResultTest {
         assertEquals(1, screen.resets)
     }
 
-    private fun check(result: ProbeResult) = ModelCheck(ModelId("m"), setOf(ModelRole.MAIN), result, null)
+    private fun check(result: CheckReport) = ModelCheck(ModelId("m"), setOf(ModelRole.MAIN), result, null)
 
     private fun stepLine(
         step: Int,

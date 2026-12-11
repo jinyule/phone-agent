@@ -137,6 +137,38 @@ class ServerContextTest {
     }
 
     @Test
+    fun `the smallest window is one token above the highest threshold, and 1 without server context`() {
+        fun smallest(edits: ContextEditPolicy.ServerSide?): Long =
+            AnthropicSettings(serverContext = edits).smallestContextWindow()
+        assertEquals(150_001L, smallest(compaction))
+        assertEquals(100_001L, smallest(clearing))
+        assertEquals(200_001L, smallest(ContextEditPolicy.ServerSide(200_000, 3, 150_000, clearAtLeastTokens = 20_000)))
+        assertEquals(160_001L, smallest(ContextEditPolicy.ServerSide(100_000, 3, 160_000, clearAtLeastTokens = 20_000)))
+        assertEquals(1L, smallest(null))
+        val main = AnthropicPresets.MAIN_MODEL
+        assertEquals(150_001L, AnthropicSettings.defaultsFor(official, main).smallestContextWindow())
+        assertEquals(1L, AnthropicSettings.defaultsFor(gateway, main).smallestContextWindow())
+        assertEquals(Int.MAX_VALUE + 1L, smallest(ContextEditPolicy.ServerSide(null, 3, Int.MAX_VALUE)), "no overflow")
+    }
+
+    @Test
+    fun `the model is refused exactly below the smallest window`() {
+        fun snapshot(
+            settings: AnthropicSettings,
+            contextTokens: Int,
+        ) {
+            val capabilities = Kit.CAPABILITIES.copy(contextTokens = contextTokens)
+            AnthropicWire.snapshot(official, Kit.MODEL, capabilities, null, settings)
+        }
+        val highest = AnthropicSettings(serverContext = ContextEditPolicy.ServerSide(null, 3, Int.MAX_VALUE))
+        for (settings in listOf(AnthropicSettings(serverContext = compaction), highest)) {
+            val smallest = settings.smallestContextWindow()
+            assertThrows<ModelError.InvalidRequest> { snapshot(settings, (smallest - 1).toInt()) }
+            if (smallest <= Int.MAX_VALUE) snapshot(settings, smallest.toInt())
+        }
+    }
+
+    @Test
     fun `prepare gives the server context as the request's edits, and the snapshot options leave it out`() {
         val defaults = Kit.adapters().model(official, Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
         val prepared = defaults.prepare(ReasoningLevel.HIGH)

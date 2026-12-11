@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.testing.anthropicAdaptersOn
 import dev.phoneagent.core.testing.openAiAdaptersOn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -41,16 +42,29 @@ class MainThreadSocketsTest {
     val temp = TemporaryFolder()
 
     private val provider = FakeProvider()
+    private val anthropic = FakeAnthropicProvider()
     private val sockets = WatchedSockets()
     private val services by lazy {
-        ModelServices(temp.newFolder("files"), temp.newFolder("no_backup"), SoftwareCipher(), probeWith = {
-            openAiAdaptersOn(sockets, it).probe()
-        })
+        ModelServices(
+            temp.newFolder("files"),
+            temp.newFolder("no_backup"),
+            SoftwareCipher(),
+            ProviderChecks(
+                openAi = { openAiAdaptersOn(sockets, it).probe() },
+                anthropic = { credentials ->
+                    val probe = anthropicAdaptersOn(sockets, credentials).probe()
+                    AnthropicCheck { profile, model, capabilities, floor ->
+                        probe.testAndSave(profile, model, capabilities, contextFloor = floor)
+                    }
+                },
+            ),
+        )
     }
 
     @After
     fun stop() {
         provider.close()
+        anthropic.close()
     }
 
     @Test
@@ -64,6 +78,16 @@ class MainThreadSocketsTest {
     }
 
     @Test
+    fun anthropicMessagesDoNoSocketIoOnTheMainThread() {
+        testAndSaveOnTheMainThread(
+            ModelProtocol.ANTHROPIC_MESSAGES,
+            "/v1/messages",
+            TRIAL_END,
+            gateway = Gateway(anthropic.baseUrl, { anthropic.requests.map { it.path } }, "gateway-main"),
+        )
+    }
+
+    @Test
     fun aListingCutAtItsLimitIsClosedOffTheMainThreadToo() {
         provider.listing += " ".repeat(OVERSIZED_LISTING_BYTES)
         testAndSaveOnTheMainThread(
@@ -74,18 +98,20 @@ class MainThreadSocketsTest {
         )
     }
 
-    /** Test and save of a [protocol] form; [closed] are the replies whose closing reads the socket. */
+    /** Test and save of a [protocol] form for [gateway]; [closed] are the replies whose closing reads the socket. */
     private fun testAndSaveOnTheMainThread(
         protocol: ModelProtocol,
         trialPath: String,
         vararg closed: String,
+        gateway: Gateway = Gateway(provider.baseUrl, { provider.requests.map { it.path } }, "main-model"),
     ) {
         check(Looper.getMainLooper().isCurrentThread) { "not on the main thread" }
         provider.holdTrialEnds = true
+        anthropic.holdTrialEnds = true
         val form =
             ProviderForm
                 .start(null)
-                .copy(baseUrl = provider.baseUrl, apiKey = KEY, mainModel = "main-model", protocol = protocol)
+                .copy(baseUrl = gateway.baseUrl, apiKey = KEY, mainModel = gateway.model, protocol = protocol)
         val outcome =
             runBlocking {
                 withTimeout(TEST_SECONDS.seconds) {
@@ -101,10 +127,17 @@ class MainThreadSocketsTest {
                 .single()
                 .profile.protocol,
         )
-        assertEquals(listOf("/v1/models", trialPath), provider.requests.map { it.path })
+        assertEquals(listOf("/v1/models", trialPath), gateway.paths())
         assertEquals(closed.toSet(), sockets.closedWithARead())
         assertEquals(emptyList<String>(), sockets.onMain())
     }
+
+    /** A server a form points at: its address, the paths it was asked for, and the main model it lists. */
+    private class Gateway(
+        val baseUrl: String,
+        val paths: () -> List<String>,
+        val model: String,
+    )
 
     /** One socket operation: where it ran, and the source of the reply it closes, if any. */
     private class Operation(
