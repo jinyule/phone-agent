@@ -7,7 +7,7 @@
 ## 系统要求
 
 - Android 11+（API 30）；后台屏需要 Android 14+（API 34）
-- 模型：OpenAI Chat Completions 兼容接口、OpenAI Responses、Anthropic Messages；可以自带 API Key，也可以用 ChatGPT 订阅账号登录（见 [`docs/design/model-layer.md`](docs/design/model-layer.md)）
+- 模型：OpenAI Chat Completions 兼容接口、OpenAI Responses、Anthropic Messages；自带 API Key；ChatGPT 订阅账号登录的 App 入口还没有提供（设计见 [`docs/design/model-layer.md`](docs/design/model-layer.md)）
 
 ## 开发
 
