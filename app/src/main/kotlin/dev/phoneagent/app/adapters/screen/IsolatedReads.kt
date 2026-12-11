@@ -6,11 +6,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -55,13 +58,17 @@ internal class IsolatedReads(
      * caller was cancelled gives the caller nothing. Once the port is [closed], [block] is made in the
      * caller, as no read can be started in the port's scope any more (no call is made then:
      * the port is closed once its last call returned).
+     *
+     * A read is never made inside a read: it would wait for its own place for good. Asked for
+     * inside one ([block] of any [read]), it fails at once ([IllegalStateException]).
      */
     @OptIn(ExperimentalCoroutinesApi::class) // Deferred.getCompleted, once the read completed.
     suspend fun <T> read(block: suspend () -> T): T {
+        check(currentCoroutineContext()[InRead] == null) { "a read of the display is made inside another" }
         if (closed) return block()
         while (!running.compareAndSet(expect = false, update = true)) running.first { !it }
         val reading =
-            scope.async {
+            scope.async(InRead()) {
                 // Cancelled after it began to run, before the read: no blocking call is made.
                 ensureActive()
                 block()
@@ -85,4 +92,9 @@ internal class IsolatedReads(
     override fun close() {
         scope.cancel()
     }
+}
+
+/** Marks the coroutines of a read made in a port's scope ([IsolatedReads.read]). */
+private class InRead : AbstractCoroutineContextElement(InRead) {
+    companion object Key : CoroutineContext.Key<InRead>
 }

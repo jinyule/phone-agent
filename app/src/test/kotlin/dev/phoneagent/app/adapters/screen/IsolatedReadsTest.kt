@@ -35,7 +35,7 @@ private class ReadFailed(
  * [IsolatedReads] holds one place for a read: taken by the caller before the read is started, given
  * back once the read ended however it ended, cancelled before it ran included; while it is taken
  * the next read waits for it, and that wait ends with its caller. Once closed, a read is made in
- * the caller.
+ * the caller. A read asked for inside a read fails at once.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -159,6 +159,19 @@ class IsolatedReadsTest {
             assertTrue("what the read threw, not another exception: $thrown", thrown is ReadFailed)
             assertEquals("no window", thrown?.message)
             assertSame("its place is back", found, withTimeoutOrNull(AT_ONCE_MS) { reads.read { found } })
+        }
+
+    @Test
+    fun aReadMadeInsideAReadFailsAtOnce() =
+        runTest(timeout = 10.seconds) {
+            val reads = reads()
+            var ran = 0
+            // Not waiting for its own place: it fails, not hangs.
+            val thrown = thrownAtOnce { reads.read { reads.read { found.also { ran++ } } } }
+
+            assertEquals("a read of the display is made inside another", thrown?.message)
+            assertEquals("never ran", 0, ran)
+            assertSame("the place is back", found, withTimeoutOrNull(AT_ONCE_MS) { reads.read { found } })
         }
 
     /**
