@@ -41,12 +41,17 @@ internal class BatchDevice(
     }
 
     /**
-     * Prepares the device for the batch's tasks and returns what [tearDown] puts back: the
-     * animations off, the device awake while plugged in, this app's accessibility service on and
-     * bound, the [ports] mapped, and the device awake, unlocked and at home.
+     * What [prepare] changes, as it is now: what [tearDown] puts back. Read before [prepare] starts,
+     * so a preparation that fails halfway is put back too.
      */
-    fun prepare(ports: BatchPorts): Originals {
-        val originals = Originals(RESTORED.associateWith { settingValue(adb.text(SettingsGet(it))) })
+    fun originals(): Originals = Originals(RESTORED.associateWith { settingValue(adb.text(SettingsGet(it))) })
+
+    /**
+     * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
+     * in, this app's accessibility service on and bound, the [ports] mapped, and the device awake,
+     * unlocked and at home.
+     */
+    fun prepare(ports: BatchPorts) {
         for (key in ANIMATIONS) adb.ok(SettingsPut(key, NO_ANIMATION))
         adb.ok(SettingsPut(STAY_ON, STAY_ON_ALWAYS))
         serviceOn()
@@ -56,7 +61,6 @@ internal class BatchDevice(
         adb.ok(DismissKeyguard)
         adb.ok(KeyEvent(Key.HOME))
         awaitFocus()
-        return originals
     }
 
     /**
@@ -77,7 +81,7 @@ internal class BatchDevice(
     }
 
     /**
-     * Puts the device back as [prepare] found it and returns the problems; a step that fails is
+     * Puts the device back as [originals] found it and returns the problems; a step that fails is
      * reported and the rest still run: the ports unmapped; this app's service off and unbound, and
      * only then the app cleared, which deletes its saved key and logs (pulled before), since clearing
      * it while bound leaves the service crashed; [originals] put back; no helper process left.

@@ -56,13 +56,16 @@ class BatchDeviceTest {
     }
 
     @Test
-    fun `preparing reads what it changes first, then changes it, keeping the other services`() {
+    fun `the originals are read on their own, and preparing changes them, keeping the other services`() {
         for (key in listOf(WINDOW, TRANSITION, STAY_ON, A11Y_ON)) adb.answer(get(key), "null\n")
         adb.answer(get(ENABLED), "com.example.reader/.Reader\n")
         adb.answer(get(ANIMATOR), "0.5\n")
         adb.answer(A11Y, out(UNBOUND), out(BOUND))
         adb.answer(FOCUS, out(OTHER_FOCUS), out(LAUNCHER_FOCUS))
-        val originals = device.prepare(PORTS)
+        val originals = device.originals()
+        assertEquals(RESTORED.map(::get), adb.lines)
+        adb.lines.clear()
+        device.prepare(PORTS)
         assertEquals(
             mapOf(
                 WINDOW to null,
@@ -74,8 +77,6 @@ class BatchDeviceTest {
             ),
             originals.values,
         )
-        val firstChange = adb.lines.indexOfFirst { "'put'" in it }
-        assertEquals(RESTORED.map(::get), adb.lines.take(firstChange))
         assertEquals(
             listOf(
                 put(WINDOW, "0"),
@@ -96,7 +97,7 @@ class BatchDeviceTest {
                 FOCUS,
                 FOCUS,
             ),
-            adb.lines.drop(firstChange),
+            adb.lines,
         )
         assertEquals(2, pauses)
     }
