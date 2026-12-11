@@ -1,0 +1,290 @@
+package dev.phoneagent.eval.harness
+
+import dev.phoneagent.eval.device.BatchDevice
+import dev.phoneagent.eval.device.ClearOwnApp
+import dev.phoneagent.eval.device.ContentReadStatus
+import dev.phoneagent.eval.device.ContentWriteStdin
+import dev.phoneagent.eval.device.DebugToolServerDisable
+import dev.phoneagent.eval.device.DebugToolServerEnable
+import dev.phoneagent.eval.device.DumpsysAccessibility
+import dev.phoneagent.eval.device.DumpsysWindowFocus
+import dev.phoneagent.eval.device.FakeAdb
+import dev.phoneagent.eval.device.Forward
+import dev.phoneagent.eval.device.ForwardRemove
+import dev.phoneagent.eval.device.Getprop
+import dev.phoneagent.eval.device.Install
+import dev.phoneagent.eval.device.ListPackages
+import dev.phoneagent.eval.device.PidofHelper
+import dev.phoneagent.eval.device.RAW_QUERY
+import dev.phoneagent.eval.device.Reverse
+import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.TaskDevice
+import dev.phoneagent.eval.device.ToolServer
+import dev.phoneagent.eval.device.ToolServerPair
+import dev.phoneagent.eval.device.ToolServerStatus
+import dev.phoneagent.eval.device.ToolServerUnpair
+import dev.phoneagent.eval.device.appsTask
+import dev.phoneagent.eval.device.line
+import dev.phoneagent.eval.device.out
+import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.mcp.Secret
+import dev.phoneagent.eval.task.Namespace
+import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TEST_DEVICE
+import dev.phoneagent.eval.task.Task
+import dev.phoneagent.eval.web.FakeWebServer
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.readText
+
+/** A live batch from the device check to the teardown, around its runs. */
+class LiveRunTest {
+    @TempDir
+    lateinit var runs: Path
+
+    private var adb = FakeAdb()
+    private val web = FakeWebServer.start(0) { 1L }
+    private var budget = RequestBudget(LIMIT)
+    private val ran = mutableListOf<String>()
+    private var runnersPort: Int? = null
+    private lateinit var writer: RunWriter
+    private var runId = 0
+
+    @AfterEach
+    fun close() = web.close()
+
+    private var withGateway = true
+
+    private fun live(): LiveRun {
+        writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", Redaction(listOf(Secret("never-written"))))
+        val config = LiveConfig.of(mapOf("PA_EVAL_API_KEY" to "k"), mapOf("eval.maxRequests" to "$LIMIT"))
+        val phone =
+            LivePhone(adb, BatchDevice(adb, TEST_DEVICE) {}, ToolServer(adb) {}, PhoneModelConfig(adb) {}) { task ->
+                TaskDevice(adb, task, TEST_DEVICE, { Path.of("/nowhere", it) })
+            }
+        val gateway = if (withGateway) BatchGateway(config, budget) else null
+        return LiveRun(phone, gateway, writer, web) { NONCE }
+    }
+
+    private fun run(plan: List<PlannedRun>): LiveEnd =
+        runBlocking {
+            live().run(APK, DIGEST, plan) { port ->
+                runnersPort = port
+                RunMode.entries.associateWith { mode ->
+                    ModeRunner { task, _ ->
+                        ran += "${task.id}@$mode"
+                        RunOutcome(record(mode, wallMs = 5), null)
+                    }
+                }
+            }
+        }
+
+    /**
+     * A new device that passes every step of a batch of [runs] runs: the service bound from the
+     * check to the last run, then unbound for the teardown. A line of [given] gets its outputs
+     * instead.
+     */
+    private fun ready(
+        runs: Int,
+        vararg given: Pair<String, List<String>>,
+    ) {
+        adb = FakeAdb()
+        val instead = given.toMap()
+
+        fun answer(
+            line: String,
+            vararg outputs: String,
+        ) = adb.answer(line, *(instead[line] ?: outputs.asList()).map(::out).toTypedArray())
+        val packages = (TEST_DEVICE.apps.values + TEST_DEVICE.launcher).joinToString("") { "package:$it\n" }
+        answer(line(ListPackages), packages)
+        answer(SDK, "${TEST_DEVICE.sdk}\n")
+        answer(line(Getprop("ro.build.fingerprint")), "$FINGERPRINT\n")
+        answer(A11Y, *Array(2 + runs) { BOUND }, UNBOUND)
+        for (key in ANIMATIONS) answer(line(SettingsGet(key)), "1.0\n", "0\n")
+        answer(line(DumpsysWindowFocus), "  mCurrentFocus=Window{1 u0 ${TEST_DEVICE.launcher}/.Launcher}\n")
+        answer(RAW_QUERY, "No result found.\n")
+        answer(line(Install(APK)), "Success\n")
+        answer(STATUS, status("off"), status("listening", serving = true))
+        for (step in listOf(ENABLE, PAIR, UNPAIR, DISABLE)) answer(step, OK)
+        answer(line(ContentReadStatus), """{"state":"passed","nonce":"$NONCE","retries":0}""")
+        adb.answer(line(PidofHelper), out("", exit = 1))
+    }
+
+    @Test
+    fun `a batch is checked, prepared with the server's port, set up, run, and torn down in that order`() {
+        ready(runs = 2)
+        val end = run(BOTH)
+        assertEquals(LiveEnd(BatchEnd(BOTH, emptyList(), null), emptyList(), FINGERPRINT), end)
+        assertEquals(listOf("t@A", "t@B"), ran)
+        assertEquals(PORT, runnersPort)
+        val order =
+            listOf(
+                line(ListPackages),
+                line(Install(APK)),
+                STATUS,
+                line(SettingsGet(ANIMATIONS.first())),
+                line(Reverse(GATEWAY)),
+                line(Reverse(web.address.port)),
+                line(Forward(PORT)),
+                CONFIG_WRITE,
+                ENABLE,
+                PAIR,
+                line(Getprop("ro.build.fingerprint")),
+                UNPAIR,
+                DISABLE,
+                line(ForwardRemove(PORT)),
+                CLEAR,
+            )
+        val at = order.map { adb.lines.indexOf(it) }
+        assertTrue(at.none { it < 0 } && at == at.sorted(), "${order.zip(at)}")
+        assertEquals(1, adb.stdins.size)
+        assertEquals(TEST_AND_SAVE_REQUESTS, budget.spent)
+    }
+
+    @Test
+    fun `a batch with no mode B run leaves the phone's model alone`() {
+        ready(runs = 1)
+        val end = run(BOTH.take(1))
+        assertEquals(BatchEnd(BOTH.take(1), emptyList(), null), end.batch)
+        assertTrue(CONFIG_WRITE !in adb.lines)
+        assertEquals(0, budget.spent)
+    }
+
+    @Test
+    fun `a batch without the gateway reverses only the fake server's port and runs with no budget`() {
+        withGateway = false
+        ready(runs = 2)
+        val end = run(BOTH.take(1) + BOTH.take(1).map { it.copy(n = 2) })
+        assertEquals(2, end.batch.ran.size, end.toString())
+        assertEquals(null, end.batch.stop)
+        assertTrue(line(Reverse(web.address.port)) in adb.lines, adb.lines.toString())
+        assertTrue(line(Reverse(GATEWAY)) !in adb.lines, adb.lines.toString())
+        assertTrue(CONFIG_WRITE !in adb.lines)
+    }
+
+    @Test
+    fun `a mode B run without the gateway stops the setup before the phone's model is touched`() {
+        withGateway = false
+        ready(runs = 0)
+        val end = run(BOTH)
+        assertEquals("the batch could not be set up: a mode B run needs the model gateway", end.batch.stop)
+        assertEquals(0, adb.stdins.size)
+        assertTrue(CLEAR in adb.lines)
+    }
+
+    @Test
+    fun `a device that fails its check is left unchanged, and nothing runs`() {
+        ready(runs = 2, SDK to listOf("35\n"))
+        val end = run(BOTH)
+        val stop = "the device could not be checked: the device's SDK is 35, not 36 as ${TEST_DEVICE.id} says"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+        assertTrue(adb.lines.none { "'put'" in it || it.startsWith("install") }, adb.lines.toString())
+        assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test
+    fun `a server with no port fails the check before anything changes`() {
+        ready(runs = 2, STATUS to listOf(bundle("state=settings_broken", "paired=false")))
+        val end = run(BOTH)
+        assertEquals("the device could not be checked: the tool server's port cannot be read", end.batch.stop)
+        assertTrue(adb.lines.none { "'put'" in it }, adb.lines.toString())
+    }
+
+    @Test
+    fun `a setup that fails after the preparation began runs nothing, and the device is torn down`() {
+        val cases =
+            listOf(
+                status("port_taken") to "another app holds the tool server's port $PORT",
+                status("listening", serving = true, port = PORT + 1) to
+                    "the tool server listens on ${PORT + 1}, not on $PORT as forwarded",
+            )
+        for ((listening, problem) in cases) {
+            ready(runs = 0, STATUS to listOf(status("off"), listening))
+            val end = run(BOTH)
+            assertEquals(BatchEnd(emptyList(), BOTH, "the batch could not be set up: $problem"), end.batch)
+            assertTrue(UNPAIR in adb.lines && CLEAR in adb.lines, adb.lines.toString())
+        }
+        assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test
+    fun `a budget that cannot pay for the phone's test and save stops the setup before the request`() {
+        budget = RequestBudget(TEST_AND_SAVE_REQUESTS - 1)
+        ready(runs = 0)
+        val end = run(BOTH)
+        val stop =
+            "the batch could not be set up: the batch's request budget (${TEST_AND_SAVE_REQUESTS - 1} left) " +
+                "does not cover the phone's test and save ($TEST_AND_SAVE_REQUESTS)"
+        assertEquals(stop, end.batch.stop)
+        assertEquals(0, adb.stdins.size)
+        assertEquals(0, budget.spent)
+        assertTrue(CLEAR in adb.lines)
+    }
+
+    @Test
+    fun `the teardown's problems are returned and logged`() {
+        ready(runs = 2, UNPAIR to listOf(bundle("result=storage")))
+        val end = run(BOTH)
+        val problem = "unpairing the tool server: the tool server's unpair answered storage"
+        assertEquals(listOf(problem), end.teardown)
+        assertEquals("teardown: $problem\n", writer.root.resolve(HARNESS_LOG).readText())
+    }
+
+    @Test
+    fun `a run that throws still tears the device down`() {
+        ready(runs = 1)
+        val failing =
+            assertThrows<IllegalStateException> {
+                runBlocking {
+                    live().run(APK, DIGEST, BOTH.take(1)) {
+                        mapOf(RunMode.A to ModeRunner { _, _ -> error("the runner broke") })
+                    }
+                }
+            }
+        assertEquals("the runner broke", failing.message)
+        assertTrue(UNPAIR in adb.lines && CLEAR in adb.lines, adb.lines.toString())
+    }
+
+    private companion object {
+        const val LIMIT = 20
+        const val PORT = 47_311
+        const val NONCE = "eval-1"
+        const val FINGERPRINT = "google/sdk_gphone64_arm64/emu64a:16/BP22/1:userdebug/dev-keys"
+        val APK: Path = Path.of("/tmp/app-debug.apk")
+        val DIGEST = "ab".repeat(32)
+        val A11Y = line(DumpsysAccessibility)
+        val STATUS = line(ToolServerStatus)
+        val ENABLE = line(DebugToolServerEnable)
+        val DISABLE = line(DebugToolServerDisable)
+        val PAIR = line(ToolServerPair(DIGEST))
+        val UNPAIR = line(ToolServerUnpair)
+        val CONFIG_WRITE = line(ContentWriteStdin(ByteArray(0)))
+        val CLEAR = line(ClearOwnApp)
+        val SDK = line(Getprop("ro.build.version.sdk"))
+        const val GATEWAY = 3425
+        val OK = bundle("result=ok")
+        val ANIMATIONS =
+            listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+                .map { SettingKey(Namespace.GLOBAL, it) }
+        const val BOUND = "     Bound services:{Service[label=PhoneAgent screen control]}\n     Crashed services:{}\n"
+        const val UNBOUND = "     Bound services:{}\n     Crashed services:{}\n"
+
+        fun task(id: String): Task = appsTask("browser").copy(id = id)
+
+        val BOTH = listOf(PlannedRun(task("t"), RunMode.A, 1), PlannedRun(task("t"), RunMode.B, 1))
+
+        fun bundle(vararg values: String) = "Result: Bundle[{${values.joinToString(", ")}}]\n"
+
+        fun status(
+            state: String,
+            serving: Boolean = false,
+            port: Int = PORT,
+        ) = bundle("state=$state", "enabled=true", "paired=true", "port=$port", "serving=$serving")
+    }
+}
