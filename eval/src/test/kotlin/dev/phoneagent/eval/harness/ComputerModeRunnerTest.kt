@@ -139,6 +139,29 @@ class ComputerModeRunnerTest {
     }
 
     @Test
+    fun `the run's audit lines are those new since it began that name its phone task or none`() {
+        val old = listOf(refusal(1, "phone-task-0"), refusal(2, null))
+        // Past its size the phone rewrites the log with its last lines: an offset no longer fits.
+        val now = old.drop(1) + listOf(refusal(3, PHONE_TASK), refusal(4, "phone-task-0"), refusal(5, null))
+        val rewritten = FakeAdb()
+        rewritten.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\n"))
+        rewritten.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, phoneSession(), ""))
+        rewritten.answer(line(RunAsLs(AppDir.MCP)), "audit.jsonl\n")
+        rewritten.answer(
+            AUDIT,
+            AdbOutput(0, audit(old.joinToString("")), ""),
+            AdbOutput(0, audit(now.joinToString("")), ""),
+        )
+        rewritten.answer(line(DebugToolServerConfirm(ConfirmMode.REFUSE)), OK)
+        val writer = RunWriter.create(runs, "20261122T010203Z-rewr00", REDACTION)
+        val task = appsTask("browser").copy(unattended = true)
+        val dir = writer.runDir(task.id, RunMode.A, 1)
+        val runner = runner(computer(), rewritten, writer) { PromptAnswerer {} }
+        runBlocking { runner.run(task, dir) }
+        assertEquals(refusal(3, PHONE_TASK) + refusal(5, null), dir.resolve(MCP_AUDIT).readText())
+    }
+
+    @Test
     fun `a run that called no phone tool has no phone log, and counts`() {
         val (outcome, dir) = run(computer = computer(phoneTask = null))
         assertEquals(null to null, outcome.record.phoneTaskId to outcome.stop)
@@ -187,6 +210,15 @@ class ComputerModeRunnerTest {
         val REDACTION = Redaction(listOf(Secret("never-written")))
 
         fun report(id: String) = TaskReport(TaskId(id), TaskReport.State.DONE, null, null, null, null, 1, 0, 1, 1)
+
+        /** An audit line of request [id], refused in the phone's task [task] (`null`: none), as core writes it. */
+        fun refusal(
+            id: Int,
+            task: String?,
+        ): String {
+            val taskId = task?.let { "\"$it\"" } ?: "null"
+            return """{"time":1000,"id":$id,"tool":"phone_tap","text":"busy","taskId":$taskId}""" + "\n"
+        }
 
         fun audit(text: String): ByteArray = tar(entry("mcp/audit.jsonl", data = text.toByteArray()))
 

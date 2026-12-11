@@ -17,6 +17,10 @@ import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -33,7 +37,9 @@ import kotlin.time.TimeSource
  * answer a call that needs its user: wait for them (an attended task) or refuse (an unattended one).
  * Each run is a new computer task, its log under [pcRoot]; once the run ended that log goes into the
  * run directory, with the phone's log of the task the calls ran in and the tool server's audit
- * lines written meanwhile. While an attended task runs, the batch's user ([BatchRuns.standIn])
+ * lines of the run: those not in the log when it began that name that task or none. They are told
+ * apart by content, not by offset, since the phone rewrites a full log with its last lines. While an
+ * attended task runs, the batch's user ([BatchRuns.standIn])
  * answers what the phone asks its user, [pollMs] apart.
  *
  * The run does not count, and the batch stops, on a rate limit or a spent quota (the run tells of
@@ -58,7 +64,12 @@ internal class ComputerModeRunner(
         val logs = runs.logs
         val writer = runs.writer
         val before = logs.sessions()
-        val auditBefore = logs.audit()?.size ?: 0
+        val auditBefore =
+            logs
+                .audit()
+                ?.let(::auditLines)
+                .orEmpty()
+                .toSet()
         val sessionId = SessionId(UUID.randomUUID().toString())
         val files = SessionFiles(pcStorage, StoragePath(sessionId.value))
         val log = RunLog(TaskId(UUID.randomUUID().toString()), sessionId, files)
@@ -73,9 +84,12 @@ internal class ComputerModeRunner(
         val session = phoneTask?.let { logs.session(it, before) }
         session?.let { writer.session(dir, PHONE_SESSION, it) }
         logs.audit()?.let { audit ->
-            // A log shorter than before was started anew: all of it is this run's.
-            val from = if (audit.size >= auditBefore) auditBefore else 0
-            writer.audit(dir, audit.copyOfRange(from, audit.size))
+            val lines =
+                auditLines(audit).filter {
+                    it !in auditBefore &&
+                        auditTaskOf(it) in setOf(null, phoneTask?.value)
+                }
+            writer.audit(dir, lines.joinToString("") { "$it\n" }.encodeToByteArray())
         }
         val invalid =
             when {
@@ -154,6 +168,27 @@ internal class ComputerModeRunner(
     }
 }
 
+/**
+ * The whole lines of the tool server's audit log [bytes]; a last line without its line break is
+ * being written and is left for the next read.
+ */
+private fun auditLines(bytes: ByteArray): List<String> = bytes.decodeToString().split('\n').dropLast(1)
+
+/**
+ * The phone task [line] of the audit log names (`taskId`), or `null` when it names none or cannot be
+ * read: such a line is kept with the run, which may be its.
+ */
+private fun auditTaskOf(line: String): String? {
+    val json =
+        try {
+            Json.parseToJsonElement(line)
+        } catch (ignoredUnreadable: SerializationException) {
+            // A line core did not write whole names no task.
+            return null
+        }
+    return ((json as? JsonObject)?.get(AUDIT_TASK) as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
+
 /** The regular files under [dir], by their path in it with `/`; a link is not followed and not read. */
 private fun localFiles(dir: Path): Map<String, ByteArray> =
     Files.walk(dir).use { paths ->
@@ -162,6 +197,9 @@ private fun localFiles(dir: Path): Map<String, ByteArray> =
             .toList()
             .associate { file -> file.relativeTo(dir).joinToString("/") to file.readBytes() }
     }
+
+/** Key of the phone task in a line of the tool server's audit log. */
+private const val AUDIT_TASK = "taskId"
 
 /** Runs computer tasks of mode A: [ComputerRun] in a batch, a script in tests. */
 internal fun interface ComputerTasks {
