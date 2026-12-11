@@ -45,13 +45,13 @@ public class ChatCompletionsModel internal constructor(
         val sent = rules.accept(request)
         WireSupport.preflight(request)
         val images = if (sent.vision) ImageData.load(request, blobs) else ImageData.NONE
-        val secret = env.secret(profile.credential, rejected = false)
+        val secret = env.secret(profile.credential, rejected = null)
         val redactor = env.redactor(secret)
         val body = ChatCompletionsWire(profile.id, info.model, sent.wire).body(request, images)
         val post = env.post(endpoint, sent.headers, secret, body)
         return when (val exchange = env.exchange(post, redactor) { read(request, sent, it, redactor, onDelta) }) {
             is Exchange.Done -> exchange.value
-            is Exchange.Failed -> throw env.error(exchange.failure, false, redactor)
+            is Exchange.Failed -> throw env.error(exchange.failure, redactor)
         }
     }
 

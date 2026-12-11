@@ -19,6 +19,7 @@ import dev.phoneagent.core.model.PromptBlock
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.RequestSettings
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.VerifiedCapability
@@ -526,7 +527,7 @@ internal val NO_IMAGES: BlobSource = BlobSource { ref -> throw IOException("prob
 
 /**
  * A resolver that hands out [credentials]' secrets unchanged and keeps each one as sent (trimmed),
- * for masking what one "test and save" run shows.
+ * for masking what one "test and save" run shows. A refused value goes on to [credentials] as is.
  */
 internal class RecordingCredentials(
     private val credentials: CredentialResolver,
@@ -538,11 +539,20 @@ internal class RecordingCredentials(
 
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? =
+        rejected: SecretValue?,
+    ): SecretValue? =
         credentials.secret(credential, rejected).also { secret ->
-            secret?.trim()?.takeIf { it.isNotEmpty() }?.let { handedOut += it }
+            secret
+                ?.value
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { handedOut += it }
         }
+
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ): Unit = credentials.refused(credential, value)
 }
 
 /**

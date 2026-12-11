@@ -113,6 +113,6 @@ class OneRequestPerAttemptTest {
             server.enqueueSse(Kit.TEXT_REPLY)
             assertThrows<ModelError.Auth> { Kit.model(server, credentials = keys).complete(Kit.request()) }
             assertEquals(1, server.requestCount)
-            assertEquals(listOf(Kit.KEY to false), keys.asked)
+            assertEquals(listOf(Kit.KEY to null), keys.asked)
         }
 }

@@ -117,6 +117,7 @@ internal fun reasonText(reason: KeyFailure): Int =
     when (reason) {
         KeyFailure.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
         KeyFailure.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
+        KeyFailure.NOT_IN_CATALOG -> R.string.reason_not_in_catalog
     }
 
 /** What a trial reply past [limit] says; its argument is the limit's size ([sizeText]). */

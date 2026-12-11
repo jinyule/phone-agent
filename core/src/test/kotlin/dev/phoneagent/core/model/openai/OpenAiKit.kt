@@ -21,6 +21,7 @@ import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.Role
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.WireProfile
 import dev.phoneagent.core.ports.Clock
@@ -37,6 +38,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.InetAddress
@@ -138,12 +140,17 @@ internal object Kit {
         return { "call_gen_${next.incrementAndGet()}" }
     }
 
+    /** Adapters over [credentials]; a ChatGPT plan's route is [planBase] (a test server's base URL), else OpenAI's. */
     @Suppress("InjectDispatcher") // Real sockets: the I/O dispatcher is what production uses.
     fun adapters(
         credentials: CredentialResolver = Keys(),
         client: OkHttpClient = HttpTimeouts().client(),
         limits: ReplyLimits = ReplyLimits(),
-    ): OpenAiAdapters = OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids(), limits)
+        planBase: String? = null,
+    ): OpenAiAdapters {
+        val route = planBase?.let { PlanRoute(it.toHttpUrl()) } ?: PRODUCTION_PLAN_ROUTE
+        return OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids(), limits, route)
+    }
 
     fun clock(): Clock = Clock { NOW_MS }
 
@@ -332,15 +339,20 @@ internal object Straddle {
 internal class Keys(
     private vararg val values: String? = arrayOf(Kit.FAKE_KEY),
 ) : CredentialResolver {
-    val asked: MutableList<Pair<Credential, Boolean>> = CopyOnWriteArrayList()
+    val asked: MutableList<Pair<Credential, SecretValue?>> = CopyOnWriteArrayList()
 
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? {
+        rejected: SecretValue?,
+    ): SecretValue? {
         asked += credential to rejected
-        return values[minOf(asked.size - 1, values.size - 1)]
+        return values[minOf(asked.size - 1, values.size - 1)]?.let(::SecretValue)
     }
+
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ) = Unit
 }
 
 /** Collects deltas and checks their invariants against the final reply. */

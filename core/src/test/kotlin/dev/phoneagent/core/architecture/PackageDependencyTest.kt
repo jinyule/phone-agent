@@ -20,10 +20,14 @@ import org.junit.jupiter.api.Test
  * - The [ASSEMBLY] package wires capabilities together: the product assembly the app and session
  *   replay share (phase1 §2.1). It may reference every contract and every capability but the
  *   isolated ones, and no other core package references it.
- * - The capabilities in [ISOLATED] reference no other core package, contracts included, but
- *   [ISOLATED_MAY_USE]: the built-in adb client (`adb`, phase1 §2.1) is app setup code that must
- *   never become a tool (AGENTS.md §3.4), so it may not even implement a tool contract. `text`
- *   (which characters are whitespace) holds no tool contract and uses nothing itself.
+ * - The capabilities in [ISOLATED] reference no other core package, contracts included, but the
+ *   ones [ISOLATED_MAY_USE] lists for them, and only the app wires them in:
+ *   - the built-in adb client (`adb`, phase1 §2.1) is app setup code that must never become a tool
+ *     (AGENTS.md §3.4), so it may not even implement a tool contract. It may use `text` (which
+ *     characters are whitespace), which holds no tool contract and uses nothing itself;
+ *   - ChatGPT plan sign-in (`model.chatgpt`, model-layer §4.2) holds the plan's tokens: it may use
+ *     only the `model` contract (the credential it renews and how a refused one comes back), so the
+ *     assembly, and with it every tool, cannot reach it, and it cannot implement a tool.
  *
  * References are imports (including wildcards) and fully qualified names in code, including code
  * inside string templates (`${…}`); names quoted with backticks (`` core.`assembly`.X ``) count as
@@ -50,12 +54,18 @@ class PackageDependencyTest {
                 "NoPackage.kt: no package declaration",
                 "adb/ImplementsTool.kt: isolated capability adb must not use contract tool",
                 "adb/UsesIds.kt: isolated capability adb must not use contract ids",
+                "adb/UsesModel.kt: isolated capability adb must not use contract model",
                 "agent/KnowsAdapter.kt: contract agent must not use capability model.openai",
                 "agent/KnowsAssembly.kt: contract agent must not use the assembly",
                 "agent/KnowsProtocol.kt: contract agent must not use capability protocol",
                 "agent/TemplateBypass.kt: contract agent must not use capability storage",
                 "assembly/RunsAdb.kt: the assembly must not use isolated capability adb",
+                "assembly/SignsIn.kt: the assembly must not use isolated capability model.chatgpt",
+                "model/chatgpt/ImplementsTool.kt: isolated capability model.chatgpt must not use contract tool",
+                "model/chatgpt/UsesIds.kt: isolated capability model.chatgpt must not use contract ids",
+                "model/chatgpt/UsesText.kt: isolated capability model.chatgpt must not use contract text",
                 "model/openai/KnowsScreen.kt: capability model.openai must not use capability screen",
+                "model/openai/KnowsSignIn.kt: capability model.openai must not use capability model.chatgpt",
                 "ports/KnowsSession.kt: contract ports (layer 1) must not use session (layer 4)",
                 "protocol/KnowsTools.kt: capability protocol must not use capability tools",
                 "protocol/http/KnowsScreen.kt: capability protocol must not use capability screen",
@@ -98,7 +108,7 @@ class PackageDependencyTest {
             files
                 .filter { (own, _) -> own == adb }
                 .flatMap { it.second }
-                .filter { it != adb && it !in ISOLATED_MAY_USE }
+                .filter { it != adb && it !in ISOLATED_MAY_USE.getValue(adb.id) }
                 .distinct()
         assertEquals(emptyList<Unit?>(), intoAdb, "packages using adb")
         assertEquals(emptyList<Unit>(), outOfAdb, "core packages adb uses")
@@ -287,7 +297,7 @@ class PackageDependencyTest {
         used: Unit,
     ): String? =
         when {
-            own.id in ISOLATED && used != own && used !in ISOLATED_MAY_USE -> {
+            own.id in ISOLATED && used != own && used !in ISOLATED_MAY_USE.getValue(own.id) -> {
                 "isolated capability ${own.id} must not use ${used.description}"
             }
 
@@ -317,13 +327,17 @@ class PackageDependencyTest {
         const val BASE = "dev.phoneagent.core"
 
         /** Capabilities that use no other core package (see the class comment) but [ISOLATED_MAY_USE]. */
-        val ISOLATED = setOf("adb")
+        val ISOLATED = setOf("adb", "model.chatgpt")
 
         /** The package that wires capabilities together (see the class comment). */
         const val ASSEMBLY = "assembly"
 
-        /** The one contract an isolated capability may use: whitespace, no tool contract in it. */
-        val ISOLATED_MAY_USE: Set<Unit> = setOf(Unit.Contract("text"))
+        /** The contracts each isolated capability may use; none of them holds a tool contract. */
+        val ISOLATED_MAY_USE: Map<String, Set<Unit>> =
+            mapOf(
+                "adb" to setOf(Unit.Contract("text")),
+                "model.chatgpt" to setOf(Unit.Contract("model")),
+            )
 
         /** Contract packages and their layer; a package may only use strictly lower layers. */
         val CONTRACT_LAYERS =

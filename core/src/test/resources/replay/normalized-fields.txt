@@ -57,6 +57,7 @@ approval/decided          promptId                                              
 assistant/attempt         attempt                                                   Int        value
 assistant/attempt         httpStatus                                                Int        value
 assistant/attempt         retryAfterMs                                              Long       value
+assistant/attempt         diagnostic.status                                         Int        value
 
 assistant/message         attempt                                                   Int        value
 assistant/message         provider                                                  ProviderId kept

@@ -4,7 +4,7 @@
 >
 > 需求（已确认）：
 > - 协议：**OpenAI Chat Completions 兼容**、**OpenAI Responses**、**Anthropic Messages**
-> - 凭据：**自带 API Key**，以及 **ChatGPT 订阅账号登录**（即"Codex OAuth"，用套餐额度调用模型）
+> - 凭据：**自带 API Key**，以及 **ChatGPT 订阅账号登录**（官方的 "Sign in with ChatGPT" token sharing，用套餐额度调用模型）
 
 ---
 
@@ -85,13 +85,17 @@ sealed interface ModelError {
 **适配器的注入端口**（`core.model`，构造适配器时注入，`ChatModel.complete` 的签名不变）：
 
 ```kotlin
-fun interface CredentialResolver {      // Key 存储和 ChatGPT TokenSource 实现，app 组装
-    suspend fun secret(credential: Credential, rejected: Boolean): String?   // None → null；rejected = 上一个值刚被 401 拒绝，要换新的；换不了抛 Auth / SignInExpired
+interface CredentialResolver {          // Key 存储和 ChatGPT TokenSource 实现，app 组装；两个方法都要实现，不能写成 lambda
+    suspend fun secret(credential: Credential, rejected: SecretValue?): SecretValue?   // None → null；换不了抛 Auth / SignInExpired
+    suspend fun refused(credential: Credential, value: SecretValue)   // 套餐令牌彻底被拒（§3.2），每个请求最多一次；Key 存储忽略
 }
+@JvmInline value class SecretValue(val value: String)   // toString 不带值；不可序列化，不进公开的异常和诊断
 fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Image 的字节
     suspend fun bytes(ref: BlobRef): ByteArray   // 缺失或损坏抛 IOException，适配器转成 InvalidRequest
 }
 ```
+
+`rejected`：第一次要值时是 `null`；401 以后是那次请求发出去的值。ChatGPT 登录的令牌原样发送：空的、含空白或可打印 ASCII 以外字符的令牌，适配器不改写，直接报 `SignInExpired`，所以交回的 `rejected` 和 resolver 给出的值逐字节相同；API Key 照旧去掉首尾空白再发。会续期的 resolver（ChatGPT 登录）在当前值不等于 `rejected` 时直接给当前值（别的请求已经续过了），相等才续期；Key 存储忽略它。会续期的 resolver 只发放仍然可用的值（没过期、登录没结束），不发放已被替换的值；等同一次续期的调用方共享同一个结果（值或失败），不再各自续期。
 
 - 密钥不进日志、异常消息和 `toString`。服务商的响应可能回显密钥：错误体、流内的 error 事件、解析失败的原文和 cause、OpenRouter 的 `metadata.raw`，进入 `ModelError`、探测结果之前一律脱敏（`core.model.openai.Redactor`）。响应头也算服务商的原文：OkHttp 校验服务端发来的值时抛的 `IllegalArgumentException` 会整段引用被拒的值，所以 `Retry-After` 搬运时不做值校验、原样保留，HTTP 不允许的值（比如含非 ASCII 字符）解析不出等待时间，就当没有这个头；传输边界再把 OkHttp 的这类异常换成固定文字的 `BadResponse`，不带 cause，并取消调用、关闭已经拿到的响应（两个适配器相同）。JSON 解析失败时（流的数据行、整段 JSON 回复、模型列表），错误只说哪一种数据不是 JSON、有多长，不引用原文（见下一条的"诊断不引用原文"），kotlinx 的异常也不进 message、不挂成 cause：它的 message 会按固定宽度引用出错位置附近的输入（`JSON input: …`）。本次调用发出过的每个密钥（套餐模式刷新前被拒的旧令牌也算）都换成 `***`，原样的和标准 JSON 转义后的（`"` → `\"`、`\` → `\\`）都算，再按形状兜底（`Bearer …`、`sk-…`、JWT）；错误体先解析、后按形状兜底，顺序见下面"诊断不引用原文"第二类。错误码和类型只用来匹配，脱敏会改动它们时就当没有；`param` 按服务商写的字段处理。成功的回复也一样，都用含本次实际请求密钥的 redactor 处理；"测试并保存"的诊断不引用模型的回答和试调用参数，只说哪里不对、文字有多长、参数是什么形状；**业务标识不改写**，列出的模型 id 和 `providerMetadata` 里服务端回显的 id、model、结束原因、状态，只要脱敏会改动它（`Redactor.verbatim` 为 `null`），就整条（整项）省略，不输出 `***` 形式的假 id。"测试并保存"生成 `Passed` 之前，列表再按这一轮发过的全部密钥（包括取得列表以后才换上的 key）过滤一次。`candidateListed` 在内部用通过合法性校验的原始 id 比较，原始 id 不进任何结果。
 - **模型产生的内容里出现本次请求的密钥，整条回复按 `BadResponse` 拒绝，不改写**（和 WP04 同一条规则，WP01 A11 写进契约）。模型产生的内容包括正文、调用参数（包括从正文还原出来的调用）、调用 id 和名字、推理摘要、推理的 opaque（Responses 的 `encrypted_content`、Chat 的推理字段；成员名和值都查）。opaque 按读到的写法查一次，再按日志写回的写法查一次：日志和由日志重建的请求用的是 kotlinx.serialization 写回的文字，它会改写数字（`1.23456e5`、`1.23456E+5`、`12345.6e1` 都写成 `123456.0`），所以很短的纯数字 key 可能只在写回的写法里出现。写不回去的数字（`1e400` 超出 double 的范围，日志根本记不下这条回复）让整条回复报 `BadResponse`，固定文字，不引用值。只有 Responses 的推理条目保留模型的 JSON 并原样写回；Chat 的推理是文字，调用参数按收到的文字保留，不重新写数字。
@@ -190,7 +194,7 @@ data class WireProfile(
 ```
 
 - **适配器只从 `request.wire` 读这些项**，不读实时的 `ProviderProfile` 或 `ModelCapabilities`：它们在任务中途可能被改。profile 只提供 endpoint 和凭据引用。
-- 适配器在发送前拒绝两种请求（`InvalidRequest`）：`credential` 的种类和 profile 不一致；`mappingVersion` 不是它实现的版本。
+- 适配器在发送前拒绝两种请求（`InvalidRequest`）：`credential` 的种类和 profile 不一致；`mappingVersion` 不是它给这种凭据实现的版本。
 - **线路快照的唯一生成入口是 `ChatModel.prepare(reasoning): RequestSettings(reasoning, wire)`**（`core.model`）：
   ```kotlin
   interface ChatModel {
@@ -205,7 +209,7 @@ data class WireProfile(
   - `ModelRouter` 把任务绑定到模型时，把 profile、能力和映射版本冻结进 ChatModel 实例，所以任务中途改设置不会改变 `prepare` 的结果。
   - 适配器测试继承 core 测试源里的 `ChatModelContract`（稳定性、钳制、`prepare` 的结果能被 `complete` 接受、外来 `mappingVersion` 或凭据种类在发送前被拒；`complete` 不改动已经给出的 settings（包括发出去的那份，原地修改也算）和之后 `prepare` 给出的 settings）。被测模型必须声明档位的真子集（不能是全部档位，也不能是 null），让某个档位真的被钳制，否则"先钳制再映射"查不出来，契约直接失败；真实模型档位未知时，测试里用声明了真子集的能力构造适配器。`ChatModelContractStrengthTest` 用带缺陷的 fake 证明这些检查会失败。
 - 回放时，同一个 `mappingVersion` 的规则加上日志里的请求，必须逐字节重建当时发出的请求。
-- OpenAI 适配器（WP03）的 `mappingVersion` 是 1（`OPENAI_MAPPING_VERSION`）。`options` 只有 Chat 的 `leaked_call_formats`：开启还原的格式，按枚举顺序、逗号分隔，必须和 `recoverLeakedToolCalls` 一致，也必须是这条线路允许的格式。本协议不用的项必须是默认值：Chat 的 `includeEncryptedReasoning`，Responses 的 `reasoningField`、`streamOptions`、`recoverLeakedToolCalls`。档位映射：Responses 和 OpenRouter 风格发 `reasoning.effort`，其余 Chat 发顶层 `reasoning_effort`，不发档位的线路为 `null`。不满足这些规则的快照在发送前报 `InvalidRequest(param = "wire.…")`，不发请求。
+- OpenAI 适配器的 `mappingVersion` 按凭据定：API Key 和无凭据是 1（`OPENAI_MAPPING_VERSION`），ChatGPT 套餐是 2（`PLAN_MAPPING_VERSION`，工具放进 namespace，见 §3.2）。版本在 `prepare` 时冻结进快照，日志里的快照按它记下的版本原样重发；套餐的版本 1 快照仍能读出，但不再发送，报固定说明的 `InvalidRequest(param = "wire.mappingVersion")`，让用户开新任务（版本 1 发的是套餐不执行的顶层工具）。`options` 只有 Chat 的 `leaked_call_formats`：开启还原的格式，按枚举顺序、逗号分隔，必须和 `recoverLeakedToolCalls` 一致，也必须是这条线路允许的格式。本协议不用的项必须是默认值：Chat 的 `includeEncryptedReasoning`，Responses 的 `reasoningField`、`streamOptions`、`recoverLeakedToolCalls`。档位映射：Responses 和 OpenRouter 风格发 `reasoning.effort`，其余 Chat 发顶层 `reasoning_effort`，不发档位的线路为 `null`。不满足这些规则的快照在发送前报 `InvalidRequest(param = "wire.…")`，不发请求。
 
 ---
 
@@ -242,28 +246,35 @@ data class WireProfile(
 - **无状态**：`store:false`，**不用 `previous_response_id`**，每次都发完整的 input。
 - **推理**：`include:["reasoning.encrypted_content"]`，把返回的加密推理条目原样保存，下一次请求原样回传（Mika 的做法）。用户选了档位才发 `reasoning.effort`。
   - 只回传同一 provider、同一 model 产生的加密推理（`RESPONSES_ENCRYPTED`，带 `encrypted_content`）：别的 model 能不能读旧 model 的加密推理没有保证，所以同一 provider 换了 model 以后，旧 model 的推理条目不发，别的 provider 的也不发（`Part.Reasoning` 的契约把这条规则交给适配器）。Chat Completions 的推理字段按同样的规则回传（§3.1"推理内容"，还要 `echoReasoning`）。
-- **ChatGPT 套餐模式的硬性约束**（官方文档 *Preview limitations*，以官方为准）：
+- **ChatGPT 套餐模式的硬性约束**（官方文档 *Preview limitations*，2026-11-21 核对，以官方为准）：
 
 | 类别 | 要求 |
 |---|---|
 | 必须发 | `store:false`、`stream:true` |
-| 不能发 | `max_output_tokens`、`temperature`、`top_p`、`truncation`、`metadata`、`user`、`prompt_cache_retention`、`background`、`conversation` 等 |
+| 不能发 | `max_output_tokens`、`max_tool_calls`、`temperature`、`top_p`、`top_logprobs`、`truncation`、`metadata`、`user`、`safety_identifier`、`moderation`、`multi_agent`、`prompt`、`prompt_cache_retention`、`background`、`conversation`、`previous_response_id`（适配器只留白名单里的字段） |
 | 消息 | input 里不能有 system 角色的条目 |
-| 工具 | 只支持 function / custom；不支持文件检索、Code Interpreter、托管 MCP、`tool_search`、原生 computer use |
-| 输入 | 图片可以；不能用 Files 上传接口 |
-| 流 | 必须把流读到 `response.completed` |
+| 工具 | function / custom 工具要放进 namespace（或用 `additional_tools` 输入条目）；不支持图片生成、文件检索、Code Interpreter、托管 MCP、`tool_search`、原生 computer use；顶层 `tools` 里不能有 `programmatic_tool_calling` |
+| 输入 | 模型支持时文字、图片、文件都可以；不能用音频/视频输入、Files 上传接口和转录（transcription）接口 |
+| 流 | 必须把流读到 `response.completed`；用量错误可能在流开始以后以 `response.failed` 出现 |
 
   适配器在套餐模式下**校验并剔除**不允许的字段；单测里要有"会被拒绝的反例"。
 
 - **实现约定**（WP03）：
   - 发不发 `include`（`WireOptions.responses`）也只在"测试并保存"时协商：只认结构化的 `error.param == "include"`（这个词太常见，不看消息；`input[n].encrypted_content` 之类的错误不算）。运行时拒绝 `include` 的 400 是 `InvalidRequest(param = "include")`，和其他 400 一样交给上层。
-  - 套餐模式遇到 401，向 `CredentialResolver` 要一次新令牌（`rejected = true`）后重发；再次 401 报 `SignInExpired`。
+  - 套餐模式遇到 401，先按下一条分类：归为 `Auth`、分类时用的那个码又不是授权上下文类（`chatpass_v2_scope_not_authorized`、`chatpass_v2_invalid_authorization_context`，同一个授权换了令牌也改变不了）时，把被拒绝的令牌作为 `rejected` 交回 `CredentialResolver`，拿到新令牌后重发一次；重发的失败照分类报。用 `CredentialResolver.refused` 告诉 resolver 最后发出的那个令牌彻底被拒（每个请求只告诉一次，下一次请求它先续租），只有两种情形：
+    - 重发又得到一个照上面的条件该续租的 401：报这次的 `Auth`，带诊断，不报 `SignInExpired`；
+    - 续租没有交回可以发的新令牌：交回 `null`、空串、带空白/控制字符/非 ASCII 的值（要改写才能发），或者就是被拒的那个值。这时不再发请求，报带第一次 401 诊断的 `SignInExpired`；交回的值本身不传给 `refused`。
+
+    续租时 resolver 自己抛出的 `ModelError` 原样结束请求，没有诊断时补上第一次 401 的诊断，不调 `refused`。第一次 401、授权上下文类的码、网络、5xx、429 和 API Key 也都不调。401 分类成别的（额度、套餐不可用等）直接报。`SignInExpired` 只来自令牌一侧：resolver 报的，resolver 对套餐什么也没给（`null`，一个请求都不发），或者令牌要改写才能发。列模型和推理相同。
+  - 套餐模式的错误分类不读短语（官方 *Errors and recovery*：`detail` 和 message 是诊断文字，不是机器码）。重定向排在最前，不管体里写什么，照旧不跟随；然后按已知的 `error.code`，只认确切的码（不分大小写），不看 `type`、码的前缀，也不认别家服务商的数字码；没有认识的码就只看状态：400 → `InvalidRequest(param)`，401 → `Auth`，403 → `PlanNotEligible`，404 → `InvalidRequest("model")`，429 → `RateLimited`，503、529 → `Overloaded`，其他 5xx → `Server`；其余状态取它在通用映射里单看状态的含义（402 额度、408 网络、409 服务端、413 上下文，其他 4xx `InvalidRequest`）。等待时间只取响应头。流内错误同样不读短语：4xx、5xx 的数字码代替状态参与映射（不进诊断的 status），都没有就是 `Server`。模型列表的 404、405、501 也照这个映射，不算"没有列表"。
+  - 套餐模式的错误都带 `ModelError.diagnostic`（`ErrorDiagnostic`）：真实的 HTTP 状态（流内错误为 `null`，流里的数字码不算状态；状态行里 HTTP 没定义的数（100–599 以外）也记 `null`，错误一律是 `BadResponse`，带了认识的码也不按码分类，码和 request id 照样进诊断；API Key 模式不变）、错误体的形状（`ERROR_OBJECT` / `DETAIL` / `OTHER` / `EMPTY`）、错误码和 `x-request-id`。码和 request id 只收 1–128 个 `[A-Za-z0-9._:-]`，本次发过的任何密钥脱敏时会改动它就丢掉；message 里不再带 request id。"测试并保存"的 `ProbeResult.Failed` 带同一个诊断。套餐错误不引用回复的文字：异常的 message、`ProbeResult.Failed` 和 `assistant/attempt` 的 message 只有分类加一句固定说明（比如 `plan not eligible: the reply's words are not kept for a ChatGPT plan; see the diagnostic`），回复里的 message、`detail` 和重定向的 `Location` 都不进去（官方把这些当诊断文字，里面可能有脱敏认不出的私密内容）；`param` 只在是标识符形状时保留，`InvalidRequest` 要用它；整串是 `include[数字]`（`include` 的下标，最多 9 位）时记成 `include`，"测试并保存"靠它去掉 `include` 再试，远端的串一个字符也不留。API Key 模式照旧引用服务商的原话，经 `Redactor.quote`。
   - 流的终态：只有带 response 对象的 `response.completed` 或 `response.incomplete` 才算流结束，在它们之前断流报 `Network`。流的终态事件和整段 JSON 回复走同一套终态校验，不过就报 `BadResponse`：终态事件必须带 response 对象；状态以事件名为准（整段 JSON 以 `status` 为准，必须是 `completed` / `incomplete`），`status` 出现时必须和事件名一致（`completed` 事件里是 `in_progress` 不行，缺省或 `null` 可以）；`output` 出现且不是 `null` 时，必须是数组，每个条目都是带字符串 `type` 的对象，形状不对不会被静默过滤。`incomplete` 先按原因分类：`max_output_tokens` → `MAX_TOKENS`，`content_filter` → `Refusal`，其他或缺原因 → `OTHER`；不管回复里有没有工具调用，都不会变成 `TOOL_USE` 或 `END_TURN`。套餐模式按官方要求只认 `response.completed`（上表"流"一行）：`incomplete` 里除了 `content_filter` 报 `Refusal`，其余都报 `BadResponse`。
   - 回复的内容按 `output_index` 排序：流里 `response.output_item.done` 收到的条目和最终 `response.output` 里的条目按位置合并，只在一边出现的条目也保留。同一位置有两个版本时：
     - 逐个字段以最终 output 为准，但 JSON `null` 不覆盖有值的字段（`null` 和缺省等同）；推理条目是整份不透明的回放数据，其余字段都保留。
     - 只比较有语义的字段，不一致报 `BadResponse`：类型；message 的每个 content 的 `type`、`text`、`refusal`；function_call 的 `call_id`、名字、参数（条目 `id` 不比较，流式阶段仍用它关联参数增量）；reasoning 的 `id` 和加密内容。
     - 所以流里是空 content、最终是拒答时报 `BadResponse`，拒答不会被空 content 静默抹掉；一边缺 content 时，以有的那边为准。
   - 带图片的 `function_call_output`，`output` 用 `input_text` / `input_image` 数组。
+  - 套餐模式（映射版本 2）把所有工具放进一个 namespace：`tools` 只有一项 `{"type":"namespace","name":"phoneagent","description":…,"tools":[function…]}`，回传的 `function_call` 带 `"namespace":"phoneagent"`。发送前校验：顶层只能是带非空 description 和工具列表的 namespace，里面只能是 function，否则 `InvalidRequest("tools")`。回复一侧，流里的 `output_item.added`、`output_item.done`、最终 `output` 和整段 JSON 回复中的 `function_call`，`namespace` 只能缺省、`null` 或 `"phoneagent"`，别的值报 `BadResponse`；`added` 在显示调用之前就检查，合并以后、用到任何条目之前再整体查一次（没有 `type` 或 `type` 为 `null` 的 `done` 副本，合并以后才看得出是调用）。API Key 模式不发也不查 namespace。
 
 ### 3.3 Anthropic Messages
 
@@ -356,22 +367,51 @@ data class WireProfile(
 
 ### 4.2 ChatGPT 订阅账号：采用官方的 "Sign in with ChatGPT" token sharing
 
-OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"的 App，让 Plus/Pro 用户用套餐额度调用 Responses 接口。用户可以给每个 App 设每周用量上限。Mika 和 pi 的 `openai-chatgpt.ts` 用的就是它。
+OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"的 App，让 Plus/Pro 用户用套餐额度调用 Responses 接口。用户可以给每个 App 设每周用量上限（10%–100%，可选到上限后用不用 credits）；Plus 的 5 小时限额由所有 App 共用，Pro 没有 5 小时限额。Mika 和 pi 的 `openai-chatgpt.ts` 用的就是它。
 
-**登录流程**（按官方文档加 Mika 的实现）：
+下面按官方文档（Sign in with ChatGPT 的 token sharing 各页，2026-11-21 核对）写，以官方为准；端点另外实取了 `https://auth.openai.com/.well-known/openid-configuration`。
 
-1. **本机标识 `ext_agent_host_id`**：每台设备生成一次，之后一直用。格式可以是 `urn:uuid:…`，官方更推荐 `urn:ietf:params:oauth:jwk-thumbprint:…`。它**不是凭据**。
-2. **第一次登录**：`client_id=dynamic_agent_client` + `agent_name_hint=<App 名>`。回调里会给出**这个用户专属的 client_id**，必须**在换令牌之前存下**；之后的登录、换令牌、刷新都用它。
-3. 每次登录都重新生成 state、nonce 和 PKCE（S256）。scope 是 `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`，`resource=https://api.openai.com/v1`。
-4. **回调**：在 App 里起一个只绑定 `127.0.0.1` 随机端口的本机服务，地址是 `http://127.0.0.1:<port>/auth/callback`。授权页**用 Custom Tabs 打开，不用 WebView**（RFC 8252；而且 Google 账号登录会拦截 WebView）。只接收 state 对得上的回调，超时或取消就关闭服务。
-5. **换令牌后验证 ID 令牌**：用 JWKS 做 RS256 验签，核对 iss、aud（= client_id）、exp 和 nonce；授予的 scope 里**必须有 `chatgpt.tokens.use.direct`**，否则提示"这个账号或套餐不支持"。
-6. **刷新**：带锁的 TokenSource 在令牌过期前 2–3 分钟刷新，换来的刷新令牌一起保存。遇到 `invalid_grant` 这类终止性错误，清掉令牌，用原来的 client_id 重新登录。
-7. **退出登录**：先在服务端撤销令牌，再清本地数据；保留 client_id 和本机标识。
-8. **调用**：Bearer access token → `https://api.openai.com/v1/responses`，套餐模式的约束见 §3.2。模型从 `/v1/models` 列出。
-9. **UI**：在添加服务商的地方放"使用 ChatGPT 继续"卡片；第一次登录后说明一次"用量计入你的 ChatGPT 套餐"；在显眼的位置放"管理用量"入口（指向 `chatgpt.com/settings/usage`，这也是 DevKit 的要求）。
+**端点**：issuer `https://auth.openai.com`；授权 `https://auth.openai.com/api/accounts/authorize`；换令牌和刷新 `https://auth.openai.com/api/accounts/oauth/token`；撤销用 discovery 的 `revocation_endpoint`（实取为 `https://auth.openai.com/api/accounts/oauth/revoke`）；JWKS `https://auth.openai.com/.well-known/jwks.json`。discovery 里签名算法只有 RS256，PKCE 只有 S256。
+
+**登录流程**：
+
+1. **本机标识 `ext_agent_host_id`**：第一次登录之前生成并保存，之后一直用，每台主机不同。格式是 `urn:uuid:…`、`urn:ietf:params:oauth:jwk-thumbprint:…`（官方更推荐）或 `did:key:…`（只能是 did:key）。不能用邮箱、用户 ID 这类能识别用户的值。它**不是凭据**，OpenAI 目前也不验私钥。
+2. **授权请求**：`response_type=code`；每次都发 `ext_agent_host_id`；每次登录都重新生成 state、nonce 和 PKCE（S256，`code_challenge` 是不带填充的 base64url）；scope 是 `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`，`resource=https://api.openai.com/v1`；每个参数值都 URL 编码。
+   - 第一次注册：`client_id=dynamic_agent_client`，加 `agent_name_hint=<App 的真实名字>`（各安装一致，只在第一次注册时发）。`dynamic_agent_client` 只是注册入口，不能当成签发的 client_id 保存。
+   - 以后登录：用保存的 client_id，不发 `agent_name_hint`；带 `id_token_hint`（上次成功登录的 ID 令牌，过期了也行；退出登录后不发），可以带 `login_hint`（验证过的邮箱）。带 `id_token_hint` 时跳过账号选择页。两个提示都不作身份依据。
+3. **回调**：在 App 里起一个只绑定 `127.0.0.1` 随机端口的本机服务，地址是 `http://127.0.0.1:<port>/auth/callback`（路径必须是 `/auth/callback`，不能换成 `localhost`，只有端口可以变）。先开监听再开浏览器；授权页**用 Custom Tabs 打开，不用 WebView**（RFC 8252；而且 Google 账号登录会拦截 WebView）。只接收 state 对得上的回调，超时或取消就关闭服务。
+   - 第一次注册的回调必须带签发的 `client_id`，没有就算注册没完成。它先只属于这次尝试，验完 ID 令牌、绑定到账号以后才成为注册。
+   - 再次登录的回调可能不带 client_id，就用这次请求的那个；带了但和请求的不一致，就拒绝，不能替换现有注册。
+   - 回调带 `error=access_denied` 时先核对 state，然后结束这次尝试，不换令牌，已有的注册照旧。
+4. **换令牌**：带同一个 `resource` 和**完全相同**的 `redirect_uri`。
+5. **验证 ID 令牌**：用 JWKS 做 RS256 验签，核对 iss、aud（只能是这个 client_id，写成字符串或只有这一项的数组）、exp、iat 和 nonce，用验证过的 `sub` 作身份；`sid` 出现时必须是非空字符串。已有账号重新登录时，新身份必须和选中的账号一致，才替换凭据。
+   - 套餐权限看**令牌响应**里的 scope，不看回调里的。没有 `chatgpt.tokens.use.direct` 时**保留登录**、标记"套餐用量未开启"、不发推理请求，给"开启套餐用量"和"改用 API Key"两个选择。重新请求时用保存的 client_id 和完整 scope；在 `force_reconsent=true` 确认上线之前用 `prompt=consent`，而且只在用户要开启套餐时用，不是每次登录都强制同意。
+6. **刷新**：表单 POST，`grant_type=refresh_token`、签发的 client_id、`refresh_token`、`resource`，**不带 scope**。访问令牌 1 小时，刷新令牌 30 天，每次刷新换一个新的 30 天刷新令牌。同一个注册的刷新串行进行，访问令牌、到期时间、scope 和新的刷新令牌一起替换。刷新响应可以不带 ID 令牌；带了就同样验签，身份（iss、sub、aud）必须和原来的注册一致；密钥拿不到时不采信这次的 ID 令牌，令牌照常保存。`earliest_refresh_at` 文档只列了名字，没写语义，不用它决定何时刷新。
+   - 终止性错误有 6 个：`invalid_grant`、`invalid_refresh_token`、`token_expired`、`refresh_token_expired`、`refresh_token_invalidated`、`refresh_token_reused`。遇到它们清掉令牌、保留注册，用原来的 client_id 重新登录。`invalid_client` 是客户端配置错误，单独处理。
+   - 刷新结果不明（可能已经送达、响应被截断、5xx、成功响应不合法、重启后发现刷新没做完）时，不再发 Bearer，保留注册，要求用原 client_id 重新授权。只有能证明请求一个字节都没发出时，才当作没刷新过。收到终止码但清令牌的结果落盘失败时同样处理：停发 Bearer，保留注册，要求重新授权。内存里已经拿到可信的替换值（刷新成功、只是还没落盘）时，只补本地提交，提交成功以后才发放。理由：OpenAI 不承诺刷新可以重放，刷新令牌轮换的重用检测可能让整条续期链失效。
+7. **退出登录**：先停发令牌，再在服务端撤销，再清本地。撤销是表单 POST：`token=<刷新令牌>`、`token_type_hint=refresh_token`、client_id；空的 200 就是成功，令牌本来就失效了也是 200；网络失败或 5xx 退避重试。没确认也完成本地退出，并告诉用户服务端没确认、可以去 ChatGPT 设置里断开。清掉访问、刷新**和 ID 令牌**（之后不发 `id_token_hint`），保留注册（client_id）和本机标识；撤销不会删掉注册。用户在 ChatGPT 里断开 App 时不会通知我们，只能从请求或刷新失败发现。
+8. **调用**：同一个 Bearer access token 发往两个地址，只发往这两个（§3.2"实现约定"）：推理 `POST https://api.openai.com/v1/responses`，模型目录 `GET https://api.openai.com/v1/models`；套餐模式的约束见 §3.2。目录的响应：`models` 数组，只列 `visibility` 为 `"list"` 的条目，保持服务端顺序，界面显示 `display_name`，请求里的 `model` 用 `slug`；切换账号后重新拉列表。错误按官方 *Errors and recovery* 分类（§3.2）：准入错误可能只有 `{"detail":"…"}`，没有 `error` 对象；结构化错误码各有处理方式；临时故障不清凭据；保留状态码、响应体形状、错误码和 request id 作诊断。
+9. **UI**（官方 UI/UX 规范）：按钮文字 **Continue with ChatGPT**，用批准的 OpenAI 品牌素材；第一次登录后说明 **You're using your ChatGPT plan** 加 **Got it**，只出现一次；用套餐时在输入框或模型选择旁显示 **Using ChatGPT plan** 和 **Manage usage**（指向 `chatgpt.com/settings/usage`）；用量到上限时 **Manage usage** 是主操作。
+
+**实现（`core.model.chatgpt`）**：上面的流程在实现里做了这些取舍。
+
+- **本机标识**：`urn:uuid:` 加 UUIDv4，第一次要用时生成并保存，同一时间只有一个调用方生成。存着的读不出来或格式不对时，这次登录失败、稍后再试，不重新生成：换一个就像换了一台主机。没存成功的不用。
+- **签发的 client_id**：第一次注册拿到的先只留在内存里，换令牌、验 ID 令牌、保存都成功，才和令牌一起写进记录。没成功时，同一个登录页最多再试 3 次（每次新的 state、nonce、verifier，同一个 client_id），之后丢掉；这时结果里标出"ChatGPT 设置里可能多了一个没完成的连接"。调用方不等了（取消）时：保存不管排在刷新还是别的操作后面，都在轮到它、第一次写盘之前，在会话锁下核对一次，已经取消（从取消那一刻算，不等调用方再被调度）就什么都不写，新刷新令牌尽力撤销；第一次写盘已经开始的照常写完（最多 3 次），结果算数。
+- **再次登录的提示**：`id_token_hint` 只在记录是已登录、持有 ID 令牌时带；刷新终止或结果不明以后，ID 令牌和其他令牌一起清掉，也就不带。`login_hint` 只用验证过的邮箱。
+- **回环**：整次尝试 10 分钟、每个连接 10 秒，都是单调时钟上的绝对时限；打开浏览器算在尝试的时间里，写回应算在连接的时间里。回调读到、核对通过就算数，回应页有没有及时送到不影响结果。请求按 HTTP/1.1 严格解析，Host 必须是 `127.0.0.1:<port>`；回调参数解码以后要在 RFC 6749 附录 A 给的值域里（code、state 是可打印 ASCII；error、error_description 再去掉双引号和反斜杠；error_uri 是这些字符里不含空格的 URI 引用；错误回调不读 error_description 和 error_uri，这两个越出值域时只丢掉它们，回调照样结束尝试）；只有 state 对得上、client_id 合适的回调才结束尝试，别的请求回 400 或 404，继续等。回应不回显请求，带 `no-store`、`no-referrer` 和什么都不允许的 CSP。最多同时服务 4 个连接，有空槽位时并行处理，浏览器预连接留下的空闲连接不会挡住真回调；4 个全占时，新连接要等占着槽位的连接各自的 10 秒期限到了才处理；只有第一个通过核对的回调回应登录页（200），同时到的其他请求不回 200。本机别的 App 同时占满这些连接、不停地连，仍然可以把这次登录拖到超时（本地拒绝服务，接受的残余风险）。
+- **ID 令牌**：nimbus 只做 RS256 验签（选型见 ADR `2026-11-28-nimbus-jose-jwt`），其余自己核对：头里只有 `alg=RS256` 和 kid，带远端密钥的头一律拒绝；aud 只能是这个 client_id（字符串或只有这一项的数组），有 azp 时也必须是它；exp、iat、nbf、auth_time 是整数，和现在对得上（5 秒宽限）；有 `at_hash` 时和访问令牌对得上；核对最多 30 秒。JWKS 缓存 1 小时，过期的不用；遇到不认识的 kid 重取一次，同时等着的调用方共用这一次；距上次去取不到 60 秒时不再取。取不到（请求失败、文档不合格、距上次不到 60 秒）算密钥拿不到；为这次查找取到的密钥集里没有这个 kid，算验出来不对。
+- **出站**：OAuth 请求只发往 issuer，撤销地址也必须和 issuer 同源；用单独的 HTTP 客户端，不跟随重定向，连接失败不重发：表单 POST 最多发一次，遇到 `503 Retry-After: 0` 也不重发；公开的 GET（discovery、JWKS）遇到 `503 Retry-After: 0` 时跟随一次。
+- **刷新**：进程级的 `ChatGptSessions` 管所有登录。到期前 5 分钟（令牌寿命不到 10 分钟时取寿命的一半）或令牌被服务端拒绝时刷新；同一个登录同时只有一次刷新，等着的调用方共享结果，调用方取消只取消自己的等待。POST 之前先把"刷新中"写盘，写不了就不发；新令牌写盘以后才发出去（最多写 3 次，写不进去时留在内存、不再刷新，写进去之前什么都不发）；写完时令牌已经到期或时钟早于签发时间，就不发，这一轮等着的调用方共享同一个失败，新令牌留在盘上，下一次取令牌照常用它刷新。等着的调用方恢复时令牌已经到期的，也不发：新令牌报刷新太晚，保留的令牌报这次刷新的错。没有 OAuth 错误体的 4xx、刷新令牌没有轮换、ID 令牌验出来不对（签名、claims 不符）、新令牌放不进一条记录（已登录或"刷新中"），都算结果不明；ID 令牌的密钥拿不到或核对超时时，新的访问令牌和刷新令牌照常落盘，这次的 ID 令牌不采信、不落盘，身份沿用上次验过的，下一次刷新再验，不用过期的缓存密钥；`invalid_client`、429 和其他带 OAuth 错误体的 4xx 保留令牌，能证明没发出去的刷新也一样。保留令牌以后退避：30 秒内不再刷新这个令牌（429 按 `Retry-After`，限在 30 秒到 10 分钟之间，单调时钟），这期间只是进了到期前窗口的令牌照常发，到期为止；被拒的、已经到期的、`invalid_client` 之后的令牌（没进到期前窗口的也算）不发，报这次刷新的错，也不 POST；错误里带上退避还剩多久（单调时钟，毫秒向上取整，已经过了记 0），主循环默认的重试按它等，仍受单次等待上限约束，429 报的是限过以后的退避，不是 `Retry-After` 原值；`invalid_client` 的错误（`AUTH`，不重试）和其他 4xx 拒绝（`Server`）不带。`invalid_client` 说明令牌端点不认这个客户端：不结束登录（重新登录用的也是同一个 client_id，结束了也没用），令牌留着，退避以后再试。套餐请求以 401 结束时，适配器对最后发出的那个值通知 `refused`：这个值还是当前令牌时，它不再发出，下一次取令牌先刷新（退避期间不刷新）；刷新换来新令牌时通知失效，保留令牌时通知还在。通知只留在内存里，不写盘，也不结束登录。
+- **退出登录**：等进行中的刷新结束，先写"退出中"（带确定是最新的刷新令牌），撤销以后写"已退出"。撤销最多 3 次 POST，间隔 1 秒、2 秒，每次最多 10 秒，总共最多 30 秒；4xx 不重试。
+- **记录**：带版本的严格 JSON；读回时只认这一版写出的形状（成员、类型、状态需要的字段，令牌和 scope 的形状和令牌响应要求的一样，退出中记录里待撤销的刷新令牌也算），别的一律当成读不出来。一条记录最多 64 KiB（`MAX_SESSION_RECORD_BYTES`，App 的 vault 用同一个上限），超过的不交给 vault；严格 JSON 的入口在解码前也限 64 KiB。
+- **首次说明**：按注册算，标记存在注册记录里（`ChatGptSessions.markPlanNoticeShown`，写盘失败会返回 false），退出、再次登录都保留。
+
+**多个账号**：每个注册的 client_id 和凭据分开存；邮箱可能相同，用稳定的标签区分，显示当前用的是哪个；切换账号不需要退出别的账号；一个注册的 client_id 不能和另一个注册的令牌混用。
+
+**凭据安全**：令牌不进 URL、日志、分析数据和客服记录；带 `id_token_hint` 的授权地址也不进日志和诊断。
 
 **适用范围的风险（需要你拍板）**：
-- 官方文档的适用对象是"**open-source and locally hosted apps**"。付费或远程托管的 App 要先填 interest form。
+- 官方文档的适用对象仍是"**open-source and locally hosted apps**"。付费或远程托管的 App 要先填 interest form。"Request a client ID" 页的候补名单是给网站登录（固定 client_id）的商业伙伴用的；开源 App 的动态注册不需要 client secret，也不需要合作方 API key。
 - 文档**没有提到移动端 App**。
 - DevKit 的代码用的是**非商业许可**，所以**不要复制 DevKit 的代码**，按文档自己实现即可（可以参考 Apache-2.0 的 Mika）。
 

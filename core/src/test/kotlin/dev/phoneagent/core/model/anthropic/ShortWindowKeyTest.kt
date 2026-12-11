@@ -1,6 +1,5 @@
 package dev.phoneagent.core.model.anthropic
 
-import dev.phoneagent.core.model.CredentialResolver
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -43,7 +42,7 @@ class ShortWindowKeyTest {
         floor: Long,
     ): AnthropicProbeResult {
         val listing = """{"data":[{"id":"${Kit.MODEL.value}","max_input_tokens":$listed}],"has_more":false}"""
-        val probe = Kit.adapters(CredentialResolver { _, _ -> key }, client(listing)).probe()
+        val probe = Kit.adapters(Keys(key), client(listing)).probe()
         return probe.testAndSave(Kit.profile(), Kit.MODEL, Kit.CAPABILITIES, token = "pa-1234", contextFloor = floor)
     }
 

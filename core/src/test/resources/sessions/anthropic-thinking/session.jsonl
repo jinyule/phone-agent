@@ -18,9 +18,9 @@
 {"seq":17,"time":0,"type":"step/end","data":{"turn":1,"step":1,"outcome":"COMPLETED"}}
 {"seq":18,"time":0,"type":"step/start","data":{"turn":1,"step":2}}
 {"seq":19,"time":0,"type":"assistant/message","data":{"attempt":1,"provider":"test-anthropic","model":"claude-test","parts":[{"type":"text","text":"列表里有"}],"stopReason":null,"usage":null,"interrupted":true,"providerMetadata":null}}
-{"seq":20,"time":0,"type":"assistant/attempt","ignorable":true,"data":{"attempt":1,"error":"NETWORK","message":"network: stream cut","httpStatus":null,"retryAfterMs":null}}
+{"seq":20,"time":0,"type":"assistant/attempt","ignorable":true,"data":{"attempt":1,"error":"NETWORK","message":"network: stream cut","httpStatus":null,"retryAfterMs":null,"diagnostic":null}}
 {"seq":21,"time":0,"type":"request/retry","ignorable":true,"data":{"attempt":2,"delayMs":0,"error":"NETWORK"}}
-{"seq":22,"time":0,"type":"assistant/attempt","ignorable":true,"data":{"attempt":2,"error":"PREFIX_BINDING_MISMATCH","message":"reasoning prefix mismatch: thinking signature no longer valid","httpStatus":null,"retryAfterMs":null}}
+{"seq":22,"time":0,"type":"assistant/attempt","ignorable":true,"data":{"attempt":2,"error":"PREFIX_BINDING_MISMATCH","message":"reasoning prefix mismatch: thinking signature no longer valid","httpStatus":null,"retryAfterMs":null,"diagnostic":null}}
 {"seq":23,"time":0,"type":"context/reasoning-dropped","data":{"upToSeq":9}}
 {"seq":24,"time":0,"type":"request/retry","ignorable":true,"data":{"attempt":3,"delayMs":0,"error":"PREFIX_BINDING_MISMATCH"}}
 {"seq":25,"time":0,"type":"assistant/message","data":{"attempt":3,"provider":"test-anthropic","model":"claude-test","parts":[{"type":"reasoning","provider":"test-anthropic","model":"claude-test","kind":"ANTHROPIC_COMPACTION","opaque":{"type":"compaction","content":"用户想知道微信里有谁。"},"summary":null},{"type":"reasoning","provider":"test-anthropic","model":"claude-test","kind":"ANTHROPIC_THINKING","opaque":{"type":"thinking","thinking":"对照列表","signature":"test-signature-of-对照列表"},"summary":"对照列表"},{"type":"text","text":"会话列表里有张三和李四。"}],"stopReason":"END_TURN","usage":null,"interrupted":false,"providerMetadata":null}}

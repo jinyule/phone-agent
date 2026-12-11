@@ -1,0 +1,8 @@
+{
+  "mappingVersion": 1,
+  "credential": "API_KEY",
+  "images": "PLACEHOLDER",
+  "maxTokensField": "max_output_tokens",
+  "disableParallelToolCalls": true,
+  "includeEncryptedReasoning": true
+}

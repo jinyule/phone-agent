@@ -7,6 +7,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.Delta
+import dev.phoneagent.core.model.ErrorDiagnostic
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
@@ -181,6 +182,28 @@ class AgentLoopFailureTest {
             assertEquals(StepEnded(1, 1, StepOutcome.FAILED), events.only<StepEnded>().single())
             assertEquals(TurnEnded(1, TurnEndReason.FAILED, "server error 503: unavailable"), events.last())
             assertEquals(Phase.Idle, loop.phase.value)
+        }
+
+    @Test
+    fun `a failed attempt keeps the error's diagnostic`() =
+        runTest {
+            val diagnostic =
+                ErrorDiagnostic(null, ErrorDiagnostic.BodyShape.ERROR_OBJECT, "usage_not_included", "req_7")
+            val error = ModelError.PlanNotEligible("not on this plan").also { it.diagnostic = diagnostic }
+            val harness = LoopHarness(this, FakeChatModel().fails(error))
+            val loop = harness.start()
+            loop.followup(text("go"))
+            advanceUntilIdle()
+
+            assertEquals(
+                AssistantAttempt(
+                    1,
+                    ModelErrorKind.PLAN_NOT_ELIGIBLE,
+                    "plan not eligible: not on this plan",
+                    diagnostic = diagnostic,
+                ),
+                harness.events().only<AssistantAttempt>().single(),
+            )
         }
 
     @Test

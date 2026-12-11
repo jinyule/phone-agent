@@ -241,7 +241,7 @@ internal class AnthropicEnv(
 ) {
     /** The secret for [credential]; refuses values HTTP headers cannot carry (without echoing them). */
     suspend fun secret(credential: Credential): String? {
-        val secret = credentials.secret(credential, rejected = false)?.trim()
+        val secret = credentials.secret(credential, rejected = null)?.value?.trim()
         if (secret != null && secret.any { it < ' ' || it > '~' }) {
             throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
         }

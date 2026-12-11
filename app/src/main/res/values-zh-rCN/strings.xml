@@ -115,6 +115,7 @@
     <string name="trial_no_tool_call">模型直接用文字回答，没有调用工具。文字长度：%1$d。请换一个能调用工具的模型。</string>
     <string name="trial_written_as_text">模型把工具调用写进了回答文字里，没有真正调用工具。请换一个能调用工具的模型。</string>
     <string name="trial_wrong_arguments">模型调用了工具，但没有带上要求它回传的 token。请再试一次，或换一个模型。</string>
+    <string name="reason_not_in_catalog">已登录的 ChatGPT 账号的模型列表里没有这个模型，所以没有试调用。请从列表里选一个模型。</string>
 
     <!-- Model errors, by kind -->
     <string name="kind_auth">key 被拒绝。</string>

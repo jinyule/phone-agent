@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import okhttp3.Headers.Companion.headersOf
@@ -21,7 +22,14 @@ class ProviderErrorsTest {
         status: Int,
         body: String,
         plan: Boolean = false,
-    ): ModelError = ProviderErrors.fromHttp(HttpFailure(status, none, body), plan, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+    ): ModelError {
+        val failure = HttpFailure(status, none, body)
+        return if (plan) {
+            PlanErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY).error
+        } else {
+            ProviderErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+        }
+    }
 
     private fun openAi(
         message: String,
@@ -123,7 +131,7 @@ class ProviderErrorsTest {
         assertEquals("plain words", ProviderError.parse("  plain words ", Redactor.SHAPES_ONLY).message)
         assertEquals("text error", ProviderError.parse("{\"error\":\"text error\"}", Redactor.SHAPES_ONLY).message)
         val flat = ProviderError.parse("{\"code\":30001,\"message\":\"balance\",\"data\":null}", Redactor.SHAPES_ONLY)
-        assertEquals(ProviderError("balance", "30001", null, null), flat)
+        assertEquals(ProviderError("balance", "30001", null, null, BodyShape.OTHER), flat)
         assertEquals(
             "gone",
             ProviderError.parse("[{\"error\":{\"code\":404,\"message\":\"gone\"}}]", Redactor.SHAPES_ONLY).message,
@@ -141,7 +149,7 @@ class ProviderErrorsTest {
             )
         assertEquals("Provider returned error: tool_choice requires tools", routed.message)
         assertEquals(
-            ProviderError("m", null, null, null),
+            ProviderError("m", null, null, null, BodyShape.OTHER),
             ProviderError.parse("{\"message\":\"m\",\"code\":null}", Redactor.SHAPES_ONLY),
         )
     }
@@ -229,12 +237,11 @@ class ProviderErrorsTest {
         val error =
             ProviderErrors.fromHttp(
                 HttpFailure(429, headers, openAi("slow down")),
-                false,
                 Kit.NOW_MS,
                 Redactor.SHAPES_ONLY,
             )
         assertEquals(3000L, (error as ModelError.RateLimited).retryAfterMs)
-        val overloaded = ProviderErrors.fromHttp(HttpFailure(503, headers, ""), false, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+        val overloaded = ProviderErrors.fromHttp(HttpFailure(503, headers, ""), Kit.NOW_MS, Redactor.SHAPES_ONLY)
         assertEquals(3000L, (overloaded as ModelError.Overloaded).retryAfterMs)
     }
 

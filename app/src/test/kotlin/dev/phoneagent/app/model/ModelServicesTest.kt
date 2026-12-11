@@ -98,7 +98,7 @@ class ModelServicesTest {
         val missing = SecretRef("api-key/custom/missing")
         val refused =
             assertThrows(ModelError.Auth::class.java) {
-                runBlocking { made.credentials.secret(Credential.ApiKey(missing), rejected = false) }
+                runBlocking { made.credentials.secret(Credential.ApiKey(missing), rejected = null) }
             }
         assertTrue(refused.message, refused.message.orEmpty().contains("no API key is stored for $missing"))
         assertFalse(filesDir.isInitialized())

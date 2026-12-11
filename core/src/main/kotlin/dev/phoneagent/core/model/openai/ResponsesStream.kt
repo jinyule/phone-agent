@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.Delta
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
@@ -39,12 +40,18 @@ import kotlinx.serialization.json.putJsonArray
  * the object, and a final response that fails [ResponsesOutput.terminal] (the same check for a
  * whole JSON reply), is [ModelError.BadResponse]. An incomplete
  * reply stops with [StopReason.MAX_TOKENS] or [StopReason.OTHER] (a content filter is a
- * [ModelError.Refusal]); on the ChatGPT plan only `response.completed` succeeds.
+ * [ModelError.Refusal]); on the ChatGPT plan only `response.completed` succeeds, and every
+ * function call must name the request's namespace or none ([PlanMode.checkCall]): each copy is
+ * checked as it arrives (`response.output_item.added`, `response.output_item.done`, the final
+ * output, a whole JSON reply), and the merged items once more before any is used, since a copy
+ * without its type is only known to be a call once merged.
  * `response.failed` and `error` events become [ModelError]s. A reply whose content holds a
  * request secret fails as [CredentialEcho] ([EchoGuard]), the deltas checked as they are shown and
  * the argument text shown for each call checked whole at the end (the final output may replace
  * it). A reply that fails otherwise after showing argument text that holds a secret fails as
- * [CredentialEcho] too ([failed]).
+ * [CredentialEcho] too ([failed]). On the ChatGPT plan the errors those events become carry an
+ * [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic] with the reply's [requestId]
+ * ([RequestId]).
  */
 internal class ResponsesStream(
     private val provider: ProviderId,
@@ -52,6 +59,7 @@ internal class ResponsesStream(
     private val plan: Boolean,
     private val redactor: Redactor,
     onDelta: (Delta) -> Unit,
+    private val requestId: String? = null,
 ) {
     private val guard = redactor.guard()
     private val ledger = DeltaLedger(onDelta, guard)
@@ -75,8 +83,8 @@ internal class ResponsesStream(
     /** Consumes a whole response object (servers that ignore `stream:true`); it must be completed or incomplete. */
     fun acceptJson(body: String) {
         val root = parse(body)
-        root.obj("error")?.let { throw failure(it) }
-        final = ResponsesOutput.terminal(root, event = null)
+        root.obj("error")?.let { throw failure(it, root) }
+        final = ResponsesOutput.terminal(root, event = null).also { if (plan) PlanMode.checkCalls(it.output) }
     }
 
     /**
@@ -92,6 +100,7 @@ internal class ResponsesStream(
         val response = last.response
         val incomplete = last.incomplete
         val output = items.merged(last.output)
+        if (plan) PlanMode.checkCalls(output)
         val reason = response.obj("incomplete_details")?.str("reason")
         val rawFirst = reasoningChannel == RAW_REASONING_DELTA
         val parts = ResponsesOutput.parts(output, provider, model, rawFirst)
@@ -142,18 +151,24 @@ internal class ResponsesStream(
     ) {
         when (type) {
             "response.output_item.done" -> {
-                root.obj("item")?.let { items.done(root.int("output_index"), it) }
+                root.obj("item")?.let {
+                    if (plan) PlanMode.checkCall(it)
+                    items.done(root.int("output_index"), it)
+                }
             }
 
             "response.completed", "response.incomplete" -> {
                 val response =
                     root.obj("response") ?: throw ModelError.BadResponse("$type event without a response object")
-                final = ResponsesOutput.terminal(response, type.removePrefix("response."))
+                final =
+                    ResponsesOutput.terminal(response, type.removePrefix("response.")).also {
+                        if (plan) PlanMode.checkCalls(it.output)
+                    }
             }
 
             "response.failed", "error" -> {
-                val error = if (type == "error") root.obj("error") else root.obj("response")?.obj("error")
-                throw failure(error ?: root)
+                val error = if (type == "error") root.obj("error") ?: root else root.obj("response")?.obj("error")
+                throw failure(error, root)
             }
         }
     }
@@ -166,8 +181,18 @@ internal class ResponsesStream(
             throw ModelError.BadResponse("event is not JSON (${Unquoted.size(data)})")
         }
 
-    private fun failure(error: JsonObject): ModelError =
-        ProviderErrors.fromStream(ProviderError.of(error, redactor), plan)
+    /**
+     * The error an `error` event, a `response.failed` event or a whole JSON reply reports: from its
+     * error object [error] (an error event is one itself, with its fields at the top or under
+     * `error`), or from [root] when a failed response has none.
+     */
+    private fun failure(
+        error: JsonObject?,
+        root: JsonObject,
+    ): ModelError {
+        val shape = if (error == null) BodyShape.OTHER else BodyShape.ERROR_OBJECT
+        return ProviderErrors.fromStream(ProviderError.of(error ?: root, redactor).copy(body = shape), plan, requestId)
+    }
 
     /**
      * Shows a reasoning fragment of the first channel ([type]) seen; each summary or reasoning-text
@@ -187,6 +212,7 @@ internal class ResponsesStream(
     }
 
     private fun started(item: JsonObject) {
+        if (plan) PlanMode.checkCall(item)
         val callId = item.str("call_id")
         val name = item.str("name")
         if (item.str("type") == "function_call" && callId != null && name != null) {

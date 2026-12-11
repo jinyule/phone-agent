@@ -40,11 +40,12 @@ abstract class OpenAiModelContractTest : ChatModelContract() {
                         .body(reply)
                         .build()
             }
-        val headers = mutableMapOf("X-Team" to "phone")
+        // A ChatGPT plan sends no extra headers; adding one later must reach no snapshot either.
+        val headers = if (credential is Credential.ChatGptPlan) mutableMapOf() else mutableMapOf("X-Team" to "phone")
         val levels = mutableListOf(ReasoningLevel.LOW, ReasoningLevel.HIGH)
         val profile = Kit.profile(server.base(), protocol, credential, headers = headers)
         val model =
-            Kit.adapters().model(
+            Kit.adapters(planBase = server.base()).model(
                 profile,
                 Kit.MODEL,
                 Kit.capabilities(levels = levels),

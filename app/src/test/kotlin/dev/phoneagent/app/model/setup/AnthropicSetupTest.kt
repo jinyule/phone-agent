@@ -249,7 +249,7 @@ class AnthropicSetupTest {
 
         assertFalse(settingsFile.readText().contains(KEY))
         assertEquals(1, keyFiles.size)
-        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = false) })
+        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = null)?.value })
         val state = services.state.value as SettingsState.Ready
         assertEquals(outcome.settings, state.settings)
         assertEquals(mapOf(ProviderId("custom") to CredentialStatus.PRESENT), state.keys)
@@ -516,7 +516,7 @@ class AnthropicSetupTest {
         credentials: CredentialResolver,
         seen: MutableList<Seen>,
     ) = AnthropicCheck { profile, model, capabilities, _ ->
-        seen += Seen(profile, model, capabilities, credentials.secret(profile.credential, rejected = false))
+        seen += Seen(profile, model, capabilities, credentials.secret(profile.credential, rejected = null)?.value)
         AnthropicProbeResult.Passed(
             models = null,
             capabilities = capabilities.copy(verified = capabilities.verified + VerifiedCapability.TOOL_CALL),

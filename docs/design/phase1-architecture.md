@@ -48,7 +48,7 @@ phone-agent/
 ├─ core/         纯 Kotlin / JVM（不依赖 Android SDK），可在 PC 上单测
 │   agent/       主循环（turn/step 状态机）、Inbox、拦截链、上下文、压缩
 │   session/     SessionEvent、JSONL 存储、投影（推导模型消息 / UI 状态）、修复、版本
-│   model/       ChatModel 接口与协议适配（openai-compat、anthropic）
+│   model/       ChatModel 接口与协议适配（openai-compat、anthropic）；chatgpt/ 是套餐登录（隔离，见下）
 │   tool/        Tool 接口、ToolRegistry（静态 schema、分组展开）、ScreenPresenter（工具取屏幕文字的契约）
 │   policy/      PolicyEngine、IrreversibleDetector、包名/页面/字段分类
 │   screen/      屏幕格式（ScreenFormatter，实现 ScreenPresenter）、差分、指纹、TreeQuality、号码打码（ScreenAnalyzer 实现 SnapshotAnalyzer）；两者只由 ScreenComponents 用同一份配置创建，ScreenComponents 只由装配包创建（构造器 internal）
@@ -80,6 +80,7 @@ phone-agent/
 - **能力包**：其余所有包，例如 `model.openai`、`model.anthropic`、`policy.rules`、`screen`、`tools`、`storage`。能力包只引用契约包和自己。
 - **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 和上下文窗口只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`、失败请求的重试次数 `retries`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、拦截器（默认的那些，`RetryInterceptor` 按 `ProductConfig.retries` 重试，加上客户端裁剪：`withClientPruning(主模型的 capabilities.contextTokens, ProductConfig.prune)`，§3.8"客户端裁剪"）和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
 - **隔离能力包**：`adb`（内置无线 ADB 客户端）。它是 App 的设置代码，只用来配对、连接，并运行 App 写死的命令（拉起助手、自检），永远不是工具（AGENTS.md §3.4）。所以它和别的包互不引用：core 里其他包都不能用它，它自己也不引用任何契约包（包括 `tool`，免得被实现成工具）。唯一的例外是 `text`：那里只有字符集，没有工具契约（ADR `2026-11-01-core-contracts` 第 18 节）。公开 API 里没有交互式 shell，也没有任意 adb 服务，只有 `AdbSession.run(AdbCommand)`：跑完一条命令，返回输出和退出码。`PackageDependencyTest` 守住这两个方向，并带反例。
+- **隔离能力包**：`model.chatgpt`（ChatGPT 套餐登录，model-layer §4.2）。它保管套餐的令牌，只能用 `model` 契约（凭据、`CredentialResolver`、被拒绝的令牌怎么交回来），不能用别的契约包，包括 `tool` 和 `text`；装配包和别的包都不能用它，所以任何工具都碰不到它，只由 App 接到 `CredentialResolver` 上。各隔离能力包能用哪些契约包分别登记，`PackageDependencyTest` 带反例。
 
 分层和理由见 ADR `2026-11-01-core-contracts`。
 
@@ -546,7 +547,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 |---|---|---|---|---|
 | `preStep` | 每个 step 之前（本 step 的输入已写入日志） | `PreStepInput(turn, step, log)` → `Proceed` / `Refuse(detail)` | **拒绝本 step**；追加 runtime-context（前台 App、时间、知识提示）；压缩。`log` 只能写上下文事件（`compaction/*`、`context/reasoning-dropped`、runtime-context），其他事件在写入之前抛 `IllegalArgumentException` | RuntimeContext、`PressurePrune`（下面"客户端裁剪"，由装配挂上） |
 | `request` | 每次 attempt 之前 | `RequestPlan` → `RequestPlan` | 为主请求选模型、推理档位、缓存断点（线路快照和上下文编辑都不在计划里：链之后由 runtime 调 `model.prepare(reasoning)` 生成，头里记它给的快照、钳制后的档位和 `contextEdits`，所以换了模型，服务端上下文管理也跟着换；model-layer §3.3）；`RequestPlan` 只服务主对话，看图和轻量请求走旁路（`side/*`）；**不能改消息** | ModelRouter |
-| `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、`OverflowPrune`（下面"客户端裁剪"，由装配挂在默认链之后） |
+| `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`）；进链之前失败已经记成 `assistant/attempt`（kind、message、`Server` 的 HTTP 状态、retry-after，ChatGPT 套餐模式的错误再带 `diagnostic`：真实 HTTP 状态或流内错误、错误体形状、错误码、request id，model-layer §3.2） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、`OverflowPrune`（下面"客户端裁剪"，由装配挂在默认链之后） |
 | `toolPreExecute` | 每个通过校验的调用，已写 `tool/call` | `PreExecuteInput(call, tool)` → `Verdict` | allow / refuse / confirm / handoff | **PolicyEngine**（固定排在链后，不可重排、无法绕过） |
 | `toolExecute` | 包住执行体，在工具超时之内 | `ExecuteInput(call, tool, context)` → `ToolResult` | 包装、延后或短路这个调用；**不能替换调用**：`proceed` 只接受判定过的那一组 call、tool、context，而且只能调一次，否则什么都不执行，调用记 `ERROR`。链的最内层由运行时写 `tool/started`（刷盘后再调 `Tool.execute`；刷盘期间来的停止或超时，什么都不执行）和 `tool/executed`，拦截器短路不产生这两条 | （暂无） |
 | `toolPostExecute` | 每个调用有结果之后（执行、拒绝、转交都算） | `PostExecuteInput(call, tool, result)` → `PostExecuteResult(result, context)` | 替换结果；附加上下文（进 nextStep） | LoopGuard（含重复调用提醒）、OutwardPacing、KnowledgeNotice |
@@ -572,7 +573,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **协议**：`PressurePrune` 不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
 **`requestError` 默认行为**：
-- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次（产品装配用 `ProductConfig.retries`，默认 5；它只限定这里的自动重试，0 时 429 这类错误一次也不重试，下面的签名恢复和溢出裁剪仍各按自己的条件重试）；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
+- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次（产品装配用 `ProductConfig.retries`，默认 5；它只限定这里的自动重试，0 时 429 这类错误一次也不重试，下面的签名恢复和溢出裁剪仍各按自己的条件重试）；错误带了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 取自 `RateLimited`、`Overloaded` 和带等待时间的 `Network`（ChatGPT 登录续期退避的剩余时间），不读 `Server` 的。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
 - `ReasoningDropRecovery`（model-layer §5"恢复兜底"）：错误是 `PrefixBindingMismatch` 时，写 `context/reasoning-dropped(upToSeq)`，`upToSeq` 是最近一条完整回复（不算被中断的回复）的 seq，然后立即重试（`Retry(0)`，占本 step 的重试次数，不受 `ProductConfig.retries` 限制）；下一次 attempt 不带此前回复里的推理块，compaction 块、文字、调用和结果都保留。只在这次删除真的会去掉东西时才重试：最近一次删除之后的完整回复里还有推理块。否则（还没有回复，或者删完以后又失配）交给链的下一环，最后 Fail，所以每次失配最多重试一次。全部从日志推导。其他错误原样交给下一环。
 
 **`toolPreExecute` 与 PolicyEngine**：

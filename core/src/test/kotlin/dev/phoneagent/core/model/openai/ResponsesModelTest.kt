@@ -2,10 +2,14 @@ package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.ErrorDiagnostic
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.openai.Kit.assertBearer
 import dev.phoneagent.core.model.openai.Kit.base
@@ -40,7 +44,11 @@ class ResponsesModelTest {
         keys: Keys = Keys(),
     ): ChatModel {
         val profile = Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = credential)
-        return Kit.adapters(keys).unprobed(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs())
+        return Kit
+            .adapters(
+                keys,
+                planBase = server.base(),
+            ).unprobed(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs())
     }
 
     @Test
@@ -67,7 +75,7 @@ class ResponsesModelTest {
             server.enqueueSse(completed)
             val keys = Keys("plan-token-old", "plan-token-new")
             model(Kit.PLAN, keys).send(Kit.request(maxOutputTokens = 100))
-            assertEquals(listOf(Kit.PLAN to false, Kit.PLAN to true), keys.asked)
+            assertEquals(listOf(Kit.PLAN to null, Kit.PLAN to SecretValue("plan-token-old")), keys.asked)
             server.next().assertBearer("plan-token-old")
             val retried = server.next()
             retried.assertBearer("plan-token-new")
@@ -75,12 +83,42 @@ class ResponsesModelTest {
         }
 
     @Test
-    fun `a second 401 in plan mode means signing in again`() =
+    fun `a second 401 in plan mode is reported as it classifies, with its diagnostic`() =
         runTest {
             server.enqueueError(401, "{}")
-            server.enqueueError(401, "{}")
-            assertThrows<ModelError.SignInExpired> { model(Kit.PLAN, Keys("a", "b")).send(Kit.request()) }
+            server.enqueueError(
+                401,
+                """{"error":{"message":"no","code":"subscription_sharing_invalid_user"}}""",
+                "x-request-id" to "req_second",
+            )
+            val keys = Keys("plan-token-one", "plan-token-two")
+            val error = assertThrows<ModelError.Auth> { model(Kit.PLAN, keys).send(Kit.request()) }
+            assertEquals(
+                ErrorDiagnostic(401, BodyShape.ERROR_OBJECT, "subscription_sharing_invalid_user", "req_second"),
+                error.diagnostic,
+            )
             assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun `a plan 401 that a fresh token cannot fix is not refreshed`() =
+        runTest {
+            val unfixable =
+                listOf(
+                    "chatpass_v2_scope_not_authorized" to ModelErrorKind.AUTH,
+                    "chatpass_v2_invalid_authorization_context" to ModelErrorKind.AUTH,
+                    "usage_not_included" to ModelErrorKind.PLAN_NOT_ELIGIBLE,
+                    "subscription_sharing_usage_limit_exceeded" to ModelErrorKind.QUOTA_EXCEEDED,
+                )
+            for ((code, kind) in unfixable) {
+                server.enqueueError(401, """{"error":{"message":"no","code":"$code"}}""")
+                val keys = Keys("plan-token-one", "plan-token-two")
+                val error = assertThrows<ModelError> { model(Kit.PLAN, keys).send(Kit.request()) }
+                assertEquals(kind, error.kind, code)
+                assertEquals(code, error.diagnostic?.code, code)
+                assertEquals(listOf(Kit.PLAN to null), keys.asked, code)
+            }
+            assertEquals(unfixable.size, server.requestCount)
         }
 
     @Test

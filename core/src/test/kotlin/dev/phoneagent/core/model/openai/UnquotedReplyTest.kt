@@ -56,7 +56,7 @@ class UnquotedReplyTest {
     ): ChatModel {
         val profile = Kit.profile(server.base(), protocol = protocol, credential = credential)
         return Kit
-            .adapters(Keys(ECHOED))
+            .adapters(Keys(ECHOED), planBase = server.base())
             .model(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs(), WireOptions.defaultsFor(profile))
     }
 

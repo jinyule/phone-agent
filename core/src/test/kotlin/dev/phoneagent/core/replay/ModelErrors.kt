@@ -7,7 +7,8 @@ import dev.phoneagent.core.session.AssistantAttempt
 /**
  * A recorded failure turned back into the [ModelError] an adapter threw. [ModelError] is sealed,
  * so a test cannot subclass it: the error is rebuilt from its kind by taking the fixed prefix off
- * the recorded message, and must then have exactly the recorded message and server delay.
+ * the recorded message, and must then have exactly the recorded message and server delay. It gets
+ * the recorded diagnostic back as it is.
  */
 object ModelErrors {
     /**
@@ -22,6 +23,7 @@ object ModelErrors {
             "assistant/attempt ${attempt.attempt}: no ${attempt.error} error has the message '$message'" +
                 " and retryAfterMs ${attempt.retryAfterMs}"
         }
+        error.diagnostic = attempt.diagnostic
         return error
     }
 

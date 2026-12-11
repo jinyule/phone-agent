@@ -119,6 +119,18 @@ class RetryInterceptorTest {
         }
 
     @Test
+    fun `a network error that names a wait is retried after it, and one past the cap fails at once`() =
+        runTest {
+            val interceptor = RetryInterceptor(maxRetryAfterMs = 60_000, random = FixedRandom(0.0))
+            val named = listOf(30_000L, 60_000L, 0L).map { interceptor.decide(ModelError.Network("paused", null, it)) }
+            assertEquals(listOf(30_000L, 60_000L, 0L).map { Recovery.Retry(it) }, named, "the cap itself is waited")
+            assertEquals(Recovery.Retry(250), interceptor.decide(network), "none named: backoff")
+            val past = ModelError.Network("paused", retryAfterMs = 60_001)
+            assertEquals(Recovery.Fail, interceptor.decide(past))
+            assertEquals(listOf<ModelError>(past), passed.map { it.error }, "passed down the chain, not cut short")
+        }
+
+    @Test
     fun `the cap is configurable`() =
         runTest {
             val patient = RetryInterceptor(maxRetryAfterMs = 86_400_000)

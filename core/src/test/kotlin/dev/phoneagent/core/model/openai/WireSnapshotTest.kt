@@ -59,9 +59,9 @@ class WireSnapshotTest {
                 credential,
                 reasoningField = reasoningField,
                 echoReasoning = echoReasoning,
-                headers = mapOf("X-Team" to "phone"),
+                headers = if (credential is Credential.ChatGptPlan) emptyMap() else mapOf("X-Team" to "phone"),
             )
-        return Kit.adapters().model(profile, Kit.MODEL, capabilities, Kit.blobs(), options)
+        return Kit.adapters(planBase = server.base()).model(profile, Kit.MODEL, capabilities, Kit.blobs(), options)
     }
 
     private fun request(

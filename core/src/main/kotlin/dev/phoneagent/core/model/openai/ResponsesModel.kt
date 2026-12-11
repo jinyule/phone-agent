@@ -21,9 +21,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  *
  * One `complete()` is one HTTP request, shaped by the request and its wire snapshot and nothing
  * else ([WireRules]; no mutable state). The one exception keeps the request as it is: with
- * [Credential.ChatGptPlan] the request is cut to the plan channel's constraints ([PlanMode]) and a
- * 401 gets one fresh token from the resolver, then fails as [ModelError.SignInExpired]. Every
- * other failure goes to the caller (`requestError`); a 400 about `include` is
+ * [Credential.ChatGptPlan] the request goes to the plan route only ([PlanRoute]; another base URL
+ * fails before the token is fetched), it is cut to the plan channel's constraints ([PlanMode]), a
+ * 401 that classifies as a refused token ([PlanErrors.fromHttp]) gets one fresh token from
+ * the resolver and a second request, whose failure is reported as it classifies (a second 401 as
+ * [ModelError.Auth], once the resolver is told the token is refused for good; see
+ * [AdapterEnv.afterPlanFailure]), and the errors carry an
+ * [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic] with the reply's request id
+ * ([RequestId]). Every other failure goes to the caller (`requestError`); a 400 about `include` is
  * [ModelError.InvalidRequest] with the provider's `param`. Create instances with
  * [OpenAiAdapters.model].
  */
@@ -45,24 +50,26 @@ public class ResponsesModel internal constructor(
     ): ChatResponse {
         val sent = rules.accept(request)
         val plan = sent.plan
+        // A plan's token goes to the plan route only; a profile naming another address fails here.
+        val url = if (env.planRoute.checkedPlan(profile)) env.planRoute.responses else endpoint
         WireSupport.preflight(request)
         val images = if (sent.vision) ImageData.load(request, blobs) else ImageData.NONE
         val built = ResponsesWire(profile.id, info.model, sent.wire).body(request, images)
         val body = if (plan) PlanMode.enforce(built) else built
-        var secret = env.secret(profile.credential, rejected = false)
+        var secret = env.secret(profile.credential, rejected = null)
         // Every secret sent so far: after a refresh the rejected token may still be echoed.
         var redactor = env.redactor(secret)
         var refreshed = false
         while (true) {
-            val post = env.post(endpoint, sent.headers, secret, body)
+            val post = env.post(url, sent.headers, secret, body)
             val exchange = env.exchange(post, redactor) { read(it, plan, redactor, onDelta) }
             if (exchange is Exchange.Done) return exchange.value
             val failure = (exchange as Exchange.Failed).failure
-            if (failure.status != Status.UNAUTHORIZED || !plan) throw env.error(failure, plan, redactor)
-            if (refreshed) throw ModelError.SignInExpired()
+            if (!plan) throw env.error(failure, redactor)
+            // Classified first: only a refused token is worth a fresh one, and only once.
+            secret = env.afterPlanFailure(profile.credential, secret, failure, redactor, refreshed)
             refreshed = true
-            secret = env.secret(profile.credential, rejected = true)
-            redactor = redactor.with(secret)
+            redactor = redactor.with(secret.value)
         }
     }
 
@@ -72,7 +79,8 @@ public class ResponsesModel internal constructor(
         redactor: Redactor,
         onDelta: (Delta) -> Unit,
     ): ChatResponse {
-        val stream = ResponsesStream(profile.id, info.model, plan, redactor, onDelta)
+        val requestId = if (plan) RequestId.of(reply.headers, redactor) else null
+        val stream = ResponsesStream(profile.id, info.model, plan, redactor, onDelta, requestId)
         return try {
             stream.readAll(reply)
         } catch (e: ModelError) {

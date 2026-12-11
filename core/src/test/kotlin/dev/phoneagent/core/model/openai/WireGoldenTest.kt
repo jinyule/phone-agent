@@ -17,6 +17,7 @@ import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.Role
 import dev.phoneagent.core.model.ToolDef
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -426,14 +427,7 @@ class WireGoldenTest {
                     )
                     add(JsonPrimitive("not an item"))
                 }
-                putJsonArray("tools") {
-                    add(
-                        buildJsonObject {
-                            put("type", "custom")
-                            put("name", "c")
-                        },
-                    )
-                }
+                putJsonArray("tools") { add(PlanMode.namespace(JsonArray(listOf(member("function"))))) }
                 put("store", true)
                 put("stream", false)
                 put("temperature", 0.2)
@@ -453,36 +447,70 @@ class WireGoldenTest {
         assertEquals(setOf("model", "store", "stream"), noInput.keys)
     }
 
-    private fun withTool(type: String) =
+    private fun withTool(type: String) = withTool(member(type))
+
+    private fun withTool(tool: JsonObject) =
         buildJsonObject {
             put("model", "m")
-            putJsonArray("tools") {
-                add(
-                    buildJsonObject {
-                        put("type", type)
-                        put("name", "t")
-                    },
-                )
-            }
+            putJsonArray("tools") { add(tool) }
         }
 
-    /** Only listed tool types pass: anything the plan channel does not run is refused, known or new. */
+    private fun withNamespace(
+        description: JsonElement?,
+        vararg members: JsonElement,
+    ) = buildJsonObject {
+        put("model", "m")
+        putJsonArray("tools") {
+            add(
+                buildJsonObject {
+                    put("type", "namespace")
+                    put("name", PlanMode.NAMESPACE)
+                    description?.let { put("description", it) }
+                    put("tools", JsonArray(members.toList()))
+                },
+            )
+        }
+    }
+
+    private fun member(type: String) =
+        buildJsonObject {
+            put("type", type)
+            put("name", "t")
+        }
+
+    /** Only a namespace passes at the top of `tools`: anything else, function tools included, is refused. */
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "web_search", "web_search_preview", "file_search", "computer_use_preview", "code_interpreter",
-            "image_generation", "mcp", "tool_search", "local_shell", "shell", "apply_patch", "a_future_hosted_tool",
+            "function", "custom", "web_search", "web_search_preview", "file_search", "computer_use_preview",
+            "code_interpreter", "image_generation", "mcp", "tool_search", "local_shell", "shell", "apply_patch",
+            "a_future_hosted_tool",
         ],
     )
-    fun `plan mode refuses every tool type but function and custom`(type: String) {
+    fun `plan mode refuses every top-level tool but a namespace`(type: String) {
         val error = assertThrows<ModelError.InvalidRequest> { PlanMode.enforce(withTool(type)) }
         assertEquals("tools", error.param)
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = ["function", "custom"])
-    fun `plan mode keeps function and custom tools`(type: String) {
-        assertEquals(withTool(type)["tools"], PlanMode.enforce(withTool(type))["tools"])
+    @Test
+    fun `plan mode keeps a described namespace of function tools and refuses any other`() {
+        val kept = withNamespace(JsonPrimitive("d"), member("function"), member("function"))
+        val empty = PlanMode.namespace(JsonArray(emptyList()))
+        assertEquals(kept["tools"], PlanMode.enforce(kept)["tools"])
+        val refused =
+            mapOf(
+                "no description" to withNamespace(null, member("function")),
+                "a blank description" to withNamespace(JsonPrimitive(" "), member("function")),
+                "a description that is not text" to withNamespace(JsonPrimitive(1), member("function")),
+                "a custom member" to withNamespace(JsonPrimitive("d"), member("function"), member("custom")),
+                "a nested namespace" to withNamespace(JsonPrimitive("d"), member("namespace")),
+                "a member that is not an object" to withNamespace(JsonPrimitive("d"), JsonPrimitive("function")),
+                "no tool list" to withTool(JsonObject(empty - "tools")),
+                "a tool list that is not an array" to withTool(JsonObject(empty + ("tools" to member("function")))),
+            )
+        for ((what, body) in refused) {
+            assertEquals("tools", assertThrows<ModelError.InvalidRequest>(what) { PlanMode.enforce(body) }.param, what)
+        }
     }
 }
 

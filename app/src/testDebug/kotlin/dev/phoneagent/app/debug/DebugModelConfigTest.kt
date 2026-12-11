@@ -74,7 +74,7 @@ class DebugModelConfigTest {
                     .single()
                     .profile.credential as Credential.ApiKey
             ).secretRef
-        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = false) })
+        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = null)?.value })
         assertTrue(provider.requests.all { it.authorization == "Bearer $KEY" })
     }
 

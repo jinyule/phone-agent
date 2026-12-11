@@ -10,6 +10,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.ports.Clock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ import kotlin.time.Duration.Companion.minutes
  * [HttpTimeouts.idleConnectionKeepAlive]) that every model it creates shares. OkHttp stays an
  * implementation detail of `:core`.
  */
+@Suppress("LongParameterList") // The parts tests replace one by one; production passes only the first five.
 public class OpenAiAdapters internal constructor(
     http: OkHttpClient,
     credentials: CredentialResolver,
@@ -43,6 +45,7 @@ public class OpenAiAdapters internal constructor(
     newCallId: () -> String,
     /** How much of a successful reply is read. */
     internal val limits: ReplyLimits = ReplyLimits(),
+    planRoute: PlanRoute = PRODUCTION_PLAN_ROUTE,
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
@@ -57,7 +60,7 @@ public class OpenAiAdapters internal constructor(
         limits: ReplyLimits = ReplyLimits(),
     ) : this(timeouts.client(), credentials, clock, Dispatchers.IO, ::randomCallId, limits)
 
-    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io, limits), credentials, clock, newCallId)
+    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io, limits), credentials, clock, newCallId, planRoute)
 
     /**
      * The model [model] behind [profile]. [blobs] reads the images of the session it serves (blobs
@@ -245,6 +248,7 @@ internal class AdapterEnv(
     private val credentials: CredentialResolver,
     val clock: Clock,
     val newCallId: () -> String,
+    val planRoute: PlanRoute,
     private val record: Record? = null,
 ) {
     /** What a [recording] env saw. */
@@ -256,14 +260,15 @@ internal class AdapterEnv(
     }
 
     /** A copy of this env that records the secrets it hands out ([known]) and its errors' statuses ([statusOf]). */
-    fun recording(): AdapterEnv = AdapterEnv(transport, credentials, clock, newCallId, Record())
+    fun recording(): AdapterEnv = AdapterEnv(transport, credentials, clock, newCallId, planRoute, Record())
 
-    /** The secrets a [recording] env has handed out so far (as sent: trimmed); none for any other env. */
+    /** The secrets a [recording] env has handed out so far, as sent ([secret]); none for any other env. */
     fun known(): List<String> = record?.secrets.orEmpty().toList()
 
     /**
-     * The HTTP status of the failure a [recording] env made [error] from with [AdapterEnv.error];
-     * `null` for any other error (a stream's error event, the adapter's own checks) or env.
+     * The HTTP status of the failure a [recording] env made [error] from ([AdapterEnv.error],
+     * [afterPlanFailure]); `null` for any other error (a stream's error event, the adapter's own
+     * checks) or env.
      */
     fun statusOf(error: ModelError): Int? = record?.statuses?.get(error)
 
@@ -271,25 +276,97 @@ internal class AdapterEnv(
      * The redactor of a request that sends [secret]: it masks the [known] secrets as well, so every
      * cut of the request's error text comes after masking with all of them.
      */
-    fun redactor(secret: String?): Redactor = Redactor(known() + listOfNotNull(secret))
+    fun redactor(secret: SecretValue?): Redactor = Redactor(known() + listOfNotNull(secret?.value))
 
-    /** The secret for [credential]; refuses values HTTP headers cannot carry (without echoing them). */
+    /**
+     * The secret for [credential], as the request sends it; [rejected] is the value a 401 just
+     * refused, as this returned it ([CredentialResolver]). Values HTTP headers cannot carry are
+     * refused without being echoed.
+     *
+     * A ChatGPT plan's token is sent exactly as the resolver handed it out, so what goes back as
+     * [rejected] is byte for byte what the resolver handed out: a token that is empty or holds
+     * anything but printable ASCII without spaces fails as [ModelError.SignInExpired] instead of
+     * being changed, and so does no token at all (`null`): a plan request is never sent without
+     * one. Any other secret is sent without surrounding whitespace, and an empty one sends no
+     * `Authorization` header.
+     */
     suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? {
-        val secret = credentials.secret(credential, rejected)?.trim()
-        if (secret != null && secret.any { it < ' ' || it > '~' }) {
-            throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
+        rejected: SecretValue?,
+    ): SecretValue? =
+        sendable(credential, credentials.secret(credential, rejected))
+            ?: if (credential is Credential.ChatGptPlan) throw ModelError.SignInExpired() else null
+
+    /**
+     * What the resolver [handed] out for [credential], as the request sends it ([secret]), and
+     * recorded ([known]); `null` for nothing to send: no value, an empty one, or a ChatGPT plan
+     * token that would have to be changed.
+     */
+    private fun sendable(
+        credential: Credential,
+        handed: SecretValue?,
+    ): SecretValue? {
+        if (handed == null) return null
+        val secret =
+            if (credential is Credential.ChatGptPlan) {
+                handed.takeIf { it.value.none { c -> c <= ' ' || c > '~' } }
+            } else {
+                val trimmed = handed.value.trim()
+                if (trimmed.any { it < ' ' || it > '~' }) {
+                    throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
+                }
+                SecretValue(trimmed)
+            }
+        return secret?.takeIf { it.value.isNotEmpty() }?.also { record?.secrets?.add(it.value) }
+    }
+
+    /**
+     * What a ChatGPT plan request does after the HTTP [failure] of a request that sent [sent], as
+     * [PlanErrors.fromHttp] classifies it ([redactor] masks what the body echoes): the fresh token
+     * to send once more, when the failure is worth one ([PlanFailure.renewsToken]) and [renewed]
+     * says this request has not had one yet; else the failure's error is thrown.
+     *
+     * The token is refused for good ([CredentialResolver.refused], told once, with [sent]) when the
+     * failure is worth a fresh token but the request already had one, and when the renewal hands
+     * back no token the request can send: nothing, [sent] itself, or a value [secret] refuses to
+     * send (empty, or one it would have to change). Then nothing more is sent and the request ends
+     * as [ModelError.SignInExpired] with the refused request's diagnostic; the value the renewal
+     * handed back is not passed on. A [ModelError] the renewal throws ends the request as it is,
+     * with that diagnostic added when it has none of its own, so the user can still report the
+     * reply that caused it; the resolver is not told the token is refused.
+     */
+    suspend fun afterPlanFailure(
+        credential: Credential,
+        sent: SecretValue?,
+        failure: HttpFailure,
+        redactor: Redactor,
+        renewed: Boolean,
+    ): SecretValue {
+        val classified = PlanErrors.fromHttp(failure, clock.epochMillis(), redactor)
+        record?.statuses?.put(classified.error, failure.status)
+        if (!classified.renewsToken) throw classified.error
+        if (renewed) credentials.endRefused(credential, sent, classified.error)
+        val handed =
+            try {
+                credentials.secret(credential, rejected = sent)
+            } catch (renewal: ModelError) {
+                // The renewal ends the request: what the refused reply said is all there is to report.
+                renewal.diagnostic = renewal.diagnostic ?: classified.error.diagnostic
+                throw renewal
+            }
+        val fresh = sendable(credential, handed)
+        if (fresh == null || fresh == sent) {
+            val expired = ModelError.SignInExpired().also { it.diagnostic = classified.error.diagnostic }
+            credentials.endRefused(credential, sent, expired)
         }
-        return secret?.takeIf { it.isNotEmpty() }?.also { record?.secrets?.add(it) }
+        return fresh
     }
 
     /** A JSON POST to [url] with the profile's [headers] and a bearer [secret]. */
     fun post(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
         body: JsonObject,
     ): Request = builder(url, headers, secret).post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
 
@@ -297,32 +374,46 @@ internal class AdapterEnv(
     fun get(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
     ): Request = builder(url, headers, secret).header("Accept", "application/json").get().build()
 
     private fun builder(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
     ): Request.Builder {
         val builder = Request.Builder().url(url).headers(headers)
-        secret?.let { builder.header("Authorization", "Bearer $it") }
+        secret?.let { builder.header("Authorization", "Bearer ${it.value}") }
         return builder.header("Accept", "text/event-stream")
     }
 
-    /** The [ModelError] for an HTTP failure; [redactor] masks what the body echoes. */
+    /**
+     * The [ModelError] for the HTTP failure of a request that is not a ChatGPT plan's (a plan
+     * request goes through [afterPlanFailure]); [redactor] masks what the body echoes.
+     */
     fun error(
         failure: HttpFailure,
-        plan: Boolean,
         redactor: Redactor,
     ): ModelError =
         ProviderErrors
             .fromHttp(
                 failure,
-                plan,
                 clock.epochMillis(),
                 redactor,
             ).also { record?.statuses?.put(it, failure.status) }
+}
+
+/**
+ * Tells this resolver that [sent] is refused for good ([CredentialResolver.refused]), then ends the
+ * request with [error].
+ */
+private suspend fun CredentialResolver.endRefused(
+    credential: Credential,
+    sent: SecretValue?,
+    error: ModelError,
+): Nothing {
+    sent?.let { refused(credential, it) }
+    throw error
 }
 
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

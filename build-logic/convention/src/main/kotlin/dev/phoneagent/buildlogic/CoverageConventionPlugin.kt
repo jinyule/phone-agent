@@ -18,9 +18,9 @@ import java.io.File
 /**
  * Kover gates (docs/design/engineering-baseline.md §3.1):
  * every class ≥ 90 % line coverage; classes under the critical packages
- * ([CoverageExtension.criticalPackages], `core.policy`, `core.agent` and `core.protocol` with their
- * subpackages unless the module sets its own) 100 % branch coverage, verified by the extra
- * `critical` variant (`koverVerifyCritical`).
+ * ([CoverageExtension.criticalPackages], `core.policy`, `core.agent`, `core.protocol` and
+ * `core.model.chatgpt` with their subpackages unless the module sets its own) 100 % branch
+ * coverage, verified by the extra `critical` variant (`koverVerifyCritical`).
  *
  * Test fixtures ([TestFixturesConventionPlugin]) are not counted: they are test code, measured by the
  * tests that use them, and a fixture the module's own tests cover less than 90 % would fail
@@ -95,7 +95,12 @@ class CoverageConventionPlugin : Plugin<Project> {
         const val CRITICAL_VARIANT = "critical"
         const val EXCLUDE_ANNOTATION = "dev.phoneagent.core.ExcludeFromCoverage"
         val CRITICAL_PACKAGES =
-            arrayOf("dev.phoneagent.core.policy", "dev.phoneagent.core.agent", "dev.phoneagent.core.protocol")
+            arrayOf(
+                "dev.phoneagent.core.policy",
+                "dev.phoneagent.core.agent",
+                "dev.phoneagent.core.protocol",
+                "dev.phoneagent.core.model.chatgpt",
+            )
     }
 }
 

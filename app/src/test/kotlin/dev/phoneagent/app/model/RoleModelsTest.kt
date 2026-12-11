@@ -15,12 +15,14 @@ import dev.phoneagent.core.model.CacheLayout
 import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.ContextEditPolicy
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.PromptBlock
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.anthropic.AnthropicAdapters
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.model.openai.ChatQuirks
@@ -44,7 +46,7 @@ class RoleModelsTest {
     @get:Rule
     val temp = TemporaryFolder()
 
-    private val adapters = ModelAdapters(OpenAiAdapters({ _, _ -> null }), AnthropicAdapters({ _, _ -> null }))
+    private val adapters = ModelAdapters(OpenAiAdapters(NO_CREDENTIAL), AnthropicAdapters(NO_CREDENTIAL))
     private val blobs = BlobSource { throw IOException("no images here") }
 
     @Test
@@ -111,7 +113,7 @@ class RoleModelsTest {
                 val prepared = model.prepare(null)
                 assertEquals(expected.serverContext ?: ContextEditPolicy.ClientSide, prepared.contextEdits)
                 assertEquals(
-                    AnthropicAdapters({ _, _ -> null })
+                    AnthropicAdapters(NO_CREDENTIAL)
                         .model(profile, id, model.info.capabilities, blobs, expected)
                         .prepare(null)
                         .wire,
@@ -190,3 +192,17 @@ class RoleModelsTest {
             ).joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }
     }
 }
+
+/** A resolver for profiles without a credential: it hands out nothing, and nothing it gave is refused. */
+private val NO_CREDENTIAL =
+    object : CredentialResolver {
+        override suspend fun secret(
+            credential: Credential,
+            rejected: SecretValue?,
+        ): SecretValue? = null
+
+        override suspend fun refused(
+            credential: Credential,
+            value: SecretValue,
+        ) = Unit
+    }

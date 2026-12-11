@@ -127,6 +127,7 @@ internal sealed interface CheckReport {
             when (reason) {
                 ProbeFailureReason.CREDENTIAL_ECHOED -> KeyFailure.CREDENTIAL_ECHOED
                 ProbeFailureReason.CREDENTIAL_IN_TRIAL -> KeyFailure.CREDENTIAL_IN_TRIAL
+                ProbeFailureReason.NOT_IN_CATALOG -> KeyFailure.NOT_IN_CATALOG
             }
 
         private fun trialOf(problem: ProbeTrialProblem): TrialProblem =
@@ -240,8 +241,9 @@ internal enum class CheckStep {
 }
 
 /**
- * Why the key failed "test and save"; for both the UI suggests another key, or no key for a
- * service that needs none.
+ * Why "test and save" failed for a reason of the credential, not of a request: for the first two
+ * the UI suggests another key, or no key for a service that needs none; for [NOT_IN_CATALOG] it
+ * asks for a model the signed-in ChatGPT account lists.
  */
 internal enum class KeyFailure {
     /** The trial reply held the key and was rejected. */
@@ -249,4 +251,7 @@ internal enum class KeyFailure {
 
     /** The key is part of the trial request's own text, so no request was sent. */
     CREDENTIAL_IN_TRIAL,
+
+    /** A ChatGPT plan's catalog does not show the candidate, so no trial request was sent. */
+    NOT_IN_CATALOG,
 }

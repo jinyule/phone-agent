@@ -163,7 +163,9 @@ internal class Requests(
     ): Attempted.Failed {
         if (!error.discardsStreamed) streaming.interrupted()?.let { loop.log.append(it) }
         val status = (error as? ModelError.Server)?.status
-        loop.log.append(AssistantAttempt(number, error.kind, "${error.message}", status, error.retryAfterMs()))
+        loop.log.append(
+            AssistantAttempt(number, error.kind, "${error.message}", status, error.retryAfterMs(), error.diagnostic),
+        )
         return Attempted.Failed(error)
     }
 

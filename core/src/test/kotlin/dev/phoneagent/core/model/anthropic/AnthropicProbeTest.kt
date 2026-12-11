@@ -8,6 +8,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.Kit.assertKey
@@ -550,10 +551,32 @@ class AnthropicProbeTest {
     fun `the recording resolver hands out what it gets and keeps each secret as sent`() =
         runTest {
             val recording = RecordingCredentials(Keys("  spaced-key  ", null, ""))
-            assertEquals("  spaced-key  ", recording.secret(Kit.KEY, rejected = false))
-            assertNull(recording.secret(Kit.KEY, rejected = true))
-            assertEquals("", recording.secret(Kit.KEY, rejected = false))
+            assertEquals(SecretValue("  spaced-key  "), recording.secret(Kit.KEY, rejected = null))
+            assertNull(recording.secret(Kit.KEY, rejected = SecretValue("spaced-key")))
+            assertEquals(SecretValue(""), recording.secret(Kit.KEY, rejected = null))
             assertEquals(listOf("spaced-key"), recording.known())
+        }
+
+    @Test
+    fun `the recording resolver passes a refused value on as it is`() =
+        runTest {
+            val refused = mutableListOf<Pair<Credential, SecretValue>>()
+            val inner =
+                object : CredentialResolver {
+                    override suspend fun secret(
+                        credential: Credential,
+                        rejected: SecretValue?,
+                    ): SecretValue? = null
+
+                    override suspend fun refused(
+                        credential: Credential,
+                        value: SecretValue,
+                    ) {
+                        refused += credential to value
+                    }
+                }
+            RecordingCredentials(inner).refused(Kit.KEY, SecretValue(" sent "))
+            assertEquals(listOf(Kit.KEY to SecretValue(" sent ")), refused)
         }
 
     /** An Anthropic error body whose message is [message]. */

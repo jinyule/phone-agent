@@ -1,0 +1,61 @@
+{
+  "model": "test-model",
+  "instructions": "Be brief.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Weather in Paris?"
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_1",
+      "name": "get_weather",
+      "namespace": "phoneagent",
+      "arguments": "{\"city\":\"Paris\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_1",
+      "output": "Sunny."
+    }
+  ],
+  "tools": [
+    {
+      "type": "namespace",
+      "name": "phoneagent",
+      "description": "The tools PhoneAgent gives you to do the user's task on the phone.",
+      "tools": [
+        {
+          "type": "function",
+          "name": "get_weather",
+          "description": "Current weather of a city.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ]
+          },
+          "strict": false
+        }
+      ]
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false,
+  "store": false,
+  "stream": true,
+  "include": [
+    "reasoning.encrypted_content"
+  ]
+}

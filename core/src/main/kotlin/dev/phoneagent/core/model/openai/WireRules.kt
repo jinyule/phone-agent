@@ -21,8 +21,20 @@ import java.util.Locale
 /**
  * Version of the OpenAI adapters' mapping rules: a neutral request plus its [WireProfile] to the
  * bytes sent ([WireProfile.mappingVersion]). Bump it whenever the same inputs would send other bytes.
+ * API keys and no credential use this one; ChatGPT plan sign-in uses [PLAN_MAPPING_VERSION].
  */
 internal const val OPENAI_MAPPING_VERSION: Int = 1
+
+/**
+ * Mapping version of ChatGPT plan sign-in requests: [OPENAI_MAPPING_VERSION] with the tools in one
+ * namespace and replayed calls naming it ([PlanMode.NAMESPACE]). A plan snapshot of version 1 is
+ * still read, but no longer sent.
+ */
+internal const val PLAN_MAPPING_VERSION: Int = 2
+
+/** The mapping version of requests that sign in with [credential]. */
+internal fun mappingVersionOf(credential: CredentialKind): Int =
+    if (credential == CredentialKind.CHATGPT_PLAN) PLAN_MAPPING_VERSION else OPENAI_MAPPING_VERSION
 
 /**
  * The [WireProfile.options] entry naming the leaked-call formats a Chat Completions reply recovers
@@ -75,22 +87,31 @@ internal class WireRules private constructor(
 
     /**
      * [request]'s snapshot as this model sends it. Throws [ModelError.InvalidRequest], before
-     * anything is sent, for a snapshot these rules cannot have given: another mapping version or
-     * credential kind (the contract of [ChatModel.complete][dev.phoneagent.core.model.ChatModel.complete]),
-     * and, for a snapshot read back from a log, a header value HTTP cannot carry, a field or value
+     * anything is sent, for a snapshot these rules cannot have given: another credential kind, or
+     * another mapping version than that credential's ([mappingVersionOf]; the contract of
+     * [ChatModel.complete][dev.phoneagent.core.model.ChatModel.complete]; a ChatGPT plan snapshot of
+     * version 1 gets a fixed text of its own),
+     * and, for a snapshot read back from a log, a header value HTTP cannot carry, extra headers
+     * with a ChatGPT plan sign-in (its requests carry the adapter's own only), a field or value
      * these rules do not send, an option they do not know, or leaked-call formats the route does
      * not allow.
      */
     fun accept(request: ChatRequest): SentWire {
         val wire = request.wire
-        if (wire.mappingVersion != OPENAI_MAPPING_VERSION) {
-            invalid(
-                "wire.mappingVersion",
-                "this adapter maps version $OPENAI_MAPPING_VERSION, not ${wire.mappingVersion}",
-            )
-        }
         if (wire.credential != base.credential) {
             invalid("wire.credential", "the profile sends ${base.credential}, not ${wire.credential}")
+        }
+        if (wire.mappingVersion != base.mappingVersion) {
+            if (wire.credential == CredentialKind.CHATGPT_PLAN && wire.mappingVersion == OPENAI_MAPPING_VERSION) {
+                invalid("wire.mappingVersion", PLAN_V1_REFUSED)
+            }
+            invalid(
+                "wire.mappingVersion",
+                "this adapter maps version ${base.mappingVersion} for ${base.credential}, not ${wire.mappingVersion}",
+            )
+        }
+        if (wire.credential == CredentialKind.CHATGPT_PLAN && wire.headers.isNotEmpty()) {
+            invalid("wire.headers", "ChatGPT plan sign-in sends no extra headers")
         }
         val headers =
             try {
@@ -161,7 +182,7 @@ internal class WireRules private constructor(
             options.requireFits(profile)
             val vision = if (capabilities.vision) ImageMode.INLINE else ImageMode.PLACEHOLDER
             val plan = profile.credential.kind == CredentialKind.CHATGPT_PLAN
-            val own = profile.wire(OPENAI_MAPPING_VERSION).copy(images = vision)
+            val own = profile.wire(mappingVersionOf(profile.credential.kind)).copy(images = vision)
             val chat = options.chat
             val formats = chat.recoverLeakedCalls.sortedBy { it.ordinal }
             val base =
@@ -226,6 +247,11 @@ private fun invalid(
     param: String,
     detail: String,
 ): Nothing = throw ModelError.InvalidRequest(param, detail)
+
+/** Why a ChatGPT plan snapshot of mapping version 1 is not sent again. */
+private const val PLAN_V1_REFUSED =
+    "a ChatGPT plan request of mapping version 1 is not sent again: that version sent tools the plan " +
+        "does not run; start a new task"
 
 private const val TOP_LEVEL_EFFORT = "reasoning_effort"
 private const val NESTED_EFFORT = "reasoning.effort"

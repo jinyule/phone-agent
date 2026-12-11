@@ -16,6 +16,7 @@ import dev.phoneagent.core.model.openai.WireSupport.TEXT_SEPARATOR
 import dev.phoneagent.core.model.openai.WireSupport.str
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -41,7 +42,9 @@ import kotlinx.serialization.json.putJsonObject
  *
  * Everything besides the neutral request comes from the request's snapshot, [wire]: images inline
  * only when it says so, `parallel_tool_calls:false` with tools, `include`, the reasoning setting
- * and the output cap.
+ * and the output cap. Its mapping version decides where tools go: at the top of `tools`, or, in
+ * [PLAN_MAPPING_VERSION], in one namespace ([PlanMode.NAMESPACE]) that replayed `function_call`
+ * items name too.
  */
 internal class ResponsesWire(
     private val provider: ProviderId,
@@ -49,6 +52,7 @@ internal class ResponsesWire(
     private val wire: WireProfile,
 ) {
     private val vision = wire.images == ImageMode.INLINE
+    private val namespaced = wire.mappingVersion == PLAN_MAPPING_VERSION
 
     /** [request] as sent; its own snapshot is [wire]. */
     fun body(
@@ -60,7 +64,8 @@ internal class ResponsesWire(
             if (request.system.isNotEmpty()) put("instructions", WireSupport.systemText(request.system))
             put("input", input(request.messages, images))
             if (request.tools.isNotEmpty()) {
-                put("tools", JsonArray(request.tools.map(::tool)))
+                val tools = JsonArray(request.tools.map(::tool))
+                put("tools", if (namespaced) JsonArray(listOf(PlanMode.namespace(tools))) else tools)
                 put("tool_choice", "auto")
                 if (wire.disableParallelToolCalls) put("parallel_tool_calls", false)
             }
@@ -126,6 +131,7 @@ internal class ResponsesWire(
                         put("type", "function_call")
                         put("call_id", part.id.value)
                         put("name", part.name)
+                        if (namespaced) put("namespace", PlanMode.NAMESPACE)
                         put("arguments", part.argsJson)
                     }
                 }
@@ -194,10 +200,18 @@ internal class ResponsesWire(
  * ChatGPT plan sign-in constraints (model-layer §3.2, from OpenAI's "Preview limitations"):
  * the request must be `store:false` and `stream:true`; only the top-level fields in [ALLOWED]
  * survive (everything else, e.g. `max_output_tokens`, `temperature`, `metadata`, `background`,
- * `conversation`, is stripped); `system` input items become `developer` items; tools other than
- * `function` / `custom` are refused before sending.
+ * `conversation`, is stripped); `system` input items become `developer` items; function tools go
+ * in a namespace, so `tools` may hold only described namespaces with a list of `function` tools
+ * ([namespace]), and anything else is refused before sending. Replies name the namespace of their
+ * calls ([checkCall]).
  */
 internal object PlanMode {
+    /** The one namespace of a plan request's tools. */
+    const val NAMESPACE: String = "phoneagent"
+
+    /** What the namespace says of its tools. Model-visible; part of [PLAN_MAPPING_VERSION]. */
+    const val NAMESPACE_DESCRIPTION: String = "The tools PhoneAgent gives you to do the user's task on the phone."
+
     /** Top-level request fields the plan channel accepts. */
     val ALLOWED: Set<String> =
         setOf(
@@ -215,15 +229,34 @@ internal object PlanMode {
             "prompt_cache_key",
         )
 
-    /** Tool types the plan channel runs. */
-    val TOOL_TYPES: Set<String> = setOf("function", "custom")
+    /** [tools] (function tools) as the one namespace a plan request declares. */
+    fun namespace(tools: JsonArray): JsonObject =
+        buildJsonObject {
+            put("type", "namespace")
+            put("name", NAMESPACE)
+            put("description", NAMESPACE_DESCRIPTION)
+            put("tools", tools)
+        }
 
     /** [body] cut down to what the plan channel accepts; throws [ModelError.InvalidRequest] for unsupported tools. */
     fun enforce(body: JsonObject): JsonObject {
-        (body["tools"] as? JsonArray)?.forEach { tool ->
-            val type = (tool as? JsonObject)?.str("type")
-            if (type !in TOOL_TYPES) {
-                throw ModelError.InvalidRequest("tools", "ChatGPT plan sign-in does not run '$type' tools")
+        (body["tools"] as? JsonArray)?.forEach { element ->
+            val tool = element as? JsonObject
+            val members = tool?.get("tools") as? JsonArray
+            if (tool?.str("type") != "namespace" || tool.str("description").isNullOrBlank() || members == null) {
+                throw ModelError.InvalidRequest(
+                    "tools",
+                    "ChatGPT plan sign-in takes tools only in a described namespace with a tool list",
+                )
+            }
+            members.forEach { member ->
+                val kind = (member as? JsonObject)?.str("type")
+                if (kind != "function") {
+                    throw ModelError.InvalidRequest(
+                        "tools",
+                        "ChatGPT plan sign-in runs only function tools, not '$kind'",
+                    )
+                }
             }
         }
         val input = (body["input"] as? JsonArray)?.let { items -> JsonArray(items.map(::withoutSystemRole)) }
@@ -233,6 +266,22 @@ internal object PlanMode {
         kept["stream"] = JsonPrimitive(true)
         return JsonObject(kept)
     }
+
+    /**
+     * Checks a reply item before it is used: a `function_call` names [NAMESPACE] or no namespace
+     * (absent or `null`, read as [NAMESPACE]); any other value, of any type, fails as
+     * [ModelError.BadResponse].
+     */
+    fun checkCall(item: JsonObject) {
+        if (item.str("type") != "function_call") return
+        val namespace = item["namespace"]
+        if (namespace != null && namespace !is JsonNull && namespace != JsonPrimitive(NAMESPACE)) {
+            throw ModelError.BadResponse("a function_call is not in the request's namespace")
+        }
+    }
+
+    /** [checkCall] for each of [items]. */
+    fun checkCalls(items: List<JsonObject>) = items.forEach(::checkCall)
 
     private fun withoutSystemRole(item: JsonElement): JsonElement {
         val obj = item as? JsonObject ?: return item
