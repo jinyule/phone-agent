@@ -121,7 +121,7 @@ internal class ScreenObserver(
             waited = max(paused, system.uptimeMs() - start)
         }
         // What the snapshot says besides the tree is taken right after it, before the capture's wait.
-        val activity = activityOf(host, read.pkg, going)
+        val activity = activityOf(host, read, going)
         val flags = flagsOf(read, going)
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         val recheck = read.topWindow?.takeIf { !beforeAction && it in secure }
@@ -170,6 +170,7 @@ internal class ScreenObserver(
                 fingerprint = analyzer.fingerprint(read.pkg, capture.activity, elements, ocr = null),
                 detail = detail,
                 touch = capture.geometry.touch,
+                packageActivity = capture.packageActivity,
             )
         history.put(Observed(snapshot, detail, carried.tree, read.touchWindows, read.topWindow))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
@@ -218,41 +219,68 @@ internal class ScreenObserver(
         }
 
     /**
-     * The activity behind [pkg]'s latest window-state change on this display, when it is an
-     * activity; [going] is called before each lookup of whether a class is one.
+     * The activities of [read]: its top window's own ([TreeRead.topWindow]), by the latest
+     * window-state change that window sent naming an activity of [read]'s package, and the
+     * package's on this display, by its latest such change from any window; `null` where there is
+     * none. A top window whose own changes name no activity (a dialog, a popup) or were not seen
+     * (no longer kept, or sent without a window id) has none of its own: it does not take the
+     * activity of another window. Changes are looked at newest first, until the top window's own
+     * is found; [going] is called before each lookup of whether a class is an activity.
      */
     private fun activityOf(
         host: ScreenHost,
-        pkg: String?,
-        going: () -> Unit = {},
-    ): String? =
-        pkg?.let {
+        read: TreeRead,
+        going: () -> Unit,
+    ): TopActivity {
+        val pkg = read.pkg ?: return TopActivity(null, null)
+        val top = read.topWindow
+        var latest: String? = null
+        val own =
             host
                 .recentWindowStates(surface.displayId)
-                .firstOrNull { event ->
-                    event.packageName == pkg && event.className != null &&
-                        run {
-                            going()
-                            system.isActivity(pkg, event.className)
-                        }
-                }?.className
-        }
+                .asSequence()
+                .filter { it.packageName == pkg }
+                .mapNotNull { event -> event.className?.let { event.windowId to it } }
+                .filter { (_, name) ->
+                    going()
+                    system.isActivity(pkg, name)
+                }.onEach { (_, name) -> if (latest == null) latest = name }
+                .firstOrNull { (window, _) -> window != A11yEvent.NO_WINDOW && window == top }
+                ?.second
+        return TopActivity(own, latest)
+    }
+}
+
+/**
+ * The activity of a read's top window ([own]), and its package's latest one on the display when
+ * that is another one ([ScreenSnapshot.packageActivity]), `null` when it is [own].
+ */
+internal class TopActivity(
+    val own: String?,
+    latest: String?,
+) {
+    val packageActivity: String? = latest.takeIf { it != own }
 }
 
 /**
  * One read of the display by [ScreenObserver.capture], not registered: the [read] at [geometry],
- * the [activity] behind its package, its [flags] but [ScreenFlag.SECURE], [recheck], the window
- * captured again for that flag (the read's top window, when it is marked secure), or `null`, and
- * what that capture found ([SecureWindows.look]: `null` when it tells nothing or none was made).
+ * the [activity] of its top window by that window's own window-state change and the
+ * [packageActivity] of the snapshot it makes (both `null` without an [activity][TopActivity]),
+ * its [flags] but [ScreenFlag.SECURE], [recheck], the window captured again for that flag (the
+ * read's top window, when it is marked secure), or `null`, and what that capture found
+ * ([SecureWindows.look]: `null` when it tells nothing or none was made).
  */
 internal class Capture(
     val geometry: DisplayGeometry,
     val read: TreeRead,
-    val activity: String?,
+    activity: TopActivity?,
     val flags: Set<ScreenFlag>,
     val recheck: Int?,
     val rechecked: Boolean?,
-)
+) {
+    val activity: String? = activity?.own
+    val packageActivity: String? = activity?.packageActivity
+}
 
 /**
  * A snapshot [ScreenObserver.readBack] registered, with [topApplication] and [topUnreadable] of

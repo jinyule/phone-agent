@@ -179,8 +179,8 @@ class AndroidScreenTest {
             show(button("OK", Rect(0, 1000, 500, 1100)))
             host.windowStates =
                 listOf(
-                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, APP, "android.app.Dialog"),
-                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, APP, "$APP.MainActivity"),
+                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, APP, "android.app.Dialog", 1),
+                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, APP, "$APP.MainActivity", 1),
                 )
             system.activities += "$APP/$APP.MainActivity"
             val screen = screen()

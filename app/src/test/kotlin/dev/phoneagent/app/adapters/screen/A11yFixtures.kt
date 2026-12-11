@@ -115,6 +115,9 @@ internal class FakeHost(
     /** How a window screenshot is answered; by default as before API 34 (no such call). */
     var takeWindowShot: suspend (Int) -> Screenshot? = { null }
     var windowStates: List<A11yEvent> = emptyList()
+
+    /** The window-state changes of each display listed here, newest first; others get [windowStates]. */
+    var windowStatesOn: Map<Int, List<A11yEvent>> = emptyMap()
     var ime: ImeConnection? = null
 
     /** Called after every gesture, e.g. to change the tree as the app would. */
@@ -138,7 +141,7 @@ internal class FakeHost(
 
     override fun displaySize(displayId: Int): Size? = sizes[displayId]
 
-    override fun recentWindowStates(displayId: Int): List<A11yEvent> = windowStates
+    override fun recentWindowStates(displayId: Int): List<A11yEvent> = windowStatesOn[displayId] ?: windowStates
 
     override val userTaps: UserTaps = UserTaps(OWN)
 
