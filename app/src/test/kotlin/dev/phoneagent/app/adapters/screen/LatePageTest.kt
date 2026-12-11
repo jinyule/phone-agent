@@ -169,7 +169,7 @@ class LatePageTest {
             val tap = tapSearch(startMs = null)
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, tap.outcome.effect)
-            assertEquals("the read right after the settle", SnapshotId("s2"), tap.outcome.after?.id)
+            assertEquals("the read right after the settle", SnapshotId("s3"), tap.outcome.after?.id)
             assertEquals(QUIET_MS + LATE_MS, tap.ms)
         }
 
@@ -187,7 +187,7 @@ class LatePageTest {
             val tap = tapSearch(startMs = null)
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, tap.outcome.effect)
-            assertEquals(SnapshotId("s2"), tap.outcome.after?.id)
+            assertEquals(SnapshotId("s3"), tap.outcome.after?.id)
             assertEquals(QUIET_MS + LATE_MS, tap.ms)
         }
 

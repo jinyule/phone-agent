@@ -135,8 +135,11 @@ class JudgedRefTest {
         }
 
     @Test
-    fun withNoJudgedScreenTypingByRefGoesToTheFieldThePlannedScreenGivesItTo() =
+    fun withNoJudgedScreenTypingByRefIsStaleWhenTheReadItIsMadeOnNumbersTheFieldOtherwise() =
         runTest {
+            // The planned screen finds its field at the same place, but the read the typing is
+            // made on carries refs from the newer screen, which gave the ref to the other field:
+            // that read could not be judged again by the planned ref.
             val there = Rect(0, 900, 1000, 1000)
 
             val (outcome, shown) =
@@ -147,15 +150,8 @@ class JudgedRefTest {
                     labelled = false,
                 )
 
-            assertTrue("not stale: $outcome", outcome.status !is ActionOutcome.Status.StaleRef)
-            assertEquals(
-                AccessibilityNodeInfo.ACTION_SET_TEXT,
-                shown
-                    .first()
-                    .log.ids
-                    .first(),
-            )
-            assertEquals(emptyList<Int>(), shown.last().log.ids)
+            assertEquals(ActionOutcome.Status.StaleRef(StaleReason.MOVED), outcome.status)
+            assertEquals(listOf(emptyList<Int>(), emptyList()), shown.map { it.log.ids })
         }
 
     @Test

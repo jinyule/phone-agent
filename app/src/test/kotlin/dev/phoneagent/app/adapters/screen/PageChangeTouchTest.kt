@@ -23,14 +23,19 @@ import org.junit.runner.RunWith
  * the check takes an element only by the pairing, and the touch is not made (MOVED). The policy
  * reads the page around the point too (whether it is a checkout or a payment password sheet, a
  * dialog's message, a captcha's instruction, a field in the same row, the field in focus, a
- * total), so the element alone does not tell what the policy judged. Each at both details, at a
- * point, and at the center of an element taking no click.
+ * total), so the element alone does not tell what the policy judged. Where only digits changed
+ * in the window's labels (a clock, a total, a record number), the element is found once they are
+ * left out, and the port asks its check with `TouchMatch.DIGITS_ONLY` instead: the check here
+ * takes only exact matches (REJUDGED), and the policy refuses all but a plain read or navigation
+ * so found (`RejudgeTouchTest`). Each at both details, at a point, and at the center of an element
+ * taking no click.
  */
 @RunWith(AndroidJUnit4::class)
 class PageChangeTouchTest {
     private val host = FakeHost()
 
     private val moved = List(2) { ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0 }
+    private val rejudged = List(2) { ActionOutcome.Status.StaleRef(StaleReason.REJUDGED) to 0 }
 
     /** The point (500, 300), made at the pixel (500, 601), on [box]. */
     private val point = Target.Point(500, 300)
@@ -197,7 +202,8 @@ class PageChangeTouchTest {
                 listOf(clock(if (near) "00:01" else "00:02"), field, button("清空", clear, viewId = "target_button"))
             }
 
-            assertEquals(moved, tapOn({ page(true) }, { page(false) }))
+            // Found once the clock's digits are left out.
+            assertEquals(rejudged, tapOn({ page(true) }, { page(false) }))
         }
 
     @Test
@@ -219,7 +225,8 @@ class PageChangeTouchTest {
                 )
             }
 
-            assertEquals(moved, tapOn({ page(true) }, { page(false) }))
+            // Found once the clock's digits are left out.
+            assertEquals(rejudged, tapOn({ page(true) }, { page(false) }))
         }
 
     @Test
@@ -234,7 +241,8 @@ class PageChangeTouchTest {
                 )
             }
 
-            assertEquals(moved, tapOn({ page("合计 ¥128.00") }, { page("合计 ¥1280.00") }))
+            // Found once the digits are left out.
+            assertEquals(rejudged, tapOn({ page("合计 ¥128.00") }, { page("合计 ¥1280.00") }))
         }
 
     @Test
@@ -242,7 +250,8 @@ class PageChangeTouchTest {
         runTest {
             val page = { record: String -> listOf(text(record), button("删除", box, viewId = "delete")) }
 
-            assertEquals(moved, tapOn({ page("订单 1001") }, { page("订单 1002") }))
+            // Found once the digits are left out.
+            assertEquals(rejudged, tapOn({ page("订单 1001") }, { page("订单 1002") }))
         }
 
     @Test

@@ -63,7 +63,8 @@ public data class ActionOutcome(
         /**
          * The target ref no longer matches an element, or not reliably; or, for a tap at a point,
          * something else at the point would take it now; or a touch would land on the soft
-         * keyboard: nothing was done on the device, and the model must use a fresh screen.
+         * keyboard; or the action, judged again on the display read for it, may not be made there:
+         * nothing was done on the device, and the model must use a fresh screen.
          * [reason] says why.
          */
         @Serializable
@@ -77,9 +78,9 @@ public data class ActionOutcome(
     /**
      * Why a ref planned on an earlier snapshot was not found again ([Status.StaleRef]). [hint] is
      * what the model is told, in English, with the target as "it"; it quotes nothing of the screen.
-     * KEYBOARD and COVERED are told otherwise: tool results tell of them in words of their own, at
-     * a point or at an element, so their hints only describe them (logs, tests) and never reach
-     * the model.
+     * KEYBOARD, COVERED and REJUDGED are told otherwise: tool results tell of them in words of their
+     * own, at a point or at an element, so their hints only describe them (logs, tests) and never
+     * reach the model.
      */
     @Serializable
     public enum class StaleReason(
@@ -138,6 +139,14 @@ public data class ActionOutcome(
         COVERED(
             "it cannot be confirmed that a touch there would land on window content that was checked",
         ),
+
+        /**
+         * The display as the port read it for the action, just before making it, was judged again
+         * (`ScreenPort.act`'s `check`) and the action may not be made on it: what it would do there
+         * now is not what was allowed or approved. Tool results tell of it in words of their own,
+         * so this hint only describes it.
+         */
+        REJUDGED("what it would do on the screen now is not what was allowed or approved"),
     }
 
     /** Observed effect of the action. */

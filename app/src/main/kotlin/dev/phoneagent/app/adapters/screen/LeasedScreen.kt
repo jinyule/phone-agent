@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -36,7 +37,8 @@ internal class LeasedScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
-    ): ActionOutcome = leased { port.act(action, on, judged) }
+        check: ActionCheck,
+    ): ActionOutcome = leased { port.act(action, on, judged, check) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = leased { port.launch(target) }
 

@@ -11,6 +11,7 @@ import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status
@@ -79,7 +80,16 @@ class RecordingScreenTest {
         port: ScreenPort = this.port,
         policy: PolicyEngine = ScriptedPolicy(),
         judged: SnapshotId? = null,
-    ) = RecordingScreen(port, call, judged, blobs, ScreenGate(resolver, policy), WITHHELD_TEXT, log)
+    ) = RecordingScreen(
+        port,
+        call,
+        judged,
+        ActionCheck.UNCHECKED,
+        blobs,
+        ScreenGate(resolver, policy),
+        WITHHELD_TEXT,
+        log,
+    )
 
     private val screen = screen()
 
@@ -198,6 +208,7 @@ class RecordingScreenTest {
                     port,
                     call,
                     null,
+                    ActionCheck.UNCHECKED,
                     blobs,
                     ScreenGate(resolver, policy),
                     WITHHELD_TEXT,
@@ -418,6 +429,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -488,6 +500,7 @@ class RecordingScreenTest {
                     port,
                     call,
                     null,
+                    ActionCheck.UNCHECKED,
                     blobs,
                     ScreenGate(resolver, ScriptedPolicy()),
                     WITHHELD_TEXT,
@@ -545,7 +558,7 @@ class RecordingScreenTest {
                 val port = ScriptedScreen(first, second).apply { this.frame = frame }
                 val gate = ScreenGate(resolver, withholding("MARK_S2"))
                 val framed =
-                    RecordingScreen(port, call, null, files, gate, WITHHELD_TEXT, log)
+                    RecordingScreen(port, call, null, ActionCheck.UNCHECKED, files, gate, WITHHELD_TEXT, log)
                         .framedSnapshot(SnapshotOptions(), maxEdge = 720, som = true)
                 val shown = if (case == "withheld") second.withheld() else second
                 val stored = frame?.let { files.get(BlobStore.refOf(it.bytes)) }
@@ -664,6 +677,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -699,6 +713,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw bug
                 }
             val screen = screen(broken)

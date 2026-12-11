@@ -231,6 +231,7 @@ class PortTypesTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ) = ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.NO_CHANGE)
 
                     override suspend fun launch(target: LaunchTarget) =
@@ -246,13 +247,14 @@ class PortTypesTest {
 
                     override suspend fun awaitChange(timeoutMs: Long) = false
                 }
-            port.snapshot()
+            val read = port.snapshot()
             port.frame()
             assertEquals(listOf(SnapshotOptions(), 1280 to false), seen)
+            assertTrue(ActionCheck.UNCHECKED.proceed(read), "the check of callers that judge nothing lets it through")
             assertEquals(ActionOutcome.Effect.NEW_APP, port.launch(LaunchTarget.App("a.b")).effect)
             assertEquals(
                 ActionOutcome.Effect.NO_CHANGE,
-                port.act(UiAction.Key(SystemKey.HOME), null, judged = null).effect,
+                port.act(UiAction.Key(SystemKey.HOME), null, judged = null, check = ActionCheck.UNCHECKED).effect,
             )
             assertFalse(port.awaitChange(10))
         }

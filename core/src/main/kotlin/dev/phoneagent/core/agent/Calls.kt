@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.AppCatalog
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.ScreenPort
@@ -181,7 +182,7 @@ internal class Calls(
         ruling: Ruling.Run,
     ): ToolResult {
         val budget = TimeoutBudget(tool.timeoutMs, loop.setup.timeSource)
-        val context = CallContext(call, prompts.interaction(call.id, budget).forTools(), ruling.judged)
+        val context = CallContext(call, prompts.interaction(call.id, budget).forTools(), ruling.judged, ruling.rejudge)
         val judged = ExecuteInput(call, tool, context)
         val end = ExecutionEnd(judged, ruling.verdictSeq)
         val chain = interceptors.toolExecute.chain(end::run)
@@ -242,13 +243,14 @@ internal class Calls(
         }
     }
 
-    /** The screen port of [call], allowed on the screen [judged]. */
+    /** The screen port of [call], allowed on the screen [judged], its actions checked by [rejudge]. */
     private fun screenFor(
         call: ToolCall,
         judged: SnapshotId?,
+        rejudge: ActionCheck,
     ): RecordingScreen? =
         loop.setup.screen?.let { port ->
-            RecordingScreen(port, call, judged, blobs, screenGate, loop.texts.reasonWithheld, screenLog)
+            RecordingScreen(port, call, judged, rejudge, blobs, screenGate, loop.texts.reasonWithheld, screenLog)
         }
 
     private val screenLog =
@@ -261,17 +263,18 @@ internal class Calls(
         }
 
     /**
-     * A call's own context, the call allowed on the screen [judged]: its tool may ask and hand off,
-     * never confirm (cards come from the policy only).
+     * A call's own context, the call allowed on the screen [judged], its actions checked by
+     * [rejudge]: its tool may ask and hand off, never confirm (cards come from the policy only).
      */
     private inner class CallContext(
         call: ToolCall,
         override val interaction: ToolInteraction,
         judged: SnapshotId?,
+        rejudge: ActionCheck,
     ) : ToolContext {
         override val taskId: TaskId get() = loop.setup.taskId
         override val sessionId: SessionId get() = loop.sessionId
-        private val recording = screenFor(call, judged)
+        private val recording = screenFor(call, judged, rejudge)
         override val screen: ScreenPort? get() = recording
         override val clock: Clock get() = loop.setup.clock
         override val apps: AppCatalog? get() = loop.setup.apps

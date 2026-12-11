@@ -227,6 +227,21 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun theReadAnActionIsMadeOnIsReadOnceThoughTheAgentDisplayShowsNoWindow() =
+        runTest {
+            val screen = port(SurfaceKind.AGENT)
+            emptyUntil[AGENT] = Long.MAX_VALUE
+            val asked = ArrayList<String>()
+
+            screen.act(UiAction.Key(SystemKey.BACK), null, judged = null) { read ->
+                asked += "at ${testScheduler.currentTime} after ${reads[AGENT]?.size} reads: ${read.shown()}"
+                true
+            }
+
+            assertEquals(listOf("at 0 after 1 reads: [] [NO_WINDOW]"), asked)
+        }
+
+    @Test
     fun aScreenAndALaunchReadAgainAfterNoWindowSayHowTheDisplayTakesTouches() =
         runTest {
             val touch = TouchSurface(GEOMETRY.width, GEOMETRY.height, 30, 450)

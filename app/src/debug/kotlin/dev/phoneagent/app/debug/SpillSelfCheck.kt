@@ -18,6 +18,7 @@ import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.HandoffKind
@@ -161,7 +162,7 @@ internal object SpillSelfCheck {
         val start = TimeSource.Monotonic.markNow()
         val outcome =
             try {
-                watched.act(UiAction.Scroll(null, direction), null, judged = null)
+                watched.act(UiAction.Scroll(null, direction), null, judged = null, check = ActionCheck.UNCHECKED)
             } finally {
                 holding?.holdMs = 0
             }
@@ -298,7 +299,8 @@ private class HoldingPort(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
-    ): ActionOutcome = port.act(action, on, judged).also { delay(holdMs) }
+        check: ActionCheck,
+    ): ActionOutcome = port.act(action, on, judged, check).also { delay(holdMs) }
 }
 
 /** The name of a touch or click event type, `null` for other types. */

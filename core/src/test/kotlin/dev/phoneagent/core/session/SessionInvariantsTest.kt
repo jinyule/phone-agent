@@ -10,7 +10,9 @@ import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.testing.InMemoryStoragePort
+import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
@@ -88,6 +90,58 @@ class SessionInvariantsTest {
             assertThrows<IllegalArgumentException>("started twice") { store.append(started("c1", recheck)) }
             store.append(result("c2"))
             assertThrows<IllegalArgumentException>("after its result") { store.append(started("c2", other)) }
+        }
+
+    private fun rejudged(
+        id: String,
+        verdictSeq: Long,
+    ) = PolicyRejudged(
+        ToolCallId(id),
+        verdictSeq,
+        ScriptedScreen.snapshotOf("s9"),
+        TouchMatch.EXACT,
+        ActionIntent(IntentKind.INPUT, "com.example"),
+        Verdict.Allow,
+    )
+
+    @Test
+    fun `a judgment at execution names the started call's verdict and comes before it is executed`() =
+        runTest {
+            val store = newStore()
+            store.append(ToolCallRecorded(call("c1")))
+            val allowed = store.append(verdict("c1")).seq
+            assertThrows<IllegalArgumentException>("no tool/call") { store.append(rejudged("c0", allowed)) }
+            val early =
+                assertThrows<IllegalArgumentException>("before the start") { store.append(rejudged("c1", allowed)) }
+            assertTrue("policy/rejudged for c1 needs its tool/started first" in early.message.orEmpty(), early.message)
+            store.append(started("c1", allowed))
+            val before = store.lastSeq
+            assertThrows<IllegalArgumentException>("another verdict") { store.append(rejudged("c1", allowed - 1)) }
+            assertThrows<IllegalArgumentException>("a later seq") { store.append(rejudged("c1", allowed + 1)) }
+            assertEquals(before, store.lastSeq, "nothing written for the rejected judgments")
+            store.append(rejudged("c1", allowed))
+            store.append(rejudged("c1", allowed))
+            store.append(executed("c1"))
+            assertThrows<IllegalArgumentException>("after the execution") { store.append(rejudged("c1", allowed)) }
+            store.append(ToolCallRecorded(call("c2")))
+            val other = store.append(verdict("c2")).seq
+            store.append(started("c2", other))
+            store.append(result("c2", ToolStatus.TIMEOUT))
+            assertThrows<IllegalArgumentException>("after the result") { store.append(rejudged("c2", other)) }
+            assertThrows<IllegalArgumentException> { rejudged("c3", 0) }
+        }
+
+    @Test
+    fun `reopening keeps the verdict each started call is judged again under`() =
+        runTest {
+            val store = newStore()
+            store.append(ToolCallRecorded(call("c1")))
+            val allowed = store.append(verdict("c1")).seq
+            store.append(started("c1", allowed))
+            store.close()
+            val reopened = SessionStore.open(files, Clock { 0 }).store
+            assertThrows<IllegalArgumentException> { reopened.append(rejudged("c1", allowed - 1)) }
+            reopened.append(rejudged("c1", allowed))
         }
 
     @Test
@@ -284,6 +338,41 @@ class SessionInvariantsTest {
                     record(4, result("c1")),
                     record(5, executed("c1")),
                 ),
+            "policy/rejudged without tool/started" to
+                listOf(
+                    record(1, ToolCallRecorded(call("c1"))),
+                    record(2, verdict("c1")),
+                    record(
+                        3,
+                        rejudged(
+                            "c1",
+                            first + 1,
+                        ),
+                    ),
+                ),
+            "policy/rejudged on another verdict" to
+                listOf(
+                    record(1, ToolCallRecorded(call("c1"))),
+                    record(2, verdict("c1")),
+                    record(3, started("c1", first + 1)),
+                    record(4, rejudged("c1", first)),
+                ),
+            "policy/rejudged after tool/executed" to
+                listOf(
+                    record(1, ToolCallRecorded(call("c1"))),
+                    record(2, verdict("c1")),
+                    record(3, started("c1", first + 1)),
+                    record(4, executed("c1")),
+                    record(5, rejudged("c1", first + 1)),
+                ),
+            "policy/rejudged after the result" to
+                listOf(
+                    record(1, ToolCallRecorded(call("c1"))),
+                    record(2, verdict("c1")),
+                    record(3, started("c1", first + 1)),
+                    record(4, result("c1")),
+                    record(5, rejudged("c1", first + 1)),
+                ),
         )
 
     @Test
@@ -309,12 +398,13 @@ class SessionInvariantsTest {
                 record(7, ToolCallRecorded(call("c3"))),
                 record(8, verdict("c3")),
                 record(9, started("c3", first + 7)),
-                record(10, executed("c3")),
-                record(11, result("c3")),
-                record(12, TaskStopped(StopCause.ERROR)),
-                record(13, SessionResumed(0)),
-                record(14, TaskStopped(StopCause.LIMIT)),
+                record(10, rejudged("c3", first + 7)),
+                record(11, executed("c3")),
+                record(12, result("c3")),
+                record(13, TaskStopped(StopCause.ERROR)),
+                record(14, SessionResumed(0)),
+                record(15, TaskStopped(StopCause.LIMIT)),
             )
-        assertTrue(fine.records.size >= 14)
+        assertTrue(fine.records.size >= 15)
     }
 }

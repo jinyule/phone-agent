@@ -22,7 +22,7 @@ enum policy.FieldClass: PLAIN, PASSWORD, VERIFICATION_CODE, PAYMENT_PASSWORD, BA
 enum policy.IntentKind: READ, NAVIGATE, INPUT, OUTWARD, SPEND, DELETE, SETTINGS
 enum policy.SecurityLevel: CAUTIOUS, STANDARD, AUTONOMOUS
 enum ports.ActionOutcome.Effect: CHANGED, NO_CHANGE, NEW_APP, SPILLED_BACK, OPENED_FOR_USER, RATE_LIMITED, SECURE_PAGE, UNKNOWN
-enum ports.ActionOutcome.StaleReason: FORGOTTEN, WINDOW_CHANGED, ROW_CHANGED, UNRELIABLE, MOVED, AMBIGUOUS, NOT_FOUND, KEYBOARD, COVERED
+enum ports.ActionOutcome.StaleReason: FORGOTTEN, WINDOW_CHANGED, ROW_CHANGED, UNRELIABLE, MOVED, AMBIGUOUS, NOT_FOUND, KEYBOARD, COVERED, REJUDGED
 enum ports.ConfirmReason: SPEND, OUTWARD, DELETE, SETTINGS, FIRST_IN_APP, REQUESTED_BY_MODEL
 enum ports.ConfirmResult: APPROVED, REJECTED, EXPIRED, UNAVAILABLE
 enum ports.Direction: UP, DOWN, LEFT, RIGHT
@@ -36,6 +36,7 @@ enum ports.SnapshotDetail: BRIEF, FULL
 enum ports.SurfaceKind: AGENT, MAIN
 enum ports.SystemIntentKind: ALARM, TIMER, CALENDAR, SHARE, DIAL, NAVIGATE, SETTINGS
 enum ports.SystemKey: BACK, HOME, ENTER
+enum ports.TouchMatch: EXACT, DIGITS_ONLY
 enum ports.TreeQuality: GOOD, SPARSE, EMPTY
 enum session.CompactionOutcome: COMPLETED, SKIPPED, FAILED
 enum session.CompactionTrigger: PRESSURE, OVERFLOW, MANUAL
@@ -59,7 +60,7 @@ sealed ports.AskResult: answered, declined, expired, unavailable
 sealed ports.LaunchTarget: app, link, system
 sealed ports.Target: point, ref
 sealed ports.UiAction: key, scroll, set_wheel, swipe, tap, type
-sealed session.SessionEvent: approval/asked, approval/decided, assistant/attempt, assistant/message, compaction/end, compaction/prune, compaction/start, compaction/summary, handoff/end, handoff/moved, handoff/start, inbox/spliced, policy/rules, policy/verdict, prompt/withdrawn, question/answered, question/asked, context/reasoning-dropped, request/header, request/retry, screen/action, screen/frame, screen/judged, screen/launch, screen/snapshot, session/resumed, side/request, side/response, step/end, step/start, task/level-changed, task/start, task/stopped, tool/call, tool/executed, tool/result, tool/started, turn/end, turn/start, user/message
+sealed session.SessionEvent: approval/asked, approval/decided, assistant/attempt, assistant/message, compaction/end, compaction/prune, compaction/start, compaction/summary, handoff/end, handoff/moved, handoff/start, inbox/spliced, policy/rejudged, policy/rules, policy/verdict, prompt/withdrawn, question/answered, question/asked, context/reasoning-dropped, request/header, request/retry, screen/action, screen/frame, screen/judged, screen/launch, screen/snapshot, session/resumed, side/request, side/response, step/end, step/start, task/level-changed, task/start, task/stopped, tool/call, tool/executed, tool/result, tool/started, turn/end, turn/start, user/message
 sealed session.SideOutcome: completed, failed
 sealed session.SurfaceOp: append, replace
 sealed tool.ToolControl: end_turn
@@ -76,6 +77,7 @@ event handoff/end ignorable=true
 event handoff/moved ignorable=true
 event handoff/start ignorable=true
 event inbox/spliced ignorable=false
+event policy/rejudged ignorable=false
 event policy/rules ignorable=true
 event policy/verdict ignorable=false
 event prompt/withdrawn ignorable=true

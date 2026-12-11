@@ -124,13 +124,13 @@ class LateReadDeadlineTest {
 
             assertEquals("tool budget kept", ActionOutcome.Status.Ok, outcome?.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome?.effect)
-            assertEquals("the first read back", SnapshotId("s2"), outcome?.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), outcome?.after?.id)
             assertTrue(outcome?.after?.flags.toString(), ScreenFlag.SECURE in outcome?.after?.flags.orEmpty())
             assertEquals("settle, then one read back", 10_300L, currentTime - start)
             assertEquals(1, host.windowShots.size - captures)
             assertEquals(1, clicks)
             assertEquals(
-                "late wait skipped: 1700 ms left, the read back took 10000 ms; s2 returned",
+                "late wait skipped: 1700 ms left, the read back took 10000 ms; s3 returned",
                 lateWaitLog(),
             )
             assertEquals("no wait, nothing to note", emptySet<OutcomeNote>(), outcome?.notes)
@@ -149,19 +149,19 @@ class LateReadDeadlineTest {
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
-            assertEquals("the first read back", SnapshotId("s2"), outcome.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), outcome.after?.id)
             assertTrue(outcome.after?.flags.toString(), ScreenFlag.SECURE in outcome.after?.flags.orEmpty())
             assertEquals("the deadline, from the action's start", DEADLINE_MS, currentTime - start)
             assertEquals("the first read back and the cancelled one", 2, host.windowShots.size - captures)
             assertEquals(1, clicks)
             assertEquals(0, host.flow.subscriptionCount.value)
             assertEquals(
-                "late wait: a window changed, then the deadline passed before the second read; s2 returned",
+                "late wait: a window changed, then the deadline passed before the second read; s3 returned",
                 lateWaitLog(),
             )
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             val next = port.snapshot()
-            assertEquals("the read given up took no id", SnapshotId("s3"), next.id)
+            assertEquals("the read given up took no id", SnapshotId("s4"), next.id)
             assertTrue("its cancelled capture left the mark", ScreenFlag.SECURE in next.flags)
         }
 
@@ -176,9 +176,9 @@ class LateReadDeadlineTest {
             val outcome = port.tapClose(top)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals("the deadline, before the 2 s wait for a window ends", 1_000L, currentTime - start)
-            assertEquals("late wait: the deadline passed first; s2 returned", lateWaitLog())
+            assertEquals("late wait: the deadline passed first; s3 returned", lateWaitLog())
             assertEquals("no window came", emptySet<OutcomeNote>(), outcome.notes)
         }
 
@@ -195,11 +195,11 @@ class LateReadDeadlineTest {
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             assertEquals(700L, currentTime - start)
             assertEquals(
-                "late wait: a window changed, then the deadline passed before the second read; s2 returned",
+                "late wait: a window changed, then the deadline passed before the second read; s3 returned",
                 lateWaitLog(),
             )
             withTimeout(1_000) { script.join() }
@@ -274,15 +274,15 @@ class LateReadDeadlineTest {
             val outcome = port.tapClose(top)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals("the deadline, not the blocked request", DEADLINE_MS, currentTime - start)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             assertFalse("still blocked", returned.isCompleted)
             withTimeout(15_000) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
             val next = port.snapshot()
-            assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
+            assertEquals("no id taken by the read given up", SnapshotId("s4"), next.id)
             assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
         }
 
@@ -299,28 +299,28 @@ class LateReadDeadlineTest {
             assertFalse("still blocked", returned.isCompleted)
             withTimeout(15_000) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
             val next = port.snapshot()
-            assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
+            assertEquals("no id taken by the read given up", SnapshotId("s4"), next.id)
             assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
         }
 
     /**
      * The extra read is taken whole or not at all: it is the tap's screen, or it left no snapshot
-     * (the next one is s3) and the tap notes the read as unfinished.
+     * (the next one is s4) and the tap notes the read as unfinished.
      */
     private suspend fun assertTakenWholeOrNotAtAll(
         port: AndroidScreen,
         outcome: ActionOutcome,
     ) {
-        if (outcome.after?.id == SnapshotId("s3")) {
+        if (outcome.after?.id == SnapshotId("s4")) {
             assertEquals("the second read, taken", emptySet<OutcomeNote>(), outcome.notes)
-            assertEquals("late wait: a window changed; the second read s3 returned", lateWaitLog())
+            assertEquals("late wait: a window changed; the second read s4 returned", lateWaitLog())
         } else {
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
-            assertNull("a read not returned is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
-            assertEquals("nor takes an id", SnapshotId("s3"), port.snapshot().id)
+            assertNull("a read not returned is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
+            assertEquals("nor takes an id", SnapshotId("s4"), port.snapshot().id)
         }
     }
 
@@ -330,8 +330,8 @@ class LateReadDeadlineTest {
             var n = 0
             val ids: () -> SnapshotId = {
                 n++
-                // The third id is the extra read's: the deadline passes while it is taken.
-                if (n == 3) testScheduler.advanceTimeBy(DEADLINE_MS)
+                // The fourth id is the extra read's: the deadline passes while it is taken.
+                if (n == 4) testScheduler.advanceTimeBy(DEADLINE_MS)
                 SnapshotId("s$n")
             }
             clicksSend(windowChange = true)
@@ -352,7 +352,7 @@ class LateReadDeadlineTest {
 
             val outcome = port.tapClose(top)
 
-            assertEquals(3, n)
+            assertEquals(4, n)
             assertTakenWholeOrNotAtAll(port, outcome)
         }
 
@@ -368,8 +368,8 @@ class LateReadDeadlineTest {
                         surface: SurfaceRef,
                         flags: Set<ScreenFlag>,
                     ): TreeQuality {
-                        // The third is the extra read's: the deadline passes while it is judged.
-                        if (++judged == 3) testScheduler.advanceTimeBy(DEADLINE_MS)
+                        // The fourth is the extra read's: the deadline passes while it is judged.
+                        if (++judged == 4) testScheduler.advanceTimeBy(DEADLINE_MS)
                         return delegate.quality(elements, surface, flags)
                     }
                 }
@@ -379,7 +379,7 @@ class LateReadDeadlineTest {
 
             val outcome = port.tapClose(top)
 
-            assertEquals(3, judged)
+            assertEquals(4, judged)
             assertTakenWholeOrNotAtAll(port, outcome)
         }
 
@@ -426,7 +426,8 @@ class LateReadDeadlineTest {
             val reads = LateReads(StandardTestDispatcher(testScheduler))
             val first = port.snapshot()
             val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
-            val baseline = Baseline(read, SnapshotDetail.BRIEF, first.fingerprint, start)
+            val capture = Capture(GEOMETRY, read, activity = null, flags = emptySet(), recheck = null, rechecked = null)
+            val baseline = Baseline(capture, SnapshotDetail.BRIEF, first.fingerprint, start)
             var registered = 0
             val steps =
                 LateSteps(

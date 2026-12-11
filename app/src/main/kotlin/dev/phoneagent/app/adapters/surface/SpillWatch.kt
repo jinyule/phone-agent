@@ -22,6 +22,7 @@ import dev.phoneagent.app.adapters.screen.UserTaps
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.OutcomeNote
@@ -129,7 +130,8 @@ internal class SpillWatch(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
-    ): ActionOutcome = watched { port.act(action, on, judged) }
+        check: ActionCheck,
+    ): ActionOutcome = watched { port.act(action, on, judged, check) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
 

@@ -4,6 +4,7 @@ package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenPort
@@ -58,6 +59,7 @@ class AgentLoopFailedActionTest {
             action: UiAction,
             on: SnapshotId?,
             judged: SnapshotId?,
+            check: ActionCheck,
         ): ActionOutcome {
             reached++
             return move()

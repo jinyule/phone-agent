@@ -215,7 +215,7 @@ class LiveLogSourceTest {
         val failure = assertThrows<IllegalStateException> { record(source, sessions.resolve(NAME)) }
         val message = failure.message.orEmpty()
         assertTrue("the session is not the one the phone logged" in message, message)
-        assertTrue("first difference: record seq 26 (tool/result)" in message, message)
+        assertTrue("first difference: record seq 27 (tool/result)" in message, message)
         assertNull(tree(sessions), "nothing is installed")
     }
 
@@ -297,7 +297,7 @@ class LiveLogSourceTest {
     @Test
     fun `live json and a log the import does not trust are refused`() {
         val observeTap = fixture("observe-tap")
-        val unknown = """{"seq":32,"time":0,"type":"x/unknown","data":{}}"""
+        val unknown = """{"seq":33,"time":0,"type":"x/unknown","data":{}}"""
         val cells =
             mapOf<String, () -> String>(
                 "live.json: the top level: fields this build does not read: 1" to {
@@ -312,7 +312,7 @@ class LiveLogSourceTest {
                         ) { it.replace(Regex("\"description\": \"[^\"]*\""), "\"description\": \" \"") },
                     )
                 },
-                "session.jsonl line 33 does not decode" to {
+                "session.jsonl line 34 does not decode" to {
                     refusal(
                         pulled(observeTap, session = { it + "not json\n" }),
                     )
@@ -320,7 +320,7 @@ class LiveLogSourceTest {
                 "session.jsonl: the last line is torn" to {
                     refusal(pulled(observeTap, session = { it.removeSuffix("\n") }))
                 },
-                "session.jsonl: records of unknown types [32]" to {
+                "session.jsonl: records of unknown types [33]" to {
                     refusal(
                         pulled(observeTap, session = {
                             it +
@@ -329,7 +329,7 @@ class LiveLogSourceTest {
                         }),
                     )
                 },
-                "session.jsonl line 33: a record of a type this build does not know" to
+                "session.jsonl line 34: a record of a type this build does not know" to
                     { refusal(pulled(observeTap, session = { it + unknown + "\n" })) },
                 "session.jsonl is not as this build writes it, at record seq 3 (inbox/spliced), its layout" to {
                     refusal(pulled(observeTap, session = { it.replace("{\"seq\":3,", "{\"seq\": 3,") }))

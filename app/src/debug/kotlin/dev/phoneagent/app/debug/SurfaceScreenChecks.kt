@@ -7,6 +7,7 @@ import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.release
 import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
@@ -73,10 +74,10 @@ internal object SurfaceScreenChecks {
             steps.fail("input", "no screen or no row named '$rowName…': $seen; clickable rows: $rows")
             return
         }
-        val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id, judged = null)
+        val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id, judged = null, check = ActionCheck.UNCHECKED)
         val moved = clicked.status == ActionOutcome.Status.Ok && clicked.after?.activity != top.activity
         steps.check("click by ref", moved, describeOutcome(clicked))
-        val back = port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
+        val back = port.act(UiAction.Key(SystemKey.BACK), null, judged = null, check = ActionCheck.UNCHECKED)
         steps.check("back", back.status == ActionOutcome.Status.Ok, describeOutcome(back))
         val again = port.snapshot()
         val tapped =
@@ -85,6 +86,7 @@ internal object SurfaceScreenChecks {
                     UiAction.Tap(centerOf(it)),
                     again.id,
                     judged = null,
+                    check = ActionCheck.UNCHECKED,
                 )
             }
         steps.check(
@@ -92,8 +94,8 @@ internal object SurfaceScreenChecks {
             tapped?.status == ActionOutcome.Status.Ok,
             tapped?.let(::describeOutcome) ?: "row gone",
         )
-        port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
-        val home = port.act(UiAction.Key(SystemKey.HOME), null, judged = null)
+        port.act(UiAction.Key(SystemKey.BACK), null, judged = null, check = ActionCheck.UNCHECKED)
+        val home = port.act(UiAction.Key(SystemKey.HOME), null, judged = null, check = ActionCheck.UNCHECKED)
         steps.check("home fails", home.status is ActionOutcome.Status.Failed, describeOutcome(home))
     }
 
@@ -162,7 +164,8 @@ internal object SurfaceScreenChecks {
             steps.fail("type", "no screen or no search: ${top?.let(::describeScreen)}")
             return
         }
-        val tapped = port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
+        val tapped =
+            port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null, check = ActionCheck.UNCHECKED)
         val start = TimeSource.Monotonic.markNow()
         val pages = SearchPages(port, host)
         val page = untilSearchField(port, pages)
@@ -208,7 +211,13 @@ internal object SurfaceScreenChecks {
         if (checked == null) {
             return Typing(null, "the search field left window ${field.window}: ${describeScreen(now)}", null)
         }
-        val typed = port.act(UiAction.Type(Target.Ref(field.element.ref), text), now.id, judged = null)
+        val typed =
+            port.act(
+                UiAction.Type(Target.Ref(field.element.ref), text),
+                now.id,
+                judged = null,
+                check = ActionCheck.UNCHECKED,
+            )
         val notTyped = typed.status is ActionOutcome.Status.StaleRef || typed.status is ActionOutcome.Status.Refused
         return Typing(typed, describeOutcome(typed), checked.takeUnless { notTyped })
     }
@@ -240,7 +249,7 @@ internal object SurfaceScreenChecks {
     ) {
         repeat(MAX_BACKS) {
             if (port.snapshot().pkg == pkg) return
-            port.act(UiAction.Key(SystemKey.BACK), null, judged = null)
+            port.act(UiAction.Key(SystemKey.BACK), null, judged = null, check = ActionCheck.UNCHECKED)
         }
     }
 }

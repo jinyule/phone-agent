@@ -14,6 +14,7 @@ import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.LaunchTarget
@@ -94,8 +95,9 @@ class SpillWatchTest {
                 action: UiAction,
                 on: SnapshotId?,
                 judged: SnapshotId?,
+                check: ActionCheck,
             ): ActionOutcome =
-                inner.act(action, on, judged).copy(
+                inner.act(action, on, judged, check).copy(
                     effect = ActionOutcome.Effect.NO_CHANGE,
                     notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
                 )

@@ -196,7 +196,7 @@ class LateReadToolTest {
             assertEquals(ToolStatus.OK, result.result.status)
             assertEquals(ActionOutcome.Status.Ok, acted.outcome.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, acted.outcome.effect)
-            assertEquals("the first read back", SnapshotId("s2"), acted.outcome.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), acted.outcome.after?.id)
             assertFalse(delivered.isError)
             assertEquals(result.result.content, delivered.parts)
             val text = delivered.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
@@ -221,7 +221,7 @@ class LateReadToolTest {
             assertEquals(ToolStatus.OK, result.result.status)
             assertEquals(ActionOutcome.Status.Ok, acted.outcome.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, acted.outcome.effect)
-            assertEquals("the first read back", SnapshotId("s2"), acted.outcome.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), acted.outcome.after?.id)
             assertEquals("the late phase's deadline, not the blocked call", 12_000L, resultAt - startedAt)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), acted.outcome.notes)
             val delivered =

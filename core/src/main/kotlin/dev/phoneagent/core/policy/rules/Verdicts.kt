@@ -70,6 +70,14 @@ internal enum class Refusal(
         "call.unknown_tool",
         "安全策略不认识这个工具，没有执行。请换一个工具。",
     ),
+    CHANGED_AT_EXECUTION(
+        "call.changed_at_execution",
+        "执行前重新读的那一屏和放行时不一样了，这一步没有执行。请先调用 phone_observe 看清当前屏幕，再决定下一步。",
+    ),
+    CHANGED_DIGITS(
+        "call.changed_digits",
+        "执行前重新读屏时，这一点所在的窗口里有数字变了，这类操作在这种情况下不执行。请先调用 phone_observe 看清当前屏幕，再决定下一步。",
+    ),
     ;
 
     fun verdict(): Verdict.Refuse = Verdict.Refuse(reason, hint)

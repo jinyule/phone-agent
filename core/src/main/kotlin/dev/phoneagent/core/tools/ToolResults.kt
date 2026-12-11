@@ -77,7 +77,10 @@ internal object ToolResults {
      * element. A touch that would land on the soft keyboard (KEYBOARD), or that cannot be told to
      * land on window content the check saw (COVERED: on the screen it was planned or judged on, or
      * on the read the action began with), at a point or at an element's center, gets a text of its
-     * own saying how to go on, which does not claim a window covers the point now. A swipe from a
+     * own saying how to go on, which does not claim a window covers the point now. An action judged
+     * again on the read the port made for it and not allowed there (REJUDGED) gets a text of its own
+     * too, the same at a point, at an element and for a swipe, which says nothing of the screen nor
+     * of the verdict. A swipe from a
      * point ([aimed], [swipeFrom]) is stale when it may press where it starts and that would reach something else now,
      * when the screen it was judged on is forgotten, or when the display is no longer the size or
      * takes touches otherwise than when it was judged: its text names the swipe and its start, as
@@ -134,6 +137,11 @@ internal object ToolResults {
 
                 reason == ActionOutcome.StaleReason.COVERED -> {
                     "无法确认${where}会落在已核对的窗口内容上，这一步没有执行。返回和回主屏请用 phone_key。"
+                }
+
+                reason == ActionOutcome.StaleReason.REJUDGED -> {
+                    "执行前重新读了一次屏，按现在这一屏重新判定，这一步和计划或批准时判的不一样了" +
+                        "（可能要用户确认、要交给用户，或者不允许），所以没有执行，也没有问用户。"
                 }
 
                 aimed == REF_AIMED -> {

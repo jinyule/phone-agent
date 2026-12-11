@@ -121,19 +121,30 @@ internal object RefCarrier {
 
     /**
      * For each node of [fresh] (parents before children), the index in [previous] of the node it
-     * is, or [NONE] when it cannot tell.
+     * is, or [NONE] when it cannot tell. With [withoutDigits], identities are compared with the
+     * contexts of windows told without digits ([ElementIdentity.withoutDigits]): only to find what a
+     * touch reaches past a clock that ticked ([NamedScreens.seen]), never to carry a ref.
      */
     fun pair(
         previous: List<TreeEntry>,
         fresh: List<ReadNode>,
+        withoutDigits: Boolean = false,
     ): IntArray {
+        val identity = { told: ElementIdentity -> if (withoutDigits) told.withoutDigits() else told }
         val trusted = previous.indices.filter { previous[it].identity.reliable }
-        val looseOld = trusted.groupBy { Loose(previous[it].identity, previous[it].parent) }
-        val exactOld = trusted.groupBy { Exact(Loose(previous[it].identity, previous[it].parent), previous[it].bounds) }
+        val oldIdentities = trusted.associateWith { identity(previous[it].identity) }
+        val looseOld = trusted.groupBy { Loose(oldIdentities.getValue(it), previous[it].parent) }
+        val exactOld =
+            trusted.groupBy {
+                Exact(
+                    Loose(oldIdentities.getValue(it), previous[it].parent),
+                    previous[it].bounds,
+                )
+            }
         val paired = IntArray(fresh.size) { NONE }
         val looseOf = { i: Int ->
             Loose(
-                fresh[i].identity,
+                identity(fresh[i].identity),
                 fresh[i].parent?.let { parent ->
                     paired[parent].takeIf { it != NONE }
                         ?: Unpaired(parent)

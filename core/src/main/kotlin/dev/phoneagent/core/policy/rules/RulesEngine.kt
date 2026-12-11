@@ -9,6 +9,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.tool.ToolCall
 
 /**
@@ -25,6 +26,14 @@ import dev.phoneagent.core.tool.ToolCall
  * and the history ask now, the card for the call on the fresh screen is built (from the kind when
  * the level would not ask) and runs only when it equals the approved card as a whole and its
  * amount is not unclear; otherwise the user is asked again.
+ *
+ * At execution ([PolicyContext.execution] set, the screen being the port's read for the action)
+ * the call is judged as any other, but the step's screen is not checked against it, and a risky
+ * kind the level lets through without an approval runs only as it was allowed: of the same kind,
+ * and with the card that kind asks for equal on both screens; otherwise it is refused
+ * ([Refusal.CHANGED_AT_EXECUTION]; its hint does not reach the model, as the action is then not made
+ * and the screen port says so). A touch the port found only once digits were left out runs only
+ * as a plain READ or NAVIGATE ([Refusal.CHANGED_DIGITS]).
  */
 internal class RulesEngine(
     private val hard: HardRules,
@@ -40,7 +49,9 @@ internal class RulesEngine(
         return gate(call, step, intent, ctx)
             ?: hard.refusal(step, intent, ctx.screen)
             ?: hard.handOff(step, intent, ctx.screen)
+            ?: looseMatch(intent, ctx)?.verdict()
             ?: confirmation(call, step, intent, ctx)
+            ?: cards.unchanged(call, step, intent, ctx)?.verdict()
             ?: Verdict.Allow
     }
 
@@ -63,8 +74,8 @@ internal class RulesEngine(
 
     /**
      * A screen action needs a screen; a step that names one ([PlannedStep]: by ref, by point or
-     * with no target) must name that one. On the re-check the screen is the fresh one, and the step
-     * still names the one it was planned on.
+     * with no target) must name that one. On the re-check the screen is the fresh one, and at
+     * execution the port's read; the step still names the one it was planned on.
      */
     private fun screenGate(
         step: ScreenStep,
@@ -73,7 +84,7 @@ internal class RulesEngine(
         val screen = ctx.screen
         return when {
             screen == null -> Refusal.NO_SCREEN
-            step is PlannedStep && ctx.approved == null && step.screen != screen.id.value -> Refusal.STALE_SCREEN
+            step is PlannedStep && ctx.plans() && step.screen != screen.id.value -> Refusal.STALE_SCREEN
             else -> null
         }
     }
@@ -176,6 +187,49 @@ internal class RulesEngine(
             intent.pkg != null &&
             !listed(intent.pkg, ctx.operatedPackages)
 }
+
+/**
+ * At execution without an approval, a risky kind ([KIND_REASONS]) that would run: the refusal when
+ * the call does not run as it was allowed, of another kind, or with another card for its kind on
+ * the port's read than on the screen it was allowed on. `null` otherwise.
+ */
+private fun Cards.unchanged(
+    call: ToolCall,
+    step: Step,
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): Refusal? {
+    val allowed = ctx.execution ?: return null
+    val reason = KIND_REASONS[intent.kind] ?: KIND_REASONS[allowed.intent.kind]
+    val same =
+        reason == null ||
+            (
+                allowed.intent.kind == intent.kind &&
+                    forCall(call, step, allowed.intent, reason, allowed.judged) ==
+                    forCall(call, step, intent, reason, ctx.screen)
+            )
+    return if (same) null else Refusal.CHANGED_AT_EXECUTION
+}
+
+/**
+ * At execution, a touch the screen port found only with the digits of its window's labels left out
+ * ([TouchMatch.DIGITS_ONLY]: a clock ticked there) runs only without an approval and as a READ or a
+ * NAVIGATE: the refusal otherwise. What else changed in those labels is then left to the kind.
+ */
+private fun looseMatch(
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): Refusal? {
+    val loose = ctx.execution?.match == TouchMatch.DIGITS_ONLY
+    val plain = ctx.approved == null && intent.kind in LOOSE_KINDS
+    return if (loose && !plain) Refusal.CHANGED_DIGITS else null
+}
+
+/** The kinds a touch found only with digits left out may run as ([looseMatch]). */
+private val LOOSE_KINDS = setOf(IntentKind.READ, IntentKind.NAVIGATE)
+
+/** Whether the call is judged on the screen it names: neither on the re-check nor at execution. */
+private fun PolicyContext.plans(): Boolean = approved == null && execution == null
 
 /** The confirmation each risky kind asks for when the level does not ask. */
 private val KIND_REASONS =

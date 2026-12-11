@@ -82,7 +82,7 @@ class AuthoredScenario(
  * protocol at least once, and each scenario's KDoc names the paths it guards.
  */
 object AuthoredScenarios {
-    private fun model(
+    internal fun model(
         provider: String,
         model: String,
         protocol: ModelProtocol,
@@ -93,7 +93,7 @@ object AuthoredScenarios {
         ModelCapabilities(tools = true, vision = false, contextTokens = 128_000),
     )
 
-    private fun followup(text: String) = Stimulus.Input(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text(text))))
+    internal fun followup(text: String) = Stimulus.Input(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text(text))))
 
     /** A chat's row in the list [chats] shows. */
     private fun row(
@@ -427,12 +427,12 @@ object AuthoredScenarios {
         )
     }
 
-    private val clickable = setOf(ElementState.CLICKABLE)
-    private const val SHOP = "com.example.shop"
+    internal val clickable = setOf(ElementState.CLICKABLE)
+    internal const val SHOP = "com.example.shop"
     private val earphones = "蓝牙耳机" to "¥39.90"
     private val cable = "数据线" to "¥19.90"
 
-    private val shopDevice =
+    internal val shopDevice =
         Device(
             ScriptedScreen.SURFACE,
             widthPx = 1080,
@@ -760,5 +760,6 @@ object AuthoredScenarios {
             PRUNE_ANTHROPIC_APPEND_ONLY,
             LATE_PAGE_NEW_APP,
             LATE_READ_UNFINISHED,
+            RejudgedScenario.REJUDGED_BEFORE_TAP,
         )
 }

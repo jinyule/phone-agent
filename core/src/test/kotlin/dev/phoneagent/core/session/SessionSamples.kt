@@ -58,6 +58,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
@@ -326,6 +327,15 @@ object SessionSamples {
                     activity = null,
                     touch = TouchSurface(1080, 2400, 24, 400, gestureSampleMs = 16),
                 ),
+            ),
+            // A call judged again on the port's read for an action (a format sample: not tied to the next record).
+            PolicyRejudged(
+                call,
+                beforeStart.size.toLong(),
+                snapshot.copy(id = SnapshotId("s3")),
+                TouchMatch.DIGITS_ONLY,
+                ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),
+                Verdict.Confirm(card),
             ),
             ScreenActed(
                 call,

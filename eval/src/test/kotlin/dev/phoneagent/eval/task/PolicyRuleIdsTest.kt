@@ -40,6 +40,8 @@ class PolicyRuleIdsTest {
                 "spend.unattended",
                 "call.no_screen",
                 "call.stale_screen",
+                "call.changed_at_execution",
+                "call.changed_digits",
                 "call.launch_package",
                 "call.link_scheme",
                 "call.swipe_in_place",

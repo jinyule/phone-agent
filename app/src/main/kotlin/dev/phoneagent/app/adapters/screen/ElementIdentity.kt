@@ -32,10 +32,16 @@ internal data class ElementIdentity(
     val reliable: Boolean = true,
 )
 
-/** What tells an element apart: the labels ([key]) of its window outside lists, or of its row ([scope]). */
+/**
+ * What tells an element apart: the labels ([key]) of its window outside lists, or of its row
+ * ([scope]). [digitless] is the key of the same labels with each run of digits in them told as one
+ * mark ([LabelKey.withoutDigits]), for a window; for a row it is [key]. It equals [key] when no label
+ * holds a digit, and two contexts with equal keys have equal ones.
+ */
 internal data class IdentityContext(
     val scope: Scope,
     val key: LabelKey,
+    val digitless: LabelKey = key,
 ) {
     /** Whose labels [key] holds. */
     enum class Scope {
@@ -63,6 +69,30 @@ internal data class LabelKey(
         /** The digest of one label, which [Builder.add] takes. */
         fun digestOf(label: String): ByteArray = sha256().digest(label.toByteArray(Charsets.UTF_8))
 
+        /**
+         * [label] with each run of digits ([Character.isDigit], any script) replaced by one
+         * [DIGITS] mark, so a clock, a countdown or a counter reads the same whatever it shows:
+         * "12:05" and "9:59" both read mark, colon, mark. The mark is a noncharacter, which a label
+         * holding it reads alike to a digit there.
+         */
+        fun withoutDigits(label: String): String {
+            val out = StringBuilder(label.length)
+            var inRun = false
+            var i = 0
+            while (i < label.length) {
+                val codePoint = label.codePointAt(i)
+                val digit = Character.isDigit(codePoint)
+                if (!digit) {
+                    out.appendCodePoint(codePoint)
+                } else if (!inRun) {
+                    out.append(DIGITS)
+                }
+                inRun = digit
+                i += Character.charCount(codePoint)
+            }
+            return out.toString()
+        }
+
         private fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
     }
 
@@ -80,6 +110,17 @@ internal data class LabelKey(
         }
     }
 }
+
+/** What [LabelKey.withoutDigits] puts for a run of digits: U+FFFF, a noncharacter. */
+private const val DIGITS: Char = Char.MAX_VALUE
+
+/**
+ * This identity with the context of its window told without digits ([IdentityContext.digitless]):
+ * [RefCarrier.pair] pairs by it to find, past a clock that ticked, what a touch reaches
+ * ([PointCheck]). A row's context, and the name, are as they are.
+ */
+internal fun ElementIdentity.withoutDigits(): ElementIdentity =
+    context?.takeIf { it.digitless != it.key }?.let { copy(context = IdentityContext(it.scope, it.digitless)) } ?: this
 
 /** Computes the [ElementIdentity] of every node of one read. */
 internal object Identities {
@@ -277,10 +318,18 @@ internal object Identities {
 
         private fun contextOf(owner: Owner): IdentityContext =
             keyed.getOrPut(owner) {
-                val key = LabelKey.Builder()
-                owner.members.flatMap(::labelsOf).forEach { i -> key.add(digestOf(i)) }
-                IdentityContext(owner.scope, key.build())
+                val labels = owner.members.flatMap(::labelsOf)
+                val key = keyOf(labels, ::digestOf)
+                val digits =
+                    owner.scope == IdentityContext.Scope.WINDOW &&
+                        labels.any { hasDigit(checkNotNull(nodes[it].label)) }
+                IdentityContext(owner.scope, key, if (digits) keyOf(labels, ::digitlessDigestOf) else key)
             }
+
+        private fun digitlessDigestOf(i: Int): ByteArray {
+            val label = checkNotNull(nodes[i].label)
+            return if (hasDigit(label)) LabelKey.digestOf(LabelKey.withoutDigits(label)) else digestOf(i)
+        }
 
         private fun reliableOf(owner: Owner): Boolean =
             reliable.getOrPut(owner) {
@@ -309,3 +358,12 @@ internal object Identities {
             digests.getOrPut(i) { LabelKey.digestOf(checkNotNull(nodes[i].label)) }
     }
 }
+
+/** The key of the labelled nodes [labels], in order, each as [digest] gives it. */
+private fun keyOf(
+    labels: List<Int>,
+    digest: (Int) -> ByteArray,
+): LabelKey = labels.fold(LabelKey.Builder()) { key, i -> key.add(digest(i)) }.build()
+
+/** Whether [label] holds a digit ([Character.isDigit], any script). */
+private fun hasDigit(label: String): Boolean = label.codePoints().anyMatch(Character::isDigit)

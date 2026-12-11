@@ -3,6 +3,7 @@ package dev.phoneagent.core.agent
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status.Failed
@@ -15,6 +16,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.BlobStore
 import dev.phoneagent.core.session.JudgmentOutcome
@@ -65,15 +67,19 @@ import kotlinx.coroutines.withContext
  * [frame] captures nothing: a frame comes only with [framedSnapshot], which checks it against the
  * screen read after it.
  *
- * An action goes to [port] with [judged], the screen the policy allowed [call] on, whatever the
- * tool passes as `judged`: a tool does not know it (`ScreenPort.act`). The record of the action
- * keeps [ScreenActed.on] only.
+ * An action goes to [port] with [judged], the screen the policy allowed [call] on, and with
+ * [rejudge] as its check, whatever the tool passes as `judged` and `check`: a tool knows neither
+ * (`ScreenPort.act`). The record of the action keeps [ScreenActed.on] only. A port that returns an
+ * action as made ([ActionOutcome.Status.Ok]) without having asked its check broke the contract of
+ * `ScreenPort.act`: the action is recorded as returned, then [act] throws [IllegalStateException],
+ * so the call ends as ERROR.
  */
 @Suppress("LongParameterList") // The call with what it was allowed on, then the loop's parts every call shares.
 internal class RecordingScreen(
     private val port: ScreenPort,
     private val call: ToolCall,
     private val judged: SnapshotId?,
+    private val rejudge: ActionCheck,
     private val blobs: BlobStore,
     private val gate: ScreenGate,
     private val reasonWithheld: String,
@@ -129,12 +135,39 @@ internal class RecordingScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
-    ): ActionOutcome =
-        shown(
+        check: ActionCheck,
+    ): ActionOutcome {
+        val asked = Asked(rejudge)
+        val outcome =
             unavailable(reasonWithheld) {
-                moving({ port.act(action, on, this.judged) }) { log.record(ScreenActed(callId, on, action, it)) }
-            },
-        )
+                moving({ port.act(action, on, this.judged, asked) }) { log.record(ScreenActed(callId, on, action, it)) }
+            }
+        if (outcome.status == ActionOutcome.Status.Ok && !asked.once) {
+            error("the screen port made an action without asking its check")
+        }
+        return shown(outcome)
+    }
+
+    /** [check], asked as the port asks it, noting whether it was asked. */
+    private class Asked(
+        private val check: ActionCheck,
+    ) : ActionCheck {
+        var once = false
+            private set
+
+        override suspend fun proceed(read: ScreenSnapshot): Boolean {
+            once = true
+            return check.proceed(read)
+        }
+
+        override suspend fun proceed(
+            read: ScreenSnapshot,
+            match: TouchMatch,
+        ): Boolean {
+            once = true
+            return check.proceed(read, match)
+        }
+    }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         shown(

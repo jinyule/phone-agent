@@ -54,6 +54,9 @@ class StaleResultSurfaceTest {
                     "COVERED" to run("phone_tap", at, stale(ActionOutcome.StaleReason.COVERED)),
                     "COVERED, with the latest screen" to
                         run("phone_tap", at, stale(ActionOutcome.StaleReason.COVERED, Screens.CHAT)),
+                    "REJUDGED" to run("phone_tap", at, stale(ActionOutcome.StaleReason.REJUDGED)),
+                    "REJUDGED, with the screen it was judged on again" to
+                        run("phone_tap", at, stale(ActionOutcome.StaleReason.REJUDGED, Screens.CHAT)),
                 ).joinToString("\n\n=====\n\n") { (name, result) -> "$name\n$result" }
             Golden.assertMatches("results/tap-stale-point.expected.txt", text)
         }
@@ -77,6 +80,8 @@ class StaleResultSurfaceTest {
                     "KEYBOARD, with the latest screen" to
                         run("phone_swipe", swipe, stale(ActionOutcome.StaleReason.KEYBOARD, Screens.CHAT)),
                     "COVERED" to run("phone_swipe", swipe, stale(ActionOutcome.StaleReason.COVERED)),
+                    "REJUDGED, with the screen it was judged on again" to
+                        run("phone_swipe", swipe, stale(ActionOutcome.StaleReason.REJUDGED, Screens.CHAT)),
                 ).joinToString("\n\n=====\n\n") { (name, result) -> "$name\n$result" }
             Golden.assertMatches("results/swipe-stale.expected.txt", text)
         }

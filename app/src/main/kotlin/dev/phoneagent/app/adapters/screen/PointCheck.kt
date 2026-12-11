@@ -8,6 +8,7 @@ import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiElement
 
 /**
@@ -15,23 +16,39 @@ import dev.phoneagent.core.ports.UiElement
  * [elements] (refs and parents as the snapshot shows them), the windows a touch could land on,
  * top-most first ([windows]), for each element of the fresh read, the ref of its element that one
  * is ([carried], the pairing [RefCarrier.pair] gives), or `null` for none, and the [detail] the
- * screen was read at.
+ * screen was read at. [loose] is the same with windows told without digits (`pair` with
+ * `withoutDigits`), worked out when first asked for by [looseOf]; [carried] when not given.
  */
 internal class Seen(
     val elements: List<UiElement>,
     val windows: List<TouchWindow>,
     val carried: List<ElementRef?>,
     val detail: SnapshotDetail,
+    looseOf: () -> List<ElementRef?> = { carried },
 ) {
+    /** For each element of the fresh read, its element here, windows told without digits. */
+    val loose: List<ElementRef?> by lazy(LazyThreadSafetyMode.NONE, looseOf)
+
     /** How to make one. */
     companion object {
-        /** [observed] with [carried], the pairing of the fresh read with it. */
+        /** [observed] with [carried], the pairing of the fresh read with it, and [looseOf] that without digits. */
         fun of(
             observed: Observed,
             carried: List<ElementRef?>,
-        ): Seen = Seen(observed.snapshot.elements, observed.windows, carried, observed.detail)
+            looseOf: () -> List<ElementRef?> = { carried },
+        ): Seen = Seen(observed.snapshot.elements, observed.windows, carried, observed.detail, looseOf)
     }
 }
+
+/**
+ * What [PointCheck.found] found of a touch: why it must not be made ([stale], `null` when it may),
+ * and how what it reaches was found ([match]): [TouchMatch.DIGITS_ONLY] only when it is made only
+ * with windows told without digits.
+ */
+internal class PointFinding(
+    val stale: StaleReason?,
+    val match: TouchMatch,
+)
 
 /**
  * A touch about to be made, aimed at [point] (0–999) of a fresh read and made at [pixel], the one
@@ -106,45 +123,104 @@ internal object PointCheck {
     /**
      * Why [touch] would not reach on [read] what each of [screens] shows at its point: KEYBOARD,
      * COVERED, MOVED; `null` when it would, or when it may reach a window of [ownPackage], this
-     * app, which is refused before ([Aims.ownAt]).
+     * app, which is refused before ([Aims.ownAt]). Only by the pairing ([Seen.carried]).
      */
     fun check(
         screens: List<Seen>,
         read: TreeRead,
         touch: Touch,
         ownPackage: String,
-    ): StaleReason? {
-        val window = TouchWindows.hit(read.touchWindows, touch.pixel)
-        val x = touch.pixel.x.toInt()
-        val y = touch.pixel.y.toInt()
-        val now = innermost(read.elements.map { it.element }, touch.long) { read.elements[it].pixels.contains(x, y) }
-        val holds =
-            screens.all { screen ->
-                val then = innermost(screen.elements, touch.long) { screen.elements[it].bounds.holds(touch.point) }
-                val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
-                val sameWindow = window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
-                same && sameWindow && (then.isNotEmpty() || sameFallback(screen, read, touch))
+    ): StaleReason? =
+        found(screens, read, touch, ownPackage).let {
+            if (it.match ==
+                TouchMatch.EXACT
+            ) {
+                it.stale
+            } else {
+                StaleReason.MOVED
             }
-        // What the policy judged there, on the fresh read, comes from the window the touch goes to:
-        // one of the elements taking the touch, else, on each screen, the one judged in their
-        // stead, when there is one.
-        val inWindow = { i: Int -> read.elements[i].place.windowId == window?.id }
-        val fromWindow =
-            if (now.isNotEmpty()) {
+        }
+
+    /**
+     * As [check], but a touch [check] finds MOVED that would not be stale at all with windows told
+     * without digits ([Seen.loose] in place of [Seen.carried]) is not stale here: its
+     * [PointFinding.match] is [TouchMatch.DIGITS_ONLY], and the screen port asks the policy about
+     * it with that match. Every other finding is [check]'s, [TouchMatch.EXACT].
+     */
+    fun found(
+        screens: List<Seen>,
+        read: TreeRead,
+        touch: Touch,
+        ownPackage: String,
+    ): PointFinding {
+        val at = Landing(read, touch, ownPackage)
+        val strict = at.stale(screens, at.holds(screens, Seen::carried))
+        val loose = strict == StaleReason.MOVED && at.stale(screens, at.holds(screens, Seen::loose)) == null
+        return if (loose) PointFinding(null, TouchMatch.DIGITS_ONLY) else PointFinding(strict, TouchMatch.EXACT)
+    }
+
+    /** A touch about to be made on [read]: where it lands ([window], the elements that take it there, [now]). */
+    private class Landing(
+        private val read: TreeRead,
+        private val touch: Touch,
+        private val ownPackage: String,
+    ) {
+        val window = TouchWindows.hit(read.touchWindows, touch.pixel)
+        val now: List<Int> =
+            innermost(read.elements.map { it.element }, touch.long) {
+                read.elements[it].pixels.contains(touch.pixel.x.toInt(), touch.pixel.y.toInt())
+            }
+
+        /**
+         * Whether it reaches what each of [screens] shows at its point, the elements of [read] told
+         * for a screen's by [carriedOf] (the pairing, or that without digits), and in the same window.
+         */
+        fun holds(
+            screens: List<Seen>,
+            carriedOf: (Seen) -> List<ElementRef?>,
+        ): Boolean =
+            screens.all { screen ->
+                val carried = carriedOf(screen)
+                val then = innermost(screen.elements, touch.long) { screen.elements[it].bounds.holds(touch.point) }
+                val same = then.map { screen.elements[it].ref }.toSet() == now.map { carried[it] }.toSet()
+                val sameWindow = window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
+                same && sameWindow && (then.isNotEmpty() || sameFallback(screen, carried, read, touch))
+            }
+
+        /** Why it must not be made, [holds] saying whether it reaches what [screens] show; `null` when it may. */
+        fun stale(
+            screens: List<Seen>,
+            holds: Boolean,
+        ): StaleReason? {
+            val windows = listOf(read.touchWindows) + screens.map(Seen::windows)
+            return when {
+                Aims.ownAt(read, touch.pixel, ownPackage) -> null
+                window?.keyboard == true -> StaleReason.KEYBOARD
+                windows.any { covered(it) } -> StaleReason.COVERED
+                !holds -> StaleReason.MOVED
+                window != null && window.id in read.partial -> StaleReason.COVERED
+                !fromWindow(screens) -> StaleReason.COVERED
+                else -> null
+            }
+        }
+
+        /**
+         * What the policy judged there, on the fresh read, comes from the window the touch goes to:
+         * one of the elements taking the touch, else, on each of [screens], the one judged in their
+         * stead, when there is one.
+         */
+        private fun fromWindow(screens: List<Seen>): Boolean {
+            val inWindow = { i: Int -> read.elements[i].place.windowId == window?.id }
+            return if (now.isNotEmpty()) {
                 now.any(inWindow)
             } else {
                 screens.all { fallbackOn(read, it.detail, touch)?.let(inWindow) != false }
             }
-        val windows = listOf(read.touchWindows) + screens.map(Seen::windows)
-        return when {
-            Aims.ownAt(read, touch.pixel, ownPackage) -> null
-            window?.keyboard == true -> StaleReason.KEYBOARD
-            windows.any { covered(it, touch.pixel) } -> StaleReason.COVERED
-            !holds -> StaleReason.MOVED
-            window != null && window.id in read.partial -> StaleReason.COVERED
-            !fromWindow -> StaleReason.COVERED
-            else -> null
         }
+
+        /** Whether it may go to a window of [windows] whose tree the read did not walk. */
+        private fun covered(windows: List<TouchWindow>): Boolean =
+            TouchWindows.at(windows, touch.pixel).any { !it.tree }
     }
 
     /**
@@ -169,12 +245,6 @@ internal object PointCheck {
             else -> null
         }
     }
-
-    /** Whether a touch at [pixel] may go to a window of [windows] whose tree the read did not walk. */
-    private fun covered(
-        windows: List<TouchWindow>,
-        pixel: PixelPoint,
-    ): Boolean = TouchWindows.at(windows, pixel).any { !it.tree }
 
     /**
      * The touch [Actuator.tap] makes at the center of [element] when no element takes the press,
@@ -247,6 +317,7 @@ internal object PointCheck {
      */
     private fun sameFallback(
         screen: Seen,
+        carried: List<ElementRef?>,
         read: TreeRead,
         touch: Touch,
     ): Boolean {
@@ -254,7 +325,7 @@ internal object PointCheck {
         val shown = read.elements.indices.filter { screen.detail == SnapshotDetail.FULL || read.elements[it].brief }
         val x = touch.pixel.x.toInt()
         val y = touch.pixel.y.toInt()
-        val refs = { i: Int -> screen.carried[shown[i]] }
+        val refs = { i: Int -> carried[shown[i]] }
         val now = said(read.provisional(screen.detail), refs) { read.elements[shown[it]].pixels.contains(x, y) }
         return then == now
     }

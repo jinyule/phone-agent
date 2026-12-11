@@ -384,6 +384,18 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - 不记进日志，v1 格式不变，因为日志推得出来：看 `tool/started.verdictSeq` 指向的那条 Allow。它是这个调用的第一次判定时，`judged` 就是那次判定的 `PolicyContext.screen`，也就是它之前记的最新一屏（`latestSnapshot`）；否则调用经过批准，`judged` 是这条 Allow 和这个调用前一次判定之间记在调用名下的 `screen/snapshot`（复核读的 S′），没有这一条（复核没读到屏）就是 null。测试钉住"日志推出来的屏 = 实际传给 `act` 的屏"。
 - 不给默认值，免得新的调用方不知不觉漏传：不经过 Gate 的调用方（测试、调试自检）显式传 null，工具也传 null（由 runtime 换成判定用的屏）；包在端口外面的适配器原样转交收到的值。null 时端口只按 `on` 判，和以前一样。
 
+### 23. 执行前重新裁定
+
+PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动作前另读一屏，只按配对把目标找回来。配对只看标签上下文：同一行的输入框移走、焦点换了、草稿改了、别的行变了，配对都照样成立，沿用旧裁定照做。所以执行前要在执行器读的那一屏上再判一次（理由和备选见 ADR `2026-12-08-rejudge-at-execution`）。
+
+- `ScreenPort.act` 加参数 `check: ActionCheck`（`core.ports` 的 fun interface，`proceed(read)`；端口问的是 `proceed(read, match: TouchMatch)`，默认实现只在 `match == EXACT` 时转给 `proceed(read)`，否则答 false；`ActionCheck.UNCHECKED` 放行一切 EXACT），没有默认值，和 `judged` 同理：工具传 `UNCHECKED`，由 runtime 换成自己的；不经过 Gate 的调用方（测试、调试自检）显式写 `UNCHECKED`；包在端口外面的适配器原样转交。
+- 端口在自己的核对都通过以后、碰设备以前，把动作开始时读的那一屏登记成快照，问 `check` 一次；答 false 就什么都不做，返回 `StaleRef(REJUDGED)`，那一屏作为 `after`。按引用的动作要求找回的元素在那一屏上就是调用写的编号，否则 MOVED，不问。契约写在 `ScreenPort.act` 的 KDoc 里，phase1 §3.3"执行前重新裁定"。
+- `StaleReason.REJUDGED`：新增枚举常量，按第 5 节不升版本，`format-names.txt` 跟着加。工具结果用自己的一段话（中文，和别的过期文字同构），`hint` 只是说明，到不了模型。
+- `TouchMatch`（`EXACT`、`DIGITS_ONLY`，`core.ports` 的新枚举，`format-names.txt` 登记）：端口怎么找回按坐标点的落点。只有按配对是 MOVED、窗口上下文去掉数字以后才配上并通过别的核对时是 `DIGITS_ONLY`（phase1 §3.3"只认配对"），别的一律 `EXACT`。默认实现让不认识它的 `check` 拒绝 `DIGITS_ONLY`：失败时是不做。
+- runtime 的 `check`：Gate 放行时把这次判定的 `PolicyContext` 和 Allow 的 seq 绑进一个 `ActionCheck`，`RecordingScreen` 把它带进每一次 `act`（phase1 §3.8"执行前重新裁定"）。判定入口是 `core.policy` 的 `rejudge(call, risk, read, match, allowedIn, resolver, engine)`：在端口读的那一屏上解析和判定，`screen` 换成那一屏，`approved` 照旧。
+- `PolicyContext.execution: ExecutionRead?`（默认 null）：执行前重新裁定时是放行那一屏、它上面解析出的 intent 和端口给的 `match`，别的判定都是 null。`PolicyContext` 仍不序列化（第 5 节）；它的来源是 `policy/rejudged` 所指的那条 Allow 和这个调用放行前的日志，`PolicyContextSourcesTest` 列出。RulesEngine 用它跳过快照核对，并对没有批准的有风险放行比较两屏的 kind 和卡（policy-rules §6.5，`call.changed_at_execution`，RULES_VERSION 10），`match` 是 `DIGITS_ONLY` 时只放行没有批准的 READ、NAVIGATE（`call.changed_digits`，RULES_VERSION 11）。
+- 新事件 `policy/rejudged`（`PolicyRejudged`：`callId`、`verdictSeq`、`snapshot`（端口读的那一屏全文）、`match`、`intent`、`verdict`），不可忽略：它记下了一次放行之后才做的判定，跳过它就重建不出这次动作为什么没做。新增事件类型按第 5 节不升版本，登记 `format-names.txt`，v1 fixture 原地重新生成。不进模型请求，不参与 `PolicyContext.screen` 的推导；`SessionInvariants` 要求它在这个调用的 `tool/started` 之后、`tool/executed` 和结果之前，`verdictSeq` 等于 `tool/started.verdictSeq`。回放按它记下的那一屏重判，结论和记录的结果（REJUDGED 与否）不一致就失败。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。

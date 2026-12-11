@@ -8,6 +8,7 @@ import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -270,6 +271,7 @@ class LiveLogStopsTest {
                             action: UiAction,
                             on: SnapshotId?,
                             judged: SnapshotId?,
+                            check: ActionCheck,
                         ): ActionOutcome {
                             acting.complete(Unit)
                             awaitCancellation()

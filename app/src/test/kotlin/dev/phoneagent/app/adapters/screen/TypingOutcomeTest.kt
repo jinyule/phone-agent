@@ -10,6 +10,7 @@ import dev.phoneagent.app.service.ConnectionShadow
 import dev.phoneagent.app.service.InputMethodShadow
 import dev.phoneagent.app.service.boundServiceIme
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
@@ -95,7 +96,14 @@ class TypingOutcomeTest {
                 ),
             )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
-        return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)
+        return ActionRun(
+            parts,
+            host,
+            GEOMETRY,
+            baseline,
+            compareWith = null,
+            check = ActionCheck.UNCHECKED,
+        ).perform(action, aim)
     }
 
     /** A readable clipboard that records every call, so a test can assert it was never touched. */

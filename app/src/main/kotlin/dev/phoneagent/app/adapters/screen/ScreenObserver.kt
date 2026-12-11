@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
@@ -65,7 +66,8 @@ internal class ScreenObserver(
 
     /**
      * Reads the display (again while the agent display shows no window, see the class comment):
-     * every blocking call of a read, and nothing registered. A top window marked secure, the one
+     * every blocking call of a read, and nothing registered. Read [beforeAction], it is read once
+     * and no window is captured again. A top window marked secure, the one
      * the read found on top ([TreeRead.topWindow]), is captured again here ([SecureWindows.look]),
      * the request included, last: the activity and the flags are taken first, as close to the
      * read of the tree as can be, not after the wait for that capture. What that capture found is
@@ -94,6 +96,7 @@ internal class ScreenObserver(
     suspend fun capture(
         host: ScreenHost,
         geometry: DisplayGeometry,
+        beforeAction: Boolean = false,
     ): Capture {
         val context = currentCoroutineContext()
         val going = { context.ensureActive() }
@@ -101,7 +104,8 @@ internal class ScreenObserver(
         var read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, going)
         var paused = 0L
         var waited = system.uptimeMs() - start
-        while (agentDisplay && read.noWindow && waited < timings.noWindowWaitMs) {
+        val waits = !beforeAction && agentDisplay
+        while (waits && read.noWindow && waited < timings.noWindowWaitMs) {
             val pause = min(timings.noWindowPollMs, timings.noWindowWaitMs - waited)
             delay(pause)
             paused += pause
@@ -113,7 +117,7 @@ internal class ScreenObserver(
         val activity = activityOf(host, read.pkg, going)
         val flags = flagsOf(read, going)
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
-        val recheck = read.topWindow?.takeIf { it in secure }
+        val recheck = read.topWindow?.takeIf { !beforeAction && it in secure }
         val rechecked =
             recheck?.let {
                 going()
@@ -165,21 +169,31 @@ internal class ScreenObserver(
     }
 
     /**
-     * Reads the display before an action, keeping what the effect is judged against: the screen
-     * as [detail] shows it, which is also the detail of the read after the action; [started] is
-     * when the action began. Not registered.
+     * Reads the display before an action or a launch, keeping what the effect is judged against:
+     * the screen as [detail] shows it, which is also the detail of the read after it; [started] is
+     * when it began. A [capture] with its activity and flags, made once, without waiting for a
+     * window to show and without capturing again a window marked secure (its mark is as it was):
+     * not registered here. An action
+     * registers it ([refsOf], [register]) only when it is about to be made, so it can be judged
+     * again on it.
      */
-    fun baseline(
+    suspend fun baseline(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
         started: TimeMark = TimeSource.Monotonic.markNow(),
     ): Baseline {
-        val read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage)
-        val elements = read.provisional(detail)
-        val fingerprint = analyzer.fingerprint(read.pkg, activityOf(host, read.pkg), elements, ocr = null)
-        return Baseline(read, detail, fingerprint, started)
+        val capture = capture(host, geometry, beforeAction = true)
+        val read = capture.read
+        val fingerprint = analyzer.fingerprint(read.pkg, capture.activity, read.provisional(detail), ocr = null)
+        return Baseline(capture, detail, fingerprint, started)
     }
+
+    /**
+     * The refs [register] would give the elements of [read] now (in the order of
+     * [TreeRead.elements]), carried from the latest snapshot; nothing is registered.
+     */
+    fun refsOf(read: TreeRead): List<ElementRef> = RefCarrier.carry(history.newest()?.tree, read.nodes, lastRef).refs
 
     /** The flags of [read] but [ScreenFlag.SECURE], which [register] adds; [going] is called before each lookup. */
     private fun flagsOf(
@@ -244,16 +258,19 @@ internal class ReadBack(
 )
 
 /**
- * The display just before an action: the fresh [read] and the [fingerprint] of its projection at
- * [detail] (refs left out by the analyzer); [started] is when the action began, on the port's
- * clock ([AndroidScreen.Options.clock]), before this read.
+ * The display just before an action: the fresh [capture], its [read], and the [fingerprint] of its
+ * projection at [detail] (refs left out by the analyzer); [started] is when the action began, on
+ * the port's clock ([AndroidScreen.Options.clock]), before this read.
  */
 internal class Baseline(
-    val read: TreeRead,
+    val capture: Capture,
     val detail: SnapshotDetail,
     val fingerprint: String,
     val started: TimeMark,
 ) {
+    /** The tree of [capture]. */
+    val read: TreeRead get() = capture.read
+
     /** Effect of the action that led from this baseline to [after]. */
     fun effectOf(after: ScreenSnapshot): ActionOutcome.Effect =
         when {

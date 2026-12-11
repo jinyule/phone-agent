@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.PressRules
@@ -12,8 +13,11 @@ import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -66,13 +70,25 @@ internal class PortParts(
  * tap by ref made as a touch at the element's center) when the display is no longer the size that
  * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
  * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
- * ([PointCheck]). A swipe is not made either when the display takes touches otherwise than on
- * the screen the policy judged it on, [judgedOn], when the action begins ([touchChanged]), or
- * otherwise than then just before any level makes it ([touchNow]), nor, on the main display, when
- * the display now samples gestures more slowly than the snapshot it was planned on says
+ * ([PointCheck]), or would once the digits of the labels of windows are left out (a clock ticked):
+ * then [check] is told so ([PointCheck.found], [TouchMatch.DIGITS_ONLY]). A swipe is not made
+ * either when the display takes touches otherwise than on the screen the policy judged it on,
+ * [judgedOn], when the action begins ([touchChanged]), or otherwise than then just before any level
+ * makes it ([touchNow]), nor, on the main display, when the display now samples gestures more
+ * slowly than the snapshot it was planned on says
  * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
  * ([GestureSamples.stamped]).
+ *
+ * Once nothing above found the action stale, refused or not to be attempted, and before anything
+ * reaches the device, [baseline] is registered as a snapshot and [check] asked on it, once, with
+ * how the aim was found (`judgedAgain`); the action is made only when it answers `true`, else it
+ * is stale (REJUDGED) with that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
+ * ref it was planned by, which [AndroidScreen] makes sure of before the run. ENTER and typing
+ * without a target go to the field holding input focus, looked at once [check] answered, only when
+ * it is the field of that snapshot the policy judged them by ([FocusedField.enteredIn],
+ * [FocusedField.typedInto], [FocusedField.kept]); else they are stale (MOVED), nothing done.
  */
+@Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
 internal class ActionRun(
     private val parts: PortParts,
     private val host: ScreenHost,
@@ -80,6 +96,7 @@ internal class ActionRun(
     private val baseline: Baseline,
     private val compareWith: ScreenSnapshot?,
     private val judgedOn: ScreenSnapshot? = null,
+    private val check: ActionCheck,
 ) {
     private val lateDeadline = baseline.started + parts.timings.lateDeadlineMs.milliseconds
     private val displayId = parts.surface.displayId
@@ -119,10 +136,8 @@ internal class ActionRun(
     ): ActionOutcome {
         // A tap at a point, or a swipe that presses where it starts.
         val point = (aim as? Aim.AtPixel)?.takeIf { it.presses.isNotEmpty() }
-        val stale =
-            point?.let { at ->
-                at.touches.firstNotNullOfOrNull { PointCheck.check(at.screens, before, it, ownPackage) }
-            }
+        val found = foundAt(point, before, ownPackage)
+        val stale = found.stale
         return when {
             Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
@@ -147,13 +162,87 @@ internal class ActionRun(
             }
 
             else -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
+                val unmade = unmade(action, aim)
+                if (unmade != null) {
+                    ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        finish(unmade, watch, timings.settleCapMs)
+                    }
+                } else {
+                    judgedAgain(parts.observer, baseline, check, aim, found.match)
+                        ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                            watch.ignore(before.systemBars)
+                            finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
+                        }
                 }
             }
         }
     }
+
+    /**
+     * What [action], aimed at [aim], ends with when the port knows before it is judged again that
+     * it is not to be made, `null` when it may be: a swipe on a display that takes touches
+     * otherwise than when it was judged ([touchChanged], MOVED) or, on the main display, samples
+     * gestures more slowly ([GestureSamples.slowerThan]); a key or a scroll that would act on this
+     * app: BACK and HOME on the window in front (the focused one, else the top-most), ENTER on the
+     * field holding input focus, a scroll without a target while this app is in front. Such an
+     * action registers no read and asks no check, and ends as it did when these were looked at
+     * after the check. What must be looked at just before the device is touched is looked at
+     * there: the windows at a touch's pixel ([LastLook]), the display's size and touch before every
+     * level of a swipe ([touchNow]), how slowly the main display samples a swipe, again ([gesture]),
+     * the field ENTER goes to ([key]).
+     */
+    private fun unmade(
+        action: UiAction,
+        aim: Aim,
+    ): Actuator.Result? =
+        when (action) {
+            is UiAction.Swipe -> {
+                when {
+                    touchChanged -> {
+                        // Only sizes, slops and times: nothing of what the screen shows.
+                        val why = touchFrom(judgedOn, geometry)
+                        Log.i(
+                            AndroidScreen.TAG,
+                            "the swipe judged on ${judgedOn?.id} is stale: ${StaleReason.MOVED} ($why)",
+                        )
+                        Actuator.Result.Stale(StaleReason.MOVED)
+                    }
+
+                    parts.samples.slowerThan(compareWith, host, displayId) -> {
+                        Actuator.Result.NotDone(SAMPLED_SLOWER)
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            }
+
+            is UiAction.Scroll -> {
+                // Without a target, the main list is the front window's: none while this app is in front.
+                Actuator.Result.Refused.takeIf { aim == Aim.Anywhere && before.frontPackage == ownPackage }
+            }
+
+            is UiAction.Key -> {
+                val own =
+                    when (action.key) {
+                        SystemKey.ENTER -> {
+                            Aims.focusedEditable(host.windowsOn(displayId))?.packageName?.toString() ==
+                                ownPackage
+                        }
+
+                        SystemKey.BACK, SystemKey.HOME -> {
+                            before.frontPackage == ownPackage
+                        }
+                    }
+                Actuator.Result.Refused.takeIf { own }
+            }
+
+            is UiAction.Tap, is UiAction.Type, is UiAction.SetWheel -> {
+                null
+            }
+        }
 
     private suspend fun gesture(
         action: UiAction,
@@ -167,16 +256,25 @@ internal class ActionRun(
             }
 
             is UiAction.Scroll -> {
-                // Without a target, the main list is the front window's: none while this app is in front.
-                if (aim == Aim.Anywhere && before.frontPackage == ownPackage) {
-                    Actuator.Result.Refused
-                } else {
-                    actuator.scroll(containerOf(aim, before, geometry, ownPackage), action.direction)
-                }
+                actuator.scroll(containerOf(aim, before, geometry, ownPackage), action.direction)
             }
 
             is UiAction.Swipe -> {
-                swipe(action, aim)
+                // Before every level: the display as judged; and one that presses where it starts
+                // is looked at there again, as a tap is. The actuator does not make one within the
+                // slop on the display's pixels ([Actuator.swipe]). The sampling is looked at again
+                // once the check answered: it may have slowed down while the check ran.
+                val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
+                val atStart =
+                    LastLook { pixel ->
+                        touchNow(host, displayId, geometry, judgedOn) ?: if (pressing) look.at(pixel) else null
+                    }
+                val from = geometry.toPixel(action.from)
+                if (parts.samples.slowerThan(compareWith, host, displayId)) {
+                    Actuator.Result.NotDone(SAMPLED_SLOWER)
+                } else {
+                    actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
+                }
             }
 
             is UiAction.Key -> {
@@ -189,53 +287,38 @@ internal class ActionRun(
         }
 
     /**
-     * Makes [action], aimed at [aim], unless the display now takes touches otherwise than when it
-     * was judged ([touchChanged], MOVED) or, on the main display, samples gestures more slowly
-     * ([GestureSamples.slowerThan]); the actuator does not make one within the slop on the
-     * display's pixels either ([Actuator.swipe]).
-     */
-    private suspend fun swipe(
-        action: UiAction.Swipe,
-        aim: Aim,
-    ): Actuator.Result =
-        when {
-            touchChanged -> {
-                // Only sizes, slops and times: nothing of what the screen shows.
-                val why = touchFrom(judgedOn, geometry)
-                Log.i(AndroidScreen.TAG, "the swipe judged on ${judgedOn?.id} is stale: ${StaleReason.MOVED} ($why)")
-                Actuator.Result.Stale(StaleReason.MOVED)
-            }
-
-            parts.samples.slowerThan(compareWith, host, displayId) -> {
-                Actuator.Result.NotDone(SAMPLED_SLOWER)
-            }
-
-            else -> {
-                // Before every level: the display as judged; and one that presses where it starts
-                // is looked at there again, as a tap is.
-                val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
-                val atStart =
-                    LastLook { pixel ->
-                        touchNow(host, displayId, geometry, judgedOn) ?: if (pressing) look.at(pixel) else null
-                    }
-                val from = geometry.toPixel(action.from)
-                actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
-            }
-        }
-
-    /**
-     * Presses [key] unless it would act on this app: ENTER on its focused field, BACK and HOME on
-     * the window in front (the focused one, else the top-most).
+     * Presses [key]; one that would act on this app was refused before ([unmade]). ENTER goes to
+     * the field holding input focus, looked at again here, only when it is the one the policy
+     * judged it by on [before] ([FocusedField.enteredIn], [FocusedField.kept]): another one, or
+     * none where one was judged, is stale (MOVED); none where none was judged fails as it says. A
+     * field of this app that took focus since is refused, as before the check.
      */
     private suspend fun key(key: SystemKey): Actuator.Result {
         // Only ENTER acts on a field; BACK and HOME skip the focus lookup.
-        val field = if (key == SystemKey.ENTER) Aims.focusedEditable(host.windowsOn(displayId)) else null
-        val own =
-            when (key) {
-                SystemKey.ENTER -> field?.packageName?.toString() == ownPackage
-                SystemKey.BACK, SystemKey.HOME -> before.frontPackage == ownPackage
+        if (key != SystemKey.ENTER) return actuator.key(key, null)
+        val windows = host.windowsOn(displayId)
+        val field = Aims.focusedEditable(windows)
+        val judged = FocusedField.enteredIn(before, baseline.detail)
+        return when {
+            field?.packageName?.toString() == ownPackage -> {
+                Actuator.Result.Refused
             }
-        return if (own) Actuator.Result.Refused else actuator.key(key, field)
+
+            field == null && judged == null -> {
+                actuator.key(key, null)
+            }
+
+            field == null || !FocusedField.kept(field, windows, judged) -> {
+                Log.i(AndroidScreen.TAG, "ENTER is stale: ${StaleReason.MOVED} ($FOCUS_MOVED)")
+                Actuator.Result.Stale(StaleReason.MOVED)
+            }
+
+            else -> {
+                // The field was looked at once the check answered: a stop then ends it here.
+                currentCoroutineContext().ensureActive()
+                actuator.key(key, field)
+            }
+        }
     }
 
     /**
@@ -264,15 +347,16 @@ internal class ActionRun(
             }
 
             is Press.To -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    val probe =
-                        WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                            host.windowsOn(displayId)
-                        }
-                    val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
-                    finish(result, watch, timings.settleCapMs, late = true)
-                }
+                judgedAgain(parts.observer, baseline, check, aim)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        val probe =
+                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                                host.windowsOn(displayId)
+                            }
+                        val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
+                        finish(result, watch, timings.settleCapMs, late = true)
+                    }
             }
         }
     }
@@ -313,10 +397,23 @@ internal class ActionRun(
             }
 
             else -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    typeInto(field, shown, action, watch)
+                // Without a target, the field is the focused one, looked at once the check answered.
+                val focusMoved = {
+                    aim == Aim.Anywhere &&
+                        !FocusedField.kept(
+                            field,
+                            host.windowsOn(displayId),
+                            FocusedField.typedInto(before, baseline.detail),
+                        )
                 }
+                judgedAgain(parts.observer, baseline, check, aim)
+                    ?: (if (focusMoved()) moved("typing into the focused field", FOCUS_MOVED) else null)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        // The focus was looked at once the check answered: a stop then ends it here.
+                        currentCoroutineContext().ensureActive()
+                        typeInto(field, shown, action, watch)
+                    }
             }
         }
     }
@@ -363,8 +460,14 @@ internal class ActionRun(
         return finish(result, watch, if (action.submit) timings.settleCapMs else timings.quietMs)
     }
 
-    private fun submit(field: AccessibilityNodeInfo): Actuator.Result {
+    /**
+     * Sends [field]'s IME action once typing entered the text. Typing reached the device first: a
+     * stop since then, or while the field was read again, sends nothing more.
+     */
+    private suspend fun submit(field: AccessibilityNodeInfo): Actuator.Result {
         field.refresh()
+        // The field was read again after typing: a stop since then ends it here, nothing submitted.
+        currentCoroutineContext().ensureActive()
         val pressed = actuator.enter(field)
         return if (pressed is Actuator.Result.NotDone) {
             Actuator.Result.NotDone("the text was entered but not submitted: ${pressed.reason}")
@@ -481,6 +584,12 @@ private fun opensPages(action: UiAction): Boolean =
 private const val SAMPLED_SLOWER =
     "the display now sends the moves of a swipe more slowly than when the screen was read, so the " +
         "swipe was not made"
+
+/**
+ * Why ENTER or typing without a target was not made: the field holding input focus is not the one
+ * the policy judged it by ([FocusedField.kept]). Fixed text, nothing the screen shows.
+ */
+private const val FOCUS_MOVED = "the field with input focus is not the focused field of the read it was judged on"
 
 /**
  * Not made: what [subject] names is stale (MOVED), for [why]. Only refs, screen ids and sizes are
@@ -646,4 +755,51 @@ private class ClickedWindow(
             ScreenReader.contentWindows(now).any { it.id !in known && ownPackage(it.root?.packageName?.toString()) }
         return opened || (front && ScreenReader.topApp(now)?.first?.id != id)
     }
+}
+
+/**
+ * What [PointCheck.found] finds on [read] of the presses of [point]: the first reason one of them is
+ * stale; [TouchMatch.DIGITS_ONLY] when one was found only with digits left out, so the check is
+ * told. Without a point, nothing is stale and the match is exact.
+ */
+internal fun foundAt(
+    point: Aim.AtPixel?,
+    read: TreeRead,
+    ownPackage: String,
+): PointFinding {
+    val found = point?.touches?.map { PointCheck.found(point.screens, read, it, ownPackage) }.orEmpty()
+    val digits = found.any { it.match == TouchMatch.DIGITS_ONLY }
+    return PointFinding(
+        found.firstNotNullOfOrNull(PointFinding::stale),
+        if (digits) TouchMatch.DIGITS_ONLY else TouchMatch.EXACT,
+    )
+}
+
+/**
+ * `null` when the action aimed by [aim] may be made: [baseline], registered by [observer] as a
+ * snapshot, judged again by [check], told how what the action aims at was found on it ([match]:
+ * [TouchMatch.DIGITS_ONLY] for a touch at a point found only with digits left out,
+ * [PointCheck.found]). Else what it ends with, nothing done: stale (REJUDGED) with the snapshot as
+ * its screen after when [check] answers `false`. When it answers `true` once the action was
+ * cancelled, the cancellation is thrown, nothing done. An element aimed at by ref has, on that snapshot,
+ * the ref it was planned by: [AndroidScreen] makes sure of that before the run.
+ */
+private suspend fun judgedAgain(
+    observer: ScreenObserver,
+    baseline: Baseline,
+    check: ActionCheck,
+    aim: Aim,
+    match: TouchMatch = TouchMatch.EXACT,
+): ActionOutcome? {
+    val read = observer.register(baseline.capture, baseline.detail).snapshot
+    if (check.proceed(read, match)) {
+        // A check may answer after the action was cancelled (the runtime's finishes writing its
+        // judgment first): nothing reaches the device then, and the cancellation goes on.
+        currentCoroutineContext().ensureActive()
+        return null
+    }
+    // Only refs and screen ids: nothing of what the screen shows.
+    val subject = (aim as? Aim.AtElement)?.let { "@${it.planned.ref} planned on ${it.planned.on}" } ?: "the action"
+    Log.i(AndroidScreen.TAG, "$subject is stale: ${StaleReason.REJUDGED} (judged again on ${read.id})")
+    return ActionOutcome(ActionOutcome.Status.StaleRef(StaleReason.REJUDGED), ActionOutcome.Effect.UNKNOWN, read)
 }

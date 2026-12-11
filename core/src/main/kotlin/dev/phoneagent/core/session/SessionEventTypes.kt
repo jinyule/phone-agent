@@ -10,9 +10,9 @@ import kotlin.reflect.KClass
  * Registry of every [SessionEvent] type: its on-disk name (the `@SerialName`) and whether
  * records of that type are ignorable by readers that do not know it. Types that the model view,
  * the turn and run structure (`session/resumed` included), the task settings or the execution
- * rules (`policy/verdict`, which `tool/started` points at; `screen/judged`, which decides what
- * later results may show) depend on are not ignorable; diagnostics, prompts, device facts and
- * side requests are.
+ * rules (`policy/verdict`, which `tool/started` points at; `policy/rejudged`, which an action
+ * followed; `screen/judged`, which decides what later results may show) depend on are not
+ * ignorable; diagnostics, prompts, device facts and side requests are.
  */
 public object SessionEventTypes {
     private val all: List<EventType<*>> =
@@ -40,6 +40,7 @@ public object SessionEventTypes {
             type<ToolExecuted>(ignorable = false),
             type<ToolResultRecorded>(ignorable = false),
             type<PolicyVerdictRecorded>(ignorable = false),
+            type<PolicyRejudged>(ignorable = false),
             type<ApprovalAsked>(ignorable = true),
             type<ApprovalDecided>(ignorable = true),
             type<QuestionAsked>(ignorable = true),

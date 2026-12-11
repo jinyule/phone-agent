@@ -6,11 +6,13 @@ import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.JudgmentPurpose
+import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.QuestionAsked
 import dev.phoneagent.core.session.ScreenActed
@@ -28,7 +30,8 @@ import dev.phoneagent.core.session.ToolStarted
 /**
  * Which tool call the device is driven for at a point of a log: the call of the latest record that
  * names a call still without its `tool/result` (`tool/call`, `policy/verdict`, the approval,
- * question or handoff it asked for, `tool/started`, `tool/executed`, its `screen/…` records), or
+ * question or handoff it asked for, `tool/started`, `policy/rejudged`, `tool/executed`, its
+ * `screen/…` records), or
  * `null`. The re-read after an approval belongs to the approved call, a frame to the call that
  * observed. Recording and replay apply the same rule, to the fixture and to the replayed log.
  */
@@ -62,6 +65,7 @@ class OpenCall {
                 event is QuestionAsked -> event.callId
                 event is HandoffStarted -> event.callId
                 event is ToolStarted -> event.callId
+                event is PolicyRejudged -> event.callId
                 event is ToolExecuted -> event.callId
                 event is ScreenObserved -> event.callId
                 event is ScreenJudged -> event.callId
@@ -114,6 +118,9 @@ sealed interface DeviceResult {
  * One port call of a recording: the [op]-th port call made for [call], what replay must ask
  * ([port], and for an action or launch the [action] on [on], or the [target]), and what it then
  * does, after [delayMs] of virtual time. For a frame, [on] is the screen read before the capture.
+ * For an action whose check the recording asked, [checked] is the read it was asked on and [match]
+ * how the port found the action's aim there (the `policy/rejudged` of the call right before its
+ * `screen/action`).
  *
  * @property seq the fixture record it comes from (for a frame, its `screen/frame`, or the judgment
  *   that allowed the capture when the log kept no frame), or `null` for a fact of
@@ -129,6 +136,8 @@ data class DeviceStep(
     val on: SnapshotId? = null,
     val target: LaunchTarget? = null,
     val delayMs: Long = 0,
+    val checked: ScreenSnapshot? = null,
+    val match: TouchMatch = TouchMatch.EXACT,
 )
 
 /**
@@ -164,10 +173,12 @@ object DeviceScript {
     private fun logged(records: List<SessionRecord>): Map<ToolCallId?, List<DeviceStep>> {
         val open = OpenCall()
         val logged = Logged()
+        val rejudged = HashMap<ToolCallId?, PolicyRejudged>()
         for (record in records) {
             val event = record.event
             open.take(event)
             val call = open.current
+            if (event is PolicyRejudged) rejudged[call] = event
             val named = (event as? ScreenObserved)?.callId
             require(event !is ScreenObserved || named == call) {
                 "seq ${record.seq}: a screen/snapshot of ${named?.value} while ${call?.value} is the open call; " +
@@ -176,7 +187,18 @@ object DeviceScript {
             if (event is ScreenFrame) {
                 logged.kept(call, record.seq, event)
             } else {
-                step(record.seq, event)?.let { logged.add(call, it) }
+                step(record.seq, event)?.let { step ->
+                    logged.add(
+                        call,
+                        if (step.port ==
+                            DevicePort.ACT
+                        ) {
+                            rejudged.remove(call)?.let { step.copy(checked = it.snapshot, match = it.match) } ?: step
+                        } else {
+                            step
+                        },
+                    )
+                }
             }
         }
         return logged.steps

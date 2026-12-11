@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.surface
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -72,6 +73,7 @@ internal class FakeAgentPort(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome {
         planned += on to judged
         return acted("act")

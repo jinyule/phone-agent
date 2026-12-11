@@ -6,6 +6,7 @@ import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AppCatalog
 import dev.phoneagent.core.ports.AppEntry
@@ -71,6 +72,7 @@ class FakeScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome {
         unavailable?.let { throw it }
         acts += action to on

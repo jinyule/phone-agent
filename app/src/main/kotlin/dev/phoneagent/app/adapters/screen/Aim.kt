@@ -118,12 +118,19 @@ internal class NamedScreens(
 ) {
     /**
      * Those of these screens the port remembers, the planned one first, each paired with [read] as
-     * a ref would be found ([RefCarrier.pair]), to check a touch at a point against ([PointCheck]).
+     * a ref would be found ([RefCarrier.pair]), and, when asked for ([Seen.loose]), with windows
+     * told without digits, to check a touch at a point against ([PointCheck]).
      */
     fun seen(read: TreeRead): List<Seen> =
         listOfNotNull(planned, (judged as? JudgedScreen.Other)?.observed).map { screen ->
             val paired = RefCarrier.pair(screen.tree, read.nodes)
-            Seen.of(screen, RefCarrier.refsOf(screen.tree, read.nodes, paired))
+            Seen.of(screen, RefCarrier.refsOf(screen.tree, read.nodes, paired)) {
+                RefCarrier.refsOf(
+                    screen.tree,
+                    read.nodes,
+                    RefCarrier.pair(screen.tree, read.nodes, withoutDigits = true),
+                )
+            }
         }
 
     /**

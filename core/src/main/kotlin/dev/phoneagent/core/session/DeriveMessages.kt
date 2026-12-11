@@ -132,6 +132,7 @@ private fun visibleOf(event: SessionEvent): Visible? =
         is AssistantAttempt,
         is ToolCallRecorded,
         is PolicyVerdictRecorded,
+        is PolicyRejudged,
         is ApprovalAsked,
         is ApprovalDecided,
         is QuestionAsked,
