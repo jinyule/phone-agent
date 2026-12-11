@@ -262,6 +262,18 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aKeyIsAsLongAsItsCodePoints() {
+        // 64 and 33 code points, in 65 and 66 UTF-16 units: not over the limit, and not names.
+        val keys = listOf("s".repeat(63) + "😀", "😀".repeat(33))
+        assertEquals(
+            keys.map { "key '$it' is not a name ([A-Za-z][A-Za-z0-9]*)" },
+            keys.map { rejected("$it: 1\n").problem },
+        )
+        val long = "s".repeat(65)
+        assertEquals("key '${long.take(16)}…' has more than 64 characters", rejected("$long: 1\n").problem)
+    }
+
+    @Test
     fun aLongKeyIsShownUpToTheCutWhole() {
         // The 16th character, the last one shown, is past U+FFFF.
         val key = "s".repeat(15) + "😀" + "s".repeat(49)

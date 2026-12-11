@@ -293,15 +293,23 @@ class TaskRulesTest {
 
     @Test
     fun aPromptHasOnlyTheWebPlaceholder() {
+        // 20 code points in 21 UTF-16 units: the 20th, the last one a problem shows, is past U+FFFF.
+        val twenty = "{{${"x".repeat(17)}😀"
         val expected =
             mapOf(
                 "{{web}}/login，密码 {{credential}}" to listOf("t.yaml:5:9: prompt: unknown placeholder {{credential}}"),
                 "{{unknown" to listOf("t.yaml:5:9: prompt: '{{unknown 看看' opens a placeholder it does not close"),
-                // Shown up to the cut whole: the 20th character, the last one shown, is past U+FFFF.
-                "{{${"x".repeat(17)}😀}}" to listOf("t.yaml:5:9: prompt: unknown placeholder {{${"x".repeat(17)}😀…"),
+                // Shown up to the cut whole, closed or not.
+                "$twenty}}" to listOf("t.yaml:5:9: prompt: unknown placeholder $twenty…"),
+                twenty to listOf("t.yaml:5:9: prompt: '$twenty…' opens a placeholder it does not close"),
                 "{{web}}" to listOf("t.yaml:5:9: prompt: {{web}} is followed by /, a page of the fake web server"),
             )
         assertEquals(expected, promptProblems(expected.keys.toList()))
+        // Where the prompt ends with them, they are shown whole, with no "…".
+        assertEquals(
+            listOf("t.yaml:5:9: prompt: '$twenty' opens a placeholder it does not close"),
+            taskProblems(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: '打开 $twenty'")),
+        )
     }
 
     @Test
