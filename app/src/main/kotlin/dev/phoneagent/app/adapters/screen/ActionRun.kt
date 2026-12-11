@@ -189,7 +189,8 @@ internal class ActionRun(
      * action registers no read and asks no check, and ends as it did when these were looked at
      * after the check. What must be looked at just before the device is touched is looked at
      * there: the windows at a touch's pixel ([LastLook]), the display's size and touch before every
-     * level of a swipe ([touchNow]), the field ENTER goes to ([key]).
+     * level of a swipe ([touchNow]), how slowly the main display samples a swipe, again ([gesture]),
+     * the field ENTER goes to ([key]).
      */
     private fun unmade(
         action: UiAction,
@@ -261,14 +262,19 @@ internal class ActionRun(
             is UiAction.Swipe -> {
                 // Before every level: the display as judged; and one that presses where it starts
                 // is looked at there again, as a tap is. The actuator does not make one within the
-                // slop on the display's pixels ([Actuator.swipe]).
+                // slop on the display's pixels ([Actuator.swipe]). The sampling is looked at again
+                // once the check answered: it may have slowed down while the check ran.
                 val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
                 val atStart =
                     LastLook { pixel ->
                         touchNow(host, displayId, geometry, judgedOn) ?: if (pressing) look.at(pixel) else null
                     }
                 val from = geometry.toPixel(action.from)
-                actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
+                if (parts.samples.slowerThan(compareWith, host, displayId)) {
+                    Actuator.Result.NotDone(SAMPLED_SLOWER)
+                } else {
+                    actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
+                }
             }
 
             is UiAction.Key -> {

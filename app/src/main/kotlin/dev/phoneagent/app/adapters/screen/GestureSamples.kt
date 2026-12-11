@@ -52,11 +52,11 @@ internal class GestureSamples(
      * a swipe planned on [planned] ([PressRules.frameOn] of [press]: a frame at 30 Hz at least, or
      * the sample [planned] says when that is longer): it judged the swipe a sample too late, and it
      * is not made. A display that only slows down within that (120 to 60 Hz) still gets the swipe.
-     * What [host] says about [displayId] now counts. Checked
-     * before the swipe is judged again on the read it is made on, and so before it is sent; the
-     * system works its sample out again when it sends it, so a rate that drops between the two is
-     * not caught. `false` on a background display and when
-     * the host does not say.
+     * What [host] says about [displayId] now counts. Checked before the swipe is judged again on
+     * the read it is made on, and again once that check answered, just before the swipe is sent;
+     * the system works its sample out again when it sends it, so a rate that drops between that
+     * last look and the system's is not caught. `false` on a background display and when the host
+     * does not say.
      */
     fun slowerThan(
         planned: ScreenSnapshot?,

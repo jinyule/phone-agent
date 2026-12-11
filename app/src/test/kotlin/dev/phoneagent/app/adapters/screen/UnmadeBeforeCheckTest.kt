@@ -31,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * read is not registered, the check not asked, nothing done, and the action ends as it did when
  * these were looked at after the check. A swipe on a display that now takes touches otherwise, or
  * samples gestures more slowly; BACK, HOME, ENTER and a scroll without a target that would act on
- * this app.
+ * this app. A swipe is looked at again once its check answered: a display that changed how it
+ * takes touches or samples them while the check ran ends it as well, nothing done.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [FocusShadow::class])
@@ -82,12 +83,14 @@ class UnmadeBeforeCheckTest {
         )
 
     /**
-     * [action] planned and judged on the first screen of a fresh port, after [meanwhile]: its
-     * status, how often its check was asked, what reached the device, and the id of the screen
-     * read after it (none when it has none) and of the next screen read.
+     * [action] planned and judged on the first screen of a fresh port, after [meanwhile], its check
+     * doing [whileChecked] before it lets the action through: its status, how often its check was
+     * asked, what reached the device, and the id of the screen read after it (none when it has
+     * none) and of the next screen read.
      */
     private suspend fun TestScope.ended(
         action: UiAction,
+        whileChecked: () -> Unit = {},
         meanwhile: () -> Unit = {},
     ): String {
         touch = then
@@ -101,6 +104,7 @@ class UnmadeBeforeCheckTest {
         val outcome =
             port.act(action, judged.id, judged.id) {
                 asked++
+                whileChecked()
                 true
             }
         val done = host.gestures.size + host.globalActions.size + ownField.log.actions.size
@@ -127,6 +131,31 @@ class UnmadeBeforeCheckTest {
                     "sample" to "$slower asked 0 done 0 after s2 next s3",
                 ),
                 cells,
+            )
+        }
+
+    @Test
+    fun aSwipeOnADisplayThatChangesWhileItIsCheckedIsLookedAtAgainBeforeItIsMade() =
+        runTest(timeout = 60.seconds) {
+            host.show(node("android.widget.TextView", Rect(0, 1500, 1000, 1600)) { text = "below" })
+            val swipe = UiAction.Swipe(Target.Point(500, 300), Target.Point(500, 100), 300)
+
+            val cells =
+                mapOf(
+                    "sample" to ended(swipe, whileChecked = { sampleMs = 100 }),
+                    "slop" to ended(swipe, whileChecked = { touch = then.copy(touchSlopPx = 16) }),
+                    "same" to ended(swipe),
+                )
+
+            val slower = ActionOutcome.Status.Failed(SAMPLED_SLOWER)
+            val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+            assertEquals(
+                mapOf(
+                    "sample" to "$slower asked 1 done 0",
+                    "slop" to "$moved asked 1 done 0",
+                    "same" to "${ActionOutcome.Status.Ok} asked 1 done 1",
+                ),
+                cells.mapValues { it.value.substringBefore(" after") },
             )
         }
 
