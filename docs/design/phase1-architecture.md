@@ -71,7 +71,8 @@ phone-agent/
 │   update/      自更新
 └─ eval/         PC 端评测 harness（纯 JVM，`phoneagent.eval`）：任务集与设备档案（eval/tasks、eval/devices 的 YAML）、
                  离线判定与指标、本地假网页、有类型的 adb 命令层；模式 A 在电脑上跑 core 主循环、工具经 MCP，
-                 模式 B 让手机自己跑整个任务；`evalJudge` 对保存的运行目录重新判定。没有设备端 runner
+                 模式 B 让手机自己跑整个任务；`evalRun` 在设备上跑一批任务，`evalProbe` 不用网关、
+                 逐个任务打开页面读屏，`evalJudge` 对保存的运行目录重新判定。没有设备端 runner
 ```
 
 依赖方向：`app → core`、`app → privileged`、`eval → core`、`privileged → (无)`；`core`、`app`、`privileged` 不依赖 `:eval`（`ModuleBoundariesPlugin` 在配置阶段检查）。`core` 内部用一个依赖测试（Konsist 写的 `PackageDependencyTest`）守住两条规则：`agent` 不认识具体能力，能力之间不互相引用。core 的包分为契约包、能力包和装配包：

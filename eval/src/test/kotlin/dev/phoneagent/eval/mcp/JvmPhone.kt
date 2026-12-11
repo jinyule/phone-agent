@@ -60,8 +60,9 @@ import java.util.concurrent.TimeUnit
  * The phone in a JVM: core's real [ToolServer] on a free loopback port, its computer tasks
  * assembled the way the product assembles its agent (the policy and the phase-1 tools the computer
  * is given), driving [screen], in real time. Task n lives in `sessions/pc<n>` of [storage], as
- * task `pc-<n>`; [unattended] is its attendance. It tells a computer [instructions]. With
- * [phoneTasks] it also serves the task-level tools over them, listed last. Close it after each test.
+ * task `pc-<n>`; [unattended] is its attendance. It tells a computer [instructions] and takes
+ * [token]. With [phoneTasks] it also serves the task-level tools over them, listed last. Close it
+ * after each test.
  */
 @Suppress("InjectDispatcher") // Real sockets: the server, the loop and the client need real threads.
 internal class JvmPhone(
@@ -70,6 +71,7 @@ internal class JvmPhone(
     config: ClientConfig = ClientConfig(vision = false),
     instructions: String = INSTRUCTIONS,
     phoneTasks: PhoneTasks? = null,
+    token: Secret = TOKEN,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val parts = assemble(FakeChatModel(info = NO_VISION), PRODUCT)
@@ -123,7 +125,7 @@ internal class JvmPhone(
     private val server =
         ToolServer(
             ToolServerConfig(port = port),
-            TokenDigest(TokenDigest.digestOf(TOKEN.reveal())),
+            TokenDigest(TokenDigest.digestOf(token.reveal())),
             McpDispatcher(listed(phoneTasks, config), instructions, Implementation("phoneagent", "test")),
             tasks,
             phoneTasks = phoneTasks,
