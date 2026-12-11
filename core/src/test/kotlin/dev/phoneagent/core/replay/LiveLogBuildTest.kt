@@ -7,12 +7,12 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 
 /**
- * The phone's build at a live import (WP11 design §7.2): `live.json` names the commit the APK was
- * built from, and the import refuses unless the `phoneagent.session-replay` convention found
- * `core/src/main` the same in it as in this checkout ([LiveBuild]). The convention runs git, this
- * test JVM does not: the cells give its findings as it passes them. Its own test
- * (`LiveBuildSourceTest` in build-logic) runs git on a real clone: a change under `core/src/main`
- * is counted, committed or not, and one under `eval/` or `docs/` is not.
+ * The phone's build at a live import: `live.json` names the commit the APK was built from, and the
+ * import refuses unless the `phoneagent.session-replay` convention found `core/src/main` the same
+ * in it as in this checkout ([LiveBuild]). The convention runs git, this test JVM does not: the
+ * cells give its findings as it passes them. Its own test (`LiveBuildSourceTest` in build-logic)
+ * runs git on a real clone: a change under `core/src/main` is counted, committed or not, and one
+ * under `eval/` or `docs/` is not.
  */
 class LiveLogBuildTest {
     @TempDir

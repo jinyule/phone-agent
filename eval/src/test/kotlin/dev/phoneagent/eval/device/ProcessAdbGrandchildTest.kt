@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.fail
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.Duration
@@ -18,10 +17,15 @@ import java.util.concurrent.TimeUnit
  * line of the request from that stdin, tells which of the three are the fake's own, then lives until its
  * stop file exists, holding them. Run returns at its deadline, not before, while the grandchild still
  * lives; the grandchild ends once let go, and by its stop, and the threads reading the outputs have ended
- * by then. A request of more than [MAX_STDIN_BYTES] (4,096 bytes, the harness's own limit on a stdin; one
- * of 4,097 bytes and one of 65,537 are tried) fails when its command is made, before adb starts. A
- * grandchild also ends by itself after [GRANDCHILD_TICKS] tenths of a second; no process gets a signal
- * but the one [ProcessAdb.run] destroys.
+ * by then. The deadline counts from the grandchild's read of the request: the clock run is given leaves
+ * out the wait for that, so a grandchild that is slow to start on a loaded machine does not use it up. A
+ * request of more than [MAX_STDIN_BYTES] (4,096 bytes, the harness's own limit on a stdin; one of 4,097
+ * bytes and one of 65,537 are tried) fails when its command is made, before adb starts. A grandchild also
+ * ends by itself after [GRANDCHILD_TICKS] tenths of a second; no process gets a signal but the one
+ * [ProcessAdb.run] destroys. Once macOS's pipe memory is used up (`kern.ipc.maxpipekva`), a
+ * new pipe holds 512 bytes: the request does not fit, closing the stdin waits until the grandchild ends by
+ * itself, and the test fails with the grandchild gone by then, ended [Ending.EXPIRED]. That comes from the
+ * machine, not from a regression.
  */
 @Timeout(value = 180, unit = TimeUnit.SECONDS)
 class ProcessAdbGrandchildTest {
@@ -39,41 +43,20 @@ class ProcessAdbGrandchildTest {
     fun `a grandchild holding the pipes holds up neither run nor the end of its threads`() {
         val before = pipeThreads()
         val command = ContentWriteStdin(REQUEST)
-        val tries = mutableListOf<String>()
-        // On a loaded machine the deadline may come before the grandchild read the request, or before
-        // the request was written at all. Such a run shows nothing about a grandchild holding the pipes,
-        // so it is let go and a new fake runs.
-        val outcome =
-            (1..RUN_TRIES).firstNotNullOfOrNull { n ->
-                val fake = fake("run-$n")
-                val adb = warmed(fake)
-                val started = System.nanoTime()
-                val failure = runCatching { adb.run(command) }.exceptionOrNull()
-                val elapsed = Duration.ofNanos(System.nanoTime() - started)
-                // Read as soon as run returned: what the grandchild showed by then, and whether it lives.
-                val ready = fake.readiness()
-                val alive = ready?.let { isAlive(it.pid) }
-                val ending = letGo(fake, before)
-                val seen =
-                    listOf(
-                        failure?.javaClass,
-                        failure?.message,
-                        elapsed >= DEADLINE,
-                        ready?.stdin,
-                        ready?.held,
-                        alive,
-                        ending,
-                        pipeThreads() - before,
-                    )
-                seen.takeIf { ready != null && !(ready.held == ALL_THREE && ready.stdin.isEmpty()) }.also {
-                    if (it == null) tries += "run $n after $elapsed: $seen"
-                }
-            }
-        val late = "${command.line} did not end within $DEADLINE"
+        val fake = fake("run")
+        val clock = ReadyClock(fake)
+        val started = System.nanoTime()
+        val adb = ProcessAdb(fake.adb.toPath(), SERIAL, DEADLINE, clock)
+        val failure = runCatching { adb.run(command) }.exceptionOrNull()
+        val elapsed = Duration.ofNanos(System.nanoTime() - started - clock.waited)
+        // Read as soon as run returned: what the grandchild showed by then, and whether it lives.
+        val ready = fake.readiness()
+        val alive = ready?.let { isAlive(it.pid) }
+        val ending = letGo(fake, before)
         assertEquals(
             listOf(
                 AdbException::class.java,
-                late,
+                "${command.line} did not end within $DEADLINE",
                 true,
                 REQUEST_LINE,
                 ALL_THREE,
@@ -81,7 +64,17 @@ class ProcessAdbGrandchildTest {
                 Ending.STOPPED,
                 emptySet<Thread>(),
             ),
-            outcome ?: fail("no grandchild read the request before run returned in $RUN_TRIES runs: $tries"),
+            listOf(
+                failure?.javaClass,
+                failure?.message,
+                elapsed >= DEADLINE,
+                ready?.stdin,
+                ready?.held,
+                alive,
+                ending,
+                pipeThreads() - before,
+            ),
+            "after $elapsed, not counting ${Duration.ofNanos(clock.waited)} until the grandchild read the request",
         )
     }
 
@@ -118,20 +111,23 @@ class ProcessAdbGrandchildTest {
         return ending(fake)
     }
 
-    /** [fake]'s grandchild did not start, left a record of its end, or no longer lives. */
+    /** [fake]'s grandchild did not start or no longer lives. */
     private fun gone(fake: GrandchildFake): Boolean {
         val pid = fake.pid() ?: return true
-        return fake.stopped.exists() || fake.expired.exists() || !isAlive(pid)
+        return !isAlive(pid)
     }
 
-    /** How [fake]'s grandchild ended: by its stop file, by itself, with no record of either, or not yet. */
+    /**
+     * How [fake]'s grandchild ended: it did not start, it still lives whatever record it left, or it is gone,
+     * by its stop file, by itself, or with no record of either.
+     */
     private fun ending(fake: GrandchildFake): Ending {
         val pid = fake.pid()
         return when {
             pid == null -> Ending.NOT_STARTED
+            isAlive(pid) -> Ending.LIVES
             fake.stopped.exists() -> Ending.STOPPED
             fake.expired.exists() -> Ending.EXPIRED
-            isAlive(pid) -> Ending.LIVES
             else -> Ending.DIED
         }
     }
@@ -167,6 +163,30 @@ class ProcessAdbGrandchildTest {
 
 /** How a grandchild ended, as the test sees it after letting it go. */
 private enum class Ending { NOT_STARTED, STOPPED, EXPIRED, LIVES, DIED }
+
+/**
+ * [System.nanoTime] for a run of [fake], less the wait for its grandchild to read the request. The first
+ * read, the run's deadline, tells the time as it is; the next one waits until the grandchild showed what it
+ * read, or a [HANG] passed, and from then on the clock is behind by that wait, [waited] nanoseconds.
+ */
+private class ReadyClock(
+    private val fake: GrandchildFake,
+) : () -> Long {
+    var waited = 0L
+        private set
+    private var reads = 0
+
+    override fun invoke(): Long {
+        reads++
+        if (reads == 2) {
+            val from = System.nanoTime()
+            val end = from + HANG.toNanos()
+            while (fake.readiness() == null && System.nanoTime() < end) Thread.sleep(POLL_MS)
+            waited = System.nanoTime() - from
+        }
+        return System.nanoTime() - waited
+    }
+}
 
 /**
  * What a grandchild showed once it read its stdin: the first line it read ([stdin], empty at the end of
@@ -257,9 +277,6 @@ private const val ALL_THREE = "012"
 private const val FAR_PAST_THE_LIMIT = 64 * 1024 + 1
 
 private val DEADLINE = Duration.ofMillis(200)
-
-/** How many fakes may lose the race to have a grandchild read the request before the deadline. */
-private const val RUN_TRIES = 5
 
 /** Only ends a wait for a grandchild that does not end or pipe threads that do not: both end once let go. */
 private val HANG = Duration.ofSeconds(120)

@@ -45,10 +45,9 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /**
- * The live import (WP11 design §7.2). Each authored fixture, pulled as a phone's log would be,
- * records as itself; what replay cannot give again, and every directory or log the import does
- * not trust, is refused before anything runs, with its reason and never a key. gitleaks is a fake
- * that finds nothing.
+ * The live import. Each authored fixture, pulled as a phone's log would be, records as itself; what
+ * replay cannot give again, and every directory or log the import does not trust, is refused before
+ * anything runs, with its reason and never a key. gitleaks is a fake that finds nothing.
  */
 class LiveLogSourceTest {
     @TempDir
@@ -500,7 +499,7 @@ class LiveLogSourceTest {
                     (observeTapWith(header.copy(model = ModelId("other-model"))) to listOf(two("model"))),
                 "another provider of the same model" to
                     (observeTapWith(header.copy(provider = ProviderId("other-provider"))) to listOf(two("provider"))),
-                // Codex a2-r1: the same provider and model over another protocol is another model.
+                // The same provider and model over another protocol is another model.
                 "the same provider and model over another protocol" to
                     (observeTapWith(header.copy(protocol = ModelProtocol.OPENAI_RESPONSES)) to listOf(two("protocol"))),
                 "another provider and model" to (

@@ -211,7 +211,23 @@ class DebugModelConfigGenerationTest {
         assertEquals("broken" to true, app.submit(NEW, ""","retries":"0"""", config) to pending(config))
         app.refusedWith(IllegalStateException::class.java)
         refusing = false
-        assertEquals("passed" to false, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
+        val hold = app.provider.holdTrials()
+        val saving = checkNotNull(config.submit(app.request(NEW, ""","retries":$COUNT""")))
+        try {
+            assertTrue("the trial was reached", hold.arrived(WAIT_S))
+            val running = Json.parseToJsonElement(config.status()).jsonObject
+            assertEquals(
+                "running" to NEW,
+                running["state"]?.jsonPrimitive?.content to running["model"]?.jsonPrimitive?.content,
+            )
+            assertTrue("running progress keeps retriesUnsaved", pending(config))
+            assertNull(config.submit(app.request(MAIN, "")))
+            assertEquals("busy" to true, statusOf(config) to pending(config))
+        } finally {
+            hold.release()
+            runBlocking { withTimeout(WAIT) { saving.join() } }
+        }
+        assertEquals("passed" to false, statusOf(config) to pending(config))
     }
 
     @Test

@@ -25,9 +25,9 @@ import kotlinx.serialization.Serializable
  * @property policy the rules the verdicts came from; replay requires the current ones to be the same.
  * @property assembly product settings that differ from the defaults.
  * @property device the device side.
- * @property commit the full git commit the phone's build was made from, for a live recording
- *   (WP11 design §7.2): the import found `core/src/main` the same in it as in the checkout that
- *   recorded it. `null`, and not written, for an authored one.
+ * @property commit the full git commit the phone's build was made from, for a live recording: the
+ *   import found `core/src/main` the same in it as in the checkout that recorded it. `null`, and
+ *   not written, for an authored one.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -64,7 +64,7 @@ enum class Recording {
     @SerialName("authored")
     AUTHORED,
 
-    /** Recorded against a real model and a real device (WP11). */
+    /** Recorded from a run with a real model on an emulator. */
     @SerialName("live")
     LIVE,
 }
@@ -79,7 +79,7 @@ data class ScenarioTask(
 /**
  * The policy rules a fixture's verdicts came from. Replay requires both to be what it runs with
  * ([PolicyPins.current]): a fixture judged by other rules is stale and is refreshed, which
- * rewrites this pin. Until the run's rules are in the log (WP09), they are pinned here.
+ * rewrites this pin.
  *
  * @property rulesVersion `PolicyTuning.RULES_VERSION` at recording time, >= 1.
  * @property tuning every `PolicyTuning` field, by name ([PolicyPins.values]), so a changed

@@ -145,17 +145,22 @@ internal class HardRules(
      * (its window, or the whole screen when the window is unknown) stops, clears, disables or
      * uninstalls an app. Each control is checked with its own risk; the target with the intent's.
      * When the intent names no target because its risk comes from where the step may reach no
-     * element (a button only drawn), the riskiest control it may reach is checked with the
-     * intent's risk instead: what is drawn beside it is taken to be in its dialog.
+     * element (a button only drawn), every control it may reach is checked with the intent's risk
+     * instead: which of their dialogs the drawn button is in is not known, so it may be in any.
+     * A step that may activate no control and names none (reading the screen) confirms nothing.
      */
     private fun confirmsManaging(
         reached: Assessment?,
         intent: ActionIntent,
         screen: ScreenSnapshot,
     ): Boolean {
-        val each =
-            reached?.reached.orEmpty().map { it.element to it.risk?.kind } +
-                listOfNotNull((intent.target ?: reached?.riskiest)?.let { it to intent.kind })
+        val named =
+            when {
+                intent.target != null -> listOf(intent.target)
+                reached != null -> reached.candidates
+                else -> emptyList()
+            }
+        val each = reached?.reached.orEmpty().map { it.element to it.risk?.kind } + named.map { it to intent.kind }
         return each.any { (element, kind) ->
             (kind == IntentKind.DELETE || reading.lexicon.isGeneric(Elements.label(element, screen))) &&
                 settings.dialogManages(element, screen)

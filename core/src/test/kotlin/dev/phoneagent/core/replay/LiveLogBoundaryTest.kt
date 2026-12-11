@@ -12,12 +12,12 @@ import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /**
- * The edges of what a live import reads (WP11 design §7.2): `live.json` in the one layout
- * [LiveManifest.encode] writes, so a duplicate field, a missing one (`device.apps` included) and
- * an empty object for one with defaults are refused at their first difference, and bytes that are
- * not UTF-8 where they start (a replacement character as such is a character); the import
- * directory and its files as they are, never through a link: the directory a directory, `live.json`
- * and `session.jsonl` regular files, `blobs/` a directory of regular files named by their SHA-256.
+ * The edges of what a live import reads: `live.json` in the one layout [LiveManifest.encode]
+ * writes, so a duplicate field, a missing one (`device.apps` included) and an empty object for one
+ * with defaults are refused at their first difference, and bytes that are not UTF-8 where they
+ * start (a replacement character as such is a character); the import directory and its files as
+ * they are, never through a link: the directory a directory, `live.json` and `session.jsonl`
+ * regular files, `blobs/` a directory of regular files named by their SHA-256.
  */
 class LiveLogBoundaryTest {
     @TempDir
@@ -66,13 +66,13 @@ class LiveLogBoundaryTest {
         val surface = "\"device\": {\"surface\": {\"displayId\": 7, \"kind\": \"AGENT\"}}"
         val cells =
             mapOf(
-                // Codex a2-r1: the decoder kept the last one.
+                // The decoder would keep the last value of a repeated field.
                 "pool twice" to
                     manifestCell({ it.replace(pool, "\"pool\": \"heldout\",\n    $pool") }) { it.indexOf("heldout") },
-                // Codex a2-r1: device.apps (R4) has a default, and must be given all the same.
+                // device.apps has a default, and must be given all the same.
                 "device.apps missing" to
                     manifestCell({ it.replace(apps, "") }) { it.indexOf(packages) + packages.length },
-                // fix05 a2-r1 R2: assembly as an empty object, device with only its surface.
+                // Assembly as an empty object, device with only its surface.
                 "assembly empty, device only its surface" to
                     manifestCell({ it.replace(assembly, "\"assembly\": {}").replace(device, surface) }) {
                         it.indexOf("\"assembly\": {}") + "\"assembly\": {".length

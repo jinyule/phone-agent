@@ -15,7 +15,7 @@ import java.nio.file.attribute.PosixFilePermissions
 /**
  * `phoneagent.session-replay` with a live import, in a real clone laid out as this repository
  * (`core/src/main`, `eval/`, `docs/`): what git finds about the commit `live.json` names reaches
- * the test task as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges` (WP11 design §7.2).
+ * the test task as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges`.
  */
 class LiveBuildSourceTest {
     @TempDir

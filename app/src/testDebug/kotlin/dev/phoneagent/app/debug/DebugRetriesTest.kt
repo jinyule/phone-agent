@@ -1,11 +1,15 @@
 package dev.phoneagent.app.debug
 
+import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.openai.ResponsesQuirks
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -23,6 +27,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.math.BigInteger
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The retry count the debug model configuration saves for the app's tasks. */
 class DebugRetriesTest {
@@ -79,17 +86,49 @@ class DebugRetriesTest {
     @Test
     fun aFingerprintIsOfTheWholeSettings() {
         val settings = SettingsFixtures.settings()
+        val encoded = ModelSettingsFile.encode(settings).toByteArray(Charsets.UTF_8)
+        val expected =
+            BigInteger(1, MessageDigest.getInstance("SHA-256").digest(encoded))
+                .toString(HEX)
+                .padStart(FINGERPRINT_DIGITS, '0')
+        assertEquals(expected, fingerprintOf(settings))
         assertEquals(FINGERPRINT, fingerprintOf(settings))
         assertTrue(FINGERPRINT, Regex("[0-9a-f]{64}").matches(FINGERPRINT))
         val provider = settings.providers.single()
         val profile = provider.profile
         val elsewhere = provider.copy(profile = profile.copy(baseUrl = "https://example.com/v1"))
         val headed = provider.copy(profile = profile.copy(headers = mapOf("X-Case" to "1")))
+        val rekeyed =
+            provider.copy(
+                profile = profile.copy(credential = Credential.ApiKey(SecretRef("api-key/deepseek/11223344"))),
+            )
+        val rewired =
+            provider.copy(
+                wire = provider.wire.copy(responses = ResponsesQuirks(includeEncryptedReasoning = false)),
+            )
+        val resized =
+            provider.copy(
+                models =
+                    provider.models.map {
+                        it.copy(capabilities = it.capabilities.copy(contextTokens = OTHER_CONTEXT_TOKENS))
+                    },
+            )
+        val seeing =
+            provider.copy(
+                models =
+                    provider.models.map {
+                        it.copy(capabilities = it.capabilities.copy(vision = !it.capabilities.vision))
+                    },
+            )
         val others =
             listOf(
                 settings.copy(roles = mapOf(ModelRole.MAIN to RoleBinding(profile.id, ModelId("other-model")))),
                 settings.copy(providers = listOf(elsewhere)),
                 settings.copy(providers = listOf(headed)),
+                settings.copy(providers = listOf(rekeyed)),
+                settings.copy(providers = listOf(rewired)),
+                settings.copy(providers = listOf(resized)),
+                settings.copy(providers = listOf(seeing)),
             )
         assertEquals(others.size, others.map(::fingerprintOf).toSet().size)
         assertTrue(others.none { fingerprintOf(it) == FINGERPRINT })
@@ -198,15 +237,24 @@ class DebugRetriesTest {
                 }
             }
             withTimeout(WAIT_MS) { inside.await() }
+            val modelsRead = AtomicBoolean(false)
             supervisorScope {
                 // A task that read the file now would see the mark and be refused: that ends it early too.
                 val task =
-                    async { DebugRetries(File(file.path)).withCount({ "models" }) { SettingsFixtures.settings() } }
+                    async {
+                        DebugRetries(File(file.path)).withCount({
+                            modelsRead.set(true)
+                            "models"
+                        }) { SettingsFixtures.settings() }
+                    }
                 withTimeoutOrNull(EARLY_MS) { task.join() }
                 val early = task.isCompleted
+                val readEarly = modelsRead.get()
                 letGo.complete(Unit)
                 assertFalse("a task read the count while a request ran", early)
+                assertFalse("a task read the models while a request ran", readEarly)
                 assertEquals("models" to COUNT, withTimeout(WAIT_MS) { task.await() })
+                assertTrue(modelsRead.get())
             }
         }
     }
@@ -217,6 +265,9 @@ class DebugRetriesTest {
         const val OTHER = 2
         const val WAIT_MS = 10_000L
         const val EARLY_MS = 300L
+        const val HEX = 16
+        const val FINGERPRINT_DIGITS = 64
+        const val OTHER_CONTEXT_TOKENS = 128_000
         val NOT_SAVED: SetupOutcome = SetupOutcome.SettingsBroken
         val SAVED: SetupOutcome = SetupOutcome.Saved(SettingsFixtures.settings(), emptyList())
         val FINGERPRINT = fingerprintOf(SettingsFixtures.settings())

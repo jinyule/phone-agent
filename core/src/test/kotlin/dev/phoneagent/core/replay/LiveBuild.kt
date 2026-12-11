@@ -1,8 +1,8 @@
 package dev.phoneagent.core.replay
 
 /**
- * What the `phoneagent.session-replay` convention found with git about the build a live import
- * ran (WP11 design §7.2), given to the test JVM as [SnapshotMode.LIVE_COMMIT_PROPERTY] and
+ * What the `phoneagent.session-replay` convention found with git about the build a live import ran,
+ * given to the test JVM as [SnapshotMode.LIVE_COMMIT_PROPERTY] and
  * [SnapshotMode.LIVE_CORE_CHANGES_PROPERTY]. The test JVM runs no git; it only judges ([refusal]).
  *
  * @property commit the commit the convention read from `live.json`.

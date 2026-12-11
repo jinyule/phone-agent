@@ -34,10 +34,10 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * What a refusal of the live import says (WP11 design §7.2): where (a line and column, a seq, a
- * path of the manifest's own fields) and a fixed reason; never the input's text, its field names,
- * anything of a parser's or a script's message, the import's name or directory, or a key. Each
- * cell puts a synthetic marker where the refusal is; the marker must not come back.
+ * What a refusal of the live import says: where (a line and column, a seq, a path of the manifest's
+ * own fields) and a fixed reason; never the input's text, its field names, anything of a parser's
+ * or a script's message, the import's name or directory, or a key. Each cell puts a synthetic
+ * marker where the refusal is; the marker must not come back.
  */
 class LiveLogMessagesTest {
     @TempDir
@@ -303,8 +303,8 @@ class LiveLogMessagesTest {
 
     @Test
     fun `no piece of a long key spelled in the log comes back`() {
-        // fix05 a2-r1 K2b: a parser's excerpt of the line, cut short, held a piece of the key that
-        // redaction cannot see.
+        // A parser's excerpt of the line, cut short, can hold a piece of the key that redaction
+        // cannot see.
         val filler = "张".repeat(300)
         val spelled = "${BS}u006e" + LONG_KEY.drop(1)
         val leaked =
