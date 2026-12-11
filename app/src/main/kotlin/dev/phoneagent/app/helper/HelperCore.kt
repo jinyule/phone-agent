@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.RemoteException
 import android.view.Surface
 import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.ProbeKeys
 import java.io.IOException
 
@@ -19,8 +20,16 @@ import java.io.IOException
  */
 @Suppress("TooManyFunctions") // One function per IPrivilegedCore capability the app uses.
 internal interface HelperCore {
-    /** The helper's process. Another pid is another helper: displays and tasks of this one are not its. */
+    /** The helper's process. */
     val pid: Int
+
+    /**
+     * The helper's connection, compared by identity ([isSameHelper]): every answer of
+     * [HelperSource.current] while this helper is connected has the same one, also when it hands
+     * off again, and a helper that replaces it has another, also with the same [pid]. Another
+     * connection is another helper: displays and tasks of this one are not its.
+     */
+    val connection: Any
 
     /** `probe()`: builds a small display of the helper's own, injects one tap there, releases it. */
     fun probe(): ProbeReport
@@ -89,11 +98,29 @@ internal interface HelperCore {
         keyCode: Int,
     ): Boolean
 
-    /** `setAudioMuted` for [packageName]. */
+    /** `setAudioMuted` for [packageName]: what the helper says it did to the package's sound. */
     fun setAudioMuted(
         packageName: String,
         muted: Boolean,
-    ): Boolean
+    ): MuteAnswer
+}
+
+/** What the helper says a mute or an unmute did to a package's sound. */
+internal enum class MuteAnswer {
+    /** Done: the mode the helper wrote is the one it read back (an unmute with nothing to undo too). */
+    DONE,
+
+    /** Nothing changed, and the helper knows it: it refused, or its write failed and was read back unchanged. */
+    NOT_DONE,
+
+    /**
+     * Nothing changed although the write reported success: the system dropped it. This phone does not
+     * let the helper mute apps (a vivo phone does so).
+     */
+    IGNORED,
+
+    /** It may have changed or not: the helper could not read it back, or does not say. */
+    UNCERTAIN,
 }
 
 /**
@@ -151,6 +178,9 @@ internal data class ProbeReport(
     }
 }
 
+/** Whether [other] is this same helper: the same connection ([HelperCore.connection]); never no helper. */
+internal fun HelperCore.isSameHelper(other: HelperCore?): Boolean = other?.connection === connection
+
 /** [HelperSource] over the app's [HelperClient]. */
 internal class ClientHelperSource(
     private val client: HelperClient,
@@ -170,6 +200,12 @@ internal class AidlHelperCore(
     private val core: IPrivilegedCore,
     override val pid: Int,
 ) : HelperCore {
+    /**
+     * The helper's Binder, by which [HelperClient] tells a helper that replaces this one from this
+     * one handing off again: each handoff gives another interface over it ([IPrivilegedCore.asBinder]).
+     */
+    override val connection: Any get() = core.asBinder()
+
     override fun probe(): ProbeReport = ProbeReport.of(call("probe") { core.probe() } ?: Bundle())
 
     override fun createDisplay(
@@ -220,10 +256,20 @@ internal class AidlHelperCore(
         keyCode: Int,
     ): Boolean = call("injectKey") { core.injectKey(displayId, keyCode) }
 
+    /**
+     * The helper's [MuteResult] as the [MuteAnswer] it names; a number this app does not know is
+     * [MuteAnswer.UNCERTAIN], the one that assumes nothing.
+     */
     override fun setAudioMuted(
         packageName: String,
         muted: Boolean,
-    ): Boolean = call("setAudioMuted") { core.setAudioMuted(packageName, muted) }
+    ): MuteAnswer =
+        when (call("setAudioMuted") { core.setAudioMuted(packageName, muted) }) {
+            MuteResult.DONE -> MuteAnswer.DONE
+            MuteResult.NOT_DONE -> MuteAnswer.NOT_DONE
+            MuteResult.IGNORED -> MuteAnswer.IGNORED
+            else -> MuteAnswer.UNCERTAIN
+        }
 
     private companion object {
         /** `UserHandle.USER_CURRENT`; the helper takes it as its own user. */

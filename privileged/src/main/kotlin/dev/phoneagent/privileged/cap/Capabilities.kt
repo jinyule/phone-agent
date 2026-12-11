@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Surface
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.GrantResult
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.StartResult
 import dev.phoneagent.privileged.TaskOnTop
@@ -67,10 +68,11 @@ internal interface InputCaps {
 
 /** App-wide changes: muting an app, granting the app its one permission. */
 internal interface SystemCaps {
+    /** What the mute or unmute did, a [MuteResult]. */
     fun setAudioMuted(
         pkg: String?,
         muted: Boolean,
-    ): Boolean
+    ): Int
 
     fun grantSelf(permission: String?): Int
 }
@@ -88,11 +90,20 @@ internal interface Capabilities {
     fun probe(): Bundle
 
     /**
-     * Undoes everything held for the app: mutes, displays, task ownership. Every kind and every
+     * Undoes everything held for the app: mutes, displays (after returning to the main screen the
+     * tasks on them that were seen elsewhere), task ownership. Every kind and every
      * resource within it is released on its own: a failure is logged, the rest still go, and the
      * resource that failed is kept for the next call. Returns what was released. Never throws.
      */
     fun releaseAll(): String
+
+    /**
+     * The helper has begun to exit (the app asked it to shut down, or the lifecycle is leaving):
+     * from now on nothing is taken that [releaseAll] would have to undo, so a mute is refused;
+     * unmutes and [releaseAll] go on. Called before the last [releaseAll]. Returns once a mute,
+     * unmute or restore under way is done. Never throws.
+     */
+    fun beginShutdown()
 }
 
 /** The app the helper serves: its package and uid. */
@@ -134,7 +145,8 @@ internal class AndroidCapabilities(
 ) : Capabilities {
     private val bridge = platform.bridge
     private val virtualDisplays = VirtualDisplays(bridge, platform.sdkInt, releaseDisplay = platform.releaseDisplay)
-    private val taskTable = TaskTable(bridge, platform.commands)
+    private val origins = TaskOrigins { virtualDisplays.held }
+    private val taskTable = TaskTable(bridge, platform.commands, origins::beginRead)
     private val ownership = TaskOwnership()
     private val injector = InputInjector(bridge, virtualDisplays)
     private val launcher = Launcher(platform, context, app, virtualDisplays, taskTable, ownership)
@@ -152,6 +164,9 @@ internal class AndroidCapabilities(
             ): Int = virtualDisplays.create(surface, width, height, dpi)
 
             override fun releaseDisplay(displayId: Int) {
+                // Only a display the helper holds, usable or waiting for cleanup, has its tasks returned:
+                // the main screen and other displays are not released, so their tasks stay where they are.
+                if (displayId in virtualDisplays.held) returnToMain(setOf(displayId))
                 virtualDisplays.release(displayId)
             }
         }
@@ -199,7 +214,7 @@ internal class AndroidCapabilities(
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean = ops.setAudioMuted(pkg, muted)
+            ): Int = ops.setAudioMuted(pkg, muted).result
 
             override fun grantSelf(permission: String?): Int = ops.grantSelf(permission)
         }
@@ -243,12 +258,22 @@ internal class AndroidCapabilities(
         taskId: Int,
         displayId: Int,
     ): Boolean {
-        val refusal =
+        val heldBeforeTheRead = virtualDisplays.held
+        val rows =
             try {
-                ownership.refuse(taskId, displayId, taskTable.rows(), virtualDisplays.ids(), watch.spilled())
+                taskTable.rows()
             } catch (e: CapabilityUnavailable) {
                 Log.e(TAG, "moveTask failed", e)
+                null
+            }
+        // As they were at the read, taken before and after it: a display the agent held at either
+        // time still counts as the agent's, also one released while the list was taken or during the move.
+        val agentDisplays = heldBeforeTheRead + virtualDisplays.held
+        val refusal =
+            if (rows == null) {
                 "the task list is unreadable"
+            } else {
+                ownership.refuse(taskId, displayId, rows, virtualDisplays.ids(), watch.spilled())
             }
         return if (refusal != null) {
             Log.w(TAG, "moveTask refused: $refusal")
@@ -256,16 +281,76 @@ internal class AndroidCapabilities(
         } else {
             // A task handed to the user stays ours, so it can be taken back.
             ownership.remember(taskId)
-            taskTable.moveToDisplay(taskId, displayId)
+            val fromOutside = rows?.firstOrNull { it.taskId == taskId }?.displayId !in agentDisplays
+            taskTable.moveToDisplay(taskId, displayId).also { moved ->
+                // Brought onto an agent display from off them by the helper: the agent's, not the user's.
+                if (moved && displayId != TaskRow.MAIN_DISPLAY && fromOutside) origins.forget(taskId)
+            }
         }
     }
+
+    /**
+     * Moves the tasks of [displayIds] that a read saw on another display back to the main screen
+     * ([TaskOrigins]), from one read of the list made while the displays are still held. Nothing
+     * here stops the release that follows: a list it cannot read (null), or a task it cannot move,
+     * is logged and left to go with its display. No displays, nothing to return: the list is not read.
+     */
+    private fun returnToMain(displayIds: Set<Int>): Returned? =
+        if (displayIds.isEmpty()) Returned(0, 0) else readAndReturn(displayIds)
+
+    /** [returnToMain] for one display or more. */
+    private fun readAndReturn(displayIds: Set<Int>): Returned? {
+        val read = readOrNull()
+        if (read == null) {
+            Log.e(TAG, "tasks of display ${displayIds.joinToString()} not returned")
+            return null
+        }
+        val returned =
+            returnTasks(
+                read.rows,
+                displayIds,
+                origins,
+                { taskTable.returnToMain(it, read.tokens[it]) },
+            ) { message, e ->
+                Log.w(TAG, message, e)
+            }
+        if (returned.moved + returned.failed > 0) Log.i(TAG, "tasks returned to the main screen: $returned")
+        return returned
+    }
+
+    /** One read of the task list, or null when it cannot be read. */
+    @Suppress("TooGenericExceptionCaught") // A list torn while it is read throws whatever the list throws.
+    private fun readOrNull(): TaskRead? =
+        try {
+            taskTable.read()
+        } catch (e: CapabilityUnavailable) {
+            Log.e(TAG, "the task list is unreadable", e)
+            null
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "the task list is unreadable", e)
+            null
+        }
 
     override fun releaseAll(): String =
         releaseSteps(
             "mutes restored" to ops::unmuteAll,
+            "tasks returned to the main screen" to {
+                returnToMain(virtualDisplays.held) ?: "none, the task list is unreadable"
+            },
             "displays released" to virtualDisplays::releaseAll,
-            "tasks forgotten" to ownership::clear,
+            "tasks forgotten" to {
+                // A display whose release failed waits for the next releaseAll, which still returns its tasks.
+                if (virtualDisplays.held.isEmpty()) origins.clear()
+                // Cleared even then: ownership only decides whether moveTask refuses, and what goes back
+                // is decided by origins alone. Kept, it would let the next session move a task handed
+                // to the user off the main screen.
+                ownership.clear()
+            },
         )
+
+    override fun beginShutdown() {
+        ops.refuseMutes()
+    }
 
     companion object {
         private const val TAG = "PhoneAgentHelper"
@@ -355,7 +440,7 @@ internal class NoCapabilities(
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean = false
+            ): Int = MuteResult.NOT_DONE
 
             override fun grantSelf(permission: String?): Int = GrantResult.FAILED
         }
@@ -363,6 +448,9 @@ internal class NoCapabilities(
     override fun probe(): Bundle = throw PrivilegedError.notImplemented("probe ($reason)")
 
     override fun releaseAll(): String = "nothing (capabilities unavailable: $reason)"
+
+    /** Nothing can be muted here, so there is nothing to refuse. */
+    override fun beginShutdown(): Unit = Unit
 
     private companion object {
         const val TAG = "PhoneAgentHelper"

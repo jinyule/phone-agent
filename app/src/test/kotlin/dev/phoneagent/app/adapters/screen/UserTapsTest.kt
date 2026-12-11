@@ -2,6 +2,8 @@ package dev.phoneagent.app.adapters.screen
 
 import android.view.accessibility.AccessibilityEvent
 import dev.phoneagent.app.adapters.screen.SpillJudge.Tap
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.MainArrival
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -73,9 +75,13 @@ class UserTapsTest {
         seq = seq,
     )
 
+    /** The helper the arrivals are read from, and a new one that got its pid. */
+    private val old = FakeHelperCore(pid = HELPER)
+    private val samePid = FakeHelperCore(pid = HELPER)
+
     private fun launched(
         arrival: MainArrival,
-        helper: Int = HELPER,
+        helper: HelperCore = old,
     ) = taps.launchedForUser(arrival, helper, VALID_MS)
 
     @Test
@@ -165,10 +171,10 @@ class UserTapsTest {
     fun theSameNumberFromAnotherHelperIsAnotherArrival() {
         // A helper that starts again numbers from 0 again; this record outlives it.
         taps.ownLaunch(1_000, SETTINGS)
-        launched(arrival(5), helper = HELPER)
+        launched(arrival(5), helper = old)
 
-        assertEquals(false, launched(arrival(5, at = 1_500, task = 9), helper = HELPER + 1))
-        assertEquals(true, launched(arrival(5), helper = HELPER))
+        assertEquals(false, launched(arrival(5, at = 1_500, task = 9), helper = FakeHelperCore(pid = HELPER + 1)))
+        assertEquals(true, launched(arrival(5), helper = old))
     }
 
     @Test
@@ -184,26 +190,27 @@ class UserTapsTest {
                 "another app 60 s later" to arrival(0, at = 1_000 + 60_000, pkg = CHAT),
                 "the same app an hour later" to arrival(0, at = 1_000 + HOUR_MS),
                 "another app within the time" to arrival(0, at = 1_500, pkg = CHAT),
-            ).mapValues { (_, it) -> launched(it) }
+                "the same app within the time" to arrival(0, at = 1_500, task = 9),
+            ).mapValues { (_, it) -> launched(it, helper = samePid) }
 
         assertEquals(answers.mapValues { false }, answers)
         assertEquals("the arrival matched, read again", true, launched(arrival(0)))
     }
 
     @Test
-    fun anAcceptedSeamANewHelperWithTheOldPidWithinTheTimeAStartIsGivenIsTakenForTheOldOne() {
-        // An accepted gap, pinned as it is: the old helper's arrival 0 of Chat is matched with the
-        // start at 1000. A new helper got the old one's pid and numbers from 0 again; its 0, of
-        // Chat at 1500, still fits that start, so it is taken for the old one, and the start at
-        // 1400 is left to vouch for the next task of Chat. Telling the two apart needs the helper
-        // connection's identity (a todo).
+    fun aNewHelperWithTheOldPidWithinTheTimeAStartIsGivenIsNotTakenForTheOldOne() {
+        // The old helper's arrival 0 of Chat is matched with the start at 1000. A new helper got
+        // the old one's pid and numbers from 0 again; its 0, of Chat at 1500, also fits that start,
+        // but it is another arrival: the start at 1400 vouches for it, and none is left for the
+        // next task of Chat.
         taps.ownLaunch(1_000, CHAT)
-        val old = launched(arrival(0, at = 1_200, pkg = CHAT))
+        val first = launched(arrival(0, at = 1_200, pkg = CHAT))
         taps.ownLaunch(1_400, CHAT)
-        val newFirst = launched(arrival(0, at = 1_500, pkg = CHAT, task = 9))
-        val newSecond = launched(arrival(1, at = 1_800, pkg = CHAT, task = 10))
+        val newFirst = launched(arrival(0, at = 1_500, pkg = CHAT, task = 9), helper = samePid)
+        val newSecond = launched(arrival(1, at = 1_800, pkg = CHAT, task = 10), helper = samePid)
 
-        assertEquals(listOf(true, true, true), listOf(old, newFirst, newSecond))
+        assertEquals(listOf(true, true, false), listOf(first, newFirst, newSecond))
+        assertEquals("the old arrival, read again", true, launched(arrival(0, at = 1_200, pkg = CHAT)))
     }
 
     @Test
@@ -241,13 +248,17 @@ class UserTapsTest {
         // helper got the same pid and numbers from 0. This app starts Chat for the user: Chat's
         // first arrival is the new helper's 0, then another task of Chat.
         taps.ownLaunch(1_000, SETTINGS)
-        val old = launched(arrival(0))
+        val before = launched(arrival(0))
         taps.ownLaunch(1_000 + HOUR_MS, CHAT)
-        val first = launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT))
-        val next = launched(arrival(1, at = 1_000 + HOUR_MS + 300, pkg = CHAT, task = 9))
+        val first = launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT), helper = samePid)
+        val next = launched(arrival(1, at = 1_000 + HOUR_MS + 300, pkg = CHAT, task = 9), helper = samePid)
 
-        assertEquals(listOf(true, true, false), listOf(old, first, next))
-        assertEquals("the new arrival, read again", true, launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT)))
+        assertEquals(listOf(true, true, false), listOf(before, first, next))
+        assertEquals(
+            "the new arrival, read again",
+            true,
+            launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT), helper = samePid),
+        )
     }
 
     @Test

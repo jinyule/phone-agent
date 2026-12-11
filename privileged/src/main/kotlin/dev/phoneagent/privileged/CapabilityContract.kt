@@ -25,7 +25,9 @@ public object StartResult {
     /**
      * Started, but the requested cold start was downgraded: nothing was force-stopped, because the
      * app has tasks elsewhere, or (protocol 14) the task list was read at its limit, so it may have
-     * tasks the system left out. In protocol 14 the intent of the second case went without
+     * tasks the system left out; or the force-stop was tried and did not succeed (`am force-stop`
+     * failed, could not run or timed out), so the app may or may not have been stopped. Either way
+     * the app was then started as asked. In protocol 14 the intent of the second case went without
      * `FLAG_ACTIVITY_CLEAR_TASK`; from protocol 15 it goes as the app sent it, as in the first
      * case: a start no longer reuses a task on another display (see [TASK_ELSEWHERE]), so the flag
      * can only clear a task of the app on this agent display. It is a request: a start that lands
@@ -98,6 +100,32 @@ public object GrantResult {
 
     /** The grant failed or could not be confirmed; the reason is in logcat. */
     public const val FAILED: Int = 2
+}
+
+/**
+ * Result of `IPrivilegedCore.setAudioMuted` (protocol 17; before, a boolean that was true only for
+ * [DONE]): what the mute or unmute did to the package's `PLAY_AUDIO` app-op, as the helper read it
+ * back after the command, whatever the command's exit status said.
+ */
+public object MuteResult {
+    /** The mode read back is the one written; for an unmute, also when this helper had nothing to restore. */
+    public const val DONE: Int = 0
+
+    /**
+     * Nothing changed and the helper knows why: not an installed package, the mode before could not
+     * be recorded, a mute once the helper has begun to shut down, or a command that failed with the
+     * mode read back as before.
+     */
+    public const val NOT_DONE: Int = 1
+
+    /**
+     * The command reported success, but the mode read back is still the one before: the system
+     * dropped the write (a vivo phone does so for the shell user's `PLAY_AUDIO` writes).
+     */
+    public const val IGNORED: Int = 2
+
+    /** The mode could not be read back, or it is neither the one written nor the one before. */
+    public const val UNCERTAIN: Int = 3
 }
 
 /**

@@ -29,6 +29,9 @@ internal class LifecycleDriver(
         /** The package is still installed with the pinned uid and certificate. */
         fun appGenuine(): Boolean
 
+        /** The core refuses mutes from now on; called before the last [releaseAll] of an exit. Never throws. */
+        fun beginShutdown()
+
         /** `releaseAll()` on the core. A RuntimeException is logged and does not stop the lifecycle. */
         fun releaseAll()
 
@@ -83,6 +86,10 @@ internal class LifecycleDriver(
 
             is Effect.SchedulePackageCheck -> {
                 handler.postDelayed({ dispatch(Event.PackageChecked(effect.check, host.appGenuine())) }, effect.delayMs)
+            }
+
+            Effect.BeginShutdown -> {
+                host.beginShutdown()
             }
 
             Effect.ReleaseAll -> {

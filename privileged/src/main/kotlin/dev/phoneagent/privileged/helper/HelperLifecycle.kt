@@ -15,6 +15,9 @@ package dev.phoneagent.privileged.helper
  *   [packageCheckMs] while [State.Orphaned] or [State.Idle] (nothing else notices an uninstall
  *   then). Entering those states from any other state starts a new chain of checks, which goes on
  *   from Orphaned to Idle; a check from an older chain is ignored.
+ * - every exit first begins the shutdown (the core refuses mutes from then on), then releases
+ *   everything, so nothing is muted after the last release; releasing while the helper stays
+ *   (the grace) refuses nothing.
  *
  * Not thread-safe: the caller feeds events from a single thread and runs the returned effects
  * in order. `toString` of states, outcomes and effects never contains a nonce, so they can be logged.
@@ -168,6 +171,9 @@ internal class HelperLifecycle(
             val check: Int,
             val delayMs: Long,
         ) : Effect
+
+        /** The exit has begun: the core refuses mutes from now on (`Capabilities.beginShutdown`). */
+        data object BeginShutdown : Effect
 
         /** `releaseAll()` on the core. */
         data object ReleaseAll : Effect
@@ -333,7 +339,7 @@ internal class HelperLifecycle(
         why: String,
     ): List<Effect> {
         state = State.Exited
-        return listOf(Effect.ReleaseAll, Effect.Exit(code, why))
+        return listOf(Effect.BeginShutdown, Effect.ReleaseAll, Effect.Exit(code, why))
     }
 
     companion object {

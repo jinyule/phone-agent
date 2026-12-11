@@ -25,10 +25,14 @@ import dev.phoneagent.privileged.cap.Capabilities
  *
  * An exception the wire cannot carry (see [carried]) would end the transaction without a reply,
  * which the Proxy reads as success and a zero result (display 0, StartResult.OK,
- * GrantResult.GRANTED). Past the uid guard, such an exception is logged and replaced by an
+ * GrantResult.GRANTED, MuteResult.DONE). Past the uid guard, such an exception is logged and replaced by an
  * IllegalStateException that names it.
  *
- * [onShutdown] runs on the Binder thread and must only schedule the exit.
+ * `shutdown()` first makes [capabilities] refuse mutes ([Capabilities.beginShutdown]), so a mute
+ * that comes after it, before the lifecycle gets to its release, is not taken. That refusal waits
+ * for a mute, unmute or restore under way to be done, so `shutdown()` holds its Binder thread as
+ * long (each `appops` command bounded by its own timeout). [onShutdown] then runs on the Binder
+ * thread and must only schedule the exit.
  */
 @Suppress("TooManyFunctions") // One override per IPrivilegedCore method; each is a one-line delegation.
 internal class PrivilegedCore(
@@ -84,6 +88,7 @@ internal class PrivilegedCore(
 
     override fun shutdown() {
         Log.i(TAG, "shutdown requested")
+        capabilities.beginShutdown()
         onShutdown()
     }
 
@@ -131,7 +136,7 @@ internal class PrivilegedCore(
     override fun setAudioMuted(
         pkg: String?,
         muted: Boolean,
-    ): Boolean = capabilities.system.setAudioMuted(pkg, muted)
+    ): Int = capabilities.system.setAudioMuted(pkg, muted)
 
     override fun grantSelf(permission: String?): Int = capabilities.system.grantSelf(permission)
 

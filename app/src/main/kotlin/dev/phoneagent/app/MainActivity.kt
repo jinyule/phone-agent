@@ -43,6 +43,7 @@ import dev.phoneagent.app.server.ToolServerService
 import dev.phoneagent.app.ui.chat.ChatActions
 import dev.phoneagent.app.ui.chat.ChatScreen
 import dev.phoneagent.app.ui.chat.ChatViewModel
+import dev.phoneagent.app.ui.chat.MuteHint
 import dev.phoneagent.app.ui.chat.MutedApps
 import dev.phoneagent.app.ui.computer.ComputerScreen
 import dev.phoneagent.app.ui.computer.ComputerViewModel
@@ -198,10 +199,10 @@ private fun AppRoot(
 }
 
 /**
- * The chat, under a line naming the apps a lost agent display may have left muted. The first
- * command asks for the notification permission (API 33+) where it is not granted: the task's
- * notification is how the user reaches it, Stop included, while the agent drives the screen. The
- * task runs whatever the answer.
+ * The chat, under a line naming the apps an agent display may have left muted, and saying when this
+ * phone does not let the helper mute apps. The first command asks for the notification permission
+ * (API 33+) where it is not granted: the task's notification is how the user reaches it, Stop
+ * included, while the agent drives the screen. The task runs whatever the answer.
  */
 @Composable
 private fun ChatDestination(
@@ -209,7 +210,7 @@ private fun ChatDestination(
     onModels: () -> Unit,
 ) {
     val view by viewModel.view.collectAsStateWithLifecycle()
-    val muted by viewModel.muted.collectAsStateWithLifecycle(emptyList())
+    val muted by viewModel.muted.collectAsStateWithLifecycle(MuteHint())
     val context = LocalContext.current
     // What is sent waits for the answer to the notification permission, so the dialog is gone before
     // the task looks at the screen; granted or not, it then goes.

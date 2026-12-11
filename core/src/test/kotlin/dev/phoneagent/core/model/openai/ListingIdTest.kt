@@ -1,6 +1,7 @@
 package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.model.openai.Kit.answerEveryRequestWith404
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueSse
 import kotlinx.coroutines.test.runTest
@@ -79,6 +80,8 @@ class ListingIdTest {
                 assertEquals(listed, result.candidateListed, "candidate #$n is compared with the ids as listed")
             }
             // A candidate holding the key would send it in the trial request: refused before any request.
+            // Whatever a regression would send is answered at once: it fails on the assertions, not on a wait.
+            server.answerEveryRequestWith404()
             val sent = server.requestCount
             val held = probe.testAndSave(profile, ModelId("$PLACEHOLDER:8b"), Kit.capabilities(), token = "pa-1")
             assertEquals(ProbeFailureReason.CREDENTIAL_IN_TRIAL, (held as? ProbeResult.Failed)?.reason)

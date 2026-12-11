@@ -272,11 +272,12 @@ private class MainDisplayWatch(
     private fun launchedForUser(
         userTaps: UserTaps?,
         arrival: MainArrival,
-    ): Boolean = userTaps?.launchedForUser(arrival, held.helper.pid, launchValidMs) == true
+    ): Boolean = userTaps?.launchedForUser(arrival, held.helper, launchValidMs) == true
 
     /**
      * The user took an app of the agent display onto the main one: its sound comes back, for what
-     * was muted when its task was moved back and what is on it now.
+     * was muted when its task was moved back and what is on it now, but for what a task still on
+     * the agent display uses, or all of it when the helper cannot tell that ([HeldDisplay.taken]).
      */
     private fun unmuteTaken(arrivals: List<MainArrival>) {
         arrivals

@@ -25,7 +25,11 @@ class PrivilegedCoreTest {
     private val writeSecureSettings = GrantSpec.WRITE_SECURE_SETTINGS
     private var shutdowns = 0
     private val caps = FakeCapabilities()
-    private val core = PrivilegedCore(appUid, caps) { shutdowns++ }
+    private val core =
+        PrivilegedCore(appUid, caps) {
+            shutdowns++
+            caps.calls += "lifecycle told"
+        }
 
     @After
     fun resetCaller() {
@@ -131,9 +135,10 @@ class PrivilegedCoreTest {
     }
 
     @Test
-    fun shutdownIsHandedToTheLifecycle() {
+    fun shutdownRefusesMutesBeforeItIsHandedToTheLifecycle() {
         core.shutdown()
         assertEquals(1, shutdowns)
+        assertEquals(listOf("beginShutdown()", "lifecycle told"), caps.calls)
     }
 
     @Test
@@ -182,7 +187,7 @@ class PrivilegedCoreTest {
         assertEquals(false, none.moveTask(1, 2))
         assertEquals(false, none.injectKey(2, 4))
         assertEquals(false, none.injectStroke(2, intArrayOf(1, 1), intArrayOf(1, 1), longArrayOf(0, 1)))
-        assertEquals(false, none.setAudioMuted("com.example", true))
+        assertEquals(MuteResult.NOT_DONE, none.setAudioMuted("com.example", true))
         assertEquals(GrantResult.FAILED, none.grantSelf(writeSecureSettings))
         assertEquals(TopTaskState.UNKNOWN, none.taskOnTop(2).state)
         listOf<() -> Any?>({ none.probe() }, { none.mainArrivals(0) }).forEach { call ->

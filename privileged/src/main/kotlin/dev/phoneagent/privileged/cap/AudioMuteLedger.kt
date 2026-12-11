@@ -101,10 +101,28 @@ internal class AudioMuteLedger(
          * package that had none is set to `allow`, because the audio system only plays when
          * `PLAY_AUDIO` is `allow`, and writing an explicit `default` would keep it silent.
          */
-        fun restoreMode(prior: String?): String = if (prior.isNullOrEmpty() || prior == DEFAULT) "allow" else prior
+        fun restoreMode(prior: String?): String = if (prior.isNullOrEmpty() || prior == DEFAULT) ALLOW else prior
 
         /** `appops get <pkg> PLAY_AUDIO` output to a mode; [DEFAULT] when the op is not set. */
-        fun parseMode(output: String): String = PLAY_AUDIO_MODE.find(output)?.groupValues?.get(1) ?: DEFAULT
+        fun parseMode(output: String): String = printedMode(output) ?: DEFAULT
+
+        /**
+         * Whether `appops get` [output] shows [mode] in effect: that mode printed, or, for `allow`,
+         * the op not set, which plays the same. A printed `default` is never `allow`: the audio
+         * system keeps an app whose mode is an explicit `default` silent.
+         */
+        fun shows(
+            output: String,
+            mode: String,
+        ): Boolean {
+            val printed = printedMode(output)
+            return printed == mode || (printed == null && mode == ALLOW)
+        }
+
+        /** The mode `appops get` [output] prints for `PLAY_AUDIO`; null when the op is not set. */
+        private fun printedMode(output: String): String? = PLAY_AUDIO_MODE.find(output)?.groupValues?.get(1)
+
+        private const val ALLOW = "allow"
 
         fun format(modes: Map<String, String>): String = modes.entries.joinToString("") { "${it.key} ${it.value}\n" }
 

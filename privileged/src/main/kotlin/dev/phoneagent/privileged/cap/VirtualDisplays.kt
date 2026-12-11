@@ -47,8 +47,20 @@ internal class VirtualDisplays(
     /** Displays whose release failed: never used again, released again by [releaseAll]; guarded by [lock]. */
     private val pending = LinkedHashMap<Int, VirtualDisplay>()
 
+    /**
+     * Displays taken out of [displays] or [pending] whose release has not finished yet; guarded by
+     * [lock]. One leaves only once it is released, or back in [pending] when that failed.
+     */
+    private val releasing = mutableSetOf<Int>()
+
     /** Display ids the helper owns and the app may use; displays waiting for cleanup are not among them. */
     fun ids(): Set<Int> = synchronized(lock) { displays.keys.toSet() }
+
+    /**
+     * Every display the helper holds: the usable ones ([ids]), those waiting for cleanup
+     * ([pendingCleanup]) and those being released, until their release is done.
+     */
+    val held: Set<Int> get() = synchronized(lock) { displays.keys + pending.keys + releasing }
 
     /** Displays the helper still has to release. No capability accepts them; [releaseAll] retries them. */
     val pendingCleanup: Set<Int> get() = synchronized(lock) { pending.keys.toSet() }
@@ -182,7 +194,10 @@ internal class VirtualDisplays(
      * result is false. A display that is not ours (any more) is true: nothing of it is left.
      */
     fun release(displayId: Int): Boolean {
-        val display = synchronized(lock) { displays.remove(displayId)?.display ?: pending.remove(displayId) }
+        val display =
+            synchronized(lock) {
+                (displays.remove(displayId)?.display ?: pending.remove(displayId))?.also { releasing += displayId }
+            }
         if (display == null) {
             Log.w(TAG, "releaseDisplay($displayId): not ours")
             return true
@@ -199,18 +214,22 @@ internal class VirtualDisplays(
     fun releaseAll(): Int {
         val all =
             synchronized(lock) {
-                (displays.map { (id, held) -> id to held.display } + pending.toList()).also {
+                (displays.map { (id, held) -> id to held.display } + pending.toList()).also { all ->
                     displays.clear()
                     pending.clear()
+                    all.mapTo(releasing) { (id, _) -> id }
                 }
             }
         return all.size - releaseOrSetAside(all).size
     }
 
-    /** Releases [all]; the ones that throw wait in [pending] and are returned. */
+    /** Releases [all]; the ones that throw wait in [pending] and are returned. None is [releasing] after. */
     private fun releaseOrSetAside(all: List<Pair<Int, VirtualDisplay>>): List<Pair<Int, VirtualDisplay>> {
         val failed = releaseEach(all, { (id, _) -> "display $id" }) { (_, display) -> releaseDisplay(display) }
-        synchronized(lock) { failed.forEach { (id, display) -> pending.putIfAbsent(id, display) } }
+        synchronized(lock) {
+            failed.forEach { (id, display) -> pending.putIfAbsent(id, display) }
+            all.forEach { (id, _) -> releasing -= id }
+        }
         return failed
     }
 

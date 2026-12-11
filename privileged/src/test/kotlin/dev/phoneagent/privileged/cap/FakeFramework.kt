@@ -11,7 +11,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.PixelFormat
 import android.media.ImageReader
+import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import android.view.InputEvent
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.privileged.IPrivilegedCore
@@ -75,6 +77,34 @@ internal class FakeActivityTaskManager {
         }
     }
 
+    /** Every `moveRootTaskToDisplay` that went through: the task and the display it went to, in order. */
+    val moved = mutableListOf<Pair<Int, Int>>()
+
+    /** Runs on each `moveRootTaskToDisplay` before it moves anything; throwing makes the call fail. */
+    var onMove: (taskId: Int, displayId: Int) -> Unit = { _, _ -> }
+
+    /** Moves the task to [displayId] in [tasks], as the system moves a root task. */
+    @Suppress("unused") // Signature of IActivityTaskManager.moveRootTaskToDisplay.
+    fun moveRootTaskToDisplay(
+        taskId: Int,
+        displayId: Int,
+    ) {
+        onMove(taskId, displayId)
+        moved += taskId to displayId
+        tasks.filter { it.taskId == taskId }.forEach {
+            TaskInfo::class.java
+                .getField(
+                    "displayId",
+                ).setInt(it, displayId)
+        }
+    }
+
+    /** What `getWindowOrganizerController` answers; null makes it throw, as a build without it would. */
+    var organizer: FakeWindowOrganizerController? = FakeWindowOrganizerController()
+
+    @Suppress("unused") // Signature of IActivityTaskManager.getWindowOrganizerController.
+    fun getWindowOrganizerController(): Any = organizer ?: error("no window organizer controller on this build")
+
     @Suppress("unused") // Signature of IActivityTaskManager.registerTaskStackListener.
     fun registerTaskStackListener(listener: Any?) {
         check(acceptsListener) { "no task stack listeners on this fake" }
@@ -106,6 +136,46 @@ internal class FakeActivityTaskManager {
         check(!startUnavailable) { "startActivityAsUser is not available on this build" }
         started += intent to userId
         return startResult
+    }
+}
+
+/** Stands in for `IWindowOrganizerController`: records each transaction it is asked to apply. */
+internal class FakeWindowOrganizerController {
+    /** Each transaction applied, as its hierarchy operations: `reorder <container> top|bottom`. */
+    val applied = mutableListOf<List<String>>()
+
+    /** Runs before a transaction is applied; throwing makes `applyTransaction` fail. */
+    var onApply: () -> Unit = {}
+
+    @Suppress("unused") // Signature of IWindowOrganizerController.applyTransaction.
+    fun applyTransaction(transaction: Any?) {
+        onApply()
+        val ops = transaction!!.javaClass.getMethod("getHierarchyOps").invoke(transaction) as List<*>
+        applied +=
+            ops.map { op ->
+                val type = op!!.javaClass
+                val container = type.getMethod("getContainer").invoke(op)
+                val toTop = type.getMethod("getToTop").invoke(op) as Boolean
+                "${opName(type.getMethod("getType").invoke(op) as Int)} $container ${if (toTop) "top" else "bottom"}"
+            }
+    }
+
+    private fun opName(type: Int): String = if (type == HIERARCHY_OP_TYPE_REORDER) "reorder" else "op $type"
+
+    companion object {
+        /** `WindowContainerTransaction.HierarchyOp.HIERARCHY_OP_TYPE_REORDER`. */
+        const val HIERARCHY_OP_TYPE_REORDER = 1
+
+        /** A `WindowContainerToken`, a hidden class, built the way the framework builds one, and its binder. */
+        fun windowToken(): Pair<Any, IBinder> {
+            val binder = Binder()
+            val stub = Class.forName("android.window.IWindowContainerToken\$Stub")
+            val token = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val type = Class.forName("android.window.WindowContainerToken")
+            val tokenInterface = Class.forName("android.window.IWindowContainerToken")
+            return type.getDeclaredConstructor(tokenInterface).apply { isAccessible = true }.newInstance(token) to
+                binder
+        }
     }
 }
 
@@ -267,16 +337,23 @@ internal class CapabilityHarness(
     /** Display ids whose release was attempted, in order, whether it worked or not. */
     val releaseAttempts = mutableListOf<Int>()
 
+    /** Runs on each `VirtualDisplay.release`, with the display's id, before it succeeds or fails. */
+    var onRelease: (Int) -> Unit = {}
+
     private val platform =
         Platform(bridge, sdkInt, commands, stateDir) { display ->
             releaseAttempts += display.display.displayId
+            onRelease(display.display.displayId)
             check(!releaseFails) { "releasing display ${display.display.displayId} failed" }
             display.release()
         }
     internal val capabilities = AndroidCapabilities.create(context, ServedApp(APP, APP_UID), platform)
     private val readers = mutableListOf<ImageReader>()
 
-    val wire = OverTheWire(PrivilegedCore(APP_UID, capabilities) {})
+    /** What `shutdown()` hands on to once the core has begun to shut down, as the helper posts it to its lifecycle. */
+    var onShutdown: () -> Unit = {}
+
+    val wire = OverTheWire(PrivilegedCore(APP_UID, capabilities) { onShutdown() })
 
     /** The helper as the app sees it. */
     val core: IPrivilegedCore = IPrivilegedCore.Stub.asInterface(wire)

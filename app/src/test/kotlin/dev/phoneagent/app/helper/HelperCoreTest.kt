@@ -9,6 +9,7 @@ import android.view.Surface
 import dev.phoneagent.privileged.ArrivalKeys
 import dev.phoneagent.privileged.GrantResult
 import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.PrivilegedProtocol
 import dev.phoneagent.privileged.ProbeKeys
@@ -103,6 +104,7 @@ class HelperCoreTest {
         var probeReply: Bundle? = null
         var arrivalsReply: Bundle? = Bundle()
         var topReply: TaskOnTop? = TaskOnTop()
+        var muteReply: Int = MuteResult.DONE
         val arrivalsAsked = ArrayList<Long>()
         val granted = ArrayList<String?>()
         var fail: Exception? = null
@@ -173,7 +175,7 @@ class HelperCoreTest {
         override fun setAudioMuted(
             pkg: String?,
             muted: Boolean,
-        ): Boolean = answer(pkg == "com.example" && muted)
+        ): Int = answer(if (pkg == "com.example" && muted) muteReply else MuteResult.NOT_DONE)
 
         override fun grantSelf(permission: String?): Int {
             granted += permission
@@ -192,6 +194,23 @@ class HelperCoreTest {
     }
 
     @Test
+    fun eachMuteResultIsTheAnswerItNamesAndANumberNotKnownIsUncertain() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+
+        val answers =
+            listOf(MuteResult.DONE, MuteResult.NOT_DONE, MuteResult.IGNORED, MuteResult.UNCERTAIN, 4, -1).map {
+                helper.muteReply = it
+                "$it ${core.setAudioMuted("com.example", true)}"
+            }
+
+        assertEquals(
+            listOf("0 DONE", "1 NOT_DONE", "2 IGNORED", "3 UNCERTAIN", "4 UNCERTAIN", "-1 UNCERTAIN"),
+            answers,
+        )
+    }
+
+    @Test
     fun callsReachTheHelperWithTheHelpersOwnUserAndReturnItsAnswers() {
         val helper = AnsweringHelper()
         val core = AidlHelperCore(helper, pid = 31)
@@ -203,7 +222,8 @@ class HelperCoreTest {
         assertTrue(core.moveTask(7, 0))
         assertFalse(core.moveTask(7, 11))
         assertTrue(core.injectKey(11, 4))
-        assertTrue(core.setAudioMuted("com.example", true))
+        assertEquals(MuteAnswer.DONE, core.setAudioMuted("com.example", true))
+        assertEquals(MuteAnswer.NOT_DONE, core.setAudioMuted("com.example", false))
         assertEquals(360 + 720 + 160, core.createDisplay(surface, 360, 720, 160))
         assertTrue(core.injectStroke(11, intArrayOf(1, 2), intArrayOf(3, 4), longArrayOf(0, 50)))
         assertEquals(11, helper.strokes.single()[0])

@@ -5,6 +5,7 @@ import android.view.Display
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.app.helper.MuteAnswer
 import dev.phoneagent.app.helper.TopTask
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceKind
@@ -15,21 +16,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
+ * One task's agent display: created by [helper] (its connection owns it, [HelperCore.connection]),
+ * drawn into [frames].
  *
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
  * user while a handoff is open, [carried] what its app took along. The packages muted for the task
  * are kept here (D13), with those muted for each Android task moved back here, and for each package
- * muted or unmuted through this display, what the helper last confirmed of its sound ([MuteState]).
+ * muted or unmuted through this display, what the helper last said of its sound ([MuteState]).
  * A change of them and the helper calls it makes are one step under one lock, so what is recorded
  * follows the order the helper was asked in, whichever threads ask; the calls are
  * made with the lock held. A helper call about them that fails is logged, not thrown: sound is not
  * worth failing a task for, and the helper restores every mute it set when it goes (its ledger).
+ * [onSound] runs, under that lock, each time something is recorded of a package's sound.
  */
 internal class HeldDisplay(
     val helper: HelperCore,
     val displayId: Int,
     val frames: FrameSource,
+    private val onSound: (packageName: String, state: MuteState) -> Unit = { _, _ -> },
 ) {
     val ref: SurfaceRef = SurfaceRef(displayId, SurfaceKind.AGENT)
 
@@ -56,7 +60,7 @@ internal class HeldDisplay(
      */
     private val muted = LinkedHashSet<String>()
 
-    /** Guarded by [muted]: per package, what the helper last confirmed, forgotten packages too. */
+    /** Guarded by [muted]: per package, what the helper last said of its sound, forgotten packages too. */
     private val states = LinkedHashMap<String, MuteState>()
 
     /** Guarded by [muted]: per Android task moved back here, the packages muted then ([muteMoved]). */
@@ -84,38 +88,36 @@ internal class HeldDisplay(
     /**
      * The user took the Android task [taskId] from this display, [packages] on it then: unmutes and
      * forgets them and those muted when it was moved back here ([muteMoved]), which it no longer
-     * shows when another app's page on it closed, but for [keep], packages a task still here uses.
-     * Another task opened on the main display does not by itself clear this task's record; but
-     * mutes are per package: once a package is unmuted here, every task of it has its sound back,
-     * also another one moved back and still here.
+     * shows when another app's page on it closed, but for those another task on the display had
+     * when it was handed out ([shared]) and those a task on it has now. Which those are the helper
+     * is asked here, under the lock; when it cannot tell them all (a task whose activities the
+     * system did not report included), or does not answer, none is forgotten. What a task starts
+     * using after that answer is not seen. Another task opened on the main display does not by
+     * itself clear this task's record; but mutes are per package: once a package is unmuted here,
+     * every task of it has its sound back, also another one moved back and still here.
      */
     fun taken(
         taskId: Int,
         packages: List<String>,
-        keep: Set<String> = emptySet(),
+        shared: Set<String> = emptySet(),
     ) {
         synchronized(muted) {
+            val inUse = inUseHere()
             val moved = mutedFor.remove(taskId).orEmpty()
+            val keep = if (inUse == null) moved + packages else shared + inUse
             (moved + packages).distinct().filterNot { it in keep }.forEach(::forget)
         }
     }
 
     /**
      * The app of the handoff, Android task [taskId], stays with the user: forgets what it took along,
-     * [carried] and those muted when it was moved back here, as [taken] does, keeping those another
-     * task on the display had when it was handed out ([Carried.shared]) and those a task on it has
-     * now. Which those are the helper is asked again here, under the lock, as the tasks on the
-     * display may have changed since the hand-out; when it cannot tell them all (a task whose
-     * activities the system did not report included), or does not answer, none is forgotten. What
-     * a task starts using after that answer is not seen.
+     * [carried], as [taken] does, keeping those another task on the display had when it was handed
+     * out ([Carried.shared]). The helper is asked again there, as the tasks on the display may have
+     * changed since the hand-out.
      */
     fun kept(taskId: Int) {
         val took = carried
-        synchronized(muted) {
-            val inUse = inUseHere()
-            val keep = if (inUse == null) mutedFor[taskId].orEmpty() + took.packages else took.shared + inUse
-            taken(taskId, took.packages, keep)
-        }
+        taken(taskId, took.packages, took.shared)
         carried = Carried.NONE
     }
 
@@ -144,10 +146,15 @@ internal class HeldDisplay(
 
     /**
      * The packages whose sound may still be off, in the order they were first muted: muted, or
-     * [MuteState.UNKNOWN], forgotten ones included, until an unmute of them is confirmed.
+     * [MuteState.UNKNOWN], forgotten ones included, until an unmute of them is confirmed. One whose
+     * mute the system dropped ([MuteState.DROPPED]) is not.
      */
     fun maybeMuted(): List<String> =
-        synchronized(muted) { states.filterValues { it != MuteState.UNMUTED }.keys.toList() }
+        synchronized(muted) { states.filterValues { it == MuteState.MUTED || it == MuteState.UNKNOWN }.keys.toList() }
+
+    /** Per package muted or unmuted through this display, forgotten ones too: what the helper last said of it. */
+    val sound: Map<String, MuteState>
+        get() = synchronized(muted) { LinkedHashMap(states) }
 
     /** Sets every remembered package [muted] or not, keeping them remembered. */
     fun setAll(muted: Boolean) {
@@ -178,31 +185,27 @@ internal class HeldDisplay(
         }
 
     /**
-     * Asks the helper to set [packageName] [muted] and records what it confirmed; called holding
-     * [muted]. A call not answered leaves it [MuteState.UNKNOWN]. A false does not say the helper
-     * did not write (its command may fail after the write), so a mute answered false leaves it
-     * [MuteState.UNKNOWN] too, and an unmute answered false records nothing: the sound is off if it
-     * may have been, on if it was confirmed on.
+     * Asks the helper to set [packageName] [muted] and records what that says of the sound
+     * ([soundAfter]); called holding [muted].
      */
     private fun setMuted(
         packageName: String,
         muted: Boolean,
     ) {
-        val done =
+        val answer =
             try {
                 helper.setAudioMuted(packageName, muted)
             } catch (unanswered: HelperCallException) {
                 // The helper died or threw: whether the sound is off is not known.
                 Log.w(TAG, "setAudioMuted($packageName, $muted) was not answered", unanswered)
-                states[packageName] = MuteState.UNKNOWN
-                return
+                null
             }
-        if (!done) {
-            Log.w(TAG, "the helper answered false to set $packageName muted=$muted")
-            if (muted) states[packageName] = MuteState.UNKNOWN
-            return
+        if (answer != null && answer != MuteAnswer.DONE) {
+            Log.w(TAG, "the helper answered $answer to set $packageName muted=$muted")
         }
-        states[packageName] = if (muted) MuteState.MUTED else MuteState.UNMUTED
+        val now = soundAfter(answer, muted) ?: return
+        states[packageName] = now
+        onSound(packageName, now)
     }
 
     internal companion object {
@@ -210,8 +213,31 @@ internal class HeldDisplay(
     }
 }
 
-/** What the helper last confirmed of a package's sound: off, on, or neither (a call not answered). */
-internal enum class MuteState { MUTED, UNMUTED, UNKNOWN }
+/**
+ * What the helper last said of a package's sound: off, on, may be either (a mute not answered,
+ * or not read back), or on because the system dropped the mute.
+ */
+internal enum class MuteState { MUTED, UNMUTED, UNKNOWN, DROPPED }
+
+/**
+ * What the helper's [answer] to a mute ([muted]) or an unmute says of the sound; null when it says
+ * nothing new. Done is recorded as such. A mute not answered (null) or answered
+ * [MuteAnswer.UNCERTAIN] may have muted: [MuteState.UNKNOWN]. A mute not done
+ * ([MuteAnswer.NOT_DONE]) changed nothing, and one the system dropped ([MuteAnswer.IGNORED]) left
+ * the sound on: [MuteState.DROPPED]. An unmute not done says nothing, whatever the reason, not
+ * answered included, as an unmute never turns the sound off: it stays off if it may have been, on
+ * if it was confirmed on or the mute was dropped, and nothing is recorded if nothing was.
+ */
+private fun soundAfter(
+    answer: MuteAnswer?,
+    muted: Boolean,
+): MuteState? =
+    when {
+        answer == MuteAnswer.DONE -> if (muted) MuteState.MUTED else MuteState.UNMUTED
+        !muted || answer == MuteAnswer.NOT_DONE -> null
+        answer == null || answer == MuteAnswer.UNCERTAIN -> MuteState.UNKNOWN
+        else -> MuteState.DROPPED
+    }
 
 /**
  * What the app of a hand-out took along ([HeldDisplay.carried]), from the helper's one answer of the
@@ -237,6 +263,8 @@ internal data class Carried(
 internal class DisplayMaker(
     private val device: SurfaceDevice,
     private val config: SurfaceConfig,
+    /** Handed to each [HeldDisplay] made: what is recorded of a package's sound there. */
+    private val onSound: (packageName: String, state: MuteState) -> Unit = { _, _ -> },
 ) {
     /** The agent display's shape on this device. */
     fun agentShape(): DisplayShape = DisplayShape.agentFor(device.mainDisplay(), config.maxWidthPx)
@@ -252,7 +280,9 @@ internal class DisplayMaker(
         val frames = device.frames(shape.width, shape.height)
         val made = made(helper, frames, shape)
         if (made !is SurfaceAllocation.Ready) frames.close()
-        return made to (made as? SurfaceAllocation.Ready)?.let { HeldDisplay(helper, it.surface.displayId, frames) }
+        val display =
+            (made as? SurfaceAllocation.Ready)?.let { HeldDisplay(helper, it.surface.displayId, frames, onSound) }
+        return made to display
     }
 
     private suspend fun made(

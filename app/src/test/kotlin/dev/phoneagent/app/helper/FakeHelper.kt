@@ -187,7 +187,7 @@ class FakeHelper(
     override fun setAudioMuted(
         pkg: String?,
         muted: Boolean,
-    ): Boolean = throw PrivilegedError.notImplemented("setAudioMuted")
+    ): Int = throw PrivilegedError.notImplemented("setAudioMuted")
 
     override fun grantSelf(permission: String?): Int = throw PrivilegedError.notImplemented("grantSelf")
 

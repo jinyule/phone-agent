@@ -58,6 +58,10 @@ internal class HelperRuntime(
 
     override fun appGenuine(): Boolean = pinned.matches(packages.read(pinned.packageName))
 
+    override fun beginShutdown() {
+        capabilities.beginShutdown()
+    }
+
     override fun releaseAll() {
         core.releaseAll()
     }
