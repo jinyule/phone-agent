@@ -193,7 +193,7 @@ internal fun deviceFailure(step: () -> Unit): String? {
 }
 
 /** [text] on one line, each control character a space, as a run's reason must be; never blank. */
-private fun oneLine(text: String): String =
+internal fun oneLine(text: String): String =
     text
         .map { if (it.isISOControl()) ' ' else it }
         .joinToString("")
