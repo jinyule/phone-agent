@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   without touching the device (the log gets the reason, the ref and the screen id only);
  * - after an action the display settles on accessibility events ([ChangeWatch]) and is read back
  *   at the detail of the screen the action was based on;
+ * - on the agent display a snapshot or read-back that finds no window is read again for a while,
+ *   and says so if none shows ([ScreenObserver], `ScreenFlag.NO_WINDOW`);
  * - nothing here touches this app's own windows (`Refused`);
  * - FLAG_SECURE (API 34+): before every frame the top application window is captured alone; a
  *   window holding secure content gives no frame and is remembered ([SecureWindows]), so its
@@ -88,7 +90,7 @@ internal class AndroidScreen(
                     analyzer,
                     options.snapshotIds,
                     SnapshotHistory(options.timings.snapshotsKept),
-                    SecureWindows(options.timings.screenshotWaitMs),
+                    options.timings,
                 ),
             options = options,
         )

@@ -50,6 +50,13 @@ import kotlinx.serialization.json.put
  * there to check, which is neither "appeared" nor "gone", and it does not show that the screen
  * settled. The wait goes on past it, whatever the condition; when the last screen is withheld,
  * the result says the condition could not be checked, as an error.
+ *
+ * A display with no window to read ([ScreenFlag.NO_WINDOW]) shows no text, which is not "gone":
+ * disappear waits past it. When the last screen has no window and the condition is not met,
+ * whichever it is, the result says it could not be checked, as an error, and points to the page
+ * (a stable one that is not met does not say the screen kept changing: the reads may have taken
+ * the time). Stable is judged as usual, and a met one says the display still has no window to
+ * read and not to wait again.
  */
 internal class PhoneWaitTool(
     private val presenter: ScreenPresenter,
@@ -153,11 +160,19 @@ internal class PhoneWaitTool(
             changed
         }
 
-    /** Whether [snapshot] meets [wait]; a withheld one never does, it cannot be checked. */
+    /**
+     * Whether [snapshot] meets [wait]; a withheld one never does, and one with no window never
+     * meets disappear: neither can be checked.
+     */
     private fun matches(
         snapshot: ScreenSnapshot,
         wait: Wait,
-    ): Boolean = !withheld(snapshot) && shows(snapshot, wait.needle) == (wait.condition == Condition.APPEAR)
+    ): Boolean =
+        when {
+            withheld(snapshot) -> false
+            wait.condition == Condition.APPEAR -> shows(snapshot, wait.needle)
+            else -> !noWindow(snapshot) && !shows(snapshot, wait.needle)
+        }
 
     private fun report(
         wait: Wait,
@@ -166,7 +181,14 @@ internal class PhoneWaitTool(
         val (waited, snapshot) = result
         // A withheld last screen says nothing about the condition, not even that it is stable.
         val met = waited && !withheld(snapshot)
-        val line = if (withheld(snapshot)) UNCHECKED else conditionLine(wait, met)
+        val line =
+            when {
+                withheld(snapshot) -> UNCHECKED
+                !noWindow(snapshot) -> conditionLine(wait, met)
+                !met -> "等了 ${seconds(wait.timeoutMs)} 秒，$NO_WINDOW_UNCHECKED"
+                wait.condition == Condition.STABLE -> STABLE_NO_WINDOW
+                else -> conditionLine(wait, met)
+            }
         val details =
             buildJsonObject {
                 put("met", met)
@@ -233,6 +255,10 @@ internal class PhoneWaitTool(
         private const val USAGE = "phone_wait(condition=appear/disappear/stable, text?, timeoutMs?)"
         private val CONDITIONS = Condition.entries.associateBy { it.wire }
         private const val UNCHECKED = "这一屏不能显示，条件无法核实。"
+        private const val NO_WINDOW_UNCHECKED =
+            "截止时这块屏没有可读的窗口，条件无法核实：按页面上的提示打开 App、请用户处理或者结束。"
+        private const val STABLE_NO_WINDOW =
+            "画面已经稳定，但这块屏还是没有可读的窗口：不用再等了，按页面上的提示打开 App、请用户处理或者结束。"
     }
 }
 
@@ -241,3 +267,6 @@ private fun normalize(text: String): String = text.filterNot(Char::isWhitespace)
 
 /** Whether the runtime withheld [snapshot] (policy-rules §6.4). */
 private fun withheld(snapshot: ScreenSnapshot): Boolean = ScreenFlag.WITHHELD in snapshot.flags
+
+/** Whether [snapshot] is of a display with no window to read. */
+private fun noWindow(snapshot: ScreenSnapshot): Boolean = ScreenFlag.NO_WINDOW in snapshot.flags

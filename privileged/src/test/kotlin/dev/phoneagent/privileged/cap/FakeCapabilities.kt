@@ -3,6 +3,7 @@ package dev.phoneagent.privileged.cap
 import android.content.Intent
 import android.os.Bundle
 import android.view.Surface
+import dev.phoneagent.privileged.TaskOnTop
 
 /** Records what [dev.phoneagent.privileged.helper.PrivilegedCore] delegates, and what to answer. */
 internal class FakeCapabilities : Capabilities {
@@ -18,6 +19,7 @@ internal class FakeCapabilities : Capabilities {
     var grantResult = 0
     var arrivalsResult: Bundle = Bundle()
     var displayIdResult = 42
+    var topResult = TaskOnTop()
 
     /** Thrown by [releaseAll] when set. */
     var failRelease: RuntimeException? = null
@@ -80,6 +82,11 @@ internal class FakeCapabilities : Capabilities {
             override fun mainArrivals(sinceUptimeMs: Long): Bundle {
                 record("mainArrivals($sinceUptimeMs)")
                 return arrivalsResult
+            }
+
+            override fun taskOnTop(displayId: Int): TaskOnTop {
+                record("taskOnTop($displayId)")
+                return topResult
             }
         }
 

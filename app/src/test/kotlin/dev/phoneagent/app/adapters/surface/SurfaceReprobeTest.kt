@@ -67,6 +67,30 @@ class SurfaceReprobeTest {
         }
 
     @Test
+    fun aProbeAskedForWhileADisplayIsHeldIsNotMadeAgainOnTheNextHelperWhenTheLostTaskReleases() =
+        runTest {
+            val surfaces = surfaces()
+            source.connect(helper)
+            runCurrent()
+            surfaces.ready(task)
+            surfaces.reprobe()
+            runCurrent()
+            // A new helper in place of the old one: the held display is gone with it, and the
+            // probe asked for above is the new helper's first one.
+            val next = FakeHelperCore(pid = 101)
+            source.connect(next)
+            runCurrent()
+            val onConnect = next.calls.count { it == "probe" } to surfaces.capability.value
+            surfaces.release(task)
+            runCurrent()
+
+            assertEquals(1, probes())
+            assertEquals(1 to available, onConnect)
+            assertEquals(1, next.calls.count { it == "probe" })
+            assertEquals(available, surfaces.capability.value)
+        }
+
+    @Test
     fun withoutAHelperNothingIsProbedAndTheNextHelperIsProbedOnce() =
         runTest {
             val surfaces = surfaces()

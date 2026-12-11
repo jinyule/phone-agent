@@ -96,6 +96,8 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   unreadable), the status and navigation bars included: the own-UI guard needs every window.
  * @property bounds bounds in pixels of each content window by id, top-most first, bars included.
  * @property top id of the top-most application window with a readable package, or `null`.
+ * @property appOnTop the top-most application window, `null` when there is none: what a launch is
+ *   confirmed by.
  * @property front package of the window keys act on: the focused content window, else the
  *   top-most one (`null` when unknown).
  * @property bars ids of the status and navigation bar windows, which the read leaves out.
@@ -104,8 +106,17 @@ internal class WindowFacts(
     val packages: Map<Int, String?>,
     val bounds: List<Pair<Int, Rect>>,
     val top: Int?,
+    val appOnTop: AppOnTop?,
     val front: String?,
     val bars: Set<Int>,
+)
+
+/**
+ * The top-most application window of a read, by its [pkg]: `null` when it cannot be read, and then
+ * what is on top is unknown, not another app.
+ */
+internal class AppOnTop(
+    val pkg: String?,
 )
 
 /**
@@ -134,11 +145,23 @@ internal class TreeRead(
     /** Id of the window [pkg] comes from, or `null` when there is none. */
     val topWindow: Int? get() = windows.top
 
+    /**
+     * Package of the top-most application window, `null` when there is none or its package cannot
+     * be read ([ScreenReader.topPackage], [WindowFacts.appOnTop]).
+     */
+    val topApplication: String? get() = windows.appOnTop?.pkg
+
+    /** Whether there is a top-most application window and its package cannot be read. */
+    val topUnreadable: Boolean get() = windows.appOnTop.let { it != null && it.pkg == null }
+
     /** Package of the window keys act on (`null` when unknown). */
     val frontPackage: String? get() = windows.front
 
     /** Ids of the status and navigation bar windows, left out of the read. */
     val systemBars: Set<Int> get() = windows.bars
+
+    /** Whether the display had no content window, bars aside: nothing for the read to walk. */
+    val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
 
     /**
      * The elements [detail] shows, with [refs] (one per element of the read) as their refs; each
@@ -201,8 +224,17 @@ internal object ScreenReader {
             AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER,
         )
 
-    /** Package of the top-most application window on the display, or `null` when there is none. */
-    fun topPackage(windows: List<AccessibilityWindowInfo>): String? = topApp(windows)?.second
+    /**
+     * Package of the top-most application window on the display, or `null` when there is none or
+     * its package cannot be read. An app under that window is not taken for the one on top: a
+     * launch is confirmed by this, as by [TreeRead.topApplication].
+     */
+    fun topPackage(windows: List<AccessibilityWindowInfo>): String? =
+        topApplicationWindow(contentWindows(windows))?.root?.packageName?.toString()
+
+    /** The first application window of [content], top-most first. */
+    private fun topApplicationWindow(content: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? =
+        content.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
 
     /** The top-most application window whose package can be read, with that package. */
     fun topApp(windows: List<AccessibilityWindowInfo>): Pair<AccessibilityWindowInfo, String>? =
@@ -270,6 +302,7 @@ internal object ScreenReader {
             }
         }
         val (elements, nodes) = walker.finish()
+        val appOnTop = topApplicationWindow(all)
         return TreeRead(
             elements = elements,
             nodes = nodes,
@@ -280,6 +313,7 @@ internal object ScreenReader {
                     packages = packages,
                     bounds = windowBounds,
                     top = topWindow,
+                    appOnTop = appOnTop?.let { AppOnTop(packages[it.id]) },
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
                 ),

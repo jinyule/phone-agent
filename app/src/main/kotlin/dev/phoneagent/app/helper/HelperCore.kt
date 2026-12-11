@@ -17,6 +17,7 @@ import java.io.IOException
  * returns what the helper answered, refusals included (a negative display id, `false` for a stroke
  * it would not inject), or throws [HelperCallException] when the helper is gone or threw.
  */
+@Suppress("TooManyFunctions") // One function per IPrivilegedCore capability the app uses.
 internal interface HelperCore {
     /** The helper's process. Another pid is another helper: displays and tasks of this one are not its. */
     val pid: Int
@@ -44,6 +45,16 @@ internal interface HelperCore {
 
     /** `topTask`: the id of the task on top of [displayId], or -1 when there is none. */
     fun topTask(displayId: Int): Int
+
+    /**
+     * `taskOnTop` (protocol 11): the task on top of one of the helper's displays and its packages,
+     * with those of the display's other tasks, and whether all of them were read (protocol 12),
+     * from one read of the task list; [TopTask.Unknown] for a display not the app's, when the
+     * list cannot be read, and when a read cut at its limit has none of the display's tasks
+     * (protocol 13). A reply not as the helper gives it ([TopTask.of]), or none, is a call
+     * not answered ([HelperCallException]).
+     */
+    fun taskOnTop(displayId: Int): TopTask
 
     /** `moveTask`: whether the helper moved the agent's task [taskId] to [displayId]. */
     fun moveTask(
@@ -154,6 +165,7 @@ internal class ClientHelperSource(
  * [HelperCore] over the helper's Binder. Turns a [RemoteException] (the helper died) and anything
  * the helper threw back over Binder into [HelperCallException], so callers see one failure.
  */
+@Suppress("TooManyFunctions") // One override per HelperCore function; each forwards one call.
 internal class AidlHelperCore(
     private val core: IPrivilegedCore,
     override val pid: Int,
@@ -176,6 +188,12 @@ internal class AidlHelperCore(
     ): Int = call("startActivity") { core.startActivity(displayId, intent, USER_CURRENT, cold) }
 
     override fun topTask(displayId: Int): Int = call("topTask") { core.topTask(displayId) }
+
+    override fun taskOnTop(displayId: Int): TopTask {
+        val reply = call("taskOnTop") { core.taskOnTop(displayId) }
+        return reply?.let(TopTask::of)
+            ?: throw HelperCallException("taskOnTop: $MALFORMED_TOP", IllegalStateException(MALFORMED_TOP))
+    }
 
     override fun moveTask(
         taskId: Int,
@@ -212,6 +230,8 @@ internal class AidlHelperCore(
         const val USER_CURRENT = -2
 
         const val MALFORMED_ARRIVALS = "the helper's reply has no arrivals whose arrays line up"
+
+        const val MALFORMED_TOP = "the helper's reply is not a task on top it can give"
     }
 }
 

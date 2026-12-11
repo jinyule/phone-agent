@@ -1,14 +1,18 @@
-launch com.mail cold; the helper answers OK; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms
+launch com.mail cold; the helper answers OK; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; com.launcher is on top
 launch com.mail cold; the helper answers OK; the app comes to the front: ok
-launch com.mail cold; the helper answers COLD_IGNORED; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; the app also runs elsewhere, so it was not restarted
-launch com.mail cold; the helper answers COLD_IGNORED; the app comes to the front: ok
+launch com.mail cold; the helper answers COLD_IGNORED; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; com.launcher is on top; a restart of its process was not confirmed, so the app's earlier state may still be there; notes [NOT_RESTARTED]
+launch com.mail cold; the helper answers COLD_IGNORED; the app comes to the front: ok; notes [NOT_RESTARTED]
 launch com.mail cold; the helper answers IN_USE_ON_MAIN: failed: the user has this app open on their screen right now; it cannot be opened in the background
 launch com.mail cold; the helper answers NOT_FOUND: failed: no app on this device opens it
 launch com.mail cold; the helper answers ERROR: failed: opening it failed on this device
 launch com.mail cold; the helper answers IN_USE_BY_AGENT: failed: another task is using this app
 launch com.mail cold; the helper answers REFUSED: failed: the helper refused to open it (an internal page of the app, a permission the app lacks, or data that cannot be passed)
 launch com.mail cold; the helper answers LOCKED: failed: the phone is locked; nothing is opened while the user is away
+launch com.mail cold; the helper answers TASK_ELSEWHERE: failed: this page of the app reuses its one task, which may be open outside the background display (on the user's screen or in their recent apps), so it was not opened here; ask the user (ask_user) to swipe the app away in their recent apps, which closes it there, then try phone_launch again; if they cannot, end_not_done(cause=blocked) with a summary of why
 launch com.mail cold; the helper answers an unknown code (99): failed: opening it failed on this device
+launch com.mail cold; the helper answers OK; the app comes to the front only once the display is read again: ok
+launch com.mail cold; the helper answers OK; the app comes to the front, then another app's window covers it: failed: com.mail came to the front within 5000 ms but com.other is on top now
+launch com.mail cold; the helper answers OK; the app window on top cannot be read: failed: could not confirm com.mail came to the front within 5000 ms: the app window on top cannot be read
 launch com.mail cold; the helper is gone: unavailable: the background display is gone with the privileged helper
 open a link that several apps and no default can open: failed: several apps can open it and none is the default; open one of them with phone_launch app=… instead
 open a link that no app can open: failed: no app on this device opens it
@@ -22,3 +26,8 @@ type into a field that refuses SET_TEXT: failed: the field did not accept the te
 tap a point; an app comes up on the main display: ok; effect SPILLED_BACK
 tap a point after an app came up on the main display after the last tap: failed: an app opened on the user's screen after the last action and was moved here; nothing was done, observe first; effect SPILLED_BACK
 tap a point; an app comes up on the main display and the user taps it: ok; effect OPENED_FOR_USER
+snapshot with no window after noWindowWaitMs:
+  screen s1 · 未知应用 · agent 屏 · 坐标 0–999
+  状态：没有可读的窗口
+  这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；交接不了，就调用 end_not_done，cause 用 blocked，summary 说明卡在哪里
+  （没有读到界面元素）

@@ -1,6 +1,8 @@
 package dev.phoneagent.privileged
 
 import android.content.Intent
+import android.os.IBinder
+import android.os.Parcel
 import dev.phoneagent.privileged.cap.FakeCapabilities
 import dev.phoneagent.privileged.cap.NoCapabilities
 import dev.phoneagent.privileged.helper.PrivilegedCore
@@ -17,7 +19,9 @@ import org.robolectric.shadows.ShadowBinder
 @RunWith(RobolectricTestRunner::class)
 class BinderBoundaryTest {
     private val caps = FakeCapabilities()
-    private val wire = OverTheWire(PrivilegedCore(APP_UID, caps) {})
+    private var shutdowns = 0
+    private val helper = PrivilegedCore(APP_UID, caps) { shutdowns++ }
+    private val wire = OverTheWire(helper)
     private val core = IPrivilegedCore.Stub.asInterface(wire)
 
     init {
@@ -35,6 +39,7 @@ class BinderBoundaryTest {
             "createDisplay" to { core.createDisplay(null, 1_080, 2_340, 440) },
             "startActivity" to { core.startActivity(2, Intent(Intent.ACTION_MAIN), 0, false) },
             "topTask" to { core.topTask(2) },
+            "taskOnTop" to { core.taskOnTop(2) },
             "grantSelf" to { core.grantSelf("android.permission.WRITE_SECURE_SETTINGS") },
             "setAudioMuted" to { core.setAudioMuted("com.example", true) },
             "probe" to { core.probe() },
@@ -74,12 +79,60 @@ class BinderBoundaryTest {
     @Test
     fun otherCallersStillGetSecurityException() {
         ShadowBinder.setCallingUid(OTHER_UID)
-        assertThrows(SecurityException::class.java) { core.topTask(2) }
+        for ((name, call) in calls) {
+            assertThrows(name, SecurityException::class.java) { call() }
+        }
         assertEquals("the guard runs before any capability", emptyList<String>(), caps.calls)
+    }
+
+    /**
+     * Sends [code] straight to the helper's Binder with the interface token and no arguments, as
+     * the caller set on [ShadowBinder]; a call let through reaches its method.
+     */
+    private fun transact(code: Int) {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(IPrivilegedCore.DESCRIPTOR)
+            helper.transact(code, data, reply, 0)
+            reply.setDataPosition(0)
+            reply.readException()
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    @Test
+    fun anotherCallerIsRefusedOnEveryTransactionCodeUpToTheLastMethodsBeforeAnything() {
+        val codes =
+            IPrivilegedCore.Stub::class.java.declaredFields
+                .filter { !it.isSynthetic && it.name.startsWith(TRANSACTION) }
+                .associate { it.name.removePrefix(TRANSACTION) to it.getInt(null) }
+        val methods =
+            IPrivilegedCore::class.java.declaredMethods
+                .filterNot { it.isSynthetic }
+                .map { it.name }
+                .toSet()
+        ShadowBinder.setCallingUid(OTHER_UID)
+
+        val answers =
+            (IBinder.FIRST_CALL_TRANSACTION..codes.values.max()).associateWith { code ->
+                runCatching { transact(code) }.fold({ "answered" }, { "${it.javaClass.simpleName}: ${it.message}" })
+            }
+
+        assertEquals("a code for each method", methods, codes.keys)
+        val refused = "SecurityException: uid $OTHER_UID may not call the PhoneAgent helper"
+        assertEquals(answers.mapValues { refused }, answers)
+        assertEquals("the guard runs before any capability", emptyList<String>(), caps.calls)
+        assertEquals("nor shuts the helper down", 0, shutdowns)
     }
 
     private companion object {
         const val APP_UID = 10_214
         const val OTHER_UID = 10_999
+
+        /** The prefix of the generated Stub's transaction codes, one per method. */
+        const val TRANSACTION = "TRANSACTION_"
     }
 }

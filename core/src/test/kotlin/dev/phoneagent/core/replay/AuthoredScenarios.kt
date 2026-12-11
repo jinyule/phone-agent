@@ -28,6 +28,7 @@ import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Frame
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
@@ -246,6 +247,44 @@ object AuthoredScenarios {
                             AppEntry("com.icbc", "中国工商银行", launchable = true),
                             AppEntry("com.tencent.mm", "微信", launchable = true),
                         ),
+                ),
+        )
+
+    /**
+     * Opens WeChat cold while the helper does not confirm it restarted it (for a reason the result
+     * does not name): the launch's outcome carries [OutcomeNote.NOT_RESTARTED], and the result
+     * tells the model the restart was not confirmed, so the model does not say it opened afresh.
+     * Guards the note through the log, the replayed port and the requests rebuilt from the log.
+     */
+    val COLD_LAUNCH_NOT_RESTARTED: AuthoredScenario =
+        AuthoredScenario(
+            name = "cold-launch-not-restarted",
+            description = "A cold launch whose restart was not confirmed: the result says so, the model passes it on.",
+            info = model("test-openai", "gpt-test", ModelProtocol.OPENAI_RESPONSES),
+            stimuli = listOf(followup("从首页重新打开微信")),
+            replies = { model ->
+                val launch = """{"app":"com.tencent.mm","cold":true,"reason":"从首页重新打开微信"}"""
+                model
+                    .calls(call("c1", "phone_launch", launch))
+                    .answers("微信已经重新打开，不过没有确认它的进程已经重启，里面原来的状态可能还在。")
+            },
+            screens = {
+                val opened =
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NEW_APP,
+                        after = chats.copy(id = SnapshotId("s8")),
+                        notes = setOf(OutcomeNote.NOT_RESTARTED),
+                    )
+                ScriptedScreen(chats).answers(opened)
+            },
+            device =
+                Device(
+                    ScriptedScreen.SURFACE,
+                    widthPx = 1080,
+                    heightPx = 2400,
+                    densityDpi = 440,
+                    apps = listOf(AppEntry("com.tencent.mm", "微信", launchable = true)),
                 ),
         )
 
@@ -566,6 +605,7 @@ object AuthoredScenarios {
             REFUSED_AND_MOVED,
             CONFIRM_SEND_APPROVED,
             REFUSED_FINANCE_APP,
+            COLD_LAUNCH_NOT_RESTARTED,
             ANTHROPIC_THINKING,
             CART_CAUTIOUS,
             CART_AUTONOMOUS,

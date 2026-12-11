@@ -6,12 +6,21 @@ import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Builds [ScreenSnapshot]s of one surface and remembers them in [history]; [secure] holds the
  * windows found to show FLAG_SECURE content, whose snapshots say so for as long as a capture of
  * the window says so (each read captures a marked top window again).
+ *
+ * On the agent display a read that finds no window is not the screen yet: it is made
+ * again every [ScreenTimings.noWindowPollMs] until a window shows, for [ScreenTimings.noWindowWaitMs]
+ * in all, the reads' own time on [ScreenSystem.uptimeMs] included; still none then, the snapshot
+ * carries [ScreenFlag.NO_WINDOW]. The main display is read once.
  */
 internal class ScreenObserver(
     private val surface: SurfaceRef,
@@ -19,23 +28,50 @@ internal class ScreenObserver(
     private val analyzer: SnapshotAnalyzer,
     private val snapshotIds: () -> SnapshotId,
     val history: SnapshotHistory,
-    val secure: SecureWindows = SecureWindows(ScreenTimings().screenshotWaitMs),
+    private val timings: ScreenTimings = ScreenTimings(),
 ) {
+    /** The windows found to show secure content, each captured within [ScreenTimings.screenshotWaitMs]. */
+    val secure: SecureWindows = SecureWindows(timings.screenshotWaitMs)
+    private val agentDisplay = surface.kind == SurfaceKind.AGENT
+
     // Highest ref number handed out by this port (RefCarrier never reuses one).
     private var lastRef = 0
 
     /**
-     * Reads the display at [detail] and registers the result as a new snapshot, which says it was
-     * read at [detail] and how the display takes touches ([DisplayGeometry.touch]); refs carry
-     * over from the latest one.
+     * Reads the display at [detail] (again while the agent display shows no window, see the class
+     * comment) and registers the result as a new snapshot, which says it was read at [detail] and
+     * how the display takes touches ([DisplayGeometry.touch]); refs carry over from the latest one.
      */
     suspend fun observe(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
-    ): ScreenSnapshot {
-        val windows = host.windowsOn(surface.displayId)
-        val read = ScreenReader.read(windows, geometry, system.ownPackage)
+    ): ScreenSnapshot = readBack(host, geometry, detail).snapshot
+
+    /**
+     * [observe], also giving the package of the top-most application window in the same read
+     * ([TreeRead.topApplication]), and whether that window's package cannot be read: what a launch
+     * is confirmed by, where the snapshot's package may come from a window under it.
+     */
+    suspend fun readBack(
+        host: ScreenHost,
+        geometry: DisplayGeometry,
+        detail: SnapshotDetail,
+    ): ReadBack {
+        val start = system.uptimeMs()
+        var windows = host.windowsOn(surface.displayId)
+        var read = ScreenReader.read(windows, geometry, system.ownPackage)
+        var paused = 0L
+        var waited = system.uptimeMs() - start
+        while (agentDisplay && read.noWindow && waited < timings.noWindowWaitMs) {
+            val pause = min(timings.noWindowPollMs, timings.noWindowWaitMs - waited)
+            delay(pause)
+            paused += pause
+            windows = host.windowsOn(surface.displayId)
+            read = ScreenReader.read(windows, geometry, system.ownPackage)
+            // The pauses alone count where the clock does not move with them (virtual time).
+            waited = max(paused, system.uptimeMs() - start)
+        }
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         if (read.topWindow?.let { it in secure } == true) secure.probe(host, windows)
         val carried = RefCarrier.carry(history.newest()?.tree, read.nodes, lastRef)
@@ -58,7 +94,7 @@ internal class ScreenObserver(
                 touch = geometry.touch,
             )
         history.put(Observed(snapshot, detail, carried.tree))
-        return snapshot
+        return ReadBack(snapshot, read.topApplication, read.topUnreadable)
     }
 
     /**
@@ -81,6 +117,8 @@ internal class ScreenObserver(
             if (read.keyboard) add(ScreenFlag.KEYBOARD)
             if (read.pkg != null && read.pkg in system.pickerPackages()) add(ScreenFlag.SYSTEM_PICKER)
             if (system.locked()) add(ScreenFlag.LOCKED)
+            // Called by observe after its reads again: no window here is no window to the end of the wait.
+            if (agentDisplay && read.noWindow) add(ScreenFlag.NO_WINDOW)
         }
 
     /** The activity behind [pkg]'s latest window-state change on this display, when it is an activity. */
@@ -97,6 +135,16 @@ internal class ScreenObserver(
                 }?.className
         }
 }
+
+/**
+ * A snapshot [ScreenObserver.readBack] registered, with [topApplication] and [topUnreadable] of
+ * the same read ([WindowFacts]).
+ */
+internal class ReadBack(
+    val snapshot: ScreenSnapshot,
+    val topApplication: String?,
+    val topUnreadable: Boolean,
+)
 
 /**
  * The display just before an action: the fresh [read] and the [fingerprint] of its projection at

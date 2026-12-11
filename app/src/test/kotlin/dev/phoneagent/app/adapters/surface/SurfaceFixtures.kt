@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
 
 /** The helper's connection [current] gives; [connect] changes it and tells the listeners. */
@@ -81,6 +82,25 @@ internal class StuckWindows(
             awaitCancellation()
         }
         return inner.showProbeWindow(displayId)
+    }
+}
+
+/** Queues blocks on [queued], each run after the hook that was set when it was queued. */
+internal class Hooked(
+    private val queued: CoroutineDispatcher,
+) : CoroutineDispatcher() {
+    var beforeTheNextBlock: () -> Unit = {}
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        val before = beforeTheNextBlock
+        beforeTheNextBlock = {}
+        queued.dispatch(context) {
+            before()
+            block.run()
+        }
     }
 }
 

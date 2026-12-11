@@ -142,10 +142,27 @@ class PolicyRulesTest {
             assertTrue(hint.any { it in '\u4e00'..'\u9fff' }, "${r.name} is not written in Chinese")
             // "主屏" is the user's display in the page header and the system prompt.
             assertFalse("主屏" in hint, "${r.name} says 主屏")
+            // Home fails on the agent display: a way off a screen must work on either display.
+            for (word in listOf("home", "桌面")) {
+                assertFalse(hint.contains(word, ignoreCase = true), "${r.name} says $word")
+            }
             val next = listOf("phone_", "end_not_done", "告诉用户", "请用户", "修正参数", "换一个工具")
             assertTrue(next.any { it in hint }, "${r.name} gives no next step")
         }
         HandOffs.entries.forEach { assertTrue(it.verdict().hint.endsWith("tap Done."), it.name) }
+    }
+
+    @Test
+    fun `the own app's refusal offers no key, which its screen refuses, and an unreadable screen's keeps back`() {
+        // The port refuses every key while the app's own window is on top.
+        val own = Refusal.OWN_APP.verdict().hintForModel
+        val unreadable = Refusal.UNREADABLE_SCREEN.verdict().hintForModel
+
+        assertEquals(
+            "own: key false, launch true, the user true; unreadable: back true",
+            "own: key ${"phone_key" in own}, launch ${"phone_launch" in own}, the user ${"请用户" in own}; " +
+                "unreadable: back ${"phone_key back" in unreadable}",
+        )
     }
 
     @Test

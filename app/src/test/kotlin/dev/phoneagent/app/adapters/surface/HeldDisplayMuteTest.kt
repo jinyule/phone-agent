@@ -68,6 +68,34 @@ class HeldDisplayMuteTest {
         assertEquals(listOf(PERMISSIONS, CHAT), held.maybeMuted())
     }
 
+    @Test
+    fun aMuteAnsweredFalseMayHaveMuted() {
+        // The helper may have written before its command failed, whatever the
+        // helper last confirmed.
+        held.mute(CHAT)
+        held.forget(CHAT)
+        helper.muteAnswer = { _, _ -> false }
+
+        held.mute(CHAT)
+        held.mute(MAIL)
+
+        assertEquals(listOf(CHAT, MAIL), held.mutes())
+        assertEquals(listOf(CHAT, MAIL), held.maybeMuted())
+    }
+
+    @Test
+    fun anUnmuteAnsweredFalseLeavesWhatTheHelperLastConfirmed() {
+        // One confirmed muted may still be muted, one confirmed unmuted stays unmuted.
+        held.mute(CHAT)
+        held.setAll(muted = false)
+        held.mute(MAIL)
+        helper.muteAnswer = { _, muted -> muted }
+
+        held.setAll(muted = false)
+
+        assertEquals(listOf(MAIL), held.maybeMuted())
+    }
+
     private companion object {
         const val AGENT = 11
         const val CHAT = "com.chat"

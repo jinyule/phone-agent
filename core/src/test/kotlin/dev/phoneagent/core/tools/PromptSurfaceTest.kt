@@ -11,6 +11,7 @@ import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.OcrLine
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -133,6 +134,22 @@ class PromptSurfaceTest {
                 Samples.sparse,
                 SnapshotDetail.BRIEF,
             ) + "\n\n=====\n\n" + blind.page(empty, SnapshotDetail.BRIEF),
+        )
+    }
+
+    @Test
+    fun `screens - a display with no window to read, for a model with and without vision`() {
+        val blind = ScreenFormatter(lexicon = Screens.LEXICON, vision = false)
+        val none =
+            snapshot("s41", emptyList()).copy(
+                pkg = null,
+                activity = null,
+                quality = TreeQuality.EMPTY,
+                flags = setOf(ScreenFlag.NO_WINDOW),
+            )
+        Golden.assertMatches(
+            "screens/no-window.expected.txt",
+            formatter.page(none, SnapshotDetail.BRIEF) + "\n\n=====\n\n" + blind.page(none, SnapshotDetail.BRIEF),
         )
     }
 
@@ -434,6 +451,32 @@ class PromptSurfaceTest {
         }
 
     @Test
+    fun `results - a wait for a text to disappear, and stable met and not met, on a display with no window`() =
+        runTest {
+            val none =
+                snapshot("s41", emptyList()).copy(
+                    pkg = null,
+                    activity = null,
+                    quality = TreeQuality.EMPTY,
+                    flags = setOf(ScreenFlag.NO_WINDOW),
+                )
+            val wait = tools.getValue("phone_wait")
+            val waits =
+                listOf(
+                    """{"condition":"disappear","text":"加载中","timeoutMs":1000}""" to FakeScreen(none),
+                    """{"condition":"stable","timeoutMs":1000}""" to FakeScreen(none),
+                    """{"condition":"stable","timeoutMs":1000}""" to
+                        FakeScreen(none).apply {
+                            onAwaitChange = {
+                                delay(100)
+                                true
+                            }
+                        },
+                ).map { (args, screen) -> wait.execute(call("phone_wait", args), FakeContext(screen)).surface() }
+            Golden.assertMatches("results/wait-no-window.expected.txt", waits.joinToString("\n\n=====\n\n"))
+        }
+
+    @Test
     fun `screens - a withheld screen`() {
         Golden.assertMatches(
             "screens/withheld.expected.txt",
@@ -509,6 +552,22 @@ class PromptSurfaceTest {
                     .getValue(
                         "phone_launch",
                     ).execute(call("phone_launch", """{"app":"com.tencent.mm"}"""), ctx)
+            val warm = FakeScreen()
+            warm.onLaunch = {
+                ActionOutcome(
+                    ActionOutcome.Status.Ok,
+                    ActionOutcome.Effect.NEW_APP,
+                    warm.current,
+                    notes = setOf(OutcomeNote.NOT_RESTARTED),
+                )
+            }
+            val notRestarted =
+                tools
+                    .getValue("phone_launch")
+                    .execute(
+                        call("phone_launch", """{"app":"com.tencent.mm","cold":true}"""),
+                        FakeContext(warm, catalog),
+                    )
             Golden.assertMatches(
                 "results/apps-and-launch.expected.txt",
                 listOf(
@@ -516,6 +575,7 @@ class PromptSurfaceTest {
                     byName,
                     missing,
                     launched,
+                    notRestarted,
                 ).joinToString("\n\n=====\n\n") {
                     it.surface()
                 },

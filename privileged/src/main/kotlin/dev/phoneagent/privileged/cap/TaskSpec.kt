@@ -23,6 +23,17 @@ internal data class TaskRow(
     val standard: Boolean = true,
     /** Package of the task's base activity, the one it was started with; `null` when unknown. */
     val basePackage: String? = null,
+    /**
+     * The activity the task was started with (`TaskInfo.realActivity`, an alias resolved to the
+     * activity it names), flattened as [android.content.ComponentName.flattenToString]: what the
+     * system compares a start against when it looks for a task to reuse. `null` when unknown.
+     */
+    val realActivity: String? = null,
+    /**
+     * Whether the task was started as a document: its base intent (`TaskInfo.baseIntent`) asked for
+     * [android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT]. `null` when the system does not report it.
+     */
+    val document: Boolean? = null,
 ) {
     companion object {
         const val UNKNOWN_USER = -1
@@ -58,20 +69,74 @@ internal object LaunchGate {
         }
     }
 
-    /** What a cold start should really do for [target] on [agentDisplay]. */
+    /**
+     * How a start of [target] on [agentDisplay] goes, from the same [read] as [refuse] and
+     * [coldStart], so that the system never takes a task from another display for it (phase1
+     * §3.5). Looking for a task to reuse, the system takes this display's task started with the
+     * same activity first, and only then such a task on another display, which it moves here; an
+     * activity that always reuses one ([TaskTarget.Kind.REUSES]) is not stopped by
+     * [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]. A task elsewhere counts when a row
+     * there is of the app ([ofApp]), or when the read was cut.
+     *
+     * This display's task is the target's own only when it was started with the activity and not
+     * as a document ([TaskRow.document] false): the system skips a document task whose data the
+     * start does not have, and the task list does not show the data. It also skips a task whose
+     * top activity is finishing and one with a voice session; the task list does not show these
+     * either, so for that moment a task elsewhere may still be taken. They last only while this
+     * display's task is closing or busy with a voice session. It skips a task of another activity
+     * type too: the list does show the top activity's type ([TaskRow.standard]), but the placement
+     * does not check it, as the task of an ordinary app on the agent display is of the standard type.
+     */
+    fun placement(
+        read: TaskRead,
+        target: TaskTarget,
+        agentDisplay: Int,
+        userId: Int,
+    ): Placement {
+        val mine = read.rows.filter { sameUser(it, userId) }
+        val own =
+            mine.any { it.displayId == agentDisplay && it.realActivity == target.activity && it.document == false }
+        val elsewhere =
+            read.cut ||
+                mine.any { task -> task.displayId != agentDisplay && ofApp(task, target.packageName) }
+        val taken = !own && elsewhere
+        return when (target.kind) {
+            TaskTarget.Kind.DOCUMENT -> Placement.NEW_TASK
+            TaskTarget.Kind.STANDARD -> if (taken) Placement.NEW_TASK else Placement.AS_IS
+            TaskTarget.Kind.REUSES -> if (taken) Placement.REFUSE else Placement.AS_IS
+        }
+    }
+
+    /**
+     * What a cold start should really do for [target] on [agentDisplay], from one [read] of the task
+     * list. A task elsewhere counts as for [placement]: a row of the app ([ofApp]) on another
+     * display, or a cut read.
+     */
     fun coldStart(
-        tasks: List<TaskRow>,
+        read: TaskRead,
         target: String,
         agentDisplay: Int,
         userId: Int,
     ): ColdStart {
         val elsewhere =
-            tasks.any { task ->
-                target in task.packages && sameUser(task, userId) && task.displayId != agentDisplay
+            read.rows.any { task ->
+                ofApp(task, target) && sameUser(task, userId) && task.displayId != agentDisplay
             }
-        // Killing the process would throw away state the user or another task still has on screen.
-        return if (elsewhere) ColdStart.KEEP_PROCESS else ColdStart.RESTART
+        // Killing the process would throw away state the user or another task still has on screen;
+        // from a cut read a task of the app may be among those the system left out, anywhere.
+        return if (read.cut || elsewhere) ColdStart.KEEP_PROCESS else ColdStart.RESTART
     }
+
+    /**
+     * Whether [task] is one of [pkg]'s, as far as the list shows: [pkg] is at its base or top, or
+     * it was started with one of [pkg]'s activities ([TaskRow.realActivity]) though other apps'
+     * pages are at both ends now. A page of [pkg] only in the middle of another app's task is not
+     * seen.
+     */
+    private fun ofApp(
+        task: TaskRow,
+        pkg: String,
+    ): Boolean = pkg in task.packages || task.realActivity?.substringBefore('/') == pkg
 
     /** Whether [task] belongs to the copy of the app installed for [userId]. */
     private fun sameUser(
@@ -84,8 +149,58 @@ internal object LaunchGate {
         /** Force-stop the app, then start it: all of its tasks are on this agent display. */
         RESTART,
 
-        /** Start it warm and report [StartResult.COLD_IGNORED]: it has tasks elsewhere. */
+        /**
+         * Start it without the force-stop and report [StartResult.COLD_IGNORED]: it has tasks
+         * elsewhere, or the read was cut, so it may have.
+         */
         KEEP_PROCESS,
+    }
+
+    /** Outcome of [placement]. */
+    enum class Placement {
+        /** Start the intent as it is: the system reuses this display's own task, or makes a new one. */
+        AS_IS,
+
+        /** Add [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]: the system makes a new task. */
+        NEW_TASK,
+
+        /** Start nothing and answer [StartResult.TASK_ELSEWHERE]. */
+        REFUSE,
+    }
+}
+
+/**
+ * The activity a start resolved to, as [LaunchGate.placement] needs it: its [packageName], the
+ * [activity] a task started with it records (an alias resolved to the activity it names,
+ * flattened as [TaskRow.realActivity] is), and how the system picks its task ([kind]).
+ */
+internal data class TaskTarget(
+    val packageName: String,
+    val activity: String,
+    val kind: Kind,
+) {
+    /** How the system looks for a task to put the activity in, from its manifest and the intent. */
+    enum class Kind {
+        /** It reuses a task started with the same activity, unless asked for another task. */
+        STANDARD,
+
+        /**
+         * A document (`documentLaunchMode` intoExisting or always, or the intent asks for one): a
+         * task is reused only for the same data, which the task list does not show, so it always
+         * gets a new task.
+         */
+        DOCUMENT,
+
+        /**
+         * Counted by the helper as always reusing a task, whatever the intent's flags say.
+         * `launchMode` singleTask or singleInstance: the system reuses a task
+         * (`ActivityStarter.resolveReusableTask`) and clears the pages above the activity in it.
+         * `documentLaunchMode` never: the system drops [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]
+         * (`adjustLaunchFlagsToDocumentMode`), so it reuses one too, except with `launchMode`
+         * singleInstancePerTask, which keeps that flag; the helper counts those here as well, and
+         * refuses rather than starts them.
+         */
+        REUSES,
     }
 }
 

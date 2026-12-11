@@ -1,9 +1,9 @@
-hard.own_app: 智能体不能操作自己的 App。请离开这个界面（phone_key back 或 home），在别的 App 里继续，或者告诉用户。
+hard.own_app: 智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。
 hard.finance_app: 银行、证券和支付类 App 不允许智能体操作，也不要绕道进入。请告诉用户这一步要由用户自己完成，或者用 end_not_done 结束。
 hard.system_app: 系统界面（状态栏、安装器、权限和安全管理）不允许智能体操作。请按返回（phone_key back），或者用 phone_launch 换一个 App 继续，或者告诉用户。
 hard.sensitive_settings: 无障碍、开发者、权限、安全和账户等设置不允许智能体打开或修改。请返回（phone_key back）换一种方式继续，或者请用户自己改这项设置。
 hard.app_management: 不能在系统设置里强行停止、清除数据、卸载 App 或修改权限。请返回（phone_key back），或者告诉用户需要用户自己操作。
-screen.unreadable: 这一屏内容太多或者结构异常，安全策略检查不了，所以没有执行。请离开这个界面（phone_key back 或 home），换一种方式继续，或者告诉用户。
+screen.unreadable: 这一屏内容太多或者结构异常，安全策略检查不了，所以没有执行。请离开这个界面（phone_key back，或者用 phone_launch 打开别的 App），换一种方式继续，或者告诉用户。
 spend.unattended: 这是无人值守的任务，没有人能批准付款，所以没有付款。不要换别的方式付款。请用 end_not_done 结束，并说明付款还需要用户本人完成。
 call.stale_screen: 这次调用的 screen 不是最新一屏，或者没有填。请先调用 phone_observe，再按它给出的那一屏重新确定 ref 或坐标，填上它的 screen 编号。
 call.no_screen: 还没有可用的屏幕，不能执行这个动作。请先调用 phone_observe 看清当前屏幕。

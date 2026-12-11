@@ -80,7 +80,15 @@ internal class TreeBuilder(
             elements.toList(),
             APP,
             keyboard = false,
-            windows = WindowFacts(emptyMap(), emptyList(), top = window, front = APP, bars = emptySet()),
+            windows =
+                WindowFacts(
+                    emptyMap(),
+                    emptyList(),
+                    top = window,
+                    appOnTop = AppOnTop(APP),
+                    front = APP,
+                    bars = emptySet(),
+                ),
         )
 }
 

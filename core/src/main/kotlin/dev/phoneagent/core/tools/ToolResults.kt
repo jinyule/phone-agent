@@ -3,6 +3,7 @@ package dev.phoneagent.core.tools
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.tool.ScreenForm
@@ -54,7 +55,8 @@ internal object ToolResults {
      * before and right after the action; the diff below it compares with the screen the model last
      * read. A `NO_CHANGE` with a diff that is not empty therefore says both: the action changed
      * nothing, and here is what differs from the last read, not necessarily caused by the action
-     * (see `okLine`).
+     * (see `okLine`). A done action's line then says each of its [ActionOutcome.notes]; a failure
+     * leaves them to its reason, which says the same in the port's words.
      *
      * Whenever the outcome has a screen after it, the text shows that screen (diff or page, for
      * every status, refusals included) and `details.screen` names it; without one the text tells
@@ -75,7 +77,7 @@ internal object ToolResults {
         val (status, line) =
             when (val result = outcome.status) {
                 ActionOutcome.Status.Ok -> {
-                    ToolStatus.OK to okLine(done, outcome)
+                    ToolStatus.OK to okLine(done, outcome) + outcome.notes.sorted().joinToString("") { noteLine(it) }
                 }
 
                 is ActionOutcome.Status.Failed -> {
@@ -140,6 +142,14 @@ internal object ToolResults {
                 "和你上次看到的画面相比的变化见下面，不一定是这个动作造成的。"
         } else {
             effectLine(done, outcome.effect)
+        }
+
+    /** What [note] adds to a done action's status line. */
+    private fun noteLine(note: OutcomeNote): String =
+        when (note) {
+            OutcomeNote.NOT_RESTARTED -> {
+                "这次没有确认它的进程已经重启，App 里原来的状态可能还在。"
+            }
         }
 
     private fun effectLine(

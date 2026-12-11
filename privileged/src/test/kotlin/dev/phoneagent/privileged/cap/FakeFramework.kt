@@ -26,7 +26,7 @@ import java.io.File
  * so these have the platform's names and arities.
  */
 internal class FakeActivityTaskManager {
-    /** What `getTasks` reports, most recently used first. */
+    /** What `getTasks` reports, in the order the system would. */
     val tasks = mutableListOf<ActivityManager.RunningTaskInfo>()
 
     /** Every intent `startActivityAsUser` was asked to start, with the user it was asked for. */
@@ -50,6 +50,13 @@ internal class FakeActivityTaskManager {
     /** The `ITaskStackListener` registered last. */
     var listener: Any? = null
 
+    /** How many times `getTasks` was asked. */
+    var reads = 0
+
+    /** Runs after each `getTasks` answer is taken, as the list goes on changing. */
+    var afterRead: () -> Unit = {}
+
+    /** Answers at most [maxNum] of [tasks], the first ones, as the system cuts its list. */
     @Suppress("UNUSED_PARAMETER", "unused") // Signature of IActivityTaskManager.getTasks.
     fun getTasks(
         maxNum: Int,
@@ -57,7 +64,8 @@ internal class FakeActivityTaskManager {
         keepIntentExtra: Boolean,
         displayId: Int,
     ): List<ActivityManager.RunningTaskInfo> {
-        if (tornReads == 0) return tasks.toList()
+        reads++
+        if (tornReads == 0) return tasks.take(maxNum).also { afterRead() }
         tornReads--
         return object : AbstractList<ActivityManager.RunningTaskInfo>() {
             override val size = 1
@@ -295,8 +303,10 @@ internal class CapabilityHarness(
      * [targetActivity] makes it an activity-alias of that activity. [permission] is the manifest's
      * `android:permission`, resolved as the package manager resolves it (`ParsedActivityUtils`):
      * an activity that does not declare one (null) gets its application's, an alias gets only its
-     * own, and an empty one (`android:permission=""`) is none. One parameter per manifest
-     * attribute the launch checks read, hence the LongParameterList.
+     * own, and an empty one (`android:permission=""`) is none. [launchMode] and
+     * [documentLaunchMode] are as the package manager reports them (an alias reports its
+     * activity's). One parameter per manifest attribute the launch checks read, hence the
+     * LongParameterList.
      */
     @Suppress("LongParameterList")
     fun install(
@@ -308,6 +318,8 @@ internal class CapabilityHarness(
         appPermission: String? = null,
         targetActivity: String? = null,
         uid: Int = if (packageName == APP) APP_UID else OTHER_UID,
+        launchMode: Int = ActivityInfo.LAUNCH_MULTIPLE,
+        documentLaunchMode: Int = ActivityInfo.DOCUMENT_LAUNCH_NONE,
     ): ComponentName {
         val app = installed(packageName, appPermission, uid)
         val component = ComponentName(packageName, activity)
@@ -320,6 +332,8 @@ internal class CapabilityHarness(
                 this.exported = exported
                 this.permission = declared?.ifEmpty { null }
                 this.targetActivity = targetActivity
+                this.launchMode = launchMode
+                this.documentLaunchMode = documentLaunchMode
             },
         )
         if (filter != null) packages.addIntentFilterForActivity(component, filter)
@@ -380,7 +394,10 @@ internal class CapabilityHarness(
                 if (scheme != null) addDataScheme(scheme)
             }
 
-        /** A task row as `getTasks` reports it. */
+        /**
+         * A task row as `getTasks` reports it, started with its [base] activity (see [startedWith])
+         * by an ordinary launch intent, not a document's (see [startedBy]).
+         */
         fun task(
             taskId: Int,
             displayId: Int,
@@ -393,14 +410,24 @@ internal class CapabilityHarness(
                 set("displayId", displayId)
                 set("topActivity", top)
                 set("baseActivity", base)
+                set("realActivity", base)
+                set("baseIntent", Intent(Intent.ACTION_MAIN).setComponent(base).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 set("userId", 0)
                 set("isVisible", visible)
                 set("topActivityType", 1)
             }
 
+        /** This task, as started with [root] (`realActivity`); null when the system does not say. */
+        fun ActivityManager.RunningTaskInfo.startedWith(root: ComponentName?): ActivityManager.RunningTaskInfo =
+            apply { set("realActivity", root) }
+
+        /** This task, as started by [intent] (`baseIntent`); null when the system does not say. */
+        fun ActivityManager.RunningTaskInfo.startedBy(intent: Intent?): ActivityManager.RunningTaskInfo =
+            apply { set("baseIntent", intent) }
+
         private fun TaskInfo.set(
             field: String,
-            value: Any,
+            value: Any?,
         ) {
             TaskInfo::class.java.getField(field).set(this, value)
         }

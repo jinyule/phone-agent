@@ -155,6 +155,21 @@ class TakeBackTest {
             assertEquals(emptyList<String>(), wrong)
         }
 
+    @Test
+    fun anAppShownOnTheMainDisplayWhileItIsMovedBackIsMutedAgainWithTheRest() =
+        runTest {
+            val surfaces = surfaces()
+            val (_, ticket) = handedOver(surfaces)
+            // Its window shows on the main display while the helper moves it back: still the
+            // handoff's, not opened there by the user.
+            helper.onCall = { if (it == "moveTask 77 12") surfaces.shownOnMain("com.mail") }
+
+            surfaces.takeBack(ticket)
+
+            assertEquals(mapOf("com.mail" to true), helper.muted)
+            assertEquals(listOf("com.mail"), surfaces.displayOf(task)?.mutes())
+        }
+
     /** The fake's own move: [taskId] leaves every display and goes on top of [displayId]. */
     private fun moved(
         taskId: Int,

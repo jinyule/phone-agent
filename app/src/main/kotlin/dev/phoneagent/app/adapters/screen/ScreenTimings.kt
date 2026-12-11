@@ -1,5 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
+import dev.phoneagent.core.agent.LoopConfig
+
 /**
  * Tunable waits and gesture durations of [AndroidScreen], validated on construction.
  *
@@ -19,6 +21,16 @@ package dev.phoneagent.app.adapters.screen
  * @property screenshotWaitMs longest wait for a screenshot (the system's retry interval included);
  *   then the frame is reported as unavailable.
  * @property snapshotsKept how many recent snapshots act(on = …) can still resolve refs against.
+ * @property noWindowWaitMs how long a read of the agent display that finds no window is made again
+ *   before the screen is given as one without a window (`ScreenFlag.NO_WINDOW`): an app
+ *   coming up, or a window list that lags a task's move; the reads' own time counts. At most
+ *   [MAX_NO_WINDOW_WAIT_MS], so an action still ends within its tool's timeout, and at most
+ *   [readDeadlineMs] less [NO_WINDOW_READ_MARGIN_MS].
+ * @property noWindowPollMs time between two of those reads; shorter than [noWindowWaitMs].
+ * @property readDeadlineMs the shortest time a caller gives one snapshot of the display: the
+ *   runtime's own look after an approval or a handoff (`LoopConfig.recheckScreenTimeoutMs`, whose
+ *   default this is; a task with another one passes it here). A snapshot still reading the display
+ *   again then is cancelled, and the runtime gets no screen.
  */
 internal data class ScreenTimings(
     val quietMs: Long = 300,
@@ -33,6 +45,9 @@ internal data class ScreenTimings(
     val clickUncertainMs: Long = 4_000,
     val screenshotWaitMs: Long = 10_000,
     val snapshotsKept: Int = 8,
+    val noWindowWaitMs: Long = 2_000,
+    val noWindowPollMs: Long = 50,
+    val readDeadlineMs: Long = LoopConfig.DEFAULT_RECHECK_SCREEN_TIMEOUT_MS,
 ) {
     init {
         val positive =
@@ -48,6 +63,9 @@ internal data class ScreenTimings(
                 "gestureSlackMs" to gestureSlackMs,
                 "clickUncertainMs" to clickUncertainMs,
                 "screenshotWaitMs" to screenshotWaitMs,
+                "noWindowWaitMs" to noWindowWaitMs,
+                "noWindowPollMs" to noWindowPollMs,
+                "readDeadlineMs" to readDeadlineMs,
             ).filterValues { it <= 0 }
         require(positive.isEmpty()) { "ScreenTimings must be positive: $positive" }
         require(quietMs < settleCapMs) { "quietMs ($quietMs) must be shorter than settleCapMs ($settleCapMs)" }
@@ -56,5 +74,25 @@ internal data class ScreenTimings(
             "quietMs ($quietMs) must be shorter than clickUncertainMs ($clickUncertainMs)"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
+        require(noWindowPollMs < noWindowWaitMs) {
+            "noWindowPollMs ($noWindowPollMs) must be shorter than noWindowWaitMs ($noWindowWaitMs)"
+        }
+        require(noWindowWaitMs <= MAX_NO_WINDOW_WAIT_MS) {
+            "noWindowWaitMs must be at most $MAX_NO_WINDOW_WAIT_MS, got $noWindowWaitMs"
+        }
+        require(noWindowWaitMs + NO_WINDOW_READ_MARGIN_MS <= readDeadlineMs) {
+            "noWindowWaitMs ($noWindowWaitMs) must leave $NO_WINDOW_READ_MARGIN_MS ms of readDeadlineMs " +
+                "($readDeadlineMs) for the reads"
+        }
     }
 }
+
+/** Upper bound of [ScreenTimings.noWindowWaitMs]; well within the tools' 20 s action timeout. */
+internal const val MAX_NO_WINDOW_WAIT_MS: Long = 5_000
+
+/**
+ * What [ScreenTimings.readDeadlineMs] keeps beyond [ScreenTimings.noWindowWaitMs]: the read that
+ * starts as the wait ends and reads a whole tree, and the spill check the agent display makes
+ * before a snapshot (`SpillWatch`).
+ */
+internal const val NO_WINDOW_READ_MARGIN_MS: Long = 1_500

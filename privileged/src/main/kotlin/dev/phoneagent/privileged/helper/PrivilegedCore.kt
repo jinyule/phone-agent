@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.Surface
 import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.PrivilegedProtocol
+import dev.phoneagent.privileged.TaskOnTop
 import dev.phoneagent.privileged.cap.Capabilities
 
 /**
@@ -133,6 +134,8 @@ internal class PrivilegedCore(
     ): Boolean = capabilities.system.setAudioMuted(pkg, muted)
 
     override fun grantSelf(permission: String?): Int = capabilities.system.grantSelf(permission)
+
+    override fun taskOnTop(displayId: Int): TaskOnTop = capabilities.tasks.taskOnTop(displayId)
 
     private companion object {
         const val TAG = "PhoneAgentHelper"

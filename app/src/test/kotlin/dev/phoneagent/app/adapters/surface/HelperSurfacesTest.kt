@@ -11,11 +11,8 @@ import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceAllocation
-import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
-import dev.phoneagent.core.ports.SurfaceUnavailableReason
-import dev.phoneagent.privileged.DisplayResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -37,8 +34,9 @@ import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * The app's SurfaceManager over the helper (WP14 design §1, C2–C16; D11–D13): displays, release,
- * mutes, handoffs. Its capability is in [SurfaceCapabilityTest].
+ * The app's SurfaceManager over the helper: release, mutes,
+ * handoffs. How a task gets a display is in [HelperSurfacesDisplaysTest], the capability in
+ * [SurfaceCapabilityTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HelperSurfacesTest {
@@ -76,144 +74,6 @@ class HelperSurfacesTest {
             null
         } catch (unavailable: ScreenUnavailableException) {
             unavailable.message
-        }
-
-    @Test
-    fun severalDisplaysAtOnceAllowConcurrentTasks() =
-        runTest {
-            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
-            connected()
-
-            assertEquals(SurfaceCapability.Available(concurrentTasks = true), surfaces.capability.value)
-        }
-
-    // agentDisplay (C2, C7)
-
-    @Test
-    fun aTaskGetsADisplayShapedLikeTheMainOneOnceAndTheSameOneAgain() =
-        runTest {
-            val surfaces = surfaces()
-            connected()
-            device.main = DisplayShape(3120, 1440, 560)
-
-            val first = surfaces.agentDisplay(task)
-            val again = surfaces.agentDisplay(task)
-
-            assertEquals(SurfaceAllocation.Ready(SurfaceRef(12, SurfaceKind.AGENT)), first)
-            assertEquals(first, again)
-            assertEquals(1, helper.calls.count { it == "createDisplay 1080x2340@420" })
-            assertEquals(SurfaceKind.AGENT, surfaces.displayOf(task)?.ref?.kind)
-        }
-
-    @Test
-    fun eachTaskHasItsOwnDisplayUpToTheLimit() =
-        runTest {
-            val two = surfaces(SurfaceConfig(maxDisplays = 2))
-            connected()
-
-            val a = two.ready(task)
-            val b = two.ready(other)
-
-            assertEquals(listOf(12, 13), listOf(a.displayId, b.displayId))
-        }
-
-    @Test
-    fun beyondTheLimitASecondTaskGetsNoDisplayRatherThanTheFirstOne() =
-        runTest {
-            val one = surfaces()
-            connected()
-            one.ready(task)
-
-            assertEquals(
-                SurfaceAllocation.Unavailable(
-                    SurfaceUnavailableReason.CREATE_FAILED,
-                    "the limit of 1 agent display(s) at once is reached",
-                ),
-                one.agentDisplay(other),
-            )
-        }
-
-    @Test
-    fun atTheLimitTheHelperIsNotAskedForAnotherDisplay() =
-        runTest {
-            val one = surfaces()
-            connected()
-            one.ready(task)
-            val before = helper.calls.toList()
-
-            val refused = one.agentDisplay(other)
-
-            assertEquals(SurfaceUnavailableReason.CREATE_FAILED, (refused as? SurfaceAllocation.Unavailable)?.reason)
-            assertEquals("no call to the helper", before, helper.calls)
-        }
-
-    @Test
-    fun aDisplayThatIsRefusedFailsOrNeverAppearsIsCreateFailedAndCleanedUp() =
-        runTest {
-            val surfaces = surfaces()
-            connected()
-            val wrong = ArrayList<String>()
-            val cases =
-                listOf(
-                    DisplayResult.REFUSED to "the helper refused to create the display",
-                    DisplayResult.FAILED to "creating the display failed in the helper",
-                    null to "display 12 did not appear within 2000 ms",
-                )
-            for ((answer, why) in cases) {
-                helper.createAnswer = answer
-                device.exists = { false }
-                val made = surfaces.agentDisplay(task)
-                val expected = SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, why)
-                if (made != expected) wrong += "$why: $made"
-                if (!device.queues.last().closed) wrong += "$why: frames left open"
-            }
-
-            assertEquals(emptyList<String>(), wrong)
-            assertEquals("only the display that was made is released", listOf(11, 12), helper.released)
-        }
-
-    @Test
-    fun withoutACapabilityTheReasonIsReturnedAndAHelperThatStopsAnsweringIsNotReady() =
-        runTest {
-            val surfaces = surfaces()
-            val none = surfaces.agentDisplay(task)
-            connected()
-            helper.onCall = { if (it.startsWith("createDisplay")) helper.fail = "the helper is gone" }
-
-            val dying = surfaces.agentDisplay(task)
-
-            assertEquals(
-                SurfaceAllocation.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_HELPER),
-                none,
-            )
-            assertEquals(
-                SurfaceAllocation.Unavailable(
-                    SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
-                    "createDisplay 1080x2340@420: the helper is gone",
-                ),
-                dying,
-            )
-        }
-
-    @Test
-    fun theHoldersAreTheTasksWithADisplayNotReleasedOrGone() =
-        runTest {
-            // What the debug self-checks read before they make a display of their own.
-            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
-            connected()
-            val none = surfaces.holders
-            surfaces.ready(task)
-            surfaces.ready(other)
-            val both = surfaces.holders
-
-            surfaces.release(task)
-            val afterRelease = surfaces.holders
-            connected(FakeHelperCore(pid = 101))
-
-            assertEquals(emptySet<TaskId>(), none)
-            assertEquals(setOf(task, other), both)
-            assertEquals(setOf(other), afterRelease)
-            assertEquals("a display gone with its helper is held by nobody", emptySet<TaskId>(), surfaces.holders)
         }
 
     // release (C3) and mutes (D13)
@@ -290,6 +150,29 @@ class HelperSurfacesTest {
                 helper.calls.filter { it.startsWith("setAudioMuted") },
             )
             assertEquals(mapOf("com.mail" to false, "com.maps" to false), helper.muted)
+        }
+
+    @Test
+    fun releasingOneDisplayLeavesAPackageAnotherDisplayMutedSinceMuted() =
+        runTest {
+            // com.mail runs on both tasks' displays (maxDisplays 2); t1's handoff lifted
+            // its mute and t2 muted it since. Released, t1 unmutes only what may still be off for it.
+            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
+            connected()
+            val display = surfaces.ready(task)
+            surfaces.started(task, "com.mail")
+            helper.top[display.displayId] = 77
+            val second = surfaces.ready(other)
+            helper.top[second.displayId] = 78
+            surfaces.handToUser(task, HandoffKind.LOGIN)
+            surfaces.started(other, "com.mail")
+            val before = helper.calls.size
+
+            surfaces.release(task)
+
+            assertEquals(listOf("releaseDisplay ${display.displayId}"), helper.calls.drop(before))
+            assertEquals(mapOf("com.mail" to true), helper.muted)
+            assertEquals(listOf("com.mail"), surfaces.displayOf(other)?.mutes())
         }
 
     @Test
@@ -481,6 +364,34 @@ class HelperSurfacesTest {
             assertEquals(setOf("com.mail"), surfaces.mutedOnLostDisplays.value)
         }
 
+    @Test
+    fun aMuteTheHelperAnsweredFalseIsReportedOnceTheDisplayIsLost() =
+        runTest {
+            // A false does not say the helper did not write (its appops command
+            // may time out after the write), so the mute is reported whether it was written or not.
+            val got =
+                listOf(false, true).map { written ->
+                    val source = FakeSource()
+                    val helper = FakeHelperCore(pid = 300)
+                    val surfaces =
+                        helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+                    source.connect(helper)
+                    runCurrent()
+                    surfaces.ready(task)
+                    helper.muteAnswer = { pkg, muted ->
+                        if (muted && written) helper.muted[pkg] = true
+                        !muted
+                    }
+
+                    surfaces.started(task, "com.mail")
+                    source.connect(null)
+                    runCurrent()
+                    "reported ${surfaces.mutedOnLostDisplays.value}, muted ${helper.muted["com.mail"]}"
+                }
+
+            assertEquals(listOf("reported [com.mail], muted null", "reported [com.mail], muted true"), got)
+        }
+
     // handToUser (C4, C10, C14)
 
     @Test
@@ -607,6 +518,50 @@ class HelperSurfacesTest {
             )
         }
 
+    /**
+     * [task]'s app 77, com.mail muted, handed over by a caller on [io] or on another dispatcher
+     * that is cancelled while the helper reads which app is on top, before anything moves. What
+     * the caller got, the moves asked for, and what is left.
+     */
+    private suspend fun TestScope.cancelledBeforeTheMove(callerOnIo: Boolean): String {
+        val io = StandardTestDispatcher(testScheduler)
+        val surfaces = surfaces(io = io)
+        connected()
+        val display = surfaces.ready(task)
+        surfaces.started(task, "com.mail")
+        helper.top[display.displayId] = 77
+        var got: HandoffTicket? = null
+        lateinit var caller: Job
+        helper.onCall = { if (it == "taskOnTop ${display.displayId}") caller.cancel() }
+        caller =
+            launch(if (callerOnIo) io else EmptyCoroutineContext) {
+                got = surfaces.handToUser(task, HandoffKind.LOGIN)
+            }
+        caller.join()
+        helper.onCall = {}
+        val moves = helper.calls.filter { it.startsWith("moveTask") }
+        return "cancelled ${caller.isCancelled}, got ${got?.token}, moves $moves, on main ${helper.top[0]}, " +
+            "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}"
+    }
+
+    @Test
+    fun aCallerOffIoCancelledBeforeTheMoveMovesNothing() =
+        runTest {
+            assertEquals(
+                "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
+                cancelledBeforeTheMove(callerOnIo = false),
+            )
+        }
+
+    @Test
+    fun aCallerOnIoCancelledBeforeTheMoveMovesNothing() =
+        runTest {
+            assertEquals(
+                "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
+                cancelledBeforeTheMove(callerOnIo = true),
+            )
+        }
+
     // takeBack (C5, C8)
 
     @Test
@@ -706,7 +661,6 @@ class HelperSurfacesTest {
     }
 
     private companion object {
-        const val NO_HELPER = "the privileged helper is not connected"
         const val NOT_OPEN = "this handoff is not open: taken back already, or not this task's"
     }
 }

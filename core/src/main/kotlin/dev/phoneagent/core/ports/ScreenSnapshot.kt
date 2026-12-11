@@ -297,6 +297,13 @@ public enum class ScreenFlag {
     LOCKED,
 
     /**
+     * No window to read on the display, still so after the port read it again for a while: an app
+     * still coming up, or a window that is not reported, such as a system dialog. The snapshot has
+     * no elements.
+     */
+    NO_WINDOW,
+
+    /**
      * The policy refused to show this screen to the model (policy-rules §6.4): a copy that keeps
      * only the id, surface, pkg and detail of the screen read, with no content. Only the runtime
      * sets it, on the copy it gives a tool; ports never set it, and logged screens never carry it.

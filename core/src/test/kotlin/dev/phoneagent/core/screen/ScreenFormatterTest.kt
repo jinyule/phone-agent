@@ -75,7 +75,8 @@ class ScreenFormatterTest {
                     SnapshotDetail.BRIEF,
                 )
             assertEquals(
-                "状态：禁止截屏 · 键盘已弹出 · 系统选择框在前面 · 登录页 · 人机验证 · 支付页 · App 提示操作太频繁 · 手机已锁屏",
+                "状态：禁止截屏 · 键盘已弹出 · 系统选择框在前面 · 登录页 · 人机验证 · 支付页 · App 提示操作太频繁 · 手机已锁屏 · " +
+                    "没有可读的窗口",
                 all.lines()[1],
             )
             assertFalse(page().contains("状态："))
@@ -118,6 +119,22 @@ class ScreenFormatterTest {
             assertTrue("hand_to_user kind=secure_page" in note(TreeQuality.SPARSE, secure)[2])
             assertTrue("hand_to_user kind=secure_page" in note(TreeQuality.EMPTY, secure)[2])
             assertFalse("image=true" in note(TreeQuality.EMPTY, secure)[2])
+        }
+
+        @Test
+        fun `a screen with no window says to open the app first, else to wait once, then to hand off or end`() {
+            val blind = ScreenFormatter(lexicon = Screens.LEXICON, vision = false)
+            val note =
+                "这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，" +
+                    "也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；" +
+                    "刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
+                    "交接不了，就调用 end_not_done，cause 用 blocked，summary 说明卡在哪里"
+            for (flags in listOf(setOf(ScreenFlag.NO_WINDOW), setOf(ScreenFlag.NO_WINDOW, ScreenFlag.SECURE))) {
+                val none = snapshot("s3", emptyList()).copy(flags = flags, quality = TreeQuality.EMPTY)
+                for ((name, presenter) in listOf("vision" to formatter, "without vision" to blind)) {
+                    assertEquals(note, presenter.page(none, SnapshotDetail.BRIEF).lines()[2], "$flags $name")
+                }
+            }
         }
     }
 

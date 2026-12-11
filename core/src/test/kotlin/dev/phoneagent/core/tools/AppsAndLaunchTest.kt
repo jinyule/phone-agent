@@ -3,6 +3,7 @@ package dev.phoneagent.core.tools
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.testing.FakeCatalog
@@ -125,6 +126,39 @@ class AppsAndLaunchTest {
             }
 
         @Test
+        fun `a launch that did not restart its app says so once it opened, and a failure leaves it to its reason`() =
+            runTest {
+                val screen = FakeScreen()
+                val notRestarted = setOf(OutcomeNote.NOT_RESTARTED)
+                screen.onLaunch = {
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NEW_APP,
+                        screen.current,
+                        notes = notRestarted,
+                    )
+                }
+                val opened = launch("""{"app":"com.tencent.mm","cold":true}""", screen)
+                val failed =
+                    ActionOutcome.Status.Failed(
+                        "com.tencent.mm did not come to the front; it was not restarted",
+                    )
+                screen.onLaunch =
+                    { ActionOutcome(failed, ActionOutcome.Effect.NO_CHANGE, screen.current, notes = notRestarted) }
+                val notOpened = launch("""{"app":"com.tencent.mm","cold":true}""", screen)
+
+                assertEquals(
+                    "已重新打开 微信（com.tencent.mm），前台换成了另一个 App。" +
+                        "这次没有确认它的进程已经重启，App 里原来的状态可能还在。",
+                    opened.text().lines().first(),
+                )
+                assertEquals(
+                    "没有做成：com.tencent.mm did not come to the front; it was not restarted。看一下现在的画面再决定下一步。",
+                    notOpened.text().lines().first(),
+                )
+            }
+
+        @Test
         fun `an app name is not a package name, so it is invalid and points to phone_apps`() =
             runTest {
                 val screen = FakeScreen()
@@ -164,7 +198,7 @@ class AppsAndLaunchTest {
             }
 
         @Test
-        fun `the description asks for package names and says what cold does in M1`() {
+        fun `the description asks for package names and says what cold does on either display`() {
             val def = tools.getValue("phone_launch").def
             val properties = def.parameters["properties"]!!.jsonObject
             val text = { name: String ->
@@ -178,7 +212,18 @@ class AppsAndLaunchTest {
             assertFalse(def.description.contains("名字（如 微信）"), def.description)
             assertTrue(text("app").startsWith("包名"), text("app"))
             for (cold in listOf(def.description, text("cold"))) {
-                assertTrue(cold.contains("清掉这个 App 的任务栈") && cold.contains("进程不重启"), cold)
+                // A request, not a promise that the task is cleared.
+                assertTrue(cold.contains("请求从首页重新打开"), cold)
+                assertFalse(cold.contains("清掉这个 App 的任务栈"), cold)
+                // Both displays: no restart on the main display; the helper tries one on the agent
+                // display but may downgrade it, and the result says when it is not confirmed.
+                assertTrue(
+                    cold.contains(
+                        "主屏上不重启它的进程，后台屏上会尝试重启，也可能降级、留着 App 里原来的状态（没有确认重启时，结果里会说明）",
+                    ),
+                    cold,
+                )
+                assertFalse(cold.contains("（进程不重启）"), cold)
                 assertFalse(cold.contains("先结束"), cold)
             }
         }

@@ -10,7 +10,9 @@ import dev.phoneagent.core.ports.TreeQuality
  *
  * The tree-quality note says what to do instead of reading the tree. With [vision] it suggests a
  * screenshot; without, it never does (the model cannot read one): it points to the full text
- * page and the OCR coordinates, or to the user.
+ * page and the OCR coordinates, or to the user. A screen with no window ([ScreenFlag.NO_WINDOW])
+ * has its own note instead, with or without [vision]: open the app when none is open (the agent
+ * display has no home screen), else wait for the display to settle, then hand the step to the user.
  */
 internal class PageHeader(
     private val vision: Boolean,
@@ -54,6 +56,7 @@ internal class PageHeader(
     }
 
     private fun qualityNote(snapshot: ScreenSnapshot): String? {
+        if (ScreenFlag.NO_WINDOW in snapshot.flags) return NO_WINDOW_NOTE
         val secure = ScreenFlag.SECURE in snapshot.flags
         return when (snapshot.quality) {
             TreeQuality.GOOD -> {
@@ -84,6 +87,11 @@ internal class PageHeader(
                 "还缺的部分请用户处理（hand_to_user kind=other）"
         const val EMPTY_TEXT_ONLY =
             "读不到界面元素：屏上文字可以按坐标点；没有屏上文字或不够用时，请用户处理（hand_to_user kind=other）"
+        const val NO_WINDOW_NOTE =
+            "这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，" +
+                "也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；" +
+                "刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
+                "交接不了，就调用 end_not_done，cause 用 blocked，summary 说明卡在哪里"
     }
 
     private fun flagWord(flag: ScreenFlag): String =
@@ -96,6 +104,7 @@ internal class PageHeader(
             ScreenFlag.PAYMENT -> "支付页"
             ScreenFlag.RATE_LIMIT -> "App 提示操作太频繁"
             ScreenFlag.LOCKED -> "手机已锁屏"
+            ScreenFlag.NO_WINDOW -> "没有可读的窗口"
             ScreenFlag.WITHHELD -> "按安全规则不显示这一屏的内容"
         }
 }

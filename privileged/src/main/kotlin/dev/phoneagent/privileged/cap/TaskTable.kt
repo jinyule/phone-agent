@@ -10,6 +10,7 @@
 package dev.phoneagent.privileged.cap
 
 import android.content.ComponentName
+import android.content.Intent
 import android.util.Log
 import java.lang.reflect.Field
 
@@ -24,10 +25,25 @@ internal class TaskTable(
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
     /**
-     * Every task on every display, most recently used first. Throws [CapabilityUnavailable] when
-     * the task list cannot be read: callers must refuse to act rather than guess.
+     * Every task on every display, at most [MAX_TASKS], in the order the system returns them
+     * (`RunningTasks.getTasks`): each display's focused visible task first, then the other visible
+     * ones, then the rest by display, and the list cut after that many; that is the order from
+     * Android 14, where agent displays start (before, by last active time). The system orders by
+     * requested visibility (`Task.isVisibleRequested` from Android 15), while [TaskRow.visible] is
+     * `TaskInfo.isVisible`, the actual one; the two differ only during a transition. Throws
+     * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
+     * than guess.
      */
-    fun rows(): List<TaskRow> {
+    fun rows(): List<TaskRow> = read().rows
+
+    /** The tasks on [displayId], top first, from one read of the list ([rows]), cut if that read was. */
+    fun on(displayId: Int): TaskRead {
+        val read = read()
+        return TaskRead(read.rows.filter { it.displayId == displayId }, read.cut)
+    }
+
+    /** Every task on every display ([rows]) from one read, and whether that read was cut. */
+    fun read(): TaskRead {
         val atm = bridge.activityTaskManager
         val withDisplay = atm.javaClass.methods.firstOrNull { it.name == "getTasks" && it.parameterTypes.size == 4 }
         val tasks =
@@ -38,7 +54,8 @@ internal class TaskTable(
                     bridge.method(atm, "getTasks", 3).invoke(atm, MAX_TASKS, false, false)
                 }
             } as? List<*> ?: throw CapabilityUnavailable("getTasks returned no list")
-        return reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        val rows = reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        return TaskRead(rows, cut = tasks.size >= MAX_TASKS)
     }
 
     /** The task on top of [displayId], or -1. */
@@ -66,12 +83,26 @@ internal class TaskTable(
 
     private companion object {
         const val TAG = "PhoneAgentHelper"
-        const val MAX_TASKS = 100
 
         /** `Display.INVALID_DISPLAY`: getTasks does not filter by display. */
         const val INVALID_DISPLAY = -1
     }
 }
+
+/** How many tasks one read of the list asks for; the system leaves out the ones after that. */
+internal const val MAX_TASKS = 100
+
+/**
+ * [rows] from one read of the task list, in the system's order, and whether the read was [cut]:
+ * it returned [MAX_TASKS] rows, so there may be more tasks, which the system left out (a system
+ * with exactly that many is cut too). A cut is seen only because the system returns exactly as
+ * many as asked for when it has more; a system that cut its list shorter on its own would look
+ * complete.
+ */
+internal class TaskRead(
+    val rows: List<TaskRow>,
+    val cut: Boolean,
+)
 
 /** The `TaskInfo` fields a [TaskRow] is built from; optional ones are missing on some builds. */
 private class TaskFields(
@@ -84,8 +115,10 @@ private class TaskFields(
     private val userId = optional(taskInfo, "userId")
     private val isVisible = optional(taskInfo, "isVisible")
     private val topActivityType = optional(taskInfo, "topActivityType")
+    private val realActivity = optional(taskInfo, "realActivity")
+    private val baseIntent = optional(taskInfo, "baseIntent")
 
-    /** [index] is the position in the most-recently-used order, used when visibility is missing. */
+    /** [index] is the position in the order the system returned, used when visibility is missing. */
     fun read(
         index: Int,
         task: Any,
@@ -98,10 +131,12 @@ private class TaskFields(
             packages = listOfNotNull(top?.packageName, base?.packageName).distinct(),
             topActivity = top?.className,
             userId = userId?.getInt(task) ?: TaskRow.UNKNOWN_USER,
-            // Without the field, only the most recently used task counts as visible (as in Mika).
+            // Without the field, only the first task the system returned counts as visible (as in Mika).
             visible = isVisible?.getBoolean(task) ?: (index == 0),
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
             basePackage = base?.packageName,
+            realActivity = (realActivity?.get(task) as? ComponentName)?.flattenToString(),
+            document = (baseIntent?.get(task) as? Intent)?.let { it.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0 },
         )
     }
 

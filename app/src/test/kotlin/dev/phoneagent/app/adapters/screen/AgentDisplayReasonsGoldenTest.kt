@@ -10,30 +10,40 @@ import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.app.task.CapabilitiesOnly
 import dev.phoneagent.app.testing.AppGolden
+import dev.phoneagent.core.assembly.ProductConfig
+import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import dev.phoneagent.privileged.StartResult as HelperStart
 
 /**
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
- * launch for each answer of the helper, links, HOME, touches without the helper or refused by it, a
- * refused click, typing no level could do; the effects of an app coming up on the main display
- * (WP14 C). Produced by the real port, in its [SpillWatch], over a fake helper; core's goldens pin
- * how a tool result frames a reason and an effect.
+ * launch for each answer of the helper, one covered by another app after it came and one under an
+ * app window that cannot be read, links, HOME, touches without the helper or refused by it, a
+ * refused click, typing no level could do; the effects of an app coming up on the main display;
+ * the page of a display that shows no window. Produced by the real port, in
+ * its [SpillWatch], over a fake helper; core's goldens pin how a tool result frames a reason and
+ * an effect.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayReasonsGoldenTest {
@@ -51,14 +61,16 @@ class AgentDisplayReasonsGoldenTest {
             override fun resolvedPackage(intent: Intent): String? = intent.`package` ?: resolves
         }
 
-    private fun TestScope.port(injector: InputInjector? = HelperInput(helper)) =
-        AndroidScreen(
-            surface = SurfaceRef(AGENT, SurfaceKind.AGENT),
-            connection = { host },
-            system = HelperScreenSystem(base, helper) {},
-            analyzer = RefDiffAnalyzer(),
-            options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
-        )
+    private fun TestScope.port(
+        injector: InputInjector? = HelperInput(helper),
+        analyzer: SnapshotAnalyzer = RefDiffAnalyzer(),
+    ) = AndroidScreen(
+        surface = SurfaceRef(AGENT, SurfaceKind.AGENT),
+        connection = { host },
+        system = HelperScreenSystem(base, helper) {},
+        analyzer = analyzer,
+        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
+    )
 
     private fun show(
         pkg: String,
@@ -82,6 +94,10 @@ class AgentDisplayReasonsGoldenTest {
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason.hint}"
         }
 
+    /** [outcome]'s status, then its notes when it has any. */
+    private fun describe(outcome: ActionOutcome): String =
+        describe(outcome.status) + if (outcome.notes.isEmpty()) "" else "; notes ${outcome.notes}"
+
     private suspend fun TestScope.launches(): List<String> {
         val lines = ArrayList<String>()
         val answers =
@@ -94,6 +110,7 @@ class AgentDisplayReasonsGoldenTest {
                 "IN_USE_BY_AGENT" to HelperStart.IN_USE_BY_AGENT,
                 "REFUSED" to HelperStart.REFUSED,
                 "LOCKED" to HelperStart.LOCKED,
+                "TASK_ELSEWHERE" to HelperStart.TASK_ELSEWHERE,
                 "an unknown code (99)" to UNKNOWN_CODE,
             )
         for ((name, code) in answers) {
@@ -110,9 +127,15 @@ class AgentDisplayReasonsGoldenTest {
                         arrives -> "; the app comes to the front"
                         else -> "; the app does not come to the front"
                     }
-                lines += "launch $MAIL cold; the helper answers $name$shown: ${describe(outcome.status)}"
+                lines += "launch $MAIL cold; the helper answers $name$shown: ${describe(outcome)}"
             }
         }
+        lines += "launch $MAIL cold; the helper answers OK; the app comes to the front only once the display is " +
+            "read again: ${describe(launchShownOnTheReadAgain())}"
+        lines += "launch $MAIL cold; the helper answers OK; the app comes to the front, then another app's window " +
+            "covers it: ${describe(launchCovered())}"
+        lines += "launch $MAIL cold; the helper answers OK; the app window on top cannot be read: " +
+            describe(launchUnderAnUnreadableWindow())
         helper.onCall = {}
         helper.startAnswer = HelperStart.OK
         lines += "launch $MAIL cold; the helper is gone: ${launchWithTheHelperGone()}"
@@ -123,6 +146,62 @@ class AgentDisplayReasonsGoldenTest {
             lines += "open a link that $name can open: ${describe(outcome.status)}"
         }
         return lines
+    }
+
+    /**
+     * A launch whose app shows no window, and no event, until the read after the wait for it and
+     * the settle has been made again once.
+     */
+    private suspend fun TestScope.launchShownOnTheReadAgain(): ActionOutcome {
+        val timings = ScreenTimings()
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                host.windows = mapOf(AGENT to emptyList())
+                backgroundScope.launch {
+                    delay(timings.launchWaitMs + timings.settleCapMs + timings.noWindowPollMs)
+                    inbox()
+                }
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
+    }
+
+    /**
+     * A launch whose app comes to the front, then another app's window covers it before the read
+     * after the settle: the read after decides, and names the app on top.
+     */
+    private suspend fun TestScope.launchCovered(): ActionOutcome {
+        val timings = ScreenTimings()
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                inbox()
+                backgroundScope.launch {
+                    delay(timings.settleCapMs / 2)
+                    val mail = host.windows.getValue(AGENT).single()
+                    val other = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                    host.windows = mapOf(AGENT to listOf(mail, window(other, id = 2, layer = 10, displayId = AGENT)))
+                }
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
+    }
+
+    /** A launch whose app comes up under an app window whose package cannot be read: not confirmed. */
+    private suspend fun TestScope.launchUnderAnUnreadableWindow(): ActionOutcome {
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                inbox()
+                val over = window(null, id = 2, layer = 10, displayId = AGENT).also { shadowOf(it).setFocused(true) }
+                host.windows = mapOf(AGENT to host.windows.getValue(AGENT) + over)
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
     }
 
     /** A launch while the helper does not answer, its own text in the failure (WP14 r1 B-S4). */
@@ -239,10 +318,18 @@ class AgentDisplayReasonsGoldenTest {
         return lines
     }
 
+    /** A snapshot of the display while it shows no window, read again to the end, as the model reads it. */
+    private suspend fun TestScope.noWindow(): String {
+        val assembly = assemble(CapabilitiesOnly, ProductConfig(setOf(OWN), setOf("PhoneAgent")))
+        host.windows = mapOf(AGENT to emptyList())
+        val page = assembly.presenter.page(port(analyzer = assembly.analyzer).snapshot(), SnapshotDetail.BRIEF)
+        return "snapshot with no window after noWindowWaitMs:\n" + page.prependIndent("  ")
+    }
+
     @Test
     fun theReasonsTheAgentDisplayGivesTheModel() =
         runTest {
-            val lines = launches() + touches() + typing() + spills()
+            val lines = launches() + touches() + typing() + spills() + noWindow()
 
             AppGolden.assertMatches("agent-display/reasons.expected.txt", lines.joinToString("\n"))
         }
@@ -251,6 +338,7 @@ class AgentDisplayReasonsGoldenTest {
         const val AGENT = 11
         const val LAUNCHER = "com.launcher"
         const val MAIL = "com.mail"
+        const val OTHER = "com.other"
         const val UNKNOWN_CODE = 99
         const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
         const val CLICKED = AccessibilityEvent.TYPE_VIEW_CLICKED

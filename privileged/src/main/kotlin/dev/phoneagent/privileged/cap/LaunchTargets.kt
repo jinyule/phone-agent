@@ -60,7 +60,12 @@ internal enum class LaunchRefusal(
  * - an action the platform ties to a runtime permission (ACTION_CALL, image and video capture)
  *   is refused when the app requests that permission but does not hold it, or its app op is denied.
  * And what it starts carries nothing of the shell's: the URI-grant flags are cleared, so neither
- * its data nor its ClipData is opened to the target with the shell's permissions.
+ * its data nor its ClipData is opened to the target with the shell's permissions. Nor does it ask
+ * for an adjacent window ([Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT] is cleared): the agent display has
+ * one, and with that flag the system looks for the activity in any task on any display. Nor does it
+ * ask for a task reset ([Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED] is cleared): with that flag the
+ * system goes through the tasks of every display and pulls the activities whose affinity is the
+ * task's into it, or finishes them, so pages of the user's tasks could end up on the agent display.
  * Whether the agent should send the intent at all is the PolicyEngine's call, not this one.
  */
 internal class LaunchTargets(
@@ -73,12 +78,17 @@ internal class LaunchTargets(
     sealed interface Target {
         /**
          * Start [intent]: the request with its component set to the activity that was checked, its
-         * URI-grant flags cleared, and [Intent.FLAG_ACTIVITY_NEW_TASK] set (it is the root of a new
-         * task on the agent display). Only [LaunchTargets.check] makes one and every start path
-         * takes one, so none starts what was not checked.
+         * URI-grant flags, [Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT] and
+         * [Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED] cleared, and
+         * [Intent.FLAG_ACTIVITY_NEW_TASK] set (it goes into a task of its own, not the caller's:
+         * whether that is a task already on the agent display or a new one is
+         * [LaunchGate.placement]'s, from [task]). Only [LaunchTargets.check] makes one and every
+         * start path takes one, so none starts what was not checked.
          */
         class Allowed private constructor(
             private val checked: Intent,
+            /** The activity that was checked, as the system looks for a task for it. */
+            val task: TaskTarget,
         ) : Target {
             /** A new copy of the checked intent on every read: what a start path does to it stays there. */
             val intent: Intent get() = Intent(checked)
@@ -107,7 +117,9 @@ internal class LaunchTargets(
                         }
 
                         else -> {
-                            targets.refusal(only, request.action) ?: Allowed(targets.pinned(request, only))
+                            targets.refusal(only, request.action) ?: targets.pinned(request, only).let { intent ->
+                                Allowed(intent, taskTarget(only, intent))
+                            }
                         }
                     }
                 }
@@ -172,15 +184,19 @@ internal class LaunchTargets(
         }
     }
 
-    /** A copy of [intent] that starts [activity] and nothing else, and grants nothing. */
+    /**
+     * A copy of [intent] that starts [activity] and nothing else, grants nothing, opens no adjacent
+     * window and resets no task.
+     */
     private fun pinned(
         intent: Intent,
         activity: ActivityInfo,
     ): Intent {
         if (intent.flags and URI_GRANTS != 0) Log.i(TAG, "dropped URI-grant flags from $intent")
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT != 0) Log.i(TAG, "dropped LAUNCH_ADJACENT: $intent")
         return Intent(intent).apply {
             component = ComponentName(activity.packageName, activity.name)
-            flags = intent.flags and URI_GRANTS.inv() or Intent.FLAG_ACTIVITY_NEW_TASK
+            flags = intent.flags and DROPPED.inv() or Intent.FLAG_ACTIVITY_NEW_TASK
         }
     }
 
@@ -231,6 +247,40 @@ internal class LaunchTargets(
         private const val URI_GRANTS =
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+
+        /** Every flag [pinned] clears from the request. */
+        private const val DROPPED =
+            URI_GRANTS or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+
+        /**
+         * [activity] as [LaunchGate.placement] needs it, started with [intent]: the activity a task
+         * started with it records (the one an alias names, as `RootWindowContainer.findTask` compares
+         * it), and how the system picks its task (`ActivityStarter.resolveReusableTask` and
+         * `adjustLaunchFlagsToDocumentMode`), as the helper classes it ([TaskTarget.Kind]). The
+         * manifest attributes are those the package manager reports for [activity], which the system
+         * reads too.
+         */
+        fun taskTarget(
+            activity: ActivityInfo,
+            intent: Intent,
+        ): TaskTarget {
+            val reuses =
+                activity.launchMode == ActivityInfo.LAUNCH_SINGLE_TASK ||
+                    activity.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE ||
+                    activity.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_NEVER
+            val document =
+                activity.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING ||
+                    activity.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS ||
+                    intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0
+            val kind =
+                when {
+                    reuses -> TaskTarget.Kind.REUSES
+                    document -> TaskTarget.Kind.DOCUMENT
+                    else -> TaskTarget.Kind.STANDARD
+                }
+            val root = ComponentName(activity.packageName, activity.targetActivity ?: activity.name)
+            return TaskTarget(activity.packageName, root.flattenToString(), kind)
+        }
 
         /**
          * `ActivityTaskSupervisor.ACTION_TO_RUNTIME_PERMISSION`. Motion photo capture is in the map

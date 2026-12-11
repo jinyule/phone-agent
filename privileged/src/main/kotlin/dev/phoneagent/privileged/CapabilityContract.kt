@@ -22,7 +22,15 @@ public object StartResult {
      */
     public const val ERROR: Int = 3
 
-    /** Started, but the requested cold start was downgraded: the app has tasks elsewhere. */
+    /**
+     * Started, but the requested cold start was downgraded: nothing was force-stopped, because the
+     * app has tasks elsewhere, or (protocol 14) the task list was read at its limit, so it may have
+     * tasks the system left out. In protocol 14 the intent of the second case went without
+     * `FLAG_ACTIVITY_CLEAR_TASK`; from protocol 15 it goes as the app sent it, as in the first
+     * case: a start no longer reuses a task on another display (see [TASK_ELSEWHERE]), so the flag
+     * can only clear a task of the app on this agent display. It is a request: a start that lands
+     * in a new task clears nothing.
+     */
     public const val COLD_IGNORED: Int = 4
 
     /** Another agent display already runs this app (a parallel task owns it). */
@@ -45,6 +53,22 @@ public object StartResult {
      * [ProbeKeys.Step.LOCK].
      */
     public const val LOCKED: Int = 7
+
+    /**
+     * Not started (protocol 15): the activity is one the helper counts as always reusing its task,
+     * and the app has a task on another display, or may have (a task list read at its limit). The
+     * system would move that task, the user's, onto the agent display. `launchMode` singleTask and
+     * singleInstance always reuse a task, and the pages above the activity in it are cleared;
+     * `documentLaunchMode` never reuses one too, as the system drops `FLAG_ACTIVITY_MULTIPLE_TASK`
+     * for it, except with `launchMode` singleInstancePerTask, which keeps that flag. The helper
+     * counts every never activity all the same and refuses rather than starts it. Nothing was done,
+     * not even a force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`)
+     * when the app's task may be elsewhere. A task on another agent display is [IN_USE_BY_AGENT] only
+     * when the read shows the app at its base or top. One known as the app's only by the activity it
+     * was started with (other apps' pages at both ends), and one left out of a read at its limit,
+     * are not: for them the answer is this code, and other activities get a new task.
+     */
+    public const val TASK_ELSEWHERE: Int = 8
 }
 
 /**
@@ -74,6 +98,37 @@ public object GrantResult {
 
     /** The grant failed or could not be confirmed; the reason is in logcat. */
     public const val FAILED: Int = 2
+}
+
+/**
+ * `TaskOnTop.state`, the answer of `IPrivilegedCore.taskOnTop` (protocol 11). The hand-out reads
+ * the task it moves and the packages that go with it from one answer, so that both come from the
+ * same read of the task list.
+ */
+public object TopTaskState {
+    /**
+     * Not known: the display is not one of the app's agent displays (the main display neither),
+     * the task list could not be read, or the read was cut at its limit with none of the display's
+     * tasks in it (protocol 13). The default of a `TaskOnTop`.
+     */
+    public const val UNKNOWN: Int = 0
+
+    /**
+     * `taskId` is on top: `packages` are its base activity's and its top activity's packages (a
+     * page of a third package between them is not among them), `others` those of the display's
+     * other tasks, all from the same read. `complete` is false when the base or the top activity
+     * of a task on the display was not reported (protocol 12): the package of an activity the
+     * system did not report may then be missing from both, and the packages that were read are
+     * given all the same. It is false too when the read was cut at its limit (protocol 13): tasks
+     * of the display after the limit may be missing, though not the one on top, as the system
+     * lists visible tasks first (unless 100 or more are visible). That holds as long as the
+     * display's first task listed is its top one and is requested visible, which the system's
+     * order does not promise for a top task that is hidden or in a transition.
+     */
+    public const val ON_TOP: Int = 1
+
+    /** The display has no task. */
+    public const val EMPTY: Int = 2
 }
 
 /**

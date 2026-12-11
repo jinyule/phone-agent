@@ -86,7 +86,11 @@ internal sealed interface StartResult {
     /** The system accepted the start. */
     data object Started : StartResult
 
-    /** Started, but a cold start was asked for and the process was not restarted: it runs elsewhere too. */
+    /**
+     * Started, but a cold start was asked for and the helper did not confirm it restarted the
+     * process: the app has, or may have, tasks elsewhere, or the restart failed or could not be
+     * confirmed. The helper does not say which.
+     */
     data object StartedWarm : StartResult
 
     /** No activity handles the intent. */

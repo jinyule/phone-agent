@@ -105,6 +105,14 @@ class HelperScreenSystemTest {
                         "the user has this app open on their screen right now; it cannot be opened in the background",
                     ),
                 HelperStart.IN_USE_BY_AGENT to StartResult.Refused("another task is using this app"),
+                HelperStart.TASK_ELSEWHERE to
+                    StartResult.Refused(
+                        "this page of the app reuses its one task, which may be open outside the background display " +
+                            "(on the user's screen or in their recent apps), so it was not opened here; " +
+                            "ask the user (ask_user) to swipe the app away in their recent apps, " +
+                            "which closes it there, then try phone_launch again; " +
+                            "if they cannot, end_not_done(cause=blocked) with a summary of why",
+                    ),
                 HelperStart.NOT_FOUND to StartResult.NotFound,
                 HelperStart.LOCKED to
                     StartResult.Refused("the phone is locked; nothing is opened while the user is away"),
