@@ -22,6 +22,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 
 /**
  * The prompts of the app's task on the phone, through its debug task provider: [pending] reads
@@ -36,7 +37,7 @@ internal class PhoneTaskPrompts(
 ) : PhonePrompts {
     override suspend fun pending(): PendingPrompt? {
         val output = withContext(io) { adb.text(ContentReadPrompt) }
-        return when (val shown = decode(PromptReport.serializer(), output, "prompt").prompt) {
+        return when (val shown = decode(serializer<PromptReport>(), output, "prompt").prompt) {
             null -> null
             is ShownPrompt.Confirm -> PendingPrompt.Confirm(shown.id, shown.card)
             is ShownPrompt.Ask -> PendingPrompt.Ask(shown.id, shown.question)
@@ -66,7 +67,7 @@ internal class PhoneTaskPrompts(
 
 /** Every app installed on the phone, with the name its user sees, as the app's tools list them. */
 internal fun phoneApps(adb: Adb): List<AppEntry> =
-    decode(AppsReport.serializer(), adb.text(ContentReadApps), "apps").apps
+    decode(serializer<AppsReport>(), adb.text(ContentReadApps), "apps").apps
 
 private fun <T> decode(
     serializer: KSerializer<T>,
