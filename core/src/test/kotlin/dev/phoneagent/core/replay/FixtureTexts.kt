@@ -139,6 +139,37 @@ object FixtureTexts {
         }
     }
 
+    /**
+     * Where [actual] first differs from [expected], as [firstDifference] names it but without the
+     * lines: the record ([recordLine]) and whether a value or only the layout differs, or the line
+     * counts and the first missing or extra record. For a live import, whose lines hold what the
+     * phone showed. [actual] must differ from [expected].
+     */
+    fun firstDifferenceAt(
+        expected: String,
+        actual: String,
+    ): String {
+        val want = Normalizer.lines(expected)
+        val got = Normalizer.lines(actual)
+        val at = want.indices.firstOrNull { it >= got.size || want[it] != got[it] }
+        val counts = "the replay has ${got.size} lines, the phone's log ${want.size}"
+        return when {
+            at != null && at < got.size -> {
+                val a = Normalizer.parse(want[at])
+                val kind = if (a == Normalizer.parse(got[at])) "the layout" else "a value"
+                "first difference: ${recordLine(at, a)}, $kind"
+            }
+
+            at != null -> {
+                "$counts: first missing " + recordLine(at, Normalizer.parse(want[at]))
+            }
+
+            else -> {
+                "$counts: first extra " + recordLine(want.size, Normalizer.parse(got[want.size]))
+            }
+        }
+    }
+
     /** The path of the first value that differs between [a] and [b], or `null` when they are equal. */
     fun path(
         a: JsonElement,

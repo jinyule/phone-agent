@@ -1,5 +1,6 @@
 package dev.phoneagent.core.replay
 
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -7,7 +8,8 @@ import java.nio.file.Path
  * `-PsessionSnapshot=` and passed to the test JVM by the `phoneagent.session-replay` convention as
  * the system property [PROPERTY]:
  * - [REPLAY], the default and the only mode CI runs: compare, never write;
- * - [RECORD]: run a recording source and write a new fixture;
+ * - [RECORD]: run a recording source and write a new fixture: the authored scenarios, or the
+ *   live session [currentLive] names;
  * - [REFRESH]: replay the fixture's model replies, device facts and user input, and rewrite the
  *   product outputs it expects (no key needed).
  */
@@ -49,5 +51,97 @@ enum class SnapshotMode(
 
         /** The mode of this test JVM. */
         fun current(): SnapshotMode = parse(System.getProperty(PROPERTY))
+
+        /** The system property the Gradle convention sets to `-PliveSession`, made absolute. */
+        const val LIVE_SESSION_PROPERTY: String = "phoneagent.liveSession"
+
+        /** The system property the Gradle convention sets to `-PliveName`. */
+        const val LIVE_NAME_PROPERTY: String = "phoneagent.liveName"
+
+        /** The system property the Gradle convention sets to the commit `live.json` names ([LiveBuild.commit]). */
+        const val LIVE_COMMIT_PROPERTY: String = "phoneagent.liveCommit"
+
+        /**
+         * The system property the Gradle convention sets to [LiveBuild.coreChanges]: a whole
+         * number, or [UNKNOWN_COMMIT] when the clone does not have the commit.
+         */
+        const val LIVE_CORE_CHANGES_PROPERTY: String = "phoneagent.liveCoreChanges"
+
+        /** [LIVE_CORE_CHANGES_PROPERTY] when the clone does not have the commit. */
+        const val UNKNOWN_COMMIT: String = "unknown"
+
+        /**
+         * The live import [session] and [name] ask for in [mode], or `null` when neither is set,
+         * with what the convention found about its build ([commit] and [changes], [LiveBuild]),
+         * `null` when it found nothing (no `live.json`, or no commit in it). Fails with
+         * [IllegalArgumentException] when only one of [session] and [name] is set, when [mode] is
+         * not [RECORD], when [name] is not a fixture's name (lower-case letters and digits joined
+         * by single hyphens: it names a directory next to the others), when [session] is not a path
+         * (a NUL in it, say), when only one of [commit] and [changes] is set or either is set
+         * without an import, and when [changes] is neither a whole number nor [UNKNOWN_COMMIT]; a
+         * value is named by its property, never quoted, and the failure has no cause.
+         */
+        @Suppress("SwallowedException") // InvalidPathException quotes the value.
+        fun live(
+            mode: SnapshotMode,
+            session: String?,
+            name: String?,
+            commit: String? = null,
+            changes: String? = null,
+        ): LiveImport? {
+            require((commit == null) == (changes == null)) {
+                "$LIVE_COMMIT_PROPERTY and $LIVE_CORE_CHANGES_PROPERTY go together, got only one"
+            }
+            if (session == null && name == null) {
+                require(commit == null) { "$LIVE_COMMIT_PROPERTY is set without a live import" }
+                return null
+            }
+            require(session != null && name != null) {
+                "$LIVE_SESSION_PROPERTY and $LIVE_NAME_PROPERTY go together, got only one"
+            }
+            require(mode == RECORD) { "$LIVE_SESSION_PROPERTY is for record mode only, this is ${mode.wire}" }
+            require(session.isNotBlank()) { "$LIVE_SESSION_PROPERTY is blank" }
+            // The values are not quoted: they may be anything, a key too.
+            require(name.split('-').all { word -> word.isNotEmpty() && word.all(::fixtureNameChar) }) {
+                "$LIVE_NAME_PROPERTY: a fixture's name is lower-case letters and digits joined by hyphens"
+            }
+            val count = changes?.takeUnless { it == UNKNOWN_COMMIT }?.toIntOrNull()
+            require(changes == null || changes == UNKNOWN_COMMIT || (count != null && count >= 0)) {
+                "$LIVE_CORE_CHANGES_PROPERTY: expected a whole number or $UNKNOWN_COMMIT"
+            }
+            val path =
+                try {
+                    Path.of(session)
+                } catch (invalid: InvalidPathException) {
+                    throw IllegalArgumentException("$LIVE_SESSION_PROPERTY is not a path")
+                }
+            return LiveImport(path, name, commit?.let { LiveBuild(it, count) })
+        }
+
+        /** The live import of this test JVM, if any ([live]). */
+        fun currentLive(): LiveImport? =
+            live(
+                current(),
+                System.getProperty(LIVE_SESSION_PROPERTY),
+                System.getProperty(LIVE_NAME_PROPERTY),
+                System.getProperty(LIVE_COMMIT_PROPERTY),
+                System.getProperty(LIVE_CORE_CHANGES_PROPERTY),
+            )
     }
 }
+
+/** A letter or digit of a fixture's name, ASCII only, as the Gradle convention checks it. */
+private fun fixtureNameChar(char: Char): Boolean = char in 'a'..'z' || char in '0'..'9'
+
+/**
+ * A live session to import in record mode instead of the authored scenarios (WP11 design §7.2).
+ *
+ * @property session the directory pulled from the phone ([LiveLogSource.load]).
+ * @property name the fixture directory to record it into.
+ * @property build what the Gradle convention found about the phone's build, `null` when nothing.
+ */
+data class LiveImport(
+    val session: Path,
+    val name: String,
+    val build: LiveBuild? = null,
+)

@@ -15,7 +15,7 @@ description: Use when a phone-agent change touches anything model-visible or use
 |---|---|
 | 模型输入没变，只是产品输出变了（提示词措辞、工具反馈、事件内容、判定、`RULES_VERSION`、analyzer） | `refresh` |
 | 新场景，或者场景的剧情（模型怎么回、屏幕上有什么、用户怎么答）要变 | 改 `AuthoredScenarios.kt`（新场景要加进 `ALL`），再 `record` |
-| 真模型加真机的录制（WP11 起） | `record` 的 live 来源；必须做第 4 节的隐私审查 |
+| 真模型在模拟器上跑出来的会话（WP11 模式 B，调优池） | `./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>`（见第 2 节）；必须做第 4 节的隐私审查 |
 
 `refresh` 永远不会改模型回复和设备事实。如果改动让录下的模型回复不再合理（比如工具改名了），那是剧情变了，走第二行。
 
@@ -27,6 +27,14 @@ description: Use when a phone-agent change touches anything model-visible or use
 ./gradlew :core:test -PsessionSnapshot=record
 git status core/src/test/resources/sessions/            # 新目录和改动都要审阅，然后做第 4 节
 ```
+
+导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、APK 构建时的完整 git commit（40 位小写十六进制的 SHA-1）、模型能力、assembly、device；必须是 UTF-8，且是 `LiveManifest.encode` 写出来的样子，逐字节相同）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`（导入目录本身和这些文件都不能是链接，`blobs/` 里只能是按 SHA-256 命名的普通文件，每个都要是日志里声明的那种图片：PNG、JPEG、WebP，按文件头查）。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上。要在有那个 commit 的 clone 里跑，`core/src/main` 和它一样（只差 `eval/`、`docs/` 没关系）：
+
+```bash
+./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>
+```
+
+导入前先检查，不过就报 "not imported: …"，一次列出全部原因。live 的诊断（导入和录制都是）只由三样东西拼成：代码里写死的固定原因、导入和录制自己找到的位置（自己数的行和列、日志读者核对过顺序的 seq、`live.json` 的字段路径、附件序号）、计数。不从任何异常的信息或 cause 里取内容，也不从里面找 seq 或请求号；日志里没有经过校验的数值也不报（核对顺序以前的 seq、头部的格式版本、attempt 号，以及由它们算出来的值）：类型不认识只报行号，格式版本不支持只报头部和这个构建读的范围，attempt 接不上只报那条记录的 seq；不出现拉回来的目录、名字、目标目录和暂存路径，没有 cause，不会出现 key，也不复述日志或 `live.json` 的内容。要看具体是什么，按位置去拉回来的目录里查：key 出现在 `live.json`、日志或附件的字节里（附件只报第几个）；`live.json` 不是 JSON（不报位置）、不是 UTF-8 或者不是 `LiveManifest.encode` 写出来的样子（只报行和列）；保留池、模式 A、真机；手机上的构建和这个检出不同（"the phone's build and this checkout differ in core/src/main"，插件用 git 比 `live.json` 的 commit 和工作区；commit 不是本 clone 里的 commit（tag 名、tag 对象都不算）、不经 Gradle 跑也拒绝）；日志不是当前构建写的；附件不是日志声明的图片；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；日志看不出最后一个请求发没发（停止或 steer 发生时这次 attempt 还没有可写入日志的非空文本前缀，或者日志停在请求中间："whether it was sent cannot be told from the log"）；同一个 attempt 有两个结局（被打断的前缀后面紧跟它自己的失败除外）；前缀和它自己的失败之间夹了别的记录（日志合法，但当前回放还不支持这种形状）；一步里 attempt 之后又出现 runtime context（比如 `requestError` 钩子写的），超出当前回放装配支持的日志形状；日志停在一个 turn 中间，`turn/end(STOPPED)` 后面没有 `task/stopped`，或者两轮之间清空了收件箱、后面没有 `task/stopped`（崩溃或停止超过期限留下的形状）；停止落在 steer 打断请求以后、运行时取走这个 steer 以前（运行时在这两步之间不等待，回放只能在它等待的地方给停止；重试退避中来的 steer 没有打断请求，退避中停止按"看不出最后一个请求发没发"拒绝；重试已经发出时 steer 和停止紧挨着来，停止先清掉 steer、再写重试被打断的前缀，日志看不出是谁打断了重试，按两者重叠拒绝）；名字和 authored 的重名；回放的用户、模型、设备三侧给不出来（只报是哪一侧和异常的类名，比如 "the user side (UserScript) cannot be given again: IllegalArgumentException"）。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是日志里少了设备事实，或者构建有检查没覆盖到的差异（比如依赖版本）。录制阶段的失败也一样（"not recorded, the fixture directory untouched: …"）：刺激只报类型、第几个和等在哪个 seq 之后，跑崩了或别处失败只报异常的类名，gitleaks 只报条数（要看内容，再扫一遍暂存目录 `core/build/session-record/<名字>/fixture/`），没装 gitleaks 时的警告也不带路径；附件只报个数、第几个或第一个引用它的 seq；文件读不了只报是哪个文件。Gradle 读不了 `live.json` 时不报错，交给测试 JVM 按文件报；`-PliveSession` 不是合法路径（比如带 NUL）只报属性名。这个动态测试叫 "live import 1"，不用名字；装进 `src` 以后的回放失败只报类名，细节用 replay 模式（默认）跑一遍看。
 
 改了模型可见内容时要跑的全部命令：
 
@@ -62,6 +70,6 @@ prompt-surface 金样和 loop 金样用上面同一条 `cp -R` 接受，会话 f
 
 - 打开 `core/build/session-record/<scenario>/privacy-checklist.md`，逐项确认截图和用户图片、屏幕文字、用户输入和回答、App 列表、App 版本和 ROM build、设备抛出的异常消息都来自测试账号。最前面一节是被扣下的屏（`screen/judged` WITHHELD，标着"没给模型看过"）：模型没看到，但文字照样在 fixture 里，一样要看；标着"suspected number"的项（像卡号、手机号）要逐个看；看一遍 `blobs/` 里的每张图。
 - 录制先把 fixture 写到 `core/build/session-record/<scenario>/fixture/`，用 gitleaks 扫这份暂存，扫描干净才搬进 `src`。扫出东西录制就失败，信息里有规则、文件和行（密钥是 REDACTED），`src` 里的 fixture 不动，暂存那份留着看。gitleaks 自己出错（配置读不了、超时）时录制也失败、`src` 不动，信息写的是 "gitleaks failed"、fixture 没扫过，不是"有泄漏"。本机没装 gitleaks 时，只有 authored 且没有密钥的来源会搬进 `src`（测试输出里有警告，清单写"gitleaks 未扫描"：本机装上 gitleaks 再扫一次，或者在 PR 里写明）；live 来源或带 `secrets` 的来源直接失败。
-- 清单里 `{{credential:n}}` 有命中，说明 key 进了日志：先查清楚是怎么进去的。
+- 清单里 `{{credential:n}}` 有命中，说明 key 进了日志：先查清楚是怎么进去的。live 来源更严：key 在 `live.json` 或手机日志里就不导入，录出来的 fixture 里有命中、或者暂存 fixture 的任何文本文件里有 key（原样、转义一层、转义两层），也不装进 `src`。只认这三种写法，大小写不同或者拆成几段的 key 查不到。`blobs/` 里每个文件的字节也按这三种写法查（命中只报第几个附件）；图片的画面查不了，要按清单一张张看，导入时已经核对过每个附件都是日志声明的图片。
 - 任何模式装载 fixture 时，出现 `sk-`、JWT、`Bearer` 形状的文字都会失败。不要为了过检查去改写这类文字：它本来就不该在 fixture 里。
 - 测试用的假 key 写成明显的占位，例如 `sk-test-not-a-real-key`，只放在单测里，不放进 fixture。

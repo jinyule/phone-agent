@@ -21,19 +21,38 @@ import kotlin.io.path.name
  *   [Replayed.compareChecks]); mismatching files are kept under `core/build/session-actual/`;
  * - refresh: run it, require [Replayed.runChecks], write the product outputs back, then replay the
  *   rewritten fixture;
- * - record: record each [AuthoredScenarios] scenario into its directory, then replay it.
+ * - record: record each [AuthoredScenarios] scenario into its directory, then replay it; with
+ *   `-PliveSession` and `-PliveName` ([SnapshotMode.currentLive]), import that live session
+ *   instead ([LiveLogSource]) with the key in `PA_EVAL_API_KEY`.
  */
 class SessionReplayTest {
     private val mode = SnapshotMode.current()
     private val root = SnapshotMode.fixtures
+    private val live = SnapshotMode.currentLive()
 
     @TestFactory
     fun sessions(): List<DynamicTest> =
         when (mode) {
-            SnapshotMode.REPLAY -> fixtures().map { dir -> dynamicTest(dir.name) { replay(dir) } }
-            SnapshotMode.REFRESH -> fixtures().map { dir -> dynamicTest(dir.name) { refresh(dir) } }
-            SnapshotMode.RECORD -> AuthoredScenarios.ALL.map { source -> dynamicTest(source.name) { record(source) } }
+            SnapshotMode.REPLAY -> {
+                fixtures().map { dir -> dynamicTest(dir.name) { replay(dir) } }
+            }
+
+            SnapshotMode.REFRESH -> {
+                fixtures().map { dir -> dynamicTest(dir.name) { refresh(dir) } }
+            }
+
+            SnapshotMode.RECORD -> {
+                recording(live)
+            }
         }
+
+    /**
+     * Record mode's tests: the import of [live], named [LIVE_TEST] and never by the import's name,
+     * or else one per authored scenario.
+     */
+    internal fun recording(live: LiveImport?): List<DynamicTest> =
+        live?.let { listOf(dynamicTest(LIVE_TEST) { import(it) }) }
+            ?: AuthoredScenarios.ALL.map { source -> dynamicTest(source.name) { record(source) } }
 
     @Test
     fun `every authored scenario has its fixture and every authored fixture its scenario`() {
@@ -70,9 +89,29 @@ class SessionReplayTest {
 
     private fun record(source: RecordingSource) {
         val dir = root.resolve(source.name)
-        runTest { SessionRecorder.record(this, source, dir, Path.of("build/session-record")) }
+        runTest { SessionRecorder.record(this, source, dir, Path.of(WORK)) }
         replay(dir)
     }
 
+    /**
+     * Imports [live] and replays the fixture it installed. Its failures name neither the import's
+     * name nor a directory: the test is [LIVE_TEST], and a replay that fails is said as
+     * [LiveDiagnostics.installedReplay] says it.
+     */
+    private fun import(live: LiveImport) {
+        val source = LiveLogSource.load(live.session, live.name, LiveLogSource.keys(), live.build)
+        val dir = root.resolve(source.name)
+        runTest { SessionRecorder.record(this, source, dir, Path.of(WORK)) }
+        LiveDiagnostics.installedReplay { replay(dir) }
+    }
+
     private fun goldens(dir: Path) = GoldenFiles(dir, Path.of("build/session-actual", dir.name), SessionReplay.ACCEPT)
+
+    private companion object {
+        /** Where record mode stages its fixtures. */
+        const val WORK = "build/session-record"
+
+        /** The live import's test: its category and number, never the import's name. */
+        const val LIVE_TEST = "live import 1"
+    }
 }

@@ -4,6 +4,7 @@ import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.ContextEditPolicy
@@ -25,6 +26,7 @@ import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.session.InboxEntry
 import dev.phoneagent.core.session.InboxEntryKind
@@ -62,7 +64,11 @@ class AuthoredScenario(
 
     override fun model(): ChatModel = replies(FakeChatModel(info, contextEdits = contextEdits))
 
-    override fun screen(): ScreenPort = screens()
+    /** The script's own screens; they are not per call and come analyzed by the recorder. */
+    override fun screen(
+        analyzer: SnapshotAnalyzer,
+        currentCall: suspend () -> ToolCallId?,
+    ): ScreenPort = screens()
 }
 
 /**

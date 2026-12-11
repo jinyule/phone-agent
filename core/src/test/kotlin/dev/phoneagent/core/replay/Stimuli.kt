@@ -12,6 +12,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.InboxEntry
+import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.QuestionAnswered
@@ -212,26 +213,47 @@ object UserScript {
      * Where the stop at [index] was given: the record before the ones the stop itself writes
      * (`AgentLoop` shutdown: the inbox cleared, an interrupted reply, the prompt withdrawn, an
      * action cut off, the open calls CANCELLED, the step and the turn closed, `task/stopped`).
+     * The stop clears the inbox before it writes the rest, `NEXT_TURN` and then `NEXT_STEP`, each
+     * when it holds something (`Inbox.clear`): a `NEXT_TURN` clear right before a `NEXT_STEP` one
+     * is the same stop's. A record before the clears is the stop's only when it is an action cut
+     * off, so the interrupted reply of a steer that the stop then cleared is where the stop was
+     * given, not one of its records.
      */
     private fun stopAnchor(
         records: List<SessionRecord>,
         index: Int,
     ): Long {
         var at = index - 1
-        while (at >= 0 && writtenByStop(records[at].event)) at--
+        var cleared = false
+        while (at >= 0 && writtenByStop(records[at].event, cleared)) {
+            val event = records[at].event
+            at--
+            if (event is InboxSpliced) {
+                cleared = true
+                if (event.queue == InboxQueue.NEXT_STEP && clearsNextTurn(records.getOrNull(at)?.event)) at--
+            }
+        }
         return records.getOrNull(at)?.seq ?: 0
     }
 
-    private fun writtenByStop(event: SessionEvent): Boolean =
+    /** Whether [event] empties `NEXT_TURN`, as a stop does right before it empties `NEXT_STEP`. */
+    private fun clearsNextTurn(event: SessionEvent?): Boolean =
+        event is InboxSpliced && event.queue == InboxQueue.NEXT_TURN && event.added.isEmpty() && event.removed > 0
+
+    private fun writtenByStop(
+        event: SessionEvent,
+        cleared: Boolean,
+    ): Boolean =
         when {
+            event is ScreenActed -> cutOff(event.outcome)
+            event is ScreenLaunched -> cutOff(event.outcome)
+            cleared -> false
             event is TurnEnded -> event.reason == TurnEndReason.STOPPED
             event is StepEnded -> event.outcome == StepOutcome.CANCELLED
             event is ToolResultRecorded -> event.result.status == ToolStatus.CANCELLED
             event is PromptWithdrawn -> true
             event is AssistantMessage -> event.interrupted
             event is InboxSpliced -> event.added.isEmpty() && event.removed > 0
-            event is ScreenActed -> cutOff(event.outcome)
-            event is ScreenLaunched -> cutOff(event.outcome)
             else -> false
         }
 

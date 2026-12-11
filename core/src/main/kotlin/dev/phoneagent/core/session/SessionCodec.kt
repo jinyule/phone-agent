@@ -73,7 +73,7 @@ public class SessionCodec(
 
     /**
      * Decodes one record [line] written in [version] (already checked against the header).
-     * [lineNumber] is only used in error messages.
+     * [lineNumber] is only used in errors.
      */
     public fun decode(
         line: String,
@@ -101,7 +101,7 @@ public class SessionCodec(
             }
 
             else -> {
-                throw UnknownEventTypeException(envelope.seq, envelope.type)
+                throw UnknownEventTypeException(lineNumber, envelope.seq, envelope.type)
             }
         }
     }

@@ -201,9 +201,15 @@ object ReplayFiles {
             Tokens.concrete(token)
         }
 
-    private fun referenced(text: String): Set<String> = BLOB_FIELD.findAll(text).map { it.groupValues[1] }.toSet()
+    /** The blob names [text] (a log or requests file) references. */
+    fun referenced(text: String): Set<String> = BLOB_FIELD.findAll(text).map { it.groupValues[1] }.toSet()
 
-    private fun blobs(
+    /**
+     * The files of `blobs/` in [dir], by reference: each a regular file named as a blob
+     * ([BLOB_NAME]) whose content matches its name, together exactly the [referenced] ones. Fails
+     * with [IllegalArgumentException] naming the file or the names at fault.
+     */
+    fun blobs(
         dir: Path,
         referenced: Set<String>,
     ): Map<BlobRef, ByteArray> {

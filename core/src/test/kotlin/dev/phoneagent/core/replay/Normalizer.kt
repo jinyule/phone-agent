@@ -1,12 +1,17 @@
 package dev.phoneagent.core.replay
 
+import dev.phoneagent.core.session.Envelope
 import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionEvent
+import dev.phoneagent.core.session.SessionHeader
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.serializer
 
 /**
  * What normalization does to a numeric or id field (engineering-baseline §3.2). Every such field of
@@ -81,6 +86,30 @@ object NormalizedFields {
     val byScope: Map<String, FieldRewriter<FieldClass>> by lazy {
         entries.groupBy { it.scope }.mapValues { (_, lines) -> FieldRewriter(lines.map { it.path to it.fieldClass }) }
     }
+
+    /**
+     * Every numeric and id field the codecs can write, as `<scope> <path> <leaf type>`: the header,
+     * the envelope, each event type's data and a line of `requests.expected.jsonl` ([FieldInventory]).
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun inventory(): List<String> {
+        val events = serializer<SessionEvent>().descriptor.getElementDescriptor(1)
+        val scopes =
+            listOf(
+                "header" to serializer<SessionHeader>().descriptor,
+                "envelope" to serializer<Envelope>().descriptor,
+                "requests" to serializer<RecordedRequests.Line>().descriptor,
+            ) + (0 until events.elementsCount).map { events.getElementName(it) to events.getElementDescriptor(it) }
+        return scopes.flatMap { (scope, descriptor) ->
+            FieldInventory.of(descriptor).map { "$scope ${it.path} ${it.type}" }
+        }
+    }
+
+    /**
+     * The fields of [inventory] the table has no line for. While there are any, a fixture could hold
+     * a time or an id the normalizer does not know, so a live import refuses to run ([LiveLogSource]).
+     */
+    fun unclassified(): List<String> = inventory() - entries.map { "${it.scope} ${it.path} ${it.leaf}" }.toSet()
 
     /** The lines of [text] that are not blank or comments, parsed; fails naming the bad line. */
     fun parse(text: String): List<Entry> =

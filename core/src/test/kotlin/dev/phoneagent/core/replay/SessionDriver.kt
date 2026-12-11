@@ -38,8 +38,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - an authored one (no `after`): a [Stimulus.Resume] once the runtime stopped, any other once the
  *   loop is idle or done after everything runnable has run.
  *
- * A stimulus that does not come due fails with [AssertionError]: the runtime stopped before it, or
- * [HORIZON_MS] of virtual time passed (the loop waits for something that never comes).
+ * A stimulus that does not come due fails with [StimulusFailure], an [AssertionError]: the runtime
+ * stopped before it, or [HORIZON_MS] of virtual time passed (the loop waits for something that
+ * never comes).
  */
 class SessionDriver(
     private val scope: TestScope,
@@ -98,7 +99,11 @@ class SessionDriver(
         val waiting = phase as? Phase.Waiting ?: stopped(answer, phase)
         val id = checkNotNull(waiting.promptId)
         if (!runtime.answer(id, answer.reply)) {
-            throw AssertionError("$answer: the runtime did not take it as the answer to ${id.value}")
+            throw failure(
+                answer,
+                "$answer: the runtime did not take it as the answer to ${id.value}",
+                "the runtime did not take it as the answer",
+            )
         }
     }
 
@@ -152,7 +157,11 @@ class SessionDriver(
     ) {
         val last = harness.log().lastSeq
         if (last != after) {
-            throw AssertionError("$stimulus: the recording gave it after seq $after, the replayed log is at $last")
+            throw failure(
+                stimulus,
+                "$stimulus: the recording gave it after seq $after, the replayed log is at $last",
+                "the replayed log is not where the recording gave it",
+            )
         }
     }
 
@@ -175,19 +184,72 @@ class SessionDriver(
         wait: suspend () -> T,
     ): T =
         withTimeoutOrNull(HORIZON_MS) { wait() }
-            ?: throw AssertionError(
+            ?: throw failure(
+                stimulus,
                 "$stimulus never came due within $HORIZON_MS ms of virtual time: " +
                     "the log is at seq ${harness.log().lastSeq}, the runtime ${runtime.phase.value}",
+                "it never came due within $HORIZON_MS ms of virtual time",
             )
 
     private suspend fun stopped(
         stimulus: Stimulus,
         phase: Phase,
     ): Nothing =
-        throw AssertionError("$stimulus: the runtime is $phase at seq ${harness.log().lastSeq}, before it was given")
+        throw failure(
+            stimulus,
+            "$stimulus: the runtime is $phase at seq ${harness.log().lastSeq}, before it was given",
+            "the runtime stopped before it was given",
+        )
+
+    /** [stimulus], the one being given, failed: [message] in full, [reason] without its content. */
+    private suspend fun failure(
+        stimulus: Stimulus,
+        message: String,
+        reason: String,
+    ): StimulusFailure = StimulusFailure(message, stimulus, given + 1, stimuli.size, harness.log().lastSeq, reason)
 
     companion object {
         /** How long a stimulus may take to come due, in virtual time: longer than any wait of the loop. */
         const val HORIZON_MS: Long = 7 * 24 * 60 * 60 * 1000L
     }
+}
+
+/**
+ * A stimulus [SessionDriver] could not give. Its message names it in full, as an authored script's
+ * replay wants it; [withoutContent] names it without anything the user or the app gave, as a live
+ * import's recording must ([SessionRecorder.record]).
+ *
+ * @property stimulus the stimulus.
+ * @property number its place among the stimuli, from 1.
+ * @property total how many stimuli there are.
+ * @property at the last seq of the replayed log when it failed.
+ * @property reason why, a fixed text.
+ */
+class StimulusFailure(
+    message: String,
+    val stimulus: Stimulus,
+    val number: Int,
+    val total: Int,
+    val at: Long,
+    val reason: String,
+) : AssertionError(message) {
+    /**
+     * Its kind, number, the seq it is given after and [reason], as in `stimulus 2 of 3 (input
+     * steer), given after seq 9: …`.
+     */
+    val withoutContent: String
+        get() =
+            "stimulus $number of $total (${kind(stimulus)})" +
+                stimulus.after?.let { ", given after seq $it" }.orEmpty() +
+                ": $reason; the replayed log is at seq $at"
+
+    private fun kind(stimulus: Stimulus): String =
+        when (stimulus) {
+            is Stimulus.Input -> "input ${stimulus.entry.kind.name.lowercase()}"
+            is Stimulus.Level -> "level ${stimulus.level.name.lowercase()}"
+            is Stimulus.Stop -> "stop ${stimulus.cause.name.lowercase()}"
+            is Stimulus.Shutdown -> "shutdown"
+            is Stimulus.Resume -> "resume"
+            is Stimulus.Answer -> "answer to prompt ${stimulus.prompt}"
+        }
 }

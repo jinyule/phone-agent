@@ -20,6 +20,17 @@ class CredentialsTest {
     }
 
     @Test
+    fun `a key is found in bytes in its three spellings, as UTF-8, and counted as in text`() {
+        val other = "鍵-for-tests"
+        val bytes =
+            byteArrayOf(0x89.toByte(), 0, 0xFF.toByte()) + "$key $once $twice $once ${other}x".toByteArray() +
+                byteArrayOf(0xC3.toByte())
+        assertEquals(mapOf(1 to 4, 2 to 1), Credentials.hits(bytes, listOf(key, other)))
+        assertEquals(emptyMap<Int, Int>(), Credentials.hits("${key.uppercase()} k ey".toByteArray(), listOf(key)))
+        assertThrows<IllegalArgumentException> { Credentials.hits(byteArrayOf(), listOf(" ")) }
+    }
+
+    @Test
     fun `a key escaped once becomes its placeholder`() {
         assertEquals(
             Redacted("""{"t":"{{credential:1}}"}""", mapOf(1 to 1)),

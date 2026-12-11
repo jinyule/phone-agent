@@ -2,17 +2,20 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.InboxEntry
 import dev.phoneagent.core.session.InboxEntryKind
+import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.ScriptedScreen
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -151,6 +154,19 @@ class SessionRecorderTest {
     }
 
     @Test
+    fun `an authored run that fails says it all, with what escaped the loop as the cause`() {
+        val silent =
+            object : RecordingSource by source() {
+                override fun model(): ChatModel = FakeChatModel(info)
+            }
+        val failure = assertThrows<AssertionError> { record(silent, gitleaks(exit = 0)) }
+        assertEquals("$NAME: escaped the loop", failure.message)
+        val cause = failure.cause
+        assertTrue(cause is AssertionError && cause.message == "unexpected request #1", "$cause")
+        assertFalse(dir.exists())
+    }
+
+    @Test
     fun `without gitleaks an authored source with no keys is installed`() {
         record(source(), gitleaks = null)
         assertEquals(tree(staged), tree(dir))
@@ -174,6 +190,47 @@ class SessionRecorderTest {
             }
         val failure = overOlder(gitleaks = null, source = live)
         assertTrue("a live recording" in failure.message.orEmpty(), failure.message)
+    }
+
+    @Test
+    fun `a live recording with a key of the run in it is not installed`() {
+        val keyed =
+            object : RecordingSource by source() {
+                override val recording: Recording = Recording.LIVE
+                override val secrets: List<String> = listOf("是聊天页")
+            }
+        val failure = overOlder(gitleaks(exit = 0), source = keyed)
+        val message = failure.message.orEmpty()
+        assertTrue("keys of the run are in the recording" in message, message)
+        assertTrue("{{credential:1}} 1 time(s)" in message, message)
+        assertFalse("是聊天页" in message, "the message never names a key: $message")
+    }
+
+    @Test
+    fun `a live recording that is not the session it expects is not installed`() {
+        val live =
+            object : RecordingSource by source() {
+                override val recording: Recording = Recording.LIVE
+                override val expected: String = "{}\n"
+            }
+        val failure = overOlder(gitleaks(exit = 0), source = live)
+        val message = failure.message.orEmpty()
+        assertTrue("the session is not the one the phone logged" in message, message)
+        assertTrue("first difference: the header" in message, message)
+    }
+
+    @Test
+    fun `a live recording that is the session it expects is installed`() {
+        record(source(), gitleaks(exit = 0))
+        val session = dir.resolve(ReplayFiles.SESSION).readText()
+        val live =
+            object : RecordingSource by source() {
+                override val recording: Recording = Recording.LIVE
+                override val expected: String = session
+            }
+        record(live, gitleaks(exit = 0))
+        assertEquals(tree(staged), tree(dir))
+        assertTrue("\"recording\": \"live\"" in dir.resolve(ReplayFiles.SCENARIO).readText())
     }
 }
 

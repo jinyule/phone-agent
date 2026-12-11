@@ -2,6 +2,7 @@ package dev.phoneagent.core.replay
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -49,8 +50,129 @@ class SnapshotModeTest {
         )
     }
 
+    @Test
+    fun `no live properties import nothing, in any mode`() {
+        assertEquals(SnapshotMode.entries.map { null }, SnapshotMode.entries.map { SnapshotMode.live(it, null, null) })
+    }
+
+    @Test
+    fun `a live import in record mode names the directory and the fixture`() {
+        val names = listOf("web-cart-2", "a", "x1", "2026")
+        assertEquals(
+            names.map { LiveImport(Path.of("/pulled/r2"), it) },
+            names.map { SnapshotMode.live(SnapshotMode.RECORD, "/pulled/r2", it) },
+        )
+    }
+
+    @Test
+    fun `a live import half given, outside record mode or badly named fails loudly`() {
+        val record = SnapshotMode.RECORD
+        val cells =
+            listOf(
+                "go together, got only one" to { SnapshotMode.live(record, "/pulled", null) },
+                "go together, got only one" to { SnapshotMode.live(record, null, "web-cart") },
+                "record mode only, this is replay" to { SnapshotMode.live(SnapshotMode.REPLAY, "/pulled", "web-cart") },
+                "record mode only, this is refresh" to
+                    { SnapshotMode.live(SnapshotMode.REFRESH, "/pulled", "web-cart") },
+                "phoneagent.liveSession is blank" to { SnapshotMode.live(record, " ", "web-cart") },
+            ) +
+                NAMES.map { name ->
+                    "phoneagent.liveName: a fixture's name is lower-case" to {
+                        SnapshotMode.live(record, "/pulled", name)
+                    }
+                }
+        val missed =
+            cells
+                .map { (want, cell) -> want to failure(cell) }
+                .filter { (want, got) -> want !in got || "marker" in got }
+        assertEquals(emptyList<Pair<String, String>>(), missed)
+    }
+
+    @Test
+    fun `a live session that is not a path is refused by its property, never quoted and with no cause`() {
+        val failure =
+            assertThrows<IllegalArgumentException> {
+                SnapshotMode.live(SnapshotMode.RECORD, MARKED + Char(0) + "/later", "web-cart")
+            }
+        assertEquals("phoneagent.liveSession is not a path", failure.message)
+        assertNull(failure.cause)
+    }
+
+    @Test
+    fun `the current live import is the one the properties name`() {
+        val (session, name) =
+            System.getProperty(SnapshotMode.LIVE_SESSION_PROPERTY) to
+                System.getProperty(SnapshotMode.LIVE_NAME_PROPERTY)
+        val (commit, changes) =
+            System.getProperty(SnapshotMode.LIVE_COMMIT_PROPERTY) to
+                System.getProperty(SnapshotMode.LIVE_CORE_CHANGES_PROPERTY)
+        assertEquals(
+            SnapshotMode.live(SnapshotMode.current(), session, name, commit, changes),
+            SnapshotMode.currentLive(),
+        )
+    }
+
+    @Test
+    fun `a live import carries what the convention found about its build`() {
+        val record = SnapshotMode.RECORD
+        val cells =
+            mapOf(
+                "nothing found" to (null to SnapshotMode.live(record, "/pulled", "web-cart")),
+                "the same core" to
+                    (LiveBuild(COMMIT, 0) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "0")),
+                "three files differ" to
+                    (LiveBuild(COMMIT, 3) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "3")),
+                "an unknown commit" to
+                    (
+                        LiveBuild(COMMIT, null) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, SnapshotMode.UNKNOWN_COMMIT)
+                    ),
+            )
+        assertEquals(cells.mapValues { it.value.first }, cells.mapValues { it.value.second?.build })
+    }
+
+    @Test
+    fun `a build half given, without an import or with a count that is not one fails loudly`() {
+        val record = SnapshotMode.RECORD
+        val together = "phoneagent.liveCommit and phoneagent.liveCoreChanges go together, got only one"
+        val count = "phoneagent.liveCoreChanges: expected a whole number or unknown"
+        val cells =
+            listOf(
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, null) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", null, "0") },
+                together to { SnapshotMode.live(record, null, null, COMMIT, null) },
+                "phoneagent.liveCommit is set without a live import" to
+                    { SnapshotMode.live(record, null, null, COMMIT, "0") },
+            ) +
+                listOf("-1", "", "x", "1.5", "Unknown", MARKED).map { changes ->
+                    count to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, changes) }
+                }
+        val missed =
+            cells
+                .map { (want, cell) -> want to failure(cell) }
+                .filter { (want, got) -> want !in got || "marker" in got }
+        assertEquals(emptyList<Pair<String, String>>(), missed)
+    }
+
+    /** The message [block] failed with, or `"no failure"`. */
+    private fun failure(block: () -> LiveImport?): String =
+        try {
+            block().let { "no failure: $it" }
+        } catch (refused: IllegalArgumentException) {
+            // What the cell checks.
+            refused.message.orEmpty()
+        }
+
     private companion object {
         /** Set by Gradle in every test worker JVM. */
         const val GRADLE_WORKER = "org.gradle.test.worker"
+
+        const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+        /** A value of a property, which a refusal does not quote (it may be anything, a key too). */
+        const val MARKED = "synthetic_marker_qz"
+
+        /** Names that are no fixture's name. */
+        val NAMES = listOf("Web-cart", "web_cart", "web--cart", "-web", "web-", "../web", "", "web-٣", "ｗeb", MARKED)
     }
 }
