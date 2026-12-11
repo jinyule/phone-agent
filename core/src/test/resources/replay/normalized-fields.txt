@@ -179,6 +179,11 @@ screen/action             outcome.after.ocr[].bounds.top                        
 screen/action             outcome.after.ocr[].bounds.right                          Int        value
 screen/action             outcome.after.ocr[].bounds.bottom                         Int        value
 screen/action             outcome.after.ocr[].confidence                            Double     value
+screen/action             outcome.after.touch.widthPx                               Int        value
+screen/action             outcome.after.touch.heightPx                              Int        value
+screen/action             outcome.after.touch.touchSlopPx                           Int        value
+screen/action             outcome.after.touch.longPressTimeoutMs                    Int        value
+screen/action             outcome.after.touch.gestureSampleMs                       Int        value
 screen/action             outcome.diff.base                                         SnapshotId kept
 screen/action             outcome.diff.added[].ref                                  ElementRef kept
 screen/action             outcome.diff.added[].bounds.left                          Int        value
@@ -230,6 +235,11 @@ screen/launch             outcome.after.ocr[].bounds.top                        
 screen/launch             outcome.after.ocr[].bounds.right                          Int        value
 screen/launch             outcome.after.ocr[].bounds.bottom                         Int        value
 screen/launch             outcome.after.ocr[].confidence                            Double     value
+screen/launch             outcome.after.touch.widthPx                               Int        value
+screen/launch             outcome.after.touch.heightPx                              Int        value
+screen/launch             outcome.after.touch.touchSlopPx                           Int        value
+screen/launch             outcome.after.touch.longPressTimeoutMs                    Int        value
+screen/launch             outcome.after.touch.gestureSampleMs                       Int        value
 screen/launch             outcome.diff.base                                         SnapshotId kept
 screen/launch             outcome.diff.added[].ref                                  ElementRef kept
 screen/launch             outcome.diff.added[].bounds.left                          Int        value
@@ -272,6 +282,11 @@ screen/snapshot           snapshot.ocr[].bounds.top                             
 screen/snapshot           snapshot.ocr[].bounds.right                               Int        value
 screen/snapshot           snapshot.ocr[].bounds.bottom                              Int        value
 screen/snapshot           snapshot.ocr[].confidence                                 Double     value
+screen/snapshot           snapshot.touch.widthPx                                    Int        value
+screen/snapshot           snapshot.touch.heightPx                                   Int        value
+screen/snapshot           snapshot.touch.touchSlopPx                                Int        value
+screen/snapshot           snapshot.touch.longPressTimeoutMs                         Int        value
+screen/snapshot           snapshot.touch.gestureSampleMs                            Int        value
 
 session/resumed           droppedTailBytes                                          Int        value
 

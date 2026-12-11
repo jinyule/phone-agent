@@ -301,7 +301,7 @@ class RecheckTest {
         val at = box(820, 900, 999, 960)
         val send = el("e1", "发送", bounds = at).copy(window = 1)
         val delete = el("e3", "删除", bounds = at).copy(window = 2)
-        val touch = Send(call("phone_tap", "x" to 909, "y" to 930), ConfirmReason.DELETE, "（删除）")
+        val touch = Send(call("phone_tap", "screen" to "s1", "x" to 909, "y" to 930), ConfirmReason.DELETE, "（删除）")
         for (level in listOf(CAUTIOUS, STANDARD)) {
             bindsTheSend(touch, level, send, delete)
             bindsTheSend(touch, level, delete, send)

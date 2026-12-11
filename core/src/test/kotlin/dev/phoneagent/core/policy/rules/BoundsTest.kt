@@ -40,15 +40,17 @@ class BoundsTest {
     @Test
     fun `a count above its bound fails the probe`() {
         val s = Fx.screen(Fx.el("e1", "确定"), Fx.el("e2"), ocr = listOf(Fx.ocr("删除")))
-        // Two elements and one OCR line: three touches look at 36 elements, five OCR lines are read
-        // for two owns and three points, and the sum, 49, is within 13·3² + 42·3 + 4 = 247.
+        // Two elements and one OCR line: three touches look at 30 elements, five OCR lines are read
+        // for two owns and three points, and the sum, 43, is within 13·3² + 42·3 + 4 = 247.
         val within =
             Work.counts().mapValues { 0L } +
-                mapOf("touches" to 3L, "under" to 36L, "owns" to 2L, "points" to 3L, "ocr" to 5L)
-        assertEquals(emptyList<String>(), BoundsProbe.exceeded(s, 11, within))
-        val counts = mapOf("under" to 37L, "ocr" to 6L, "content" to 1L, "gathered" to 2000L)
+                mapOf("touches" to 3L, "under" to 30L, "owns" to 2L, "points" to 3L, "ocr" to 5L)
+        assertEquals(emptyList<String>(), BoundsProbe.exceeded(s, 6, within))
+        // One touch's gathered texts: two names, no contents, and the line inside each, at the
+        // point with each and once more.
+        val counts = mapOf("under" to 31L, "ocr" to 6L, "content" to 1L, "gathered" to 2000L)
         assertEquals(
-            listOf("under 37 > 36", "ocr 6 > 5", "content 1 > 0", "gathered 2000 > 9", "total 2052 > 247"),
+            listOf("under 31 > 30", "ocr 6 > 5", "content 1 > 0", "gathered 2000 > 7", "total 2046 > 247"),
             BoundsProbe.exceeded(s, 1, within + counts),
         )
     }

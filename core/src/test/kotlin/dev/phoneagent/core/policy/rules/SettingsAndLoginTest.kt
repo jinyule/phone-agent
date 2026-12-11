@@ -211,7 +211,7 @@ class SettingsAndLoginTest {
                 pkg = Pages.SETTINGS,
             ).copy(activity = "com.android.settings.Settings\$AppStorageSettingsActivity")
         val point = call("phone_tap", "screen" to "s1", "x" to 500, "y" to 625)
-        val swipe = call("phone_swipe", "x1" to 500, "y1" to 625, "x2" to 510, "y2" to 625)
+        val swipe = call("phone_swipe", "x1" to 500, "y1" to 625, "x2" to 530, "y2" to 625, "durationMs" to 300)
         assertEquals("hard.app_management", refusal(decide(point, on(s, level))))
         assertEquals("hard.app_management", refusal(decide(swipe, on(s, level))))
         // Only "取消" there: the touch leaves the dialog.
@@ -221,7 +221,8 @@ class SettingsAndLoginTest {
         // A scroll acts on its target alone: "取消", or the page.
         val scroll = call("phone_scroll", "screen" to "s1", "ref" to "e8", "direction" to "down")
         assertFalse(decide(scroll, on(s, level)) is Verdict.Refuse)
-        assertFalse(decide(call("phone_scroll", "direction" to "down"), on(s, level)) is Verdict.Refuse)
+        val page = call("phone_scroll", "screen" to "s1", "direction" to "down")
+        assertFalse(decide(page, on(s, level)) is Verdict.Refuse)
     }
 
     @ParameterizedTest

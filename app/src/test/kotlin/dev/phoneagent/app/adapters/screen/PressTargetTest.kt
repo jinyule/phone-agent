@@ -155,9 +155,10 @@ class PressTargetTest {
                     .single()
                     .second
                     .single()
-            // The label shown last, the one pressed.
-            val pixels = Rect().also(made.last { it.viewIdResourceName == "$APP:id/label" }::getBoundsInScreen)
-            assertEquals(PixelPoint(pixels.exactCenterX(), pixels.exactCenterY()), stroke.points.single())
+            // At the center cell of the planned label, as a tap there: on the fixtures' 1000 x 2000
+            // display a cell is a pixel across and two down, and a tap aims at its middle.
+            val center = target.bounds.center()
+            assertEquals(PixelPoint(center.x + 0.5f, center.y * 2f + 1f), stroke.points.single())
             assertEquals(if (long) TIMINGS.longPressMs else TIMINGS.tapMs, stroke.durationMs)
         } else {
             assertEquals("$detail: the snapshot's element took it", listOf(expected.resourceId), actedIds)

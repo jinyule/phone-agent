@@ -66,8 +66,9 @@ internal class Actuator(
     enum class Via { NODE, GESTURE, INJECTED }
 
     /**
-     * Taps (or long-presses) [element]: the click (long click) action of [press], the node the press
-     * goes to ([NodeActions.pressTarget]), else, with none, a gesture at [element]'s center. A press
+     * Taps (or long-presses) an element: the click (long click) action of [press], the node the press
+     * goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the element's
+     * center as the policy judged the press (`ActionRun.press`). A press
      * given to [press] is never followed by a gesture (ADR 2026-11-12-no-touch-after-refused-press):
      * the policy judged [press], not what a touch at the center would reach (a sibling over it, a
      * window come since). Apps may answer the action `false` although it ran, so a `false` after
@@ -80,12 +81,11 @@ internal class Actuator(
      * sibling over it may have been there all along.
      */
     suspend fun tap(
-        element: NodeTarget,
+        center: PixelPoint,
         press: AccessibilityNodeInfo?,
         long: Boolean,
         probe: ClickProbe,
     ): Result {
-        val center = PixelPoint(element.pixels.exactCenterX(), element.pixels.exactCenterY())
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         if (press == null) return tapAt(center, long)
         val asked = probe.nowMs()

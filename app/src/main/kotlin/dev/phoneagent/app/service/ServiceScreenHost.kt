@@ -11,6 +11,7 @@ package dev.phoneagent.app.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.accessibilityservice.InputMethod
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
@@ -32,6 +33,8 @@ import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
 import dev.phoneagent.app.adapters.screen.UserTaps
+import dev.phoneagent.core.ports.ScreenUnavailableException
+import dev.phoneagent.core.ports.TouchSurface
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,11 +46,15 @@ import kotlin.coroutines.resume
  * [ScreenHost] over one connection of [AgentAccessibilityService]. Lives from `onServiceConnected`
  * to `onUnbind`; after [close] its events stay silent and screenshots fail.
  *
+ * @param viewTouch what views read about touches through a context of a display's configuration;
+ *   replaced in tests.
  * @param convert turns a screenshot into a software bitmap and closes its hardware buffer
  *   (`null` when it cannot); replaced in tests.
  */
+@Suppress("TooManyFunctions") // One override per ScreenHost member, plus the service's event and close hooks.
 internal class ServiceScreenHost(
     private val service: AccessibilityService,
+    private val viewTouch: (Context) -> ViewTouch = ::viewTouchOf,
     convert: (AccessibilityService.ScreenshotResult) -> Bitmap? = Screenshots::softwareCopy,
 ) : ScreenHost {
     // Observers that fall behind lose the oldest events; the system callback never blocks.
@@ -107,6 +114,34 @@ internal class ServiceScreenHost(
         display.getRealSize(size)
         return Size(size.x, size.y)
     }
+
+    override fun touchOf(
+        displayId: Int,
+        size: Size,
+    ): TouchSurface {
+        val display =
+            service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
+                ?: throw ScreenUnavailableException("display $displayId does not exist")
+        // What views on that display read, at its density with the device's own slop setting,
+        // through a context of its configuration: a plain display context is not one. The
+        // application's, since the service's own display context asks for a window manager.
+        val shown = service.applicationContext.createDisplayContext(display)
+        val configured = shown.createConfigurationContext(shown.resources.configuration)
+        return touchSurfaceOf(
+            displayId,
+            size.width,
+            size.height,
+            viewTouch(configured),
+            configured.resources.displayMetrics.densityDpi,
+        )
+    }
+
+    override fun gestureSampleMs(displayId: Int): Int =
+        gestureSampleMsOf(
+            Build.VERSION.SDK_INT,
+            service.applicationInfo.targetSdkVersion,
+            service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)?.refreshRate,
+        )
 
     override fun recentWindowStates(displayId: Int): List<A11yEvent> =
         synchronized(windowStates) { windowStates[displayId]?.toList().orEmpty() }

@@ -24,7 +24,7 @@ UNRELIABLE
 
 MOVED
 --- part 1: text ---
-编号过期了（it moved since it was planned），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it moved or changed since it was planned），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 

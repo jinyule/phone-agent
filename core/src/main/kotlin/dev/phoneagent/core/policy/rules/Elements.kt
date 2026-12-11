@@ -94,18 +94,28 @@ internal object Tree {
     }
 
     /**
-     * What a touch at ([x], [y]) may land on, smallest first: the elements there that take it
-     * and contain no other one there that does (the innermost takes the touch); which of several
-     * unrelated ones is on top is not known. Without any, the smallest element there. A short
-     * touch is taken by clickable elements; a held one ([long]) also by long-clickable ones, and a
-     * clickable one that takes it clicks when it is let go.
+     * What a touch that goes down at some cell of [region] may land on, smallest first: at each
+     * cell, the elements there that take it and contain no other one there that does (the
+     * innermost takes the touch); which of several unrelated ones is on top is not known. At a
+     * cell where none does, the smallest element there. A short touch is taken by clickable
+     * elements; a held one ([long]) also by long-clickable ones, and a clickable one that takes it
+     * clicks when it is let go.
      */
     fun under(
         screen: ScreenSnapshot,
-        x: Int,
-        y: Int,
+        region: Bounds,
         long: Boolean,
-    ): List<UiElement> = ScreenIndex.of(screen).under(x, y, long)
+    ): List<UiElement> = landings(screen, region, long).landings.map(Landing::element)
+
+    /**
+     * As [under], with the cells of [region] where the touch lands on each element, and those
+     * where there is no element ([Under]).
+     */
+    fun landings(
+        screen: ScreenSnapshot,
+        region: Bounds,
+        long: Boolean,
+    ): Under = ScreenIndex.of(screen).under(region, long)
 
     /** Whether some ancestor of [element] takes clicks: it is part of a control. */
     fun inControl(

@@ -1,6 +1,9 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenCoordinates
+import dev.phoneagent.core.ports.ScreenPixels
+import dev.phoneagent.core.ports.TouchSurface
 
 /**
  * The heuristic thresholds of [PolicyRules] (policy-rules.md §8). Each one trades missed risks
@@ -29,6 +32,12 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  * @property rowSwipeMin a sideways swipe at least this long on a list row may delete the row.
  * @property rowMinWidth list rows are at least this wide.
  * @property carouselMax scrollable areas lower than this are carousels: swiping them pages.
+ * @property pressSlop the least slop of a swipe: one that moves no farther than the slop, on each
+ *   axis, is a tap and refused; one whose moves stay within it of what it went down on is a press
+ *   there ([PressRules.slop]). In screen coordinates like the other distances, not pixels. On a
+ *   screen that says how its display takes touches the slop is that display's touch slop on each
+ *   axis, widened for rounding, when that is more; without one it is this. Android's 8 dp touch
+ *   slop is 24 px at 3× density, 22 across and 10 down on a 1080 × 2400 display.
  * @property maxElements a screen with more elements and OCR lines than this is not read: actions on
  *   it and reading it are refused, since checking it would take too long.
  * @property maxScreenText a screen with more characters of text than this (names, values, hints,
@@ -38,6 +47,21 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  *   read.
  * @property totalsRead at most this many total labels ("合计", "实付" …) are read on a screen, best
  *   first; when more are shown and none of those has an amount after it, the amount is unclear.
+ * @property longPressMs a swipe that presses may be a long press when it lasts this long, in
+ *   milliseconds, or the display's long-press time when that is shorter ([PressRules.longPressMs]).
+ * @property longPressMarginMs how much earlier than the long-press time a move must be sent to
+ *   count against a long press, since a busy view takes moves late, in milliseconds; less than
+ *   [longPressMs] ([PressRules.longPressMarginMs]).
+ * @property gestureFrameMs on the main display, how much earlier again, since the system sends the
+ *   moves of an accessibility gesture on a clock of its own: a frame at 30 Hz, in milliseconds, or
+ *   the display's sample when it says that is longer; less than [longPressMs] less
+ *   [longPressMarginMs] ([PressRules.gestureFrameMs]).
+ * @property unknownReachCells on a screen that does not say how its display takes touches, a
+ *   touch at a point is judged by what it may land on this many cells either way on each axis,
+ *   since the pixel it goes down on is not known: on an axis of 240 pixels or more it goes down
+ *   at most 4 cells before the point and 2 after it ([ScreenPixels.reach], which judges it on a
+ *   screen that says). At most 16, a pixel on the shortest display a snapshot may say
+ *   ([TouchSurface.MIN_SIDE_PX]).
  */
 public data class PolicyTuning(
     val labelMax: Int = 12,
@@ -50,10 +74,15 @@ public data class PolicyTuning(
     val rowSwipeMin: Int = 100,
     val rowMinWidth: Int = 600,
     val carouselMax: Int = 400,
+    val pressSlop: Int = PressRules.DEFAULT_SLOP,
     val maxElements: Int = 5_000,
     val maxScreenText: Int = 100_000,
     val maxDepth: Int = 100,
     val totalsRead: Int = 8,
+    val longPressMs: Int = PressRules.DEFAULT_LONG_PRESS_MS,
+    val longPressMarginMs: Int = PressRules.DEFAULT_LONG_PRESS_MARGIN_MS,
+    val gestureFrameMs: Int = PressRules.DEFAULT_GESTURE_FRAME_MS,
+    val unknownReachCells: Int = 4,
 ) {
     init {
         for ((name, value) in lengths()) {
@@ -67,13 +96,33 @@ public data class PolicyTuning(
                 "PolicyTuning.$name must be in 0..${ScreenCoordinates.MAX}, got $value"
             }
         }
+        for ((name, value) in durations()) {
+            require(value in 1..MAX_DURATION_MS) { "PolicyTuning.$name must be in 1..$MAX_DURATION_MS, got $value" }
+        }
+        require(longPressMarginMs in 0 until longPressMs) {
+            "PolicyTuning.longPressMarginMs must be in 0..${longPressMs - 1}, got $longPressMarginMs"
+        }
+        require(gestureFrameMs in 0 until longPressMs - longPressMarginMs) {
+            "PolicyTuning.gestureFrameMs must be in 0..${longPressMs - longPressMarginMs - 1}, got $gestureFrameMs"
+        }
+        require(unknownReachCells in 0..MAX_REACH_CELLS) {
+            "PolicyTuning.unknownReachCells must be in 0..$MAX_REACH_CELLS, got $unknownReachCells"
+        }
     }
+
+    /**
+     * When a swipe is a press, by [pressSlop], [longPressMs], [longPressMarginMs] and
+     * [gestureFrameMs]; `phone_swipe` uses the same rules.
+     */
+    public val press: PressRules
+        get() = PressRules(pressSlop, longPressMs, longPressMarginMs, gestureFrameMs)
 
     /**
      * Every threshold by its field name, in declaration order: what a run records (`policy/rules`),
      * so a replay can tell the values its verdicts were judged with.
      */
-    public fun byName(): Map<String, Int> = (lengths() + distances() + limits()).toMap()
+    public fun byName(): Map<String, Int> =
+        (lengths() + distances() + limits() + durations() + margins() + reaches()).toMap()
 
     private fun lengths(): List<Pair<String, Int>> =
         listOf(
@@ -91,6 +140,7 @@ public data class PolicyTuning(
             "rowSwipeMin" to rowSwipeMin,
             "rowMinWidth" to rowMinWidth,
             "carouselMax" to carouselMax,
+            "pressSlop" to pressSlop,
         )
 
     private fun limits(): List<Pair<String, Int>> =
@@ -100,6 +150,13 @@ public data class PolicyTuning(
             "maxDepth" to maxDepth,
             "totalsRead" to totalsRead,
         )
+
+    private fun durations(): List<Pair<String, Int>> = listOf("longPressMs" to longPressMs)
+
+    private fun margins(): List<Pair<String, Int>> =
+        listOf("longPressMarginMs" to longPressMarginMs, "gestureFrameMs" to gestureFrameMs)
+
+    private fun reaches(): List<Pair<String, Int>> = listOf("unknownReachCells" to unknownReachCells)
 
     /** Constants. */
     public companion object {
@@ -114,10 +171,27 @@ public data class PolicyTuning(
          * amounts are in ASCII digits, an amount in other digits is unclear, so an approval does not
          * carry over, and digits of any script do not count towards [labelMax], so a short label with
          * "删除" and Arabic-Indic digits asks (policy-rules.md §8).
+         * 9: a tap at a point, and typing or scrolling without a ref, planned on another snapshot
+         * than the current one or naming none, are refused as stale like a ref from it
+         * (policy-rules.md §6.1); a link with any control character, or with a scheme outside ASCII
+         * such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a swipe
+         * that presses where it starts ([press]) is judged as every tap or long press it may be, by
+         * the moves it sends and the touch slop and long-press time of the display it is on, a long
+         * press on the main display a frame earlier ([gestureFrameMs], or the display's sample of a
+         * gesture when it says that is longer), unless the swipe itself asks more (§2); a tap at a
+         * point, and the start of a swipe, are judged by every cell the down may be in, by the
+         * pixels the port sends it to on the display it is on, or [unknownReachCells] either way
+         * when the snapshot does not say the display (§2); when cells without any element there ask
+         * more than every element it may reach, it names none, so a spend there is about the total
+         * the page pays and not a price beside it (§2, §4).
          */
-        public const val RULES_VERSION: Int = 8
+        public const val RULES_VERSION: Int = 9
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000
+        private const val MAX_DURATION_MS = 10_000
+
+        /** A pixel on the shortest display a snapshot may say, in cells: 1000 / 64, rounded up. */
+        private const val MAX_REACH_CELLS = 16
     }
 }

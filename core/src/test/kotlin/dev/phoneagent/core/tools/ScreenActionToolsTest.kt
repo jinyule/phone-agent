@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 
 class ScreenActionToolsTest {
     private val formatter = ScreenFormatter(lexicon = Screens.LEXICON)
@@ -173,8 +174,8 @@ class ScreenActionToolsTest {
             assertTrue(
                 run(
                     "phone_swipe",
-                    """{"x1":1,"y1":2,"x2":3,"y2":4,"durationMs":50}""",
-                ).text().startsWith("已从 (1,2) 滑到 (3,4)"),
+                    """{"x1":1,"y1":2,"x2":300,"y2":4,"durationMs":50}""",
+                ).text().startsWith("已从 (1,2) 滑到 (300,4)"),
             )
             val invalid = run("phone_swipe", """{"x1":1,"y1":2,"x2":3,"durationMs":10}""")
             assertEquals(
@@ -182,6 +183,41 @@ class ScreenActionToolsTest {
                 invalid.text().lines().filter {
                     it.startsWith("- ")
                 },
+            )
+        }
+
+    @Test
+    fun `a swipe that ends within the touch slop of its start is refused as a tap`() =
+        runTest {
+            val inPlace =
+                listOf(
+                    """{"x1":500,"y1":500,"x2":500,"y2":500,"durationMs":50}""",
+                    """{"x1":500,"y1":500,"x2":524,"y2":476,"durationMs":300}""",
+                    """{"x1":500,"y1":500,"x2":476,"y2":524,"durationMs":5000}""",
+                )
+            val swipes =
+                listOf(
+                    """{"x1":500,"y1":500,"x2":525,"y2":500,"durationMs":300}""",
+                    """{"x1":500,"y1":500,"x2":500,"y2":475,"durationMs":300}""",
+                )
+            val refused = "- 起点和终点几乎在同一处，这是点按，不是滑动：点按用 phone_tap，长按用 phone_tap 并设 long=true"
+            val screens = (inPlace + swipes).associateWith { FakeScreen() }
+            val results = screens.mapValues { (args, screen) -> run("phone_swipe", args, screen) }
+            assertAll(
+                inPlace.map { args ->
+                    {
+                        val result = results.getValue(args)
+                        assertEquals(ToolStatus.INVALID_ARGS, result.status, args)
+                        assertEquals(listOf(refused), result.text().lines().filter { it.startsWith("- ") }, args)
+                        assertTrue(screens.getValue(args).acts.isEmpty(), args)
+                    }
+                } +
+                    swipes.map { args ->
+                        {
+                            assertEquals(ToolStatus.OK, results.getValue(args).status, args)
+                            assertEquals(1, screens.getValue(args).acts.size, args)
+                        }
+                    },
             )
         }
 

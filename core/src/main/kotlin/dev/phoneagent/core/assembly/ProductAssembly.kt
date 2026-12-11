@@ -93,7 +93,8 @@ public class ProductAssembly internal constructor(
     public val intents: IntentResolver = rules.resolver
 
     /** The phase-1 tools, all visible. */
-    public val registry: ToolRegistry = ToolRegistry(PhaseOneTools.create(presenter, config.tools), GROUPS)
+    public val registry: ToolRegistry =
+        ToolRegistry(PhaseOneTools.create(presenter, config.tools, config.tuning.press), GROUPS)
 
     /** The main conversation's request plan: [model], the system prompt and [registry]'s manifest. */
     public val plan: RequestPlan = RequestPlan(model, SystemPrompt.BLOCKS, registry.manifest)

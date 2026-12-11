@@ -33,14 +33,16 @@ class WorkTest {
     fun `a touch looks at the screen once, and at nothing when asked again`() {
         val risks = Reading(PolicyTuning()).risks
         val point = Aim.Point(500, 425)
-        // Three elements looked at in five passes, and e1 marked once as the ancestor of e2; the
-        // two OCR lines at the point; e2 alone takes the touch, with one text of its own and one drawn.
+        // Three elements looked at in five passes; both OCR lines looked at for the cells the touch
+        // may go down in, and the one over them splitting them; e2 alone takes the touch, with one
+        // text of its own and one drawn.
         val touch =
             mapOf(
                 "touches" to 1L,
-                "under" to 16L,
+                "under" to 15L,
                 "points" to 1L,
                 "ocr" to 2L,
+                "groups" to 1L,
                 "owns" to 1L,
                 "judged" to 1L,
                 "texts" to 2L,
@@ -64,6 +66,39 @@ class WorkTest {
         // What the touch shows: e2's text and the line drawn at the point, then that line again.
         assertEquals(mapOf("gathered" to 3L), counts { risks.at(point, long = false, s).texts })
         assertEquals(emptyMap<String, Long>(), counts { risks.at(point, long = false, s).texts })
+    }
+
+    @Test
+    fun `a control is read without text and with each text alone once, however many touches land on it`() {
+        val risks = Reading(PolicyTuning()).risks
+        val s = screen(el("e1", bounds = box(401, 400, 409, 450)), ocr = listOf(ocr("Inbox", box(401, 400, 404, 450))))
+        // The touch lands on e1 where "Inbox" is drawn and where nothing is: e1 is read with what is
+        // drawn at all those cells, without text, and with "Inbox" alone; the line is also read as
+        // what e1 shows itself (a drawn button).
+        val first =
+            mapOf(
+                "touches" to 1L,
+                "under" to 5L,
+                "points" to 1L,
+                "ocr" to 2L,
+                "groups" to 1L,
+                "owns" to 1L,
+                "judged" to 3L,
+                "texts" to 2L,
+            )
+        assertEquals(first, counts { risks.at(Aim.Point(405, 425), long = false, s) })
+        // Another touch that lands on it the same ways reads only what is drawn there together.
+        val next =
+            mapOf(
+                "touches" to 1L,
+                "under" to 5L,
+                "points" to 1L,
+                "ocr" to 1L,
+                "groups" to 1L,
+                "judged" to 1L,
+                "texts" to 1L,
+            )
+        assertEquals(next, counts { risks.at(Aim.Point(406, 425), long = false, s) })
     }
 
     @Test

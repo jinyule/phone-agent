@@ -5,6 +5,8 @@ import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 
 /** Arguments are read the way the tools read them (WP06 `ArgReader`, policy-rules.md §7). */
 class StepsTest {
@@ -21,7 +24,7 @@ class StepsTest {
         vararg args: Pair<String, Any?>,
     ): Step = Steps.parse(call(name, *args))
 
-    private val e5 = Aim.Ref(ElementRef("e5"), "s1")
+    private val e5 = Aim.Ref(ElementRef("e5"))
 
     @Test
     fun `reading and talking tools`() {
@@ -38,13 +41,16 @@ class StepsTest {
 
     @Test
     fun `phone_tap takes a ref or a point, never both`() {
-        assertEquals(Step.Tap(e5, long = false), parse("phone_tap", "screen" to "s1", "ref" to "@e5"))
-        assertEquals(Step.Tap(e5, long = false), parse("phone_tap", "screen" to " s1 ", "ref" to " e5 "))
-        assertEquals(Step.Tap(Aim.Ref(ElementRef("e5"), null), long = false), parse("phone_tap", "ref" to "e5"))
-        assertEquals(Step.Tap(Aim.Point(0, 999), long = true), parse("phone_tap", "x" to 0, "y" to 999, "long" to true))
+        assertEquals(Step.Tap(e5, long = false, "s1"), parse("phone_tap", "screen" to "s1", "ref" to "@e5"))
+        assertEquals(Step.Tap(e5, long = false, "s1"), parse("phone_tap", "screen" to " s1 ", "ref" to " e5 "))
+        assertEquals(Step.Tap(e5, long = false, null), parse("phone_tap", "ref" to "e5"))
+        assertEquals(
+            Step.Tap(Aim.Point(0, 999), long = true, null),
+            parse("phone_tap", "x" to 0, "y" to 999, "long" to true),
+        )
         // Integral numbers in any written form; JSON null is no argument.
         assertEquals(
-            Step.Tap(Aim.Point(5, 425), long = false),
+            Step.Tap(Aim.Point(5, 425), long = false, null),
             parse(
                 "phone_tap",
                 "ref" to null,
@@ -52,7 +58,10 @@ class StepsTest {
                 "y" to "425",
             ),
         )
-        assertEquals(Step.Tap(e5, long = true), parse("phone_tap", "screen" to "s1", "ref" to "e5", "long" to "true"))
+        assertEquals(
+            Step.Tap(e5, long = true, "s1"),
+            parse("phone_tap", "screen" to "s1", "ref" to "e5", "long" to "true"),
+        )
         // A long press is a flag: anything else cannot be checked.
         assertEquals(Step.Malformed, parse("phone_tap", "screen" to "s1", "ref" to "e5", "long" to "yes"))
         assertEquals(Step.Malformed, parse("phone_tap", "x" to 5, "y" to 5, "long" to 1))
@@ -75,11 +84,11 @@ class StepsTest {
     @Test
     fun `phone_type takes text, an optional ref and two flags`() {
         assertEquals(
-            Step.Type(e5, "你好", submit = false, append = false),
+            Step.Type(e5, "你好", submit = false, append = false, "s1"),
             parse("phone_type", "screen" to "s1", "ref" to "e5", "text" to "你好"),
         )
         assertEquals(
-            Step.Type(null, "hi", submit = true, append = false),
+            Step.Type(null, "hi", submit = true, append = false, null),
             parse(
                 "phone_type",
                 "text" to "hi",
@@ -87,7 +96,7 @@ class StepsTest {
             ),
         )
         assertEquals(
-            Step.Type(null, "hi", submit = true, append = false),
+            Step.Type(null, "hi", submit = true, append = false, null),
             parse(
                 "phone_type",
                 "text" to "hi",
@@ -95,7 +104,7 @@ class StepsTest {
             ),
         )
         assertEquals(
-            Step.Type(null, "", submit = false, append = true),
+            Step.Type(null, "", submit = false, append = true, null),
             parse(
                 "phone_type",
                 "text" to "",
@@ -103,7 +112,7 @@ class StepsTest {
             ),
         )
         assertEquals(
-            Step.Type(null, "5", submit = false, append = false),
+            Step.Type(null, "5", submit = false, append = false, null),
             parse(
                 "phone_type",
                 "text" to 5,
@@ -119,17 +128,73 @@ class StepsTest {
 
     @Test
     fun `phone_scroll takes a direction and an optional ref`() {
-        assertEquals(Step.Scroll(null), parse("phone_scroll", "screen" to "s1", "direction" to "down"))
-        assertEquals(Step.Scroll(e5), parse("phone_scroll", "screen" to "s1", "direction" to "down", "ref" to "@e5"))
+        assertEquals(Step.Scroll(null, "s1"), parse("phone_scroll", "screen" to "s1", "direction" to "down"))
+        assertEquals(
+            Step.Scroll(e5, "s1"),
+            parse("phone_scroll", "screen" to "s1", "direction" to "down", "ref" to "@e5"),
+        )
         assertEquals(Step.Malformed, parse("phone_scroll", "direction" to "down", "ref" to ""))
+    }
+
+    @Test
+    fun `taps, typing and scrolling carry the screen they name, trimmed, by point or with no target too`() {
+        val planned =
+            listOf(
+                Triple("tap at a point", "phone_tap", listOf("x" to 5, "y" to 5)),
+                Triple("type with no ref", "phone_type", listOf("text" to "hi")),
+                Triple("scroll with no ref", "phone_scroll", listOf("direction" to "down")),
+            )
+        assertAll(
+            planned.flatMap { (name, tool, args) ->
+                fun screen(vararg given: Pair<String, Any?>): String? =
+                    (Steps.parse(call(tool, *given, *args.toTypedArray())) as PlannedStep).screen
+                listOf(
+                    { assertEquals("s7", screen("screen" to "s7"), name) },
+                    { assertEquals("s7", screen("screen" to "\ts7 "), "$name, blanks around") },
+                    { assertEquals("12", screen("screen" to 12), "$name, a number") },
+                    { assertNull(screen(), "$name, not given") },
+                    { assertNull(screen("screen" to null), "$name, null") },
+                )
+            },
+        )
+    }
+
+    @Test
+    fun `swipes and keys name no screen`() {
+        val swipe = parse("phone_swipe", "x1" to 900, "y1" to 500, "x2" to 100, "y2" to 500, "durationMs" to 300)
+        assertFalse(swipe is PlannedStep)
+        assertFalse(parse("phone_key", "key" to "enter") is PlannedStep)
     }
 
     @Test
     fun `phone_swipe takes two points`() {
         val swipe = parse("phone_swipe", "x1" to 900, "y1" to 500, "x2" to 100, "y2" to 500, "durationMs" to 300)
-        assertEquals(Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500)), swipe)
+        assertEquals(Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500), 300), swipe)
         assertEquals(Step.Malformed, parse("phone_swipe", "x1" to 900, "y1" to 500))
         assertEquals(Step.Malformed, parse("phone_swipe", "x2" to 900, "y2" to 500))
+    }
+
+    @Test
+    fun `phone_swipe takes a duration of at least 1 ms, written as a coordinate is`() {
+        val points = arrayOf("x1" to 900, "y1" to 500, "x2" to 100, "y2" to 500)
+        val swipe = { ms: Long -> Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500), ms) }
+        assertAll(
+            { assertEquals(swipe(300), parse("phone_swipe", *points, "durationMs" to 300.0)) },
+            { assertEquals(swipe(300), parse("phone_swipe", *points, "durationMs" to "300")) },
+            { assertEquals(swipe(1), parse("phone_swipe", *points, "durationMs" to 1)) },
+            { assertEquals(swipe(5_000_000_000), parse("phone_swipe", *points, "durationMs" to 5_000_000_000)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to 0)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to -300)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to 300.5)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to "slow")) },
+        )
+    }
+
+    @Test
+    fun `a swipe is performed as it was asked`() {
+        val gesture = Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 400), 300).gesture()
+        assertEquals(UiAction.Swipe(Target.Point(900, 500), Target.Point(100, 400), 300), gesture)
     }
 
     @Test
@@ -246,11 +311,11 @@ class StepsTest {
 
     @Test
     fun `only ref-taking steps name a ref`() {
-        assertEquals(e5, Step.Tap(e5, long = false).ref)
-        assertNull(Step.Tap(Aim.Point(1, 1), long = false).ref)
-        assertEquals(e5, Step.Type(e5, "x", submit = false, append = false).ref)
-        assertEquals(e5, Step.Scroll(e5).ref)
-        assertNull(Step.Swipe(Aim.Point(1, 1), Aim.Point(2, 2)).ref)
+        assertEquals(e5, Step.Tap(e5, long = false, "s1").ref)
+        assertNull(Step.Tap(Aim.Point(1, 1), long = false, "s1").ref)
+        assertEquals(e5, Step.Type(e5, "x", submit = false, append = false, "s1").ref)
+        assertEquals(e5, Step.Scroll(e5, "s1").ref)
+        assertNull(Step.Swipe(Aim.Point(1, 1), Aim.Point(2, 2), 300).ref)
         assertNull(Step.Key(SystemKey.HOME).ref)
     }
 

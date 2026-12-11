@@ -17,7 +17,7 @@ internal class PhoneTypeTool(
         presenter = presenter,
         timeoutMs = timeoutMs,
         declare = {
-            string("screen", "这次输入依据的那一屏的编号，如 s12。", required = true)
+            string("screen", "最近一次带屏的工具结果里的 sN，如 s12。不是最新一屏会被拒绝；没有可用的屏或者被拒绝时，先 phone_observe。", required = true)
             string("ref", "输入框的编号，写 @e9 或 e9。不填就用当前有焦点的输入框。")
             string("text", "要输入的文字。", required = true)
             boolean("append", "true 表示追加到原有内容后面。默认 false（替换）。")

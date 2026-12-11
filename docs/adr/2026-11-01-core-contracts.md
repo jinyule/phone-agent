@@ -272,6 +272,17 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 
 v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 fixture 原地重新生成，样本里的 `phone_tap` 结果带上这两个键。
 
+### 21. 快照带上屏幕怎么接触摸（协调者决定）
+
+policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch slop 和长按时间：固定的 24 个归一化坐标在窄屏、高密度或调大了"显示大小"的屏上比 Android 的 8 dp 小。
+
+- `ScreenSnapshot` 加 `touch: TouchSurface? = null`（`core.ports`）：宽、高（像素）、`touchSlopPx`、`longPressTimeoutMs`，构造和解码时校验。由端口按读屏的那块屏填写（app 从无障碍服务取 `ViewConfiguration`，经那块屏的配置 context 读，主屏、后台屏一样）。系统给的 slop 照用（设备自己改过的也是正数）；给不出时（读出负数）按那块屏的 density 估 8 dp：那块屏上的 View 读到的也是这个负数，触点比任何 ≥ 0 的 slop 都先出界，所以估多少都只会多算按压。给不出长按时间时取 1 ms（任何按住的滑动都可能是长按）。估的都记日志；屏已经不在了，按端口的不可用处理。
+- 判定用的就是日志里那张快照（初判是最新一屏，复核是 S′），所以屏幕参数和快照一起从 session 日志重建，`PolicyContext` 不变。屏幕格式不打印它，不进模型请求。
+- 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null，policy 退回 `PolicyTuning.pressSlop` 和 `longPressMs`。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里的一张快照带上 `touch`；它没有枚举和多态，`format-names.txt` 不变。
+- `TouchSurface` 再加 `gestureSampleMs: Int? = null`（同样 `@EncodeDefault(NEVER)`，构造和解码时校验 ≥ 1，`Int.MAX_VALUE` 合法）：主屏上系统给无障碍手势取点的间隔，按 `AccessibilityService.dispatchGesture` 的算法（11 上固定 16 ms；12 起 `1000 / getRefreshRate()` 取整，小于 1 时 100，刷新率读成 0 时是 `Int.MAX_VALUE`），由端口填这个端口启动以来在这块屏上见过的最大值。系统取点没有 30 Hz 下限，policy 判主屏的长按时取它和 `gestureFrameMs` 里大的一个；后台屏不填（helper 送的就是 policy 看的点）。主屏滑动派发前端口再算一次，比计划那屏记的慢就不发（模型看到"没有做成"和新读的一屏）。没有这个字段的日志照旧按 `gestureFrameMs` 判。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里多一张带这个字段的主屏快照。
+- 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
+- 格和像素的换算也在 `core.ports`（`ScreenPixels`）：端口按它瞄准一格（`aim`）、把像素归到格（`cellOf`），policy 按它算一次按坐标的触摸按下点可能落进的格（`reach`，policy-rules §2）。宽高每边至少 64 px（`TouchSurface.MIN_SIDE_PX`，端口建的最小的屏）：轴越短，一个像素占的格越多，这个下限限住了每次触摸要看的格子数。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -315,6 +326,7 @@ v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 f
 - **详细度记在 `screen/snapshot` 事件上，而不是快照里**（第 14 节的另一个选项）：动作和启动之后回读的屏不经过这条记录，它们的详细度由端口决定，runtime 只能猜，"在 FULL 屏上点一下、再在回读屏上按 ref 点要确认的控件"这条路径照样两边详细度不同。
 - **收回失败时 `handOff` 抛 `ScreenUnavailableException`**（第 15 节的方案 B，不加枚举值）：和交出没有落定时一样走 runtime 的 ERROR。要改 `ToolInteraction.handOff` 的语义；模型拿到的从"App 还留在用户屏幕上"变成一个异常类名；PolicyEngine 判的转交也从 REFUSED 变成 ERROR。
 - **只改 `details.handoff` 的值**（第 15 节）：工具只拿到 `HandoffResult`，FAILED 分不出交出失败和收回失败，写不出两个值；要分就得解析 `handoff/end` 的 detail 文字，或者让工具去读日志。
+- **屏幕的触摸参数单独记一种事件**（第 21 节的另一个选项）：新加一种 surface 事件，由 `PolicyContexts` 跟踪、并进 `PolicyContext`。要动 `core.agent`、端口和 `RecordingScreen`，复核时还得说清用哪一次的参数；放在快照上，判哪张屏就用哪张屏的参数。
 - **runtime 在内存里记每个快照的详细度**（第 14 节的另一个选项）：不进日志，要在 runtime 里复刻端口"回读按计划屏的详细度"的规则，进程重建后也没有了。
 - **在 `toolPostExecute` 拦截器里判新屏、剥结果**（第 16 节的另一个选项）：拦截器只看得到成品 `ToolResult`，要反向解析屏幕格式；截图那时已经进了 blob；拦截器还可能漏装或被重排。
 - **扣下时给工具一个不带标记的空快照，或者让 `snapshot()` 抛异常**（第 16 节）：空快照和真的空屏分不出来，工具和 wait 会据此下结论；抛异常时动作的结果连状态都丢了，模型也不知道屏幕被扣下。
@@ -339,6 +351,8 @@ v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 f
 - **不加 `OPENED_FOR_USER`，用 `UNKNOWN` 加端口原因带过去**（第 19 节）：效果行"不确定有没有效果"会让模型以为没点上，一遍遍重复，在用户的 App 里开更多页面。用 `SPILLED_BACK` 也不对：它说 App 已经挪回来了。
 - **界面文字仍和工具的话拼在一起，在 `details` 里记它的字符偏移**（第 20 节）：没被裁剪的请求字节不变，但偏移要靠"之后只在末尾追加"这个约定维持，太脆；投影读到坏偏移时也没有好的处理。
 - **裁剪时从 `screen/snapshot` 重新渲染、再到文字里找这一段**（第 20 节）：还是按字符串匹配，而且 session 投影要依赖 screen 能力。
+- **主屏的取点间隔不记进快照，派发时低于 30 Hz 就按过期重读，文字写明假定 ≥ 30 Hz**（第 21 节）：改动更小，但 16 起刷新率读的是此刻排的渲染帧率，闲时可能低于 30，主屏上就一次都滑不了；34 ms 和可调的 `gestureFrameMs` 还要在端口里再写一份。
+- **快照只记读屏那一刻的取点间隔，不取见过的最大值**（第 21 节）：读屏时快、派发时慢的屏每次滑动都会被退回去重读，可能一直重读下去；取最大值的代价是见过一次慢档以后，这个端口上主屏滑动的长按一直按慢档判，只会多确认。
 - **截断的调用也写 `tool/call`**：`tool/call` 装的是校验过的 `ToolCall`，截断的参数可能根本不是 JSON；而且它们从未派发，写了反而让"有 `tool/call` = 派发过"不再成立。
 
 ## 后果

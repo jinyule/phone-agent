@@ -22,7 +22,7 @@
         "unattended": false
     },
     "policy": {
-        "rulesVersion": 8,
+        "rulesVersion": 9,
         "tuning": {
             "labelMax": 12,
             "contextMax": 40,
@@ -34,10 +34,15 @@
             "rowSwipeMin": 100,
             "rowMinWidth": 600,
             "carouselMax": 400,
+            "pressSlop": 24,
             "maxElements": 5000,
             "maxScreenText": 100000,
             "maxDepth": 100,
-            "totalsRead": 8
+            "totalsRead": 8,
+            "longPressMs": 400,
+            "longPressMarginMs": 100,
+            "gestureFrameMs": 34,
+            "unknownReachCells": 4
         }
     },
     "assembly": {

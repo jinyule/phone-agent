@@ -43,11 +43,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * refused and the model told to observe and try again.
  *
  * S' is read at the plan screen's detail so that the policy counts elements on S' as the executor
- * counts them on the screen the call names. A call by ref names the plan screen: the rules refuse,
- * before approval, a ref from any screen but the newest recorded one (`call.stale_screen`), and the
- * executor finds the ref again among that screen's elements as it was read. A call by coordinates,
- * or with no target, is pressed on the live display whatever screen it names, counting on no
- * recorded one, so the newest screen serves it as well.
+ * counts them on the screen the call names. A tap, typing or scrolling names the plan screen, by
+ * ref, by point or with no target alike: the rules refuse, before approval, any screen but the
+ * newest recorded one (`call.stale_screen`). The executor finds a ref again among that screen's
+ * elements as it was read; a point, or no target, is pressed on the live display, counting on no
+ * recorded one. A swipe or a key names no screen, so the newest screen serves it as well.
  */
 internal class Gate(
     private val loop: LoopContext,

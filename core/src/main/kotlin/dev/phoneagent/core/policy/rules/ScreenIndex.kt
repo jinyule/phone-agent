@@ -1,8 +1,10 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
+import java.util.BitSet
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
@@ -42,9 +44,13 @@ internal class ScreenIndex private constructor(
     private val controlled = BooleanArray(elements.size)
     private val held = BooleanArray(elements.size)
     private val contents = AtomicReferenceArray<List<String>>(elements.size)
+    private val depths = IntArray(elements.size) { UNKNOWN }
 
     /** The longest chain of parents (0 when every element is at the top); [Int.MAX_VALUE] when parents form a cycle. */
     val depth: Int = ancestry()
+
+    /** Positions of the elements, deepest first: each after every element below it (when [depth] is finite). */
+    private val deepestFirst: IntArray = elements.indices.sortedByDescending { depths[it] }.toIntArray()
 
     /** Characters of all text on the screen: names, values, hints, resource ids and OCR lines. */
     val textLength: Long =
@@ -113,36 +119,49 @@ internal class ScreenIndex private constructor(
     }
 
     /**
-     * As [Tree.under]: the elements containing ([x], [y]) that take the touch (clickable, or also
-     * long-clickable when [long]) and contain no other one there, smallest first; without any, the
-     * smallest element there. Makes [PASSES] passes over the snapshot and marks each element at
-     * most once as the ancestor of one there, so it looks at most `(PASSES + 1) · n` times at an
-     * element of a snapshot of `n` ([Work.under]).
+     * As [Tree.landings]: where a touch at some cell of [region] may land, smallest first. At each
+     * cell, the elements there that take the touch (clickable, or also long-clickable when [long])
+     * and have none below them there that does; at a cell where none does, the smallest element
+     * there; at a cell without any element, nothing. Makes [PASSES] passes over the snapshot, each
+     * looking at an element once, so it looks at most `PASSES · n` times at an element of a
+     * snapshot of `n` ([Work.under]); each look handles the element's cells of [region] at once, in
+     * time in proportion to the region's cells, which [Cells] bounds (meaningful when [depth] is
+     * finite).
      */
     fun under(
-        x: Int,
-        y: Int,
+        region: Bounds,
         long: Boolean,
-    ): List<UiElement> {
-        val hit = BooleanArray(elements.size) { Geometry.contains(elements[it].bounds, x, y) }
-        val takes =
-            BooleanArray(elements.size) {
-                hit[it] && (Elements.clickable(elements[it]) || (long && Elements.longClickable(elements[it])))
+    ): Under {
+        val cells = Cells(region)
+        val there = Array(elements.size) { cells.of(elements[it].bounds) }
+        val takers =
+            Array(elements.size) { at ->
+                val element = elements[at]
+                there[at]?.takeIf { Elements.clickable(element) || (long && Elements.longClickable(element)) }
             }
-        val outer = BooleanArray(elements.size)
-        var marked = 0L
-        for (control in elements.indices) {
-            var at = if (takes[control]) parents[control] else -1
-            while (at >= 0 && !outer[at]) {
-                outer[at] = true
-                marked++
-                at = parents[at]
+        // The cells where something below each element takes the touch, from the deepest up.
+        val below = arrayOfNulls<BitSet>(elements.size)
+        for (at in deepestFirst) {
+            val parent = parents[at]
+            val up = union(below[at], takers[at])
+            if (parent >= 0 && up != null) below[parent] = union(below[parent], up)
+        }
+        val free = cells.all()
+        for (taken in takers) {
+            taken?.let(free::andNot)
+        }
+        val landings = mutableListOf<Landing>()
+        for (at in byArea) {
+            val own = takers[at]
+            val landed = if (own == null) there[at]?.let { both(it, free) } else minus(own, below[at])
+            if (landed != null && !landed.isEmpty) {
+                landings += Landing(elements[at], landed)
+                if (own == null) free.andNot(landed)
             }
         }
-        val innermost = byArea.filter { takes[it] && !outer[it] }
         Work.touches.increment()
-        Work.under.add(PASSES * elements.size + marked)
-        return innermost.ifEmpty { listOfNotNull(byArea.firstOrNull { hit[it] }) }.map(elements::get)
+        Work.under.add(PASSES * elements.size)
+        return Under(landings, free)
     }
 
     private fun position(ref: ElementRef?): Int = ref?.let(positions::get) ?: -1
@@ -153,7 +172,6 @@ internal class ScreenIndex private constructor(
      * one walk only.
      */
     private fun ancestry(): Int {
-        val depths = IntArray(elements.size) { UNKNOWN }
         var deepest = 0
         for (start in elements.indices) {
             val path = mutableListOf<Int>()
@@ -181,8 +199,8 @@ internal class ScreenIndex private constructor(
         private const val ON_PATH = -1
 
         /**
-         * Passes of [under] over the snapshot: whether each element is there, whether it takes the
-         * touch, its ancestors, those left in area order, and the smallest one there when none is left.
+         * Passes of [under] over the snapshot: each element's cells there, whether it takes the
+         * touch, the cells below it that do, the cells where none does, and in area order what lands.
          */
         private const val PASSES = 5L
         private val LAST = PerScreen(::ScreenIndex)
@@ -191,3 +209,44 @@ internal class ScreenIndex private constructor(
         fun of(screen: ScreenSnapshot): ScreenIndex = LAST.of(screen)
     }
 }
+
+/** The cells of [a] and of [b], `null` when neither has any; [a] or [b] itself when the other is `null`. */
+private fun union(
+    a: BitSet?,
+    b: BitSet?,
+): BitSet? =
+    when {
+        a == null -> {
+            b
+        }
+
+        b == null -> {
+            a
+        }
+
+        else -> {
+            BitSet().apply {
+                or(a)
+                or(b)
+            }
+        }
+    }
+
+/**
+ * Where a touch at some cell of a region may land ([ScreenIndex.under]), each set of cells a bit
+ * per cell of the region as [Cells] numbers them.
+ *
+ * @property landings each element the touch may land on with the cells where it does, smallest
+ *   first; unrelated elements that take the touch may share a cell.
+ * @property bare the cells without any element, where the touch lands on nothing.
+ */
+internal class Under(
+    val landings: List<Landing>,
+    val bare: BitSet,
+)
+
+/** An element a touch may land on, and the cells of the region where it does ([Under]). */
+internal class Landing(
+    val element: UiElement,
+    val cells: BitSet,
+)

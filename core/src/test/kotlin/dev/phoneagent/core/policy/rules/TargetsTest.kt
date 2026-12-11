@@ -325,7 +325,7 @@ class TargetsTest {
         val both = screen(el("e1", "发送并删除原图"))
         assertEquals(ConfirmReason.DELETE, reason(decide(tap("e1"), sent(both))))
         val settings = screen(field("f1", focused = true), pkg = Pages.SETTINGS)
-        val submit = call("phone_type", "text" to "abc", "submit" to true)
+        val submit = call("phone_type", "screen" to "s1", "text" to "abc", "submit" to true)
         assertEquals(ConfirmReason.SETTINGS, reason(decide(submit, sent(settings))))
         // Enter there is the same submit, also with no field focused.
         val enter = call("phone_key", "key" to "enter")

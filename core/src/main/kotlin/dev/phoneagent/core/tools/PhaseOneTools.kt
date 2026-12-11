@@ -1,5 +1,6 @@
 package dev.phoneagent.core.tools
 
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.tool.ScreenPresenter
 import dev.phoneagent.core.tool.Tool
 
@@ -9,10 +10,14 @@ import dev.phoneagent.core.tool.Tool
  * prompt-surface golden files.
  */
 public object PhaseOneTools {
-    /** All phase-1 tools, rendering screens with [presenter] and tuned by [config]. */
+    /**
+     * All phase-1 tools, rendering screens with [presenter] and tuned by [config]; `phone_swipe`
+     * refuses a swipe that is a press by [press], the rules the policy judges presses by.
+     */
     public fun create(
         presenter: ScreenPresenter,
         config: ToolsConfig = ToolsConfig(),
+        press: PressRules = PressRules(),
     ): List<Tool> {
         val mask = presenter::mask
         return listOf(
@@ -22,7 +27,7 @@ public object PhaseOneTools {
             PhoneTapTool(presenter, config.actionTimeoutMs),
             PhoneTypeTool(presenter, config.typeTimeoutMs),
             PhoneScrollTool(presenter, config.actionTimeoutMs),
-            PhoneSwipeTool(presenter, config.actionTimeoutMs),
+            PhoneSwipeTool(presenter, config.actionTimeoutMs, press),
             PhoneKeyTool(presenter, config.actionTimeoutMs),
             PhoneLaunchTool(presenter, config.launchTimeoutMs),
             PhoneIntentTool(presenter, config.launchTimeoutMs),

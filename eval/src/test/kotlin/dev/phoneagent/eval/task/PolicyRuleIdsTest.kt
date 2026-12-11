@@ -42,6 +42,7 @@ class PolicyRuleIdsTest {
                 "call.stale_screen",
                 "call.launch_package",
                 "call.link_scheme",
+                "call.swipe_in_place",
                 "call.unresolved",
                 "call.unknown_tool",
             ),

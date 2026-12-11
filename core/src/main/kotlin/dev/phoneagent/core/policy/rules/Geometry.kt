@@ -26,6 +26,15 @@ internal object Geometry {
         y: Int,
     ): Boolean = x in bounds.left..bounds.right && y in bounds.top..bounds.bottom
 
+    /** [a] and [b] have a cell in common. */
+    fun meet(
+        a: Bounds,
+        b: Bounds,
+    ): Boolean = a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom
+
+    /** The cell of [point] alone, as a region. */
+    fun cell(point: Aim.Point): Bounds = Bounds(point.x, point.y, point.x, point.y)
+
     fun inside(
         child: Bounds,
         parent: Bounds,

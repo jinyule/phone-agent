@@ -12,7 +12,7 @@ import kotlin.math.abs
 
 /** Intents of gestures and input on a known screen (policy-rules.md §2). */
 internal class ScreenIntents(
-    reading: Reading,
+    private val reading: Reading,
 ) {
     private val tuning = reading.tuning
     private val risks = reading.risks
@@ -42,7 +42,10 @@ internal class ScreenIntents(
         screen: ScreenSnapshot,
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
-    /** What a tap, or Enter on a focused control, activates; `null` for other steps. */
+    /**
+     * What a tap, Enter on a focused control, or a swipe that presses where it starts activates
+     * (for the swipe every press it may be, [Reading.presses]); `null` for other steps.
+     */
     private fun activated(
         step: ScreenStep,
         screen: ScreenSnapshot,
@@ -50,7 +53,8 @@ internal class ScreenIntents(
         when (step) {
             is Step.Tap -> risks.tap(step.aim, step.long, screen)
             is Step.Key -> if (step.key == SystemKey.ENTER) risks.pressed(screen) else null
-            is Step.Type, is Step.Scroll, is Step.Swipe -> null
+            is Step.Swipe -> reading.presses(step, screen).ifEmpty { null }?.let { risks.at(step.from, it, screen) }
+            is Step.Type, is Step.Scroll -> null
         }
 
     private fun tap(
@@ -97,38 +101,29 @@ internal class ScreenIntents(
     /**
      * A swipe from a pay slider pays, also one only drawn (OCR, canvas); from a slider, picker or
      * toggle in the settings app it sets a value; sideways along a list row it may delete the row
-     * (mail and chat lists swipe to delete).
+     * (mail and chat lists swipe to delete). Each element its down may go to counts ([asSwipe]). One
+     * that presses where it starts ([Reading.presses]) is the riskiest tap or long press it may be,
+     * unless what it does as a swipe is more severe.
      */
     private fun swipe(
         step: Step.Swipe,
         screen: ScreenSnapshot,
     ): ActionIntent {
         val start = risks.at(step.from, long = false, screen)
-        val element = start.target
         val dx = abs(step.to.x - step.from.x)
         val sideways = dx >= tuning.rowSwipeMin && dx > abs(step.to.y - step.from.y)
-        val kind =
-            when {
-                start.kind == IntentKind.SPEND -> IntentKind.SPEND
-                element == null -> IntentKind.NAVIGATE
-                screen.pkg == Pages.SETTINGS && element.role in SETTERS -> IntentKind.SETTINGS
-                sideways && rowLike(element, screen) -> IntentKind.DELETE
-                else -> IntentKind.NAVIGATE
+        val (kind, element) =
+            if (start.kind == IntentKind.SPEND) {
+                IntentKind.SPEND to start.target
+            } else {
+                asSwipe(start, sideways, screen, tuning)
             }
-        return ActionIntent(kind, screen.pkg, element)
-    }
-
-    private fun rowLike(
-        element: UiElement,
-        screen: ScreenSnapshot,
-    ): Boolean {
-        val b = element.bounds
-        val inCarousel =
-            screen.elements.any {
-                ElementState.SCROLLABLE in it.states && Geometry.inside(b, it.bounds) &&
-                    it.bounds.bottom - it.bounds.top < tuning.carouselMax
-            }
-        return Elements.clickable(element) && b.right - b.left >= tuning.rowMinWidth && !inCarousel
+        val pressed = activated(step, screen)
+        return if (pressed == null || severity(kind) > severity(pressed.kind)) {
+            ActionIntent(kind, screen.pkg, element)
+        } else {
+            ActionIntent(pressed.kind, screen.pkg, pressed.target)
+        }
     }
 
     /**
@@ -170,3 +165,54 @@ private val ADJUSTERS = setOf(ElementRole.PICKER, ElementRole.PROGRESS)
 /** Roles that set a value when swiped from. */
 private val SETTERS =
     setOf(ElementRole.PROGRESS, ElementRole.PICKER, ElementRole.SWITCH, ElementRole.CHECKBOX, ElementRole.RADIO)
+
+/**
+ * What a swipe from [start] does as a swipe, and on what: the most severe of what it does from
+ * each element its down may go to ([Assessment.reached]), the one a tap there activates first
+ * among equals, then the smallest; NAVIGATE on that one when it does nothing more.
+ */
+private fun asSwipe(
+    start: Assessment,
+    sideways: Boolean,
+    screen: ScreenSnapshot,
+    tuning: PolicyTuning,
+): Pair<IntentKind, UiElement?> {
+    var kind = IntentKind.NAVIGATE
+    var element = start.target
+    for (candidate in listOfNotNull(start.target) + start.candidates) {
+        val swiped = swipedFrom(candidate, sideways, screen, tuning)
+        if (severity(swiped) > severity(kind)) {
+            kind = swiped
+            element = candidate
+        }
+    }
+    return kind to element
+}
+
+/** What a swipe from [element] does as a swipe: sets a value in the settings app, deletes a row, or navigates. */
+private fun swipedFrom(
+    element: UiElement,
+    sideways: Boolean,
+    screen: ScreenSnapshot,
+    tuning: PolicyTuning,
+): IntentKind =
+    when {
+        screen.pkg == Pages.SETTINGS && element.role in SETTERS -> IntentKind.SETTINGS
+        sideways && rowLike(element, screen, tuning) -> IntentKind.DELETE
+        else -> IntentKind.NAVIGATE
+    }
+
+/** A list row: clickable, at least [PolicyTuning.rowMinWidth] wide, and not in a carousel. */
+private fun rowLike(
+    element: UiElement,
+    screen: ScreenSnapshot,
+    tuning: PolicyTuning,
+): Boolean {
+    val b = element.bounds
+    val inCarousel =
+        screen.elements.any {
+            ElementState.SCROLLABLE in it.states && Geometry.inside(b, it.bounds) &&
+                it.bounds.bottom - it.bounds.top < tuning.carouselMax
+        }
+    return Elements.clickable(element) && b.right - b.left >= tuning.rowMinWidth && !inCarousel
+}

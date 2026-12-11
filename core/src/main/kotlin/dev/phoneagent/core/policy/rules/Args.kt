@@ -31,11 +31,14 @@ internal object Args {
         key: String,
     ): String? = (given(args, key) as? JsonPrimitive)?.content
 
-    /** The `ref` argument as an [Aim.Ref] with the `screen` it names, or `null` when it is not a valid ref. */
+    /** The `ref` argument as an [Aim.Ref], or `null` when it is not a valid ref. */
     fun ref(args: JsonObject): Aim.Ref? {
         val ref = text(args, "ref").orEmpty().trim().removePrefix("@")
-        return if (REF.matches(ref)) Aim.Ref(ElementRef(ref), text(args, "screen")?.trim()) else null
+        return if (REF.matches(ref)) Aim.Ref(ElementRef(ref)) else null
     }
+
+    /** The `screen` argument, trimmed, or `null` when it is not one value. */
+    fun screen(args: JsonObject): String? = text(args, "screen")?.trim()
 
     /** Holder so that "no ref given" and "invalid ref" can be told apart. */
     data class OptionalRef(
@@ -60,10 +63,17 @@ internal object Args {
     private fun coordinate(
         args: JsonObject,
         key: String,
-    ): Int? {
+    ): Int? = whole(args, key, 0L..ScreenCoordinates.MAX.toLong())?.toInt()
+
+    /** An integral number written as a coordinate is (5, 5.0 or "5") in [range], or `null`. */
+    fun whole(
+        args: JsonObject,
+        key: String,
+        range: LongRange,
+    ): Long? {
         val primitive = given(args, key) as? JsonPrimitive
         val number = primitive?.longOrNull ?: primitive?.doubleOrNull?.takeIf { it == Math.rint(it) }?.toLong()
-        return number?.takeIf { it in 0L..ScreenCoordinates.MAX.toLong() }?.toInt()
+        return number?.takeIf { it in range }
     }
 
     /** A flag: `false` when absent, its value when `true` / `false` (also as strings), `null` when anything else. */

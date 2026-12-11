@@ -187,7 +187,9 @@ class RefusedPressTest {
     @Test
     fun withNothingToTakeThePressOnEitherScreenItIsStillATouchAtTheCenter() =
         runTest {
-            // The known gap of phase1 §3.3 (M2): the center is not checked; unchanged here.
+            // The known gap of phase1 §3.3 (M2): the center is not checked; unchanged here. The
+            // touch is at the label's center cell (499, 249), as a tap there, on the 1000 x 2000
+            // display.
             val failures =
                 cells.flatMap { cell ->
                     val screen = Screen(cell, clickableRow = false)
@@ -200,7 +202,7 @@ class RefusedPressTest {
                                 .isEmpty() && !screen.othersTouched()
                         },
                         "one touch at the center, got ${screen.host.gestures}".takeUnless {
-                            gesture?.second?.single()?.points == listOf(PixelPoint(500f, 500f))
+                            gesture?.second?.single()?.points == listOf(PixelPoint(499.5f, 499f))
                         },
                     ).map { "$cell: $it" }
                 }

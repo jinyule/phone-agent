@@ -17,8 +17,9 @@ import dev.phoneagent.core.tool.ToolStatus
  * an argument error that points to `phone_apps`, so a launch never guesses from a label. With
  * [ToolContext.apps] the package must be a launchable app there (matched case-insensitively and
  * named by its label in the result); without a catalog it is launched as given. `cold` is
- * [LaunchTarget.App.cold]. `link` must have a scheme of [LaunchTarget.Link.SCHEMES] (web pages,
- * geo, mailto, market) and no whitespace ([Links.allowed]); anything else is refused at the
+ * [LaunchTarget.App.cold]. `link` is trimmed of surrounding whitespace first; what is left must
+ * have a scheme of [LaunchTarget.Link.SCHEMES] (web pages, geo, mailto, market), something after
+ * it, and no whitespace or control character ([Links.allowed]); anything else is refused at the
  * boundary, the same way the adapter would.
  */
 internal class PhoneLaunchTool(
@@ -156,13 +157,16 @@ internal object Links {
         "`link` 只能是网址（https://…、http://…）或 geo:、mailto:、market: 链接；" +
             "App 深链、intent:、file: 这类链接不能打开。打开 App 用 `app`"
 
-    /** A scheme, then one or more characters, none of them whitespace. */
-    private val SCHEME = Regex("([A-Za-z][A-Za-z0-9+.-]*):[^$UNICODE_SPACES]+")
+    /** A scheme, then one or more characters, none of them whitespace or a control character. */
+    private val SCHEME = Regex("([A-Za-z][A-Za-z0-9+.-]*):[^$UNICODE_SPACES\\x00-\\x1F\\x7F-\\x9F]+")
 
     /**
      * Whether [uri] has a scheme of [LaunchTarget.Link.SCHEMES] and something after it, and no
-     * whitespace anywhere: none of the 25 White_Space characters, on every platform. A line break
-     * at the end refuses it too.
+     * whitespace or control character anywhere in it: none of the 25 White_Space characters and
+     * none of the ISO controls (U+0000–U+001F, U+007F–U+009F), on every platform. The tool and the
+     * policy (`Launches.linkAllowed`, which takes the same links) both trim the argument first and
+     * pass what is left, so whitespace around a link is no reason to refuse it; given [uri] as it
+     * is, a line break at its end refuses it.
      */
     fun allowed(uri: String): Boolean {
         val scheme =

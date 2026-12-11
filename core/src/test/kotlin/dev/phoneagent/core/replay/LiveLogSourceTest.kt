@@ -549,7 +549,10 @@ class LiveLogSourceTest {
         /** A `{{fromRequest:…}}` template as a fixture's `session.jsonl` spells it. */
         val TEMPLATE = Regex("\\{\\{fromRequest:[^}]*}}")
 
-        /** What each fixture's templates resolve to: observe-tap taps 张三's row, @e3 ("已点击 @e3。"). */
-        val RESOLVED = mapOf("observe-tap" to "e3")
+        /**
+         * What each fixture's templates resolve to: observe-tap taps 张三's row, @e3 ("已点击 @e3。"),
+         * and refused-and-moved's tap by ref goes to the same row.
+         */
+        val RESOLVED = mapOf("observe-tap" to "e3", "refused-and-moved" to "e3")
     }
 }

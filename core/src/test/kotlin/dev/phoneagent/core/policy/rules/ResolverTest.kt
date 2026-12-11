@@ -126,7 +126,7 @@ class ResolverTest {
     inner class Floors {
         @Test
         fun `a tool's risk class is a floor`() {
-            val swipe = call("phone_swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2)
+            val swipe = call("phone_swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2, "durationMs" to 300)
             assertEquals(IntentKind.SPEND, kind(swipe, null, RiskClass.SPEND))
             assertEquals(IntentKind.SETTINGS, kind(swipe, null, RiskClass.SETUP))
             assertEquals(IntentKind.NAVIGATE, kind(swipe, null, RiskClass.WRITE))

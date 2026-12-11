@@ -4,6 +4,7 @@ import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.FieldClass
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SystemIntentKind
@@ -122,7 +123,8 @@ internal class HardRules(
 
     /**
      * Everything [step] may activate (policy-rules.md §6): for a tap every control it may reach,
-     * for a swipe every one where it starts, for a key (Enter: the engine lets the others through
+     * for a swipe every one a tap where it starts may reach, and every one a long press there may
+     * when it may be one ([Reading.presses]), for a key (Enter: the engine lets the others through
      * before the hard rules) every one the focused control may be; `null` for a step that acts on
      * its target alone.
      */
@@ -132,7 +134,7 @@ internal class HardRules(
     ): Assessment? =
         when {
             step is Step.Tap -> reading.risks.tap(step.aim, step.long, screen)
-            step is Step.Swipe -> reading.risks.at(step.from, long = false, screen)
+            step is Step.Swipe -> reading.risks.at(step.from, reading.presses(step, screen) + Press.SHORT, screen)
             step is Step.Key -> reading.risks.pressed(screen)
             else -> null
         }
@@ -142,6 +144,9 @@ internal class HardRules(
      * ([reached]), or its target, is a generic or deleting button ("确定", "删除") whose dialog
      * (its window, or the whole screen when the window is unknown) stops, clears, disables or
      * uninstalls an app. Each control is checked with its own risk; the target with the intent's.
+     * When the intent names no target because its risk comes from where the step may reach no
+     * element (a button only drawn), the riskiest control it may reach is checked with the
+     * intent's risk instead: what is drawn beside it is taken to be in its dialog.
      */
     private fun confirmsManaging(
         reached: Assessment?,
@@ -150,7 +155,7 @@ internal class HardRules(
     ): Boolean {
         val each =
             reached?.reached.orEmpty().map { it.element to it.risk?.kind } +
-                listOfNotNull(intent.target?.let { it to intent.kind })
+                listOfNotNull((intent.target ?: reached?.riskiest)?.let { it to intent.kind })
         return each.any { (element, kind) ->
             (kind == IntentKind.DELETE || reading.lexicon.isGeneric(Elements.label(element, screen))) &&
                 settings.dialogManages(element, screen)
