@@ -460,8 +460,14 @@ internal class ActionRun(
         return finish(result, watch, if (action.submit) timings.settleCapMs else timings.quietMs)
     }
 
+    /**
+     * Sends [field]'s IME action once typing entered the text. Typing reached the device first: a
+     * stop since then, or while the field was read again, sends nothing more.
+     */
     private suspend fun submit(field: AccessibilityNodeInfo): Actuator.Result {
         field.refresh()
+        // The field was read again after typing: a stop since then ends it here, nothing submitted.
+        currentCoroutineContext().ensureActive()
         val pressed = actuator.enter(field)
         return if (pressed is Actuator.Result.NotDone) {
             Actuator.Result.NotDone("the text was entered but not submitted: ${pressed.reason}")
