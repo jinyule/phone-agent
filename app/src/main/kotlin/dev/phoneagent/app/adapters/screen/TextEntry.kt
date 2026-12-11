@@ -402,7 +402,8 @@ internal object EntryLevels {
             if (saved == null) {
                 TextEntry.Sent.Skipped("the clipboard cannot be restored afterwards")
             } else {
-                // A level before this one reached the device: a stop since then selects and puts nothing.
+                // The clip was read once a level before this one reached the device: a stop since then
+                // selects and puts nothing.
                 currentCoroutineContext().ensureActive()
                 val sent =
                     try {

@@ -158,7 +158,10 @@ class StopAfterCheckTest {
             TestSystem().apply {
                 clipboard =
                     object : ClipboardAccess {
-                        override fun save(): SavedClip? = SavedClip(null).takeIf { clipboardReadable }
+                        override fun save(): SavedClip? {
+                            onEvent(At.CLIPBOARD)
+                            return SavedClip(null).takeIf { clipboardReadable }
+                        }
 
                         override fun put(
                             text: String,
@@ -372,6 +375,10 @@ class StopAfterCheckTest {
             Kind("type by ref by pasting: stopped in the refused SET_TEXT", Stop(setOf(At.NODE)), {
                 refusesTyping(keyboard = false)
             }, typing()),
+            // What the paste puts back is read after the levels before it reached the device.
+            Kind("type by ref by pasting: stopped in reading the clipboard", Stop(setOf(At.CLIPBOARD)), {
+                refusesTyping(keyboard = false)
+            }, typing()),
             // SET_TEXT, then the selection of the field's text.
             Kind("type by ref by pasting: stopped in selecting the old text", Stop(setOf(At.NODE), 2), {
                 refusesTyping(keyboard = false)
@@ -517,6 +524,9 @@ private enum class At {
 
     /** A call through the keyboard's connection that edits the field or acts on it. */
     IME,
+
+    /** The user's clip, read so that it can be put back after a paste. */
+    CLIPBOARD,
 
     /** A text put on the clipboard. */
     CLIP,
