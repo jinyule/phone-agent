@@ -43,6 +43,7 @@ internal enum class StepStatus {
 internal enum class SetupIssue {
     NO_WIFI,
     DEVELOPER_OPTIONS_OFF,
+    DEVELOPER_OPTIONS_UNREADABLE,
     WIRELESS_DEBUGGING_OFF,
     WIRELESS_DEBUGGING_UNREADABLE,
     NOT_PAIRED,
@@ -397,13 +398,24 @@ internal class SetupSteps(
                 }
             return SetupView(steps, SetupMode.MAIN_SCREEN, ModeReason.API_TOO_OLD)
         }
-        val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
+        val developerOptions =
+            when (facts.developerOptions) {
+                DeveloperOptionsRead.ON -> true
+                DeveloperOptionsRead.OFF -> false
+                DeveloperOptionsRead.UNKNOWN -> null
+            }
         val accessibility = accessibility(facts, whole = true)
         val permission = permission(facts, accessibility.status == StepStatus.DONE)
         val steps =
             listOf(
                 wifi(facts),
-                launchPath(SetupStep.DEVELOPER_OPTIONS, facts, facts.developerOptions, developerOptions, null),
+                launchPath(
+                    SetupStep.DEVELOPER_OPTIONS,
+                    facts,
+                    developerOptions,
+                    SetupIssue.DEVELOPER_OPTIONS_OFF,
+                    SetupIssue.DEVELOPER_OPTIONS_UNREADABLE,
+                ),
                 launchPath(
                     SetupStep.WIRELESS_DEBUGGING,
                     facts,
@@ -914,8 +926,10 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_CHANNEL_SETTINGS)
         }
 
+        // Unreadable developer options leave the next action to the wireless debugging step.
         // A refusal from before waits for the launch under way, the background screen is the
         // app's to settle, and a code that is no code is typed again where it was typed.
+        SetupIssue.DEVELOPER_OPTIONS_UNREADABLE,
         SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.PAIRING_CODE_INVALID,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,

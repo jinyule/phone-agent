@@ -221,6 +221,10 @@ internal data class TaskView(
     val takesCommands: Boolean
         get() = origin.takesCommands && !displayLost
 
+    /** Whether the current run is working on a retry of a failed model request. */
+    val retryingModel: Boolean
+        get() = chat?.let { it.retrying && it.phase is Phase.Running } == true
+
     /** What the task is doing; the chat's status row and the task's notification both say this. */
     val status: TaskStatus
         get() {

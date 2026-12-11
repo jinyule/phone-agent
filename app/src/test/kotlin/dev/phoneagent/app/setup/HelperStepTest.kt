@@ -308,6 +308,7 @@ class HelperStepTest {
             mapOf(
                 SetupIssue.NO_WIFI to listOf(SetupAction.OPEN_WIFI_SETTINGS),
                 SetupIssue.DEVELOPER_OPTIONS_OFF to listOf(SetupAction.OPEN_DEVICE_INFO),
+                SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to emptyList(),
                 SetupIssue.WIRELESS_DEBUGGING_OFF to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.NOT_PAIRED to pair,

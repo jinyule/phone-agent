@@ -21,6 +21,9 @@ import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.session.AssistantAttempt
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -52,6 +55,7 @@ import org.robolectric.android.controller.ServiceController
  * start tasks anew. A Stop for another task does nothing, nor does one for the same task once it is
  * the phone's own (the server closed meanwhile). A `task_run` waiting for the task shown
  * to give way opens no task once the user stopped that task or paused the computer meanwhile.
+ * A model retry of the phone's own task leaves the server's notification as it was.
  */
 @RunWith(AndroidJUnit4::class)
 class ToolServerRunStopTest {
@@ -94,8 +98,8 @@ class ToolServerRunStopTest {
 
     private fun paused(): Boolean = (hub.state.value as? ServerState.Listening)?.paused == true
 
-    /** The service, its server listening, and a task the computer started that works. */
-    private fun working(): ToolServerService {
+    /** The service, its server listening. */
+    private fun listening() {
         store.save(ToolServerSettings(enabled = true))
         store.pair(digestOf(TOKEN))
         ToolServerHub.install(context, hub)
@@ -108,6 +112,11 @@ class ToolServerRunStopTest {
         service = started
         idle()
         assertEquals(ServerState.Listening(FAKE_PORT, paused = false), hub.state.value)
+    }
+
+    /** The service, its server listening, and a task the computer started that works. */
+    private fun working(): ToolServerService {
+        listening()
         val start =
             runBlocking { withTimeout(TIMEOUT_MS) { slot.run("open settings", TaskOptions(unattended = true)) } }
         assertTrue(start is RunStart.Started)
@@ -116,7 +125,43 @@ class ToolServerRunStopTest {
         task.append(command("open settings"))
         idle()
         assertTrue(slot.view.value.busy)
-        return started.get()
+        return checkNotNull(service).get()
+    }
+
+    @Test
+    fun aModelTaskTheComputerStartedShowsItsRetryAndFailure() {
+        working()
+        task.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+        assertEquals(context.getString(R.string.chat_model_retrying), text())
+        assertTrue(context.getString(R.string.toolserver_stop_task) in actions())
+
+        task.append(AssistantAttempt(2, ModelErrorKind.NETWORK, "error"))
+        task.append(TurnEnded(1, TurnEndReason.FAILED))
+        task.run.phase.value = Phase.Idle
+        idle()
+        val failure =
+            shadowOf(context.getSystemService(NotificationManager::class.java))
+                .getNotification(NotificationIds.MODEL_FAILURE)
+        assertEquals(context.getString(R.string.kind_network), failure?.extras?.getString(Notification.EXTRA_TEXT))
+        assertTrue(context.getString(R.string.toolserver_pause) in actions())
+    }
+
+    @Test
+    fun aRetryOfThePhonesOwnTaskLeavesTheServersNotificationAlone() {
+        listening()
+        val shown = context.getString(R.string.toolserver_listening, FAKE_PORT)
+        assertEquals(shown, text())
+        slot.send("phone command")
+        idle()
+        task.run.phase.value = Phase.Running(1, 1)
+        task.append(TurnStarted(1))
+        task.append(command("phone command"))
+        task.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+        assertEquals(TaskOrigin.CHAT, slot.view.value.origin)
+        assertTrue(slot.view.value.retryingModel)
+        assertEquals("the phone's notification shows the retry, not the server's", shown, text())
     }
 
     private fun ToolServerService.started(

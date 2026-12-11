@@ -37,10 +37,10 @@ import java.util.UUID
  * model first: [ProviderProbe] for the OpenAI protocols, each model starting from the request
  * options the previous one passed with, and [AnthropicCheck] for Anthropic Messages, which
  * negotiates nothing and saves no request options. Only when all pass is
- * anything written, in this order: the new key, then the settings (atomically), then the keys
- * no saved provider uses any more, then the caller is told what was saved. A crash in between
- * leaves only keys nobody references, which the next successful load deletes
- * ([CredentialStore.retainOnly]). A failure writes nothing.
+ * anything written, in this order: the new key, then the settings (atomically), then the caller
+ * is told what was saved so it can prune unused keys and publish the settings. A crash in between
+ * may leave keys nobody references, which the next successful load deletes. A check failure
+ * writes nothing.
  *
  * The checks can be cancelled at any point and then write nothing. The writes cannot: once begun,
  * they run to the end, so what is on disk and what the caller publishes never disagree, and a
@@ -48,28 +48,33 @@ import java.util.UUID
  *
  * The probe sees the typed key through a resolver of its own, which knows only this run's ref:
  * nothing reaches the credential store before the trial passed. Not safe to run concurrently with
- * itself or with a load of the settings: the caller serializes them (ModelServices holds one lock
- * over loads, resets and runs).
+ * itself or with a load of the settings: the caller serializes them (ModelServices holds its
+ * settings lock over loads, resets and runs), and runs the writes inside a [WriteSection] of its
+ * own. ModelServices uses it to keep task key releases and their cleanup from running between
+ * write steps.
  */
 internal class ModelSetup(
     private val credentials: CredentialStore,
     private val file: ModelSettingsFile,
     private val checks: ProviderChecks,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val newGeneration: () -> String = { UUID.randomUUID().toString().take(GENERATION_CHARS) },
+    private val newGeneration: () -> String = { UUID.randomUUID().toString() },
 ) {
     /**
      * Tests [form] and saves it as the only provider, replacing [current] (the loaded settings, or
      * `null`). A blank key keeps the stored key of the same provider when it is readable and the
-     * address is on the origin it was saved for ([storedKeyRef]). [onModel] is told on [io] which
-     * model is being checked; [onSaved] gets the saved settings as the last step of the writes,
-     * before anything else can run, cancellation included.
+     * address is on the origin it was saved for ([storedKeyRef]); a typed key is stored under a new
+     * ref ending in a whole random UUID, so it does not replace a key an open task may still use.
+     * [onModel] is told on [io] which model is being checked; [onSaved] gets the saved settings as
+     * the last step of the writes, before anything else can run, cancellation included. The writes
+     * of a passed run, [onSaved] among them, run inside [writing]; the checks do not.
      */
     suspend fun testAndSave(
         form: ProviderForm,
         current: ModelSettings?,
         onModel: (ModelId) -> Unit,
         onSaved: (ModelSettings) -> Unit,
+        writing: WriteSection,
     ): SetupOutcome {
         val kept = withContext(io) { keptRef(form, current) }
         val typed = form.typedKey.takeIf { form.auth == AuthChoice.API_KEY && it.isNotEmpty() }
@@ -99,9 +104,18 @@ internal class ModelSetup(
                 }
             }
         return when (run) {
-            null -> SetupOutcome.Invalid(listOf(FormProblem.NOT_SENDABLE))
-            is TrialRun.Failed -> SetupOutcome.Failed(run.checks)
-            is TrialRun.Passed -> save(form, profile, run, typed?.let { checkNotNull(ref) to it }, onSaved)
+            null -> {
+                SetupOutcome.Invalid(listOf(FormProblem.NOT_SENDABLE))
+            }
+
+            is TrialRun.Failed -> {
+                SetupOutcome.Failed(run.checks)
+            }
+
+            is TrialRun.Passed -> {
+                val newKey = typed?.let { checkNotNull(ref) to it }
+                withContext(NonCancellable) { writing.run { save(form, profile, run, newKey, onSaved) } }
+            }
         }
     }
 
@@ -152,7 +166,6 @@ internal class ModelSetup(
                 }
 
                 else -> {
-                    credentials.retainOnly(settings.refs())
                     onSaved(settings)
                     SetupOutcome.Saved(settings, run.checks)
                 }
@@ -475,4 +488,7 @@ internal enum class SaveFailure {
     SETTINGS,
 }
 
-private const val GENERATION_CHARS = 8
+/** Where a passed save's writes run: [run] calls `writes` once and returns what it returns. */
+internal fun interface WriteSection {
+    suspend fun run(writes: suspend () -> SetupOutcome): SetupOutcome
+}

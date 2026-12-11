@@ -191,21 +191,6 @@ class ModelServicesTest {
         assertFalse(settingsFile.exists())
     }
 
-    /** [services]' reset while [dir] keeps only the permissions [kept] allows. */
-    private fun resetWhile(
-        dir: File,
-        kept: (PosixFilePermission) -> Boolean,
-    ): ResetResult {
-        val path = dir.toPath()
-        val before = Files.getPosixFilePermissions(path)
-        Files.setPosixFilePermissions(path, before.filter(kept).toSet())
-        return try {
-            runBlocking { services.reset() }
-        } finally {
-            Files.setPosixFilePermissions(path, before)
-        }
-    }
-
     @Test
     fun aResetThatCannotDeleteUsableSettingsLoadsThemAndDeletesOnlyTheKeysTheyDoNotUse() {
         val used = SecretRef("api-key/custom/saved")
@@ -215,7 +200,7 @@ class ModelServicesTest {
         services.credentials.put(used, KEY)
         services.credentials.put(unused, "sk-test-other-not-a-real-key")
         // Not loaded before: the state it reports is one it loaded itself.
-        val reset = resetWhile(files) { !it.name.endsWith("_WRITE") }
+        val reset = services.resetWhile(files) { !it.name.endsWith("_WRITE") }
         val ready = SettingsState.Ready(settings, mapOf(SettingsFixtures.gateway.id to CredentialStatus.PRESENT))
         assertEquals(
             listOf<Any>(
@@ -241,7 +226,7 @@ class ModelServicesTest {
         Files.setPosixFilePermissions(keys, writable.filterNot { it.name.endsWith("_WRITE") }.toSet())
         val reset =
             try {
-                resetWhile(files) { !it.name.endsWith("_WRITE") }
+                services.resetWhile(files) { !it.name.endsWith("_WRITE") }
             } finally {
                 Files.setPosixFilePermissions(keys, writable)
             }
@@ -257,7 +242,7 @@ class ModelServicesTest {
         services.credentials.put(SettingsFixtures.REF, KEY)
         services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
         File(files, ModelSettingsFile.NAME).writeText("{ not json")
-        val reset = resetWhile(files) { !it.name.endsWith("_WRITE") }
+        val reset = services.resetWhile(files) { !it.name.endsWith("_WRITE") }
         assertEquals(
             listOf<Any?>(SettingsProblemKind.MALFORMED, setOf(ResetLeftover.SETTINGS), 2),
             listOf((reset.state as? SettingsState.Broken)?.problem?.kind, reset.left, keyDir.listFiles()!!.size),
@@ -453,7 +438,7 @@ class ModelServicesTest {
         File(files, ModelSettingsFile.NAME).writeText("{ not json")
         reload() as SettingsState.Broken
         // Listed, but neither written nor searched: no key in it can be deleted, or even looked up.
-        val reset = resetWhile(keyDir) { it == PosixFilePermission.OWNER_READ }
+        val reset = services.resetWhile(keyDir) { it == PosixFilePermission.OWNER_READ }
         assertEquals(
             listOf<Any>("Ready", setOf(ResetLeftover.KEYS), 1),
             listOf(reset.state.javaClass.simpleName, reset.left, keyDir.listFiles()!!.size),

@@ -7,9 +7,9 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.model.ModelAdapters
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ModelServices.TaskKey
+import dev.phoneagent.app.model.ModelServices.TaskModelSettings
 import dev.phoneagent.app.model.RoleModels
-import dev.phoneagent.app.model.SettingsState
-import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.core.agent.AgentLoop
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.TaskRuntime
@@ -18,7 +18,6 @@ import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.BlobSource
-import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionFiles
@@ -68,7 +67,8 @@ internal fun productConfig(context: Context): ProductConfig {
  *   fails or is cancelled from then on; no session is made before they all let the start go on,
  *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
- *   task's life (a settings change applies to the next task);
+ *   task's life, holding its API key until its session is closed (a settings change applies to
+ *   the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig], retrying a failed
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
@@ -106,7 +106,30 @@ internal class AppTaskLauncher(
         scope: CoroutineScope,
         options: TaskOptions,
     ): StartedTask {
-        val models = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
+        var pendingKey: TaskKey? = null
+        try {
+            val models =
+                withRetryOverride(
+                    context,
+                    models = {
+                        val taken = services.takeTaskSettings() ?: throw TaskUnavailableException(TaskProblem.NO_MODEL)
+                        pendingKey = taken.key
+                        if (taken.keyMissing) throw TaskUnavailableException(TaskProblem.KEY_MISSING)
+                        taken
+                    },
+                    settingsOf = { it.settings },
+                )
+            return startNew(scope, options, models).also { pendingKey = null }
+        } finally {
+            pendingKey?.release()
+        }
+    }
+
+    private suspend fun startNew(
+        scope: CoroutineScope,
+        options: TaskOptions,
+        models: Pair<TaskModelSettings, Int?>,
+    ): StartedTask {
         val task = TaskId(UUID.randomUUID().toString())
         if (!options.planned) return startOn(SurfacePlan.Main(reason = null), task, models, scope, options)
         steps.prepare()
@@ -142,12 +165,13 @@ internal class AppTaskLauncher(
     private suspend fun startOn(
         plan: SurfacePlan,
         task: TaskId,
-        models: Pair<RoleModels, Int?>,
+        models: Pair<TaskModelSettings, Int?>,
         scope: CoroutineScope,
         options: TaskOptions,
     ): StartedTask {
-        val (roles, retries) = models
+        val (taken, retries) = models
         val session = NewSession.of(withContext(io) { storage.value })
+        val roles = RoleModels(taken.settings, adapters)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val config = taskConfig(retries)
         val assembly = assemble(model, config)
@@ -157,7 +181,7 @@ internal class AppTaskLauncher(
         val limit = setup.config.maxStepsPerTurn
         val maxSteps = options.maxSteps?.coerceAtMost(limit) ?: limit
         val limited = setup.copy(config = setup.config.copy(maxStepsPerTurn = maxSteps))
-        val started = AppTaskSession(limited, work, plan)
+        val started = AppTaskSession(limited, work, plan, taken.key)
         return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }
 
@@ -165,22 +189,6 @@ internal class AppTaskLauncher(
     private fun taskConfig(retries: Int?): ProductConfig {
         val config = productConfig(context)
         return if (retries == null) config else config.copy(retries = retries)
-    }
-
-    /**
-     * The models of the saved settings; [TaskUnavailableException] when there are none (or the
-     * saved ones are broken) or the main one's key must be entered again.
-     */
-    private suspend fun roles(): RoleModels {
-        val state = services.state.value.takeUnless { it == SettingsState.Loading } ?: services.reload()
-        val ready = state as? SettingsState.Ready
-        val settings = ready?.settings ?: throw TaskUnavailableException(TaskProblem.NO_MODEL)
-        val roles = RoleModels(settings, adapters) // Ready holds usable settings only (checked on load).
-        val profile = roles.target(ModelRole.MAIN).provider.profile
-        if (profile.credential is Credential.ApiKey && ready.keys[profile.id] != CredentialStatus.PRESENT) {
-            throw TaskUnavailableException(TaskProblem.KEY_MISSING)
-        }
-        return roles
     }
 }
 
@@ -216,13 +224,14 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
  * One task of the app on its [setup], where [plan] put it: the first run, the next ones on the
  * same log, the log. Every run uses the same parts (model, screen port, catalog), so snapshot ids
  * keep counting up within the task. [close] closes the screen port (`AndroidScreen.close`) and
- * gives back what the plan holds.
+ * gives back what the plan holds and releases the API key reserved for this task.
  */
 internal class AppTaskSession(
     /** What every run of the task runs with, its limits among them. */
     val setup: AgentSetup,
     private val work: CoroutineDispatcher,
     override val plan: SurfacePlan,
+    private val key: TaskKey? = null,
 ) : TaskSession {
     /** The task's first run, with a new session [sessionId] at [settings]. */
     suspend fun start(
@@ -239,6 +248,14 @@ internal class AppTaskSession(
     override val cards: StepCards = StepCards.of(setup.registry)
 
     override suspend fun close() {
+        try {
+            closeSurface()
+        } finally {
+            key?.release()
+        }
+    }
+
+    private suspend fun closeSurface() {
         // The port first, so no read starts any more. A read it gave up was cancelled then; one
         // still blocked in a call (it is not ended) may read the display given back until that call
         // returns (and the other calls of its step, ScreenObserver.capture), and drops what it found.

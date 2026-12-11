@@ -13,6 +13,7 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -65,12 +66,16 @@ class ServerDrainingTest {
                 }
             val hub = ToolServerHub(context, store, slot, lane, lane, parts)
             val first = launch(lane) { hub.serve() }
-            val second = launch(lane) { hub.serve() }
+            val second = launch(lane, start = CoroutineStart.LAZY) { hub.serve() }
             try {
                 runCurrent()
-                assertEquals("the first alone starts listening", 1, parts.starts)
-                val firstBinding = bindings.firstOrNull()
+                assertEquals("the first starts listening", 1, parts.starts)
+                val firstBinding = bindings.singleOrNull()
                 assertNotNull("the first binds the slot", firstBinding)
+
+                second.start()
+                runCurrent()
+                assertEquals("the first alone starts listening", 1, parts.starts)
                 assertEquals("the second waits without changing the slot", listOf(firstBinding), bindings)
 
                 first.cancel()
@@ -87,6 +92,11 @@ class ServerDrainingTest {
                 assertNotNull("the second binds the slot", secondBinding)
                 assertNotSame(firstBinding, secondBinding)
                 assertEquals(listOf(firstBinding, null, secondBinding), bindings)
+
+                second.cancel()
+                runCurrent()
+                assertTrue("the second finished closing", second.isCompleted)
+                assertEquals(listOf(firstBinding, null, secondBinding, null), bindings)
             } finally {
                 drained.complete(Unit)
                 first.cancelAndJoin()

@@ -138,14 +138,17 @@ internal object SurfaceScreenChecks {
      * window-state events), is the page: a field of any other screen (another app that came up
      * meanwhile), of another window on the display beside the page, or of a window of the same app
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
-     * chosen field (its ref) in that window, else nothing is typed or read back; nothing is read
-     * back either when the port typed nothing ([typeInto]). The read back is the field typed into,
-     * in that window ([SearchPages.readBack]), and only when no other field of the window had its
-     * view id in the read just before the typing, shown or not, as far as is known: by its ref,
-     * else by its view id when no other field of the window has it (what the typing brings up
-     * beside the field, a clear button, gives the window new labels, so the field comes back under
-     * another ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the
-     * window is never it; when none is, the read back fails and says why.
+     * chosen field (its ref) in that window, else nothing is typed or read back. Nothing is read
+     * back either when the port did not type ([ActionOutcome.Status.StaleRef] or
+     * [ActionOutcome.Status.Refused]); an [ActionOutcome.Status.Failed] or
+     * [ActionOutcome.Status.Ok] typing is, an Ok one also when the port typed nothing as the field
+     * showed the text already ([typeInto]). The read back is the field typed into, in that window
+     * ([SearchPages.readBack]), and only when it has a view id and no other field of the window had
+     * it in the read just before the typing, shown or not, as far as is known: by its ref, else by
+     * its view id when no other field of the window has it (what the typing brings up beside the
+     * field, a clear button, gives the window new labels, so the field comes back under another
+     * ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the window is
+     * never it; when none is, or the field has no view id, the read back fails and says why.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -281,47 +284,53 @@ internal class SearchPages(
      * when it was the only field of the window with that view id in the read [field] comes from
      * (just before the typing), shown or not: another one may take the field's place, and its ref,
      * once the field is typed into. When how many had it is not known (that read is no longer
-     * kept), none is read back either.
+     * kept), none is read back either. Nor is a field without a view id: a field of the same
+     * identity, shown or not, may take its place and its ref, and nothing tells the two apart.
      */
     fun readBack(
         after: ScreenSnapshot,
         field: SearchField,
     ): Pair<UiElement?, String> {
         val fields = if (pageWindowOf(after) == field.window) fieldsOf(after, field.window) else null
-        val byRef = fields?.firstOrNull { it.ref == field.element.ref }
-        val same =
-            field.viewId
-                ?.let { id ->
-                    fields?.filter { port.deviceChecks.resourceIdOf(after.id, it.ref) == id }
-                }.orEmpty()
+        val viewId = field.viewId
         return when {
             fields == null -> {
                 null to "not the search page in window ${field.window}"
             }
 
-            field.viewId != null && field.sharing != 1 -> {
+            viewId == null -> {
+                null to "the field has no view id to confirm the read back"
+            }
+
+            field.sharing != 1 -> {
                 null to
                     if (field.sharing == null) {
-                        "which text fields of window ${field.window} had view id ${field.viewId} before the typing " +
+                        "which text fields of window ${field.window} had view id $viewId before the typing " +
                             "is not known"
                     } else {
-                        "view id ${field.viewId} was on ${field.sharing} text fields of window ${field.window} " +
+                        "view id $viewId was on ${field.sharing} text fields of window ${field.window} " +
                             "before the typing"
                     }
             }
 
-            byRef != null -> {
-                byRef to "by ref"
-            }
-
-            same.size == 1 -> {
-                same.single() to "by view id"
-            }
-
             else -> {
-                null to
-                    "window ${field.window} shows ${fields.size} text fields: none is ${field.element.ref}, " +
-                    "${same.size} have view id ${field.viewId}"
+                val byRef = fields.firstOrNull { it.ref == field.element.ref }
+                val same = fields.filter { port.deviceChecks.resourceIdOf(after.id, it.ref) == viewId }
+                when {
+                    byRef != null -> {
+                        byRef to "by ref"
+                    }
+
+                    same.size == 1 -> {
+                        same.single() to "by view id"
+                    }
+
+                    else -> {
+                        null to
+                            "window ${field.window} shows ${fields.size} text fields: none is ${field.element.ref}, " +
+                            "${same.size} have view id $viewId"
+                    }
+                }
             }
         }
     }

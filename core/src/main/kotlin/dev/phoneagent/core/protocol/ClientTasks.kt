@@ -142,7 +142,8 @@ public interface ClientCall {
  *   given up at the deadline. A stop given up at its deadline
  *   lets the next call resume the task at once, unless a write of the stopped run is still under
  *   way: then the log cannot be opened yet (`SessionBusyException`), the task ends, its queued
- *   calls are answered [ClientTexts.notRun], and the next call opens a new task.
+ *   calls are answered [ClientTexts.notRun], and the next call opens a new task. A resume that
+ *   fails otherwise, or is cancelled, ends the task the same way, and what it threw goes on.
  *   `session/resumed` makes the policy forget the screen, so a screen action needs an observe first.
  * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
  *   tool ending it, a failure), or any other stop. Calls still queued then are answered
@@ -260,7 +261,9 @@ public class ClientTasks(
      * [call] waited for the lock before it was), the task was paused and its run has not stopped
      * yet, the queue is full, or a task would open while the phone's task slot is taken. Throws
      * what the launcher and `AgentLoop.start` or `resume` throw (the session could not be created
-     * or reopened).
+     * or reopened). A task whose resume threw has ended: the calls queued in it are answered
+     * [ClientTexts.notRun], what the resume threw goes on to this caller (no handle is returned for
+     * [call]), and the next call opens a new task.
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
         mutex.withLock {
@@ -435,29 +438,39 @@ public class ClientTasks(
     /**
      * Resumes [task] when its run was stopped for a call given up; that stop came in this process,
      * so the input queued before it is dropped (`afterStop`). Ends the task instead, answering its
-     * queued calls [ClientTexts.notRun], while a write of that run still holds the log. Nothing
-     * while a pause is pending: the pause ends the task once it has the lock; cancelled before,
-     * the task stays stopped, its queued calls waiting for the computer's next call to resume it.
+     * queued calls [ClientTexts.notRun], while a write of that run still holds the log, and when
+     * the resume fails otherwise or is cancelled: then what it threw goes on to the caller. A task
+     * so ended stays [ClientTask.stopped], as no run of it goes on. Nothing while a pause is
+     * pending: the pause ends the task once it has the lock; cancelled before, the task stays
+     * stopped, its queued calls waiting for the computer's next call to resume it.
      */
     private suspend fun revive(task: ClientTask) {
         if (!task.stopped || pauses.pending) return
-        task.stopped = false
-        val runtime =
-            try {
-                AgentLoop.resume(task.launch.setup, scope, afterStop = true)
-            } catch (ignored: SessionBusyException) {
-                // The run given up at its stop deadline still writes the log: the task cannot go on.
-                null
+        var resumed: TaskRuntime? = null
+        try {
+            resumed = resumedOrBusy(task)
+        } finally {
+            // Busy, failed or cancelled: no run goes on, so nothing is left for a call to wait on.
+            if (resumed == null) {
+                for (left in task.driver.close()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+                task.finish()
             }
-        if (runtime == null) {
-            for (left in task.driver.close()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
-            task.finish()
-        } else {
-            task.runtime = runtime
-            watch(task, runtime)
-            runtime.followup(input(texts.continued))
         }
+        val runtime = resumed ?: return
+        task.stopped = false
+        task.runtime = runtime
+        watch(task, runtime)
+        runtime.followup(input(texts.continued))
     }
+
+    /** [task]'s next run, or `null` while the run given up at its stop deadline still writes the log. */
+    private suspend fun resumedOrBusy(task: ClientTask): TaskRuntime? =
+        try {
+            AgentLoop.resume(task.launch.setup, scope, afterStop = true)
+        } catch (ignored: SessionBusyException) {
+            // The run given up at its stop deadline still writes the log: the task cannot go on.
+            null
+        }
 
     /** Settles [task] once [runtime] stopped, its driver closed, or its turn ended under a running call. */
     private fun watch(
@@ -572,7 +585,10 @@ internal class ClientTask(
     /** Whether its run stopping is for a call given up, so it is kept for the next call. */
     val keptOnStop: Boolean get() = stopping && !endedFromOutside
 
-    /** Its run was stopped for a call given up; the next call resumes it. */
+    /**
+     * Its run was stopped for a call given up; the next call resumes it. Cleared once a run
+     * resumed; kept by a task that ended as its resume could not go on.
+     */
     var stopped = false
 
     val taskId: TaskId get() = launch.setup.taskId

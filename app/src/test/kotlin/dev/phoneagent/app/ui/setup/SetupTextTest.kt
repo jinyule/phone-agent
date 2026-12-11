@@ -148,6 +148,7 @@ class SetupTextTest {
     fun `the settings named are spelled as AOSP labels them`() {
         assertNamed(
             SetupIssue.DEVELOPER_OPTIONS_OFF to "Build number",
+            SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to "Build number",
             SetupIssue.WIRELESS_DEBUGGING_OFF to "Always allow on this network",
             SetupIssue.UNAUTHORIZED_PERSISTENT to "Disable adb authorization timeout",
         )
@@ -157,11 +158,31 @@ class SetupTextTest {
     @Test
     @Config(qualifiers = "zh-rCN")
     fun `in Chinese the settings named are spelled as AOSP labels them`() {
+        val buildNumber = "“版本号”（有的手机叫“软件版本号”）"
         assertNamed(
-            SetupIssue.DEVELOPER_OPTIONS_OFF to "“版本号（Build 号）”",
+            SetupIssue.DEVELOPER_OPTIONS_OFF to buildNumber,
+            SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to buildNumber,
             SetupIssue.WIRELESS_DEBUGGING_OFF to "“始终允许通过此网络进行调试”",
             SetupIssue.UNAUTHORIZED_PERSISTENT to "“停用 adb 授权超时功能”",
         )
+        // The dialog that asks to turn them on names it the same way.
+        val dialog = context.getString(R.string.setup_developer_options_first_text)
+        assertTrue(dialog, buildNumber in dialog)
+    }
+
+    @Test
+    fun `the unreadable developer options card follows the dialog wording`() {
+        val dialog = context.getString(R.string.setup_developer_options_unknown_text)
+        val card = context.getString(issueText(SetupIssue.DEVELOPER_OPTIONS_UNREADABLE))
+        assertEquals(dialog.removeSuffix("continue.") + "go on to the next step.", card)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese the unreadable developer options card follows the dialog wording`() {
+        val dialog = context.getString(R.string.setup_developer_options_unknown_text)
+        val card = context.getString(issueText(SetupIssue.DEVELOPER_OPTIONS_UNREADABLE))
+        assertEquals(dialog.removeSuffix("点“继续”。") + "继续下一步。", card)
     }
 
     @Test

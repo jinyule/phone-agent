@@ -110,7 +110,7 @@ class TaskService : Service() {
         }
         // Every start through startForegroundService must reach startForeground, even a stop.
         val view = tasks.view.value
-        val text = textOf(view.status)
+        val text = textOf(view)
         ServiceCompat.startForeground(this, NotificationIds.TASK, notification(text), FOREGROUND_TYPE)
         posted = text
         if (watching == null) {
@@ -163,7 +163,7 @@ class TaskService : Service() {
             return false
         }
         wakeLock.acquire(WAKE_MS)
-        val text = textOf(view.status)
+        val text = textOf(view)
         if (text != posted) {
             val manager = NotificationManagerCompat.from(this)
             if (manager.areNotificationsEnabled()) {
@@ -186,16 +186,6 @@ class TaskService : Service() {
     private fun notification(
         @StringRes text: Int,
     ): Notification {
-        val open =
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(
-                    this,
-                    MainActivity::class.java,
-                ).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_IMMUTABLE,
-            )
         val stop =
             PendingIntent.getService(
                 this,
@@ -208,7 +198,7 @@ class TaskService : Service() {
             .setSmallIcon(R.drawable.ic_task_notification)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(text))
-            .setContentIntent(open)
+            .setContentIntent(openTaskIntent(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -263,6 +253,26 @@ class TaskService : Service() {
             }
     }
 }
+
+/** Opens the app on its existing activity stack from a task notification. */
+internal fun openTaskIntent(context: Context): PendingIntent =
+    PendingIntent.getActivity(
+        context,
+        0,
+        Intent(
+            context,
+            MainActivity::class.java,
+        ).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+@StringRes
+private fun textOf(view: TaskView): Int =
+    if (view.origin == TaskOrigin.CHAT && view.status == TaskStatus.WORKING && view.retryingModel) {
+        R.string.chat_model_retrying
+    } else {
+        TaskService.textOf(view.status)
+    }
 
 /**
  * Whether the phone's own task has work: what [TaskService] runs for. A task the chat opened has

@@ -3,7 +3,9 @@ package dev.phoneagent.app.setup
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CopyableThrowable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -24,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,6 +221,103 @@ class PairingTest {
             assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
             client.answer = { PairingOutcome.PAIRED }
             assertNull("the next one is not held up", pairing.submit(code, port = null))
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a failed notice during cancellation is suppressed by the original cancellation`() =
+        runTest {
+            assertNoticeSuppressedDuringCancellation(IllegalStateException("the notice failed"))
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `an error from the notice during cancellation is suppressed by the original cancellation`() =
+        runTest {
+            assertNoticeSuppressedDuringCancellation(LinkageError("the notice failed"))
+        }
+
+    private suspend fun TestScope.assertNoticeSuppressedDuringCancellation(noticeFailure: Throwable) {
+        supervisorScope {
+            val pairing = searching()
+            client.answer = { awaitCancellation() }
+            val cancelled = SubmitCancelled()
+            val submit = async { pairing.submit(code, port = null, listener = failingNotice(noticeFailure)) }
+            runCurrent()
+            assertEquals(PairingStage.PAIRING, pairing.state.value.stage)
+
+            submit.cancel(cancelled)
+            runCurrent()
+
+            assertTrue("the submit completed", submit.isCompleted)
+            assertSame("the original cancellation reaches the caller", cancelled, submit.getCompletionExceptionOrNull())
+            assertEquals(listOf(noticeFailure), cancelled.suppressed.toList())
+            assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            assertNull(note.kept)
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a failed notice during a client error is suppressed by the original error`() =
+        runTest {
+            supervisorScope {
+                val pairing = searching()
+                val clientError = LinkageError("the client failed")
+                client.answer = { throw clientError }
+                val noticeFailure = IllegalStateException("the notice failed")
+                val submit = async { pairing.submit(code, port = null, listener = failingNotice(noticeFailure)) }
+                runCurrent()
+
+                assertTrue("the submit completed", submit.isCompleted)
+                assertSame("the original error reaches the caller", clientError, submit.getCompletionExceptionOrNull())
+                assertEquals(listOf<Throwable>(noticeFailure), clientError.suppressed.toList())
+                assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+                assertNull(note.kept)
+            }
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a notice rethrowing the original error leaves nothing suppressed`() =
+        runTest {
+            supervisorScope {
+                val pairing = searching()
+                val clientError = LinkageError("the client failed")
+                client.answer = { throw clientError }
+                val submit = async { pairing.submit(code, port = null, listener = failingNotice(clientError)) }
+                runCurrent()
+
+                assertTrue("the submit completed", submit.isCompleted)
+                assertSame("the original error reaches the caller", clientError, submit.getCompletionExceptionOrNull())
+                assertTrue(clientError.suppressed.isEmpty())
+                assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            }
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a failed notice for a pairing problem propagates after recording the problem`() =
+        runTest {
+            supervisorScope {
+                val pairing = searching()
+                client.answer = { PairingOutcome.WRONG_CODE }
+                val noticeFailure = IllegalStateException("the notice failed")
+                val submit = async { pairing.submit(code, port = null, listener = failingNotice(noticeFailure)) }
+                runCurrent()
+
+                assertTrue("the submit completed", submit.isCompleted)
+                assertSame(noticeFailure, submit.getCompletionExceptionOrNull())
+                assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE), pairing.state.value)
+                assertEquals(PairingProblem.WRONG_CODE, note.kept)
+            }
+        }
+
+    /** Gives the caller the original cause even with coroutine stack trace recovery enabled. */
+    private class SubmitCancelled :
+        CancellationException("the submit was cancelled"),
+        CopyableThrowable<SubmitCancelled> {
+        override fun createCopy(): SubmitCancelled? = null
+    }
+
+    private fun failingNotice(failure: Throwable): SubmitListener =
+        object : SubmitListener {
+            override fun failed(problem: PairingProblem?) = throw failure
         }
 
     @Test(timeout = TIMEOUT_MS)

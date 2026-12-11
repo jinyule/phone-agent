@@ -296,6 +296,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>
+    <string name="model_failure_channel">Model request failures</string>
+    <string name="model_failure_channel_description">Shows when a failed model request ends a task turn.</string>
     <string name="handoff_channel">Your turn on the phone</string>
     <string name="handoff_notice_text">Do this step on the phone, then tap “%1$s”.</string>
     <string name="task_running">Working on your task</string>
@@ -365,6 +367,7 @@
     <string name="setup_status_unknown">Cannot be checked</string>
     <string name="setup_issue_no_wifi">Wireless debugging needs a Wi-Fi connection. Any network will do, a phone hotspot too.</string>
     <string name="setup_issue_developer_options_off">Developer options are not on yet. In About phone, tap Build number repeatedly until the phone says you are a developer.</string>
+    <string name="setup_issue_developer_options_unreadable">This app cannot tell whether the developer options are on: from Android 17 the system may hide that from apps. If they are not on yet, in About phone tap Build number repeatedly until the phone says you are a developer. If they are on, go on to the next step.</string>
     <string name="setup_issue_wireless_debugging_off">Wireless debugging is off; the system also turns it off after a restart or a network change. Turn it on in the developer options. When the system asks, tap Allow, and preferably tick Always allow on this network.</string>
     <string name="setup_issue_wireless_debugging_unreadable">This app cannot read whether wireless debugging is on. Check it in the developer options.</string>
     <string name="setup_issue_not_paired">This app is not paired with wireless debugging yet.</string>
@@ -403,6 +406,12 @@
     <string name="setup_notifications_text">Pairing asks for a 6-digit code that the system settings show, typed in a notification: leaving the settings closes the pairing dialog, and its code with it.</string>
     <string name="setup_notifications_ask">Continue</string>
     <string name="setup_notifications_skip">Without notification</string>
+    <string name="setup_developer_options_first_title">Turn on developer options first</string>
+    <string name="setup_developer_options_unknown_title">Check developer options</string>
+    <string name="setup_developer_options_first_text">Wireless debugging is in the developer options, which are not on yet. In About phone, tap Build number repeatedly until the phone says you are a developer, then come back here.</string>
+    <string name="setup_developer_options_unknown_text">This app cannot tell whether the developer options are on: from Android 17 the system may hide that from apps. If they are not on yet, in About phone tap Build number repeatedly until the phone says you are a developer. If they are on, continue.</string>
+    <string name="setup_developer_options_continue">Continue</string>
+    <string name="setup_developer_options_first_cancel">Cancel</string>
     <string name="setup_issue_unauthorized_retrying">Wireless debugging may not have authorized this app. Retrying.</string>
     <string name="setup_issue_unauthorized_retry">The system may not have authorized this app. Tap Retry.</string>
     <string name="setup_issue_unauthorized_persistent">Wireless debugging keeps refusing this app\'s key. Most often the system forgot the pairing: by default it forgets a wireless pairing 7 days after it was made, unless Disable adb authorization timeout is on in the developer options. The pairing may also have been removed in the system settings, or another app may be posing as wireless debugging. Pair again.</string>

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -134,7 +135,7 @@ internal class FakeProvider : AutoCloseable {
 
             else -> {
                 hold?.await()
-                trial(tokenOf(sent!!), responses = request.url.encodedPath.endsWith("/responses"))
+                trial(sent!!, responses = request.url.encodedPath.endsWith("/responses"))
             }
         }
     }
@@ -143,7 +144,7 @@ internal class FakeProvider : AutoCloseable {
      * The token in the trial prompt (`Call confirm_connection with token "pa-…".`): the last message's
      * content (Chat Completions) or the last part of the last input item (Responses).
      */
-    private fun tokenOf(sent: kotlinx.serialization.json.JsonObject): String {
+    private fun tokenOf(sent: JsonObject): String {
         val content = (sent["messages"] ?: sent["input"])!!.jsonArray.last().jsonObject["content"]!!
         val prompt =
             if (content is JsonArray) {
@@ -158,11 +159,14 @@ internal class FakeProvider : AutoCloseable {
     }
 
     private fun trial(
-        token: String,
+        sent: JsonObject,
         responses: Boolean,
     ): MockResponse {
-        val args = buildJsonObject { put("token", token) }.toString()
-        val sse = trialBody ?: if (responses) responsesCall(args) else chatCall(args)
+        val sse =
+            trialBody ?: run {
+                val args = buildJsonObject { put("token", tokenOf(sent)) }.toString()
+                if (responses) responsesCall(args) else chatCall(args)
+            }
         return if (holdTrialEnds) {
             heldEnds.reply("text/event-stream", sse)
         } else {

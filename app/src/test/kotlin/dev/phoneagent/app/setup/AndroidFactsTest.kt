@@ -49,7 +49,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.util.ReflectionHelpers
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -111,7 +113,7 @@ class AndroidFactsTest {
                 wifi = null,
                 // Nothing failed to watch: the system's answer is awaited.
                 wifiPending = true,
-                developerOptions = false,
+                developerOptions = DeveloperOptionsRead.OFF,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
@@ -151,7 +153,7 @@ class AndroidFactsTest {
         val read = facts.read()
         assertRows(
             listOf(
-                Triple("developer options", read.developerOptions, true),
+                Triple("developer options", read.developerOptions, DeveloperOptionsRead.ON),
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
                 Triple("helper", read.helperConnected, true),
@@ -163,6 +165,27 @@ class AndroidFactsTest {
         )
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
         assertEquals(true, facts.read().wirelessDebugging)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `wireless debugging on makes developer options read on only from Android 17`() {
+        Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0)
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
+        assertEquals(
+            "the master switch reads off below Android 17",
+            DeveloperOptionsRead.OFF,
+            facts.read().developerOptions,
+        )
+        val sdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", REDACTING_SDK)
+        try {
+            assertEquals(DeveloperOptionsRead.ON, facts.read().developerOptions)
+            Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
+            assertEquals(DeveloperOptionsRead.UNKNOWN, facts.read().developerOptions)
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        }
     }
 
     @Test

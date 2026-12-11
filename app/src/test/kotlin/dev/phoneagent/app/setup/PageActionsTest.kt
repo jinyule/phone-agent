@@ -37,7 +37,7 @@ class PageActionsTest {
         val scratch =
             NO_HELPER.copy(
                 wifi = false,
-                developerOptions = false,
+                developerOptions = DeveloperOptionsRead.OFF,
                 wirelessDebugging = false,
                 autoSetupAgreed = false,
                 accessibilityListed = false,

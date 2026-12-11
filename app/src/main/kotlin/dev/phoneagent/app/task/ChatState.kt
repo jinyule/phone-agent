@@ -67,6 +67,7 @@ internal fun interface StepCards {
  *   reply followed it yet: what a `turn/end` FAILED next says the turn ended on.
  * @property retrying whether the open turn's last failed model request is being retried: a
  *   `request/retry` with no attempt, reply or end of the turn after it.
+ * @property turnFailure the model error that ended the most recent turn, cleared as the next opens.
  */
 internal data class ChatState(
     val entries: List<ChatEntry> = emptyList(),
@@ -79,6 +80,7 @@ internal data class ChatState(
     val handoffCalls: Map<PromptId, ToolCallId> = emptyMap(),
     val failedAttempt: ModelErrorKind? = null,
     val retrying: Boolean = false,
+    val turnFailure: TurnFailure? = null,
 ) {
     /** The prompt the task waits for now, or `null`. */
     val waitingFor: PendingPrompt?
@@ -121,6 +123,12 @@ internal data class ChatState(
         ): ChatState = records.fold(ChatState(cards = cards)) { state, record -> state.recorded(record) }.phase(phase)
     }
 }
+
+/** The kind of a terminal model failure and the seq of the turn-end record that showed it. */
+internal data class TurnFailure(
+    val seq: Long,
+    val kind: ModelErrorKind,
+)
 
 /** One line of the conversation. */
 internal sealed interface ChatEntry {

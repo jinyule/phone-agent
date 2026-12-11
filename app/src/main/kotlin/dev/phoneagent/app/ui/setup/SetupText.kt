@@ -69,6 +69,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
     mapOf(
         SetupIssue.NO_WIFI to R.string.setup_issue_no_wifi,
         SetupIssue.DEVELOPER_OPTIONS_OFF to R.string.setup_issue_developer_options_off,
+        SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to R.string.setup_issue_developer_options_unreadable,
         SetupIssue.WIRELESS_DEBUGGING_OFF to R.string.setup_issue_wireless_debugging_off,
         SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
         SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
