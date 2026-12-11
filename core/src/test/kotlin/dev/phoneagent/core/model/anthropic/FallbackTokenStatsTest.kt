@@ -104,6 +104,16 @@ class FallbackTokenStatsTest {
         }
 
     @Test
+    fun `sticky routing to a fallback model that served`() =
+        runTest {
+            // No decline and no fallback block: the one round, a fallback message, names the model that served.
+            assertEquals(
+                mapOf("claude-opus-5" to TokenTally(reported = 1, inputTokens = 25, outputTokens = 15)),
+                stats("fallback-sticky.sse"),
+            )
+        }
+
+    @Test
     fun `a fallback before any output, with no rounds listed`() =
         runTest {
             assertEquals(

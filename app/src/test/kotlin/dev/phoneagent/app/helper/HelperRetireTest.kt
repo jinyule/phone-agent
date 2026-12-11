@@ -1,6 +1,7 @@
 package dev.phoneagent.app.helper
 
 import android.os.Bundle
+import dev.phoneagent.app.testing.releasing
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
 import dev.phoneagent.privileged.handoff.HandoffContract
@@ -68,7 +69,7 @@ class HelperRetireTest {
 
     private fun Bundle.rejected(): String? = (HandoffBundles.readReply(this) as? HandoffBundles.Reply.Rejected)?.reason
 
-    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(WAIT_SECONDS, TimeUnit.SECONDS))
+    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(HANG_SECONDS, TimeUnit.SECONDS))
 
     /**
      * Admits a helper, replaces it with a newer one and returns a weak handle on the first one and
@@ -86,7 +87,7 @@ class HelperRetireTest {
     @Suppress("ExplicitGarbageCollectionCall") // What a collection keeps is what the test is about.
     private fun collectGarbage() {
         val probe = WeakReference(Any())
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
         while (probe.get() != null) {
             assertTrue("no garbage collection cleared a weak reference", System.nanoTime() < deadline)
             System.gc()
@@ -137,7 +138,7 @@ class HelperRetireTest {
 
     /** Waits until [offering] waits for the handoff in progress, or has finished without waiting. */
     private fun awaitWaitingOrDone(offering: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
         while (offering.isAlive && offering.state != Thread.State.BLOCKED) {
             assertTrue("the second handoff neither finished nor waited", System.nanoTime() < deadline)
             Thread.yield()
@@ -165,19 +166,20 @@ class HelperRetireTest {
             release.awaitBounded()
         }
         val offeringSecond = thread { offer(second, secondNonce, pid + 1).accepted() }
-        retiring.awaitBounded()
-        val before = store.slots
+        val started = mutableListOf(offeringSecond)
         val toldToStopBeforeSave = mutableListOf<Boolean>()
-        store.onSave = { toldToStopBeforeSave += "shutdown" in old.calls }
         var thirdReply: Bundle? = null
-        val offeringThird = thread { thirdReply = offer(third, thirdNonce, pid + 2) }
+        val (waited, unchanged) =
+            releasing(release, HANG_SECONDS, started) {
+                retiring.awaitBounded()
+                val before = store.slots
+                store.onSave = { toldToStopBeforeSave += "shutdown" in old.calls }
+                val offeringThird = thread { thirdReply = offer(third, thirdNonce, pid + 2) }
+                started += offeringThird
 
-        awaitWaitingOrDone(offeringThird)
-        val waited = offeringThird.isAlive
-        val unchanged = store.slots == before
-        release.countDown()
-        offeringSecond.join()
-        offeringThird.join()
+                awaitWaitingOrDone(offeringThird)
+                offeringThird.isAlive to (store.slots == before)
+            }
 
         assertTrue("the second handoff went ahead while the first was retiring the old helper", waited)
         assertTrue("the second handoff saved while the first was retiring the old helper", unchanged)
@@ -189,6 +191,8 @@ class HelperRetireTest {
     private companion object {
         const val NOW = 1_000L
         const val BOOT = 7
-        const val WAIT_SECONDS = 10L
+
+        /** Only ends a run that hangs: each wait returns as soon as what it waits for happens. */
+        const val HANG_SECONDS = 120L
     }
 }

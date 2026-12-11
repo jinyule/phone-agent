@@ -4,6 +4,7 @@ import dev.phoneagent.core.model.Part
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.BufferedInputStream
@@ -16,6 +17,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * By default the adapter keeps no idle connection (model-layer §3.1): a server or middlebox that
@@ -31,10 +33,10 @@ class IdleConnectionTest {
 
     @Test
     fun `a connection the server closed after its reply does not fail the next request`() =
-        runTest {
+        runTest(timeout = TEST_LIMIT) {
             val model = Kit.adapters().model(Kit.profile(server.base), Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
             assertEquals(listOf(Part.Text("Hi")), model.complete(Kit.request()).parts)
-            assertTrue(server.closed.tryAcquire(WAIT_S, TimeUnit.SECONDS), "the server closed the first connection")
+            assertTrue(server.closed.tryAcquire(HANG_S, TimeUnit.SECONDS), "the server closed the first connection")
             assertEquals(listOf(Part.Text("Hi")), model.complete(Kit.request()).parts)
             assertEquals(2, server.requests.get(), "each request reached the server once")
         }
@@ -42,7 +44,8 @@ class IdleConnectionTest {
     /**
      * HTTP/1.1 on 127.0.0.1 that answers the first request of each connection with [body] (SSE)
      * and then closes that connection, without saying so in the response; [closed] gets a permit
-     * after each close.
+     * after each close. [close] closes the listener and the connection being answered, if any, and
+     * fails unless the thread serving them ended within [HANG_S].
      */
     private class ClosingServer(
         private val body: String,
@@ -53,18 +56,33 @@ class IdleConnectionTest {
         val base = "http://127.0.0.1:${listener.localPort}"
         private val acceptor = thread(name = "closing-server", isDaemon = true) { serve() }
 
+        /** The connection being answered; [close] closes it, or [serve] does on seeing the listener closed. */
+        @Volatile
+        private var current: Socket? = null
+
         private fun serve() {
-            while (true) {
-                val connection =
-                    try {
-                        listener.accept()
-                    } catch (expectedStop: SocketException) {
-                        // close() ends a blocked accept(): the test is over.
-                        return
-                    }
+            while (serveOne()) closed.release()
+        }
+
+        /** Answers the next connection and closes it; false once [close] closed the listener. */
+        private fun serveOne(): Boolean {
+            val connection =
+                try {
+                    listener.accept()
+                } catch (expectedStop: SocketException) {
+                    // close() ends a blocked accept(): the test is over.
+                    return false
+                }
+            current = connection
+            // close() may have run between the accept and the line above, and seen no connection to close.
+            if (listener.isClosed) connection.close()
+            try {
                 connection.use(::answer)
-                closed.release()
+            } catch (cut: SocketException) {
+                // close() cut the connection while it was read or written. No test here has the client break one.
+                if (!listener.isClosed) throw cut
             }
+            return !listener.isClosed
         }
 
         private fun answer(connection: Socket) {
@@ -103,13 +121,24 @@ class IdleConnectionTest {
 
         override fun close() {
             listener.close()
-            acceptor.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+            current?.close()
+            acceptor.join(TimeUnit.SECONDS.toMillis(HANG_S))
+            assertFalse(acceptor.isAlive) {
+                "the server's thread did not end: ${acceptor.state} at ${acceptor.stackTrace.take(FRAMES_SHOWN)}"
+            }
         }
     }
 
     private companion object {
-        const val WAIT_S = 5L
+        /** Only ends a run that hangs: the wait returns as soon as the server closed the connection. */
+        const val HANG_S = 120L
         const val BACKLOG = 4
+
+        /** How many frames of a server thread left running a failure shows. */
+        const val FRAMES_SHOWN = 3
         val CONTENT_LENGTH = Regex("(?i)content-length:\\s*(\\d+)")
     }
 }
+
+/** The whole test, longer than [IdleConnectionTest.HANG_S]: a run that hangs ends at the shorter wait. */
+private val TEST_LIMIT = 3.minutes

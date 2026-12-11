@@ -16,6 +16,7 @@ import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ServerSocketFactory
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * A server may close an idle keep-alive connection without saying so (no `Connection: close`).
@@ -42,12 +43,12 @@ class IdleConnectionTest {
 
     @Test
     fun `a call after the server closed the idle connection opens a new one`() =
-        runTest {
+        runTest(timeout = TEST_LIMIT) {
             enqueueThenClose()
             enqueueThenClose()
             val model = Kit.adapters().unprobed(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities(), Kit.blobs())
             assertEquals(listOf(Part.Text("hi")), model.send(Kit.request()).parts)
-            assertTrue(sockets.closed.await(WAIT_S, TimeUnit.SECONDS), "the server closed the first connection")
+            assertTrue(sockets.closed.await(HANG_S, TimeUnit.SECONDS), "the server closed the first connection")
             assertEquals(listOf(Part.Text("hi")), model.send(Kit.request()).parts)
             assertEquals(2, server.requestCount, "one request per call")
         }
@@ -88,6 +89,10 @@ class IdleConnectionTest {
     }
 
     private companion object {
-        const val WAIT_S = 5L
+        /** Only ends a run that hangs: the wait returns as soon as the server closed the connection. */
+        const val HANG_S = 120L
     }
 }
+
+/** The whole test, longer than [IdleConnectionTest.HANG_S]: a run that hangs ends at the shorter wait. */
+private val TEST_LIMIT = 3.minutes

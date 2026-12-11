@@ -1,6 +1,7 @@
 package dev.phoneagent.app.helper
 
 import android.os.Bundle
+import dev.phoneagent.app.testing.releasing
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
 import dev.phoneagent.privileged.handoff.HandoffContract
@@ -199,11 +200,11 @@ class HandoffCrashTest {
     }
 
     /** Bounds a barrier wait so a broken test fails instead of hanging; it never paces the test. */
-    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(WAIT_SECONDS, TimeUnit.SECONDS))
+    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(HANG_SECONDS, TimeUnit.SECONDS))
 
     /** Waits until [offering] waits for the handoff in progress, or has finished without waiting. */
     private fun awaitWaitingOrDone(offering: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
         while (offering.isAlive && offering.state != Thread.State.BLOCKED) {
             assertTrue("the second handoff neither finished nor waited", System.nanoTime() < deadline)
             Thread.yield()
@@ -231,21 +232,22 @@ class HandoffCrashTest {
         val one = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 1))
         val oneNonce = first.armed()
         val offeringOne = thread { runCatching { first.offer(extras(one, oneNonce, pid + 1), shell, pid + 1) } }
-        firstSaved.awaitBounded()
-        val two = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 2))
-        val twoNonce = first.armed()
-        store.diesAfter = FIRST_SAVE
-        val offeringTwo = thread { runCatching { first.offer(extras(two, twoNonce, pid + 2), shell, pid + 2) } }
-        awaitWaitingOrDone(offeringTwo)
-        store.diesAfter = null // The app process is gone from here on.
+        val started = mutableListOf(offeringOne)
+        releasing(release, HANG_SECONDS, started) {
+            firstSaved.awaitBounded()
+            val two = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 2))
+            val twoNonce = first.armed()
+            store.diesAfter = FIRST_SAVE
+            val offeringTwo = thread { runCatching { first.offer(extras(two, twoNonce, pid + 2), shell, pid + 2) } }
+            started += offeringTwo
+            awaitWaitingOrDone(offeringTwo)
+            store.diesAfter = null // The app process is gone from here on.
 
-        assertFalse("the old helper was not told to stop", "shutdown" in old.calls)
-        val restarted = process()
-        assertNull("the old helper hands off again", restarted.offer(extras(old, resume), shell, pid).reject())
-        assertEquals(HelperState.Connected(old, pid), restarted.state)
-
-        release.countDown()
-        listOf(offeringOne, offeringTwo).forEach { it.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS)) }
+            assertFalse("the old helper was not told to stop", "shutdown" in old.calls)
+            val restarted = process()
+            assertNull("the old helper hands off again", restarted.offer(extras(old, resume), shell, pid).reject())
+            assertEquals(HelperState.Connected(old, pid), restarted.state)
+        }
     }
 
     /**
@@ -319,7 +321,9 @@ class HandoffCrashTest {
     private companion object {
         const val NOW = 1_000L
         const val BOOT = 7
-        const val WAIT_SECONDS = 10L
+
+        /** Only ends a run that hangs: each wait returns as soon as what it waits for happens. */
+        const val HANG_SECONDS = 120L
 
         /** The first save while admitting, whatever it writes. */
         val FIRST_SAVE: (NonceSlots, NonceSlots) -> Boolean = { _, _ -> true }
