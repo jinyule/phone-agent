@@ -21,7 +21,8 @@ import kotlin.time.TimeSource
  * report says it sent. Its log is pulled into the run directory.
  *
  * The run does not count, and the batch stops, when the task sent more requests than were left
- * (the harness cancelled it), when its log shows an attempt that failed on a rate limit or a spent
+ * (the harness cancelled it), when it waited for the phone to be unlocked (cancelled too: the
+ * device was not ready), when its log shows an attempt that failed on a rate limit or a spent
  * quota, or when the harness cannot find its log. A retry in the log stops the batch too, since
  * the phone must not retry in a batch; the run itself still counts.
  *
@@ -59,11 +60,16 @@ internal class PhoneModeRunner(
                 .takeIf { result.end == PhoneEnd.OVER_BUDGET }
         val limit = over ?: events.firstNotNullOfOrNull(::limitOf)
         val retry = events.filterIsInstance<RequestRetry>().firstOrNull()
+        val invalid =
+            if (result.end == PhoneEnd.LOCKED) {
+                HarnessInvalid(HarnessError.DEVICE_NOT_READY, "the phone's task waited for the phone to be unlocked")
+            } else {
+                limit?.let { HarnessInvalid(HarnessError.RATE_LIMITED, it) }
+            }
         val stop =
-            limit ?: retry?.let {
+            invalid?.detail ?: retry?.let {
                 "the phone's task retried a request after ${it.error}, which a batch must not"
             }
-        val invalid = limit?.let { HarnessInvalid(HarnessError.RATE_LIMITED, it) }
         return RunOutcome(RunRecord(wallMs, invalid, id, null), stop)
     }
 

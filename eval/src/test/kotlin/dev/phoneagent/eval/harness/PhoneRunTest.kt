@@ -42,6 +42,18 @@ class PhoneRunTest {
         }
 
     @Test
+    fun `a task waiting for the phone to be unlocked is cancelled, and nobody tries to answer`() =
+        runTest {
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.next(report(TaskReport.State.WAITING_FOR_USER, steps = 1, waiting = TaskReport.Waiting.UNLOCK))
+            tools.next(stopped(steps = 1))
+            tools.next(stopped(steps = 1))
+            assertEquals(PhoneEnd.LOCKED, runner.run(task).end)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
+            assertEquals(emptyList<Int>(), answers)
+        }
+
+    @Test
     fun `a task past its steps is cancelled as a limit`() =
         runTest {
             tools.next(report(TaskReport.State.RUNNING, steps = 5))

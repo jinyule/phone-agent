@@ -141,6 +141,18 @@ class PhoneModeRunnerTest {
     }
 
     @Test
+    fun `a phone waiting to be unlocked is not ready, so the task is cancelled and the batch stops`() {
+        val locked = report(TaskReport.State.WAITING_FOR_USER, 1).copy(waitingFor = TaskReport.Waiting.UNLOCK)
+        val (outcome, dir) =
+            run(log { start() }, locked, report(TaskReport.State.STOPPED, 1), report(TaskReport.State.STOPPED, 1))
+        val waited = "the phone's task waited for the phone to be unlocked"
+        assertEquals(HarnessInvalid(HarnessError.DEVICE_NOT_READY, waited), outcome.record.harnessInvalid)
+        assertEquals(waited, outcome.stop)
+        assertEquals(listOf("run 做点什么 false 25", "cancel $TASK", "status $TASK"), tools.calls)
+        assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())
+    }
+
+    @Test
     fun `a log the harness cannot find makes the run not count and stops the batch`() {
         val (outcome, dir) = run(null)
         assertEquals(HarnessError.DEVICE_LOST, outcome.record.harnessInvalid?.code)

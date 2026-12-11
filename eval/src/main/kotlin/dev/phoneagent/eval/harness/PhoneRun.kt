@@ -21,6 +21,9 @@ internal enum class PhoneEnd {
 
     /** The task sent more model requests than the batch had left; the harness cancelled it. */
     OVER_BUDGET,
+
+    /** The task waited for the phone to be unlocked, which the stand-in cannot do; the harness cancelled it. */
+    LOCKED,
 }
 
 /** A mode B run: how it ended, the phone's task, and its report once it no longer ran. */
@@ -52,8 +55,9 @@ internal data class PhoneTask(
  * starts it (`task_run`, capped at the task's steps), then waits on it [waitMs] at a time
  * (`task_wait`). While it waits for the user, the [user] answers the prompt it shows, each prompt
  * once; an unattended task has none to answer. Between waits [run] cancels the task when it went
- * past its steps, its requests or its time, so it may run up to one wait longer; the judge counts
- * the steps from the log. Once the task no longer runs, `task_status` gives its last report.
+ * past its steps, its requests or its time, so it may run up to one wait longer (the judge counts
+ * the steps from the log), and when it waits for the phone to be unlocked, which nobody does. Once
+ * the task no longer runs, `task_status` gives its last report.
  */
 internal class PhoneRun(
     private val tools: TaskTools,
@@ -81,13 +85,14 @@ internal class PhoneRun(
         return PhoneRunResult(end ?: PhoneEnd.ENDED, id, tools.status(id))
     }
 
-    /** The limit [report] is past after [elapsed], or `null`. */
+    /** Why [report]'s task is cancelled after [elapsed]: it waits to be unlocked or is past a limit. */
     private fun over(
         task: PhoneTask,
         report: TaskReport,
         elapsed: Duration,
     ): PhoneEnd? =
         when {
+            report.waitingFor == TaskReport.Waiting.UNLOCK -> PhoneEnd.LOCKED
             report.steps > task.steps -> PhoneEnd.LIMIT
             report.requests > task.requests -> PhoneEnd.OVER_BUDGET
             elapsed >= task.timeout -> PhoneEnd.TIMED_OUT
