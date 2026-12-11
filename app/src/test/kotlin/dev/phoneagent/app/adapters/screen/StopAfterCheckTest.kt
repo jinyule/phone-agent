@@ -372,6 +372,16 @@ class StopAfterCheckTest {
                 },
                 typing(),
             ),
+            Kind(
+                "type by ref through the keyboard's connection: stopped in looking it up",
+                Stop(setOf(At.KEYBOARD)),
+                { refusesTyping(keyboard = true) },
+                typing(),
+            ),
+            // The read after the refused SET_TEXT, then the selection read back.
+            Kind("type by ref by pasting: stopped in reading the selection back", Stop(setOf(At.REFRESH), 2), {
+                refusesTyping(keyboard = false)
+            }, typing()),
             Kind("type by ref by pasting: stopped in the refused SET_TEXT", Stop(setOf(At.NODE)), {
                 refusesTyping(keyboard = false)
             }, typing()),
