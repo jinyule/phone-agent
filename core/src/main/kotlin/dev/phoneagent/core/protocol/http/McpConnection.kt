@@ -192,9 +192,9 @@ private fun utf8(bytes: ByteArray): String? =
 
 private val NOT_UTF8 =
     McpOutcome.Reply(BAD_REQUEST, JsonRpc.error(null, JsonRpcError(JsonRpcError.PARSE_ERROR, "Parse error")))
-private const val VERSION = "mcp-protocol-version"
-private const val METHOD = "mcp-method"
-private const val NAME = "mcp-name"
+private val VERSION = McpPost.VERSION_HEADER.lowercase()
+private val METHOD = McpPost.METHOD_HEADER.lowercase()
+private val NAME = McpPost.NAME_HEADER.lowercase()
 private const val CONNECTION = "connection"
 private const val CLOSE = "close"
 private const val EXPECT = "expect"

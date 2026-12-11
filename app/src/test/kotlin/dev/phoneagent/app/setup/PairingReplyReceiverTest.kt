@@ -14,6 +14,7 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
@@ -108,7 +109,7 @@ class PairingReplyReceiverTest {
 
     private fun shownTitle(): String? =
         shadowOf(manager)
-            .getNotification(PairingNotifier.NOTIFICATION_ID)
+            .getNotification(NotificationIds.PAIRING)
             ?.extras
             ?.getCharSequence(Notification.EXTRA_TITLE)
             ?.toString()
@@ -156,7 +157,7 @@ class PairingReplyReceiverTest {
     fun `a code that does not pair asks again with why`() {
         answer = { PairingOutcome.WRONG_CODE }
         reply("482913")
-        val shown = checkNotNull(shadowOf(manager).getNotification(PairingNotifier.NOTIFICATION_ID))
+        val shown = checkNotNull(shadowOf(manager).getNotification(NotificationIds.PAIRING))
         assertEquals(
             context.getString(R.string.pairing_ask_title),
             shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
@@ -173,7 +174,7 @@ class PairingReplyReceiverTest {
     fun `what is no code is not paired with and asked for again`() {
         reply("48291")
         assertEquals(emptyList<String>(), asked)
-        val shown = checkNotNull(shadowOf(manager).getNotification(PairingNotifier.NOTIFICATION_ID))
+        val shown = checkNotNull(shadowOf(manager).getNotification(NotificationIds.PAIRING))
         assertEquals(
             context.getString(R.string.setup_issue_pairing_code_invalid),
             shown.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),

@@ -14,7 +14,7 @@
 > MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call · Mcp-Name: phone_tap
 > {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"},"progressToken":"pt"},"name":"phone_tap","arguments":{"ref":"e5"}}}
 = call phone_tap {"ref":"e5"} in 2026-07-28, progress token "pt", client Implementation(name=pc-client, version=0.9)
-< {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1","io.modelcontextprotocol/serverInfo":{"name":"phoneagent","version":"1.2.3"}}}}
+< {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1","dev.phoneagent/screen":{"snapshot":"s5","part":1,"form":"diff"},"io.modelcontextprotocol/serverInfo":{"name":"phoneagent","version":"1.2.3"}}}}
 
 ## unknown tool
 > MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call · Mcp-Name: run_shell
@@ -92,7 +92,7 @@
 > MCP-Protocol-Version: 2025-11-25
 > {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_observe"}}
 = call phone_observe {} in 2025-11-25, progress token null, client null
-< {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1","dev.phoneagent/screen":{"snapshot":"s5","part":1,"form":"diff"}}}}
 
 ## legacy unknown method
 > MCP-Protocol-Version: 2025-11-25

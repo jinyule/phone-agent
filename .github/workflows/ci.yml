@@ -28,6 +28,8 @@ jobs:
         run: ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:lintDebug :privileged:lintDebug --continue
       - name: start-helper.sh against a fake adb
         run: bash scripts/test/start-helper-test.sh
+      - name: toolserver.sh against a fake adb
+        run: bash scripts/test/toolserver-test.sh
       - name: protocol-base-ref.sh against throwaway git repositories
         run: bash scripts/test/protocol-base-ref-test.sh
       - name: Secret scan

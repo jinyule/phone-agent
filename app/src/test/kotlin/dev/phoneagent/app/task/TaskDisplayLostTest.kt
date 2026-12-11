@@ -56,6 +56,27 @@ class TaskDisplayLostTest {
         }
 
     @Test
+    fun theTaskStartedAfterALostDisplayTakesTheCommandsThatFollow() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            val old = made.single()
+            old.displayGone.value = true
+            runCurrent()
+            old.run.phase.value = Phase.Stopped(StopCause.ERROR)
+            runCurrent()
+            tasks.send("b")
+            runCurrent()
+            tasks.send("c")
+            runCurrent()
+
+            assertEquals("no third task", 2, made.size)
+            assertEquals(listOf("b", "c"), made[1].run.followups)
+            assertEquals("the new task is not stopped", emptyList<StopCause>(), made[1].run.stops)
+        }
+
+    @Test
     fun aStoppedTaskWhoseDisplayIsLostIsOnlyMarkedAndTheNextCommandStartsANewTask() =
         runTest {
             val tasks = controller()

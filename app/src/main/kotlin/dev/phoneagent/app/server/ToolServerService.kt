@@ -1,0 +1,298 @@
+package dev.phoneagent.app.server
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.annotation.StringRes
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
+import dev.phoneagent.app.R
+import dev.phoneagent.app.task.TaskOrigin
+import dev.phoneagent.app.task.TaskStatus
+import dev.phoneagent.app.task.TaskView
+import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.core.protocol.ClientConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import java.io.IOException
+
+/**
+ * Runs the MCP server ([ToolServerHub.serve]) while its setting is on: a foreground service of type
+ * `specialUse` whose notification says what the server does (the address it listens on, paused,
+ * the port taken, no computer paired) and offers Turn off; while the server listens, Pause too, or
+ * Allow again once the user has paused the computer.
+ *
+ * Started from a visible screen of the app only ([start]): the computer page when the setting is
+ * turned on, and the app when it opens with the setting on; never at boot. It stops itself once
+ * the setting is off and the server has closed ([ToolServerHub.settling]); while it closes, the
+ * service says so. Whatever closes a start of the server (the setting turned off, the pairing
+ * changed or removed, the port or the screenshots changed), the service holds its wake lock until
+ * the start has closed. When it goes away for any reason, the server closes:
+ * every connection is dropped and the computer's task ends as a shutdown.
+ *
+ * While the chat shows a computer's task that has work (a call queued or running, [TaskView.busy]),
+ * the service holds a partial wake lock, renewed on every change of the task for [WAKE_MS], and the
+ * notification says what the task waits for. A computer's task that waits for the computer's next
+ * call has no work, and the phone may sleep meanwhile.
+ *
+ * The notification is posted again only when what it says changes.
+ */
+class ToolServerService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var serving: Job? = null
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    /** What the notification last posted says. */
+    private var posted: Shown? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val power = checkNotNull(getSystemService(PowerManager::class.java)) { "no PowerManager" }
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_TAG).apply { setReferenceCounted(false) }
+        NotificationManagerCompat.from(this).createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName(getString(R.string.toolserver_channel))
+                .build(),
+        )
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        val hub = ToolServerHub.of(this)
+        val tasks = Tasks.of(this)
+        when (intent?.action) {
+            ACTION_TURN_OFF -> scope.launch { turnOff(hub) }
+            ACTION_ALLOW -> hub.allow()
+            ACTION_PAUSE -> scope.launch { hub.pause() }
+        }
+        // Every start through startForegroundService must reach startForeground, even a turn-off.
+        val shown = Shown.of(hub.state.value, tasks.view.value)
+        ServiceCompat.startForeground(this, NotificationIds.TOOL_SERVER, notification(shown), FOREGROUND_TYPE)
+        posted = shown
+        if (serving == null) {
+            serving =
+                scope.launch {
+                    launch { hub.serve() }
+                    combine(hub.state, tasks.view, hub.settling, ::Triple).collect { (state, view, settling) ->
+                        shown(state, view, settling)
+                    }
+                }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun shown(
+        state: ServerState,
+        view: TaskView,
+        settling: Boolean,
+    ) {
+        if (state == ServerState.Off && !settling) {
+            if (wakeLock.isHeld) wakeLock.release()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        if (settling || (view.origin == TaskOrigin.COMPUTER && view.busy)) {
+            wakeLock.acquire(WAKE_MS)
+        } else if (wakeLock.isHeld) {
+            wakeLock.release()
+        }
+        val next = Shown.of(state, view)
+        if (next == posted) return
+        val manager = NotificationManagerCompat.from(this)
+        if (manager.areNotificationsEnabled()) {
+            @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
+            manager.notify(NotificationIds.TOOL_SERVER, notification(next))
+            posted = next
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (wakeLock.isHeld) wakeLock.release()
+        super.onDestroy()
+    }
+
+    private fun notification(shown: Shown): Notification {
+        val open =
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        val builder =
+            NotificationCompat
+                .Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_task_notification)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(shown.port?.let { getString(shown.text, it) } ?: getString(shown.text))
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, ALLOW_REQUEST))
+        if (shown.pause) builder.addAction(0, getString(R.string.toolserver_pause), action(ACTION_PAUSE, PAUSE_REQUEST))
+        builder.addAction(0, getString(R.string.toolserver_turn_off), action(ACTION_TURN_OFF, TURN_OFF_REQUEST))
+        return builder.build()
+    }
+
+    private fun action(
+        name: String,
+        code: Int,
+    ): PendingIntent =
+        PendingIntent.getService(
+            this,
+            code,
+            Intent(this, ToolServerService::class.java).setAction(name),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /**
+     * What the notification says: [text], with [port] as its argument when not `null`, and whether
+     * it offers Allow again (while the computer is paused) or Pause (while the server listens and
+     * the computer is allowed).
+     */
+    internal data class Shown(
+        @param:StringRes val text: Int,
+        val port: Int? = null,
+        val allow: Boolean = false,
+        val pause: Boolean = false,
+    ) {
+        companion object {
+            /**
+             * What it says for [state] while the chat shows [view]: what a computer's task waits
+             * for, or that it works, while the server listens; else what the server does.
+             */
+            fun of(
+                state: ServerState,
+                view: TaskView,
+            ): Shown {
+                val listening = state as? ServerState.Listening
+                val text = if (view.origin == TaskOrigin.COMPUTER) taskText(view.status) else null
+                return when {
+                    listening == null || listening.paused || text == null -> of(state)
+                    text == R.string.toolserver_working -> Shown(text, listening.port, pause = true)
+                    else -> Shown(text, pause = true)
+                }
+            }
+
+            private fun taskText(status: TaskStatus): Int? =
+                when (status) {
+                    TaskStatus.WAITING_ANSWER -> R.string.task_waiting_user
+                    TaskStatus.WAITING_HANDOFF -> R.string.task_waiting_handoff
+                    TaskStatus.WAITING_UNLOCK -> R.string.task_waiting_lock
+                    TaskStatus.STARTING, TaskStatus.WORKING -> R.string.toolserver_working
+                    TaskStatus.IDLE -> null
+                }
+
+            /** What it says for [state]. */
+            fun of(state: ServerState): Shown =
+                when (state) {
+                    ServerState.Starting -> {
+                        Shown(R.string.toolserver_starting)
+                    }
+
+                    ServerState.Off -> {
+                        Shown(R.string.toolserver_closing)
+                    }
+
+                    ServerState.SettingsBroken -> {
+                        Shown(R.string.toolserver_settings_broken)
+                    }
+
+                    ServerState.Unpaired -> {
+                        Shown(R.string.toolserver_unpaired)
+                    }
+
+                    is ServerState.PortTaken -> {
+                        Shown(R.string.toolserver_port_taken, state.port)
+                    }
+
+                    is ServerState.Listening -> {
+                        if (state.paused) {
+                            Shown(R.string.toolserver_paused, state.port, allow = true)
+                        } else {
+                            Shown(R.string.toolserver_listening, state.port, pause = true)
+                        }
+                    }
+                }
+        }
+    }
+
+    companion object {
+        /** Turns the setting off, which stops the server and the service. */
+        const val ACTION_TURN_OFF: String = "dev.phoneagent.action.TURN_OFF_TOOLSERVER"
+
+        /** Allows the computer's calls again after the user paused them. */
+        const val ACTION_ALLOW: String = "dev.phoneagent.action.ALLOW_TOOLSERVER"
+
+        /**
+         * Pauses the computer's calls until the user allows them again: through the server's tasks
+         * ([ToolServerHub.pause]), never through the task the chat shows.
+         */
+        const val ACTION_PAUSE: String = "dev.phoneagent.action.PAUSE_TOOLSERVER"
+
+        private const val TAG = "PhoneAgentServer"
+        private const val CHANNEL = "toolserver"
+
+        /** The request codes of the notification's actions, one each so their intents stay apart. */
+        private const val ALLOW_REQUEST = 1
+        private const val TURN_OFF_REQUEST = 2
+        private const val PAUSE_REQUEST = 3
+        private const val WAKE_TAG = "PhoneAgent:computer"
+        private const val MARGIN_MS = 10 * 60_000L
+
+        /**
+         * How long the wake lock is held from the last change of the computer's task: longer than
+         * a computer's call waits for the user on the phone.
+         */
+        internal const val WAKE_MS: Long = ClientConfig.DEFAULT_WAIT_FOR_USER_MS + MARGIN_MS
+
+        private val FOREGROUND_TYPE =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+
+        /** Starts the service from a visible screen of the app (the only place a foreground service may start). */
+        internal fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, ToolServerService::class.java))
+        }
+
+        /** Turns the setting off in [hub]'s store; the defaults, off, when the settings cannot be read. */
+        private suspend fun turnOff(hub: ToolServerHub) {
+            try {
+                hub.update { it.copy(enabled = false) }
+            } catch (failed: IOException) {
+                // The server keeps running; the user can turn it off on the computer page.
+                Log.w(TAG, "cannot turn the server off (${failed.javaClass.name})")
+            }
+        }
+    }
+}

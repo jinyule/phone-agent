@@ -3,12 +3,14 @@
 package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -119,6 +121,74 @@ class ClientTaskReadsTest {
             assertEquals(listOf("点了 1", "点了 2"), answers.map { it.result().text() })
             assertEquals(1, paired.mostAtOnce, "one read of the log at a time")
             assertEquals("点了 3", ran(rig, tap(3)).result().text())
+        }
+
+    @Test
+    fun `an answer cancelled while it reads the result has given it, and asked again is an internal error`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            var blocking = false
+            var blocked = 0
+            val held: (StoragePort) -> StoragePort = { inner ->
+                object : StoragePort by inner {
+                    override suspend fun read(path: StoragePath): ByteArray? {
+                        if (blocking && "/blobs/" in path.value) {
+                            blocked += 1
+                            gate.await()
+                        }
+                        return inner.read(path)
+                    }
+                }
+            }
+            lateinit var rig: ClientRig
+            val shot =
+                FakeTool("phone_shot") { _, _ ->
+                    val ref = rig.files(1).blobs.put(byteArrayOf(1, 2, 3, 4))
+                    blocking = true
+                    ToolResult(ToolStatus.OK, listOf(Part.Text("截图"), Part.Image(ref, "image/png", 1, 1)))
+                }
+            rig = ClientRig(this, listOf(shot), replay = false, sessionStorage = held)
+            val call = rig.tasks.submit(call("phone_shot", 1))
+            val first = async { call.answer() }
+            runCurrent()
+            assertEquals(1, blocked, "the first answer waits on the screenshot's read")
+            first.cancel()
+            runCurrent()
+            blocking = false
+            gate.complete(Unit)
+            assertEquals(INTERNAL_ERROR, answeredNow(call), "the result went with the cancelled answer")
+        }
+
+    @Test
+    fun `an answer cancelled while it reads the log has not used the result up`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            var blocking = true
+            var blocked = 0
+            val held: (StoragePort) -> StoragePort = { inner ->
+                object : StoragePort by inner {
+                    override suspend fun readFrom(
+                        path: StoragePath,
+                        offset: Long,
+                    ): ByteArray? {
+                        if (blocking) {
+                            blocked += 1
+                            gate.await()
+                        }
+                        return inner.readFrom(path, offset)
+                    }
+                }
+            }
+            val rig = ClientRig(this, listOf(taps), replay = false, sessionStorage = held)
+            val call = rig.tasks.submit(tap(1))
+            val first = async { call.answer() }
+            runCurrent()
+            assertEquals(1, blocked, "the first answer waits on the log's read")
+            first.cancel()
+            runCurrent()
+            blocking = false
+            gate.complete(Unit)
+            assertEquals("点了 1", answeredNow(call).result().text())
         }
 
     /**

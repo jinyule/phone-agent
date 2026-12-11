@@ -27,6 +27,7 @@ internal val DEBUG_CLASSES =
         "dev.phoneagent.app.debug.DebugModelConfig",
         "dev.phoneagent.app.debug.KeystoreSelfCheck",
         "dev.phoneagent.app.debug.HelperSelfCheckReceiver",
+        "dev.phoneagent.app.debug.DebugToolServerProvider",
     )
 
 /** The debug model provider's authority for the app id `dev.phoneagent`. */

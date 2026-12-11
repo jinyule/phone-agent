@@ -56,7 +56,7 @@ class ClientConfigTest {
     fun `a client name that is empty counts as none`() {
         val texts = ClientTexts()
         assertEquals(texts.openedFor(null), texts.openedFor(""))
-        assertEquals("电脑通过 MCP 直接调用手机工具（客户端：未说明）。", texts.openedFor(""))
-        assertEquals("电脑通过 MCP 直接调用手机工具（客户端：x）。", texts.openedFor("x"))
+        assertEquals("电脑通过 MCP 直接调用手机工具（客户端自称：未说明）。", texts.openedFor(""))
+        assertEquals("电脑通过 MCP 直接调用手机工具（客户端自称：x）。", texts.openedFor("x"))
     }
 }

@@ -68,8 +68,13 @@ public data class ToolServerConfig(
 
     /** Defaults and the fixed limits. */
     public companion object {
-        /** The default port (D18). */
-        public const val DEFAULT_PORT: Int = 47311
+        /**
+         * The default port: below every ephemeral range (Linux and Android from 32768, where
+         * adbd's wireless debugging port comes from; macOS and Windows from 49152, where
+         * `adb forward` binds on the computer) and below the app's fallback scan for that port
+         * (from 30000), in a block IANA has left unassigned.
+         */
+        public const val DEFAULT_PORT: Int = 29470
 
         /** 256 KiB. */
         public const val DEFAULT_MAX_BODY_BYTES: Int = 256 * KIB

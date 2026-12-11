@@ -37,8 +37,12 @@ public fun interface ClientLauncher {
      * the default interceptors only (anything that adds to the model view would show the log
      * something the client never saw); a new session id; and the start settings: the app's
      * security level, unattended when the server refuses what needs confirming (D9).
+     *
+     * `null` when the phone's one task slot is taken by a task of its own: nothing is opened, and
+     * the call is answered [ClientTexts.busy]. Must answer at once, never wait for the slot: it is
+     * called under the tasks' lock, which the phone takes to [pause][ClientTasks.pause] them.
      */
-    public suspend fun launch(model: ChatModel): ClientLaunch
+    public suspend fun launch(model: ChatModel): ClientLaunch?
 }
 
 /**
@@ -93,7 +97,9 @@ public interface ClientCall {
     /**
      * Suspends until the call is answered. Cancelling the caller only stops the wait. A call that
      * ran gives its result once: asked again, it is answered with an internal error, never with
-     * another call's result.
+     * another call's result. An answer cancelled while it reads the result's images has used the
+     * result up: asked again, the call is answered with an internal error too (one cancelled while
+     * it reads the log has not). The server asks each call once.
      */
     public suspend fun answer(): ClientAnswer
 
@@ -127,15 +133,25 @@ public interface ClientCall {
  *   not stop it straight on its run ([latest]) instead: a call given up stops the run with
  *   [StopCause.USER] too, the first stop wins, and when both come together the user's stop would
  *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
- *   was given up just then.
- * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
- * - A call answered [ClientTexts.queueFull], [ClientTexts.paused] or [ClientTexts.notRun] gets
- *   the text only once its line is in the audit file of [audit]; when the line cannot be written
- *   it gets an internal error instead. The audit is the one of its storage, created and closed by
- *   the storage's owner and shared by every [ClientTasks] on it; [close] leaves it open.
+ *   was given up just then. The calls queued at the pause are answered [ClientTexts.paused] at
+ *   once. Allowed again before the paused run has stopped, the paused task is not resumed, nor is
+ *   the pause taken back as the run stops: a call that comes meanwhile is answered
+ *   [ClientTexts.notRun], and the first after the run has stopped opens a new task.
+ * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
+ *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
+ *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
+ *   in it runs. [awaitClosed] returns once the task has ended.
+ * - Opening while the phone's one task slot is taken by a task of its own (the launcher gives
+ *   `null`): the call is answered [ClientTexts.busy] and nothing is opened; the next call tries
+ *   again. Once open, the task holds the slot, so later calls never meet it taken.
+ * - A call answered [ClientTexts.queueFull], [ClientTexts.paused], [ClientTexts.notRun] or
+ *   [ClientTexts.busy] gets the text only once its line is in the audit file of [audit]; when the
+ *   line cannot be written it gets an internal error instead. The audit is the one of its storage,
+ *   created and closed by the storage's owner and shared by every [ClientTasks] on it; [close]
+ *   leaves it open.
  *
- * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
- * are answered only when their clients give up.
+ * The loops and their watchers run in [scope]; [close] (and [awaitClosed]) before cancelling it, or
+ * calls still waiting are answered only when their clients give up.
  */
 public class ClientTasks(
     private val launcher: ClientLauncher,
@@ -148,6 +164,7 @@ public class ClientTasks(
 ) {
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)
+    private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null
     private var closed = false
@@ -159,6 +176,14 @@ public class ClientTasks(
     public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
 
     /**
+     * Whether the computer's task has work: a call submitted and not answered yet, queued or
+     * running (waiting on the phone's user included). `false` while the task waits for the
+     * computer's next call, and with no task; a refused call is no work. The phone stays awake for
+     * the task only while this is `true`.
+     */
+    public val working: StateFlow<Boolean> = workingFlow.asStateFlow()
+
+    /**
      * The latest run of the computer's task, `null` before the first: what the phone shows, and
      * where the user answers its prompts. Stopping it is [pause].
      */
@@ -166,32 +191,37 @@ public class ClientTasks(
 
     /**
      * Queues [call] in the current task, opening one when there is none. Answered at once when the
-     * server is paused or closed, or the queue is full. Throws what the launcher and
+     * server is paused or closed, the task was paused and its run has not stopped yet, the queue is
+     * full, or a task would open while the phone's task slot is taken. Throws what the launcher and
      * `AgentLoop.start` or `resume` throw (the session could not be created or reopened).
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
         mutex.withLock {
-            val task = live()
+            val task = live
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 pausedFlow.value -> Refusal(this, call, RefusalText.PAUSED, task)
+                task?.pausedByPhone == true -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 task == null -> open(call)
                 else -> offer(task, call)
             }
         }
 
     /** The current task unless it ended. */
-    private fun live(): ClientTask? = current?.takeIf { !it.ended }
+    private val live: ClientTask? get() = current?.takeIf { !it.ended }
 
     /**
-     * The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow].
-     * The phone's only way to stop the computer's task, also while a client gives a call up.
+     * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
+     * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
+     * the computer's task, also while a client gives a call up.
      */
     public suspend fun pause(): Unit =
         mutex.withLock {
             pausedFlow.value = true
-            val task = live() ?: return@withLock
-            if (task.stopped) task.ended = true else task.runtime.stop(StopCause.USER)
+            val task = live ?: return@withLock
+            task.pausedByPhone = true
+            for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.PAUSED))
+            if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
         }
 
     /** The user on the phone allows the computer's calls again. */
@@ -200,15 +230,30 @@ public class ClientTasks(
     }
 
     /**
-     * The server closes: the task stops with [StopCause.SHUTDOWN], later calls are refused (and
-     * audited: the audit stays open, its owner closes it).
+     * The server closes: later calls are refused (and audited: the audit stays open, its owner
+     * closes it), the calls queued are answered [ClientTexts.notRun] at once, and the task's run
+     * stops with [StopCause.SHUTDOWN]. The task is not resumed after.
      */
     public suspend fun close(): Unit =
         mutex.withLock {
             closed = true
             val task = current ?: return@withLock
+            task.closedByServer = true
+            for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+            if (task.stopped) task.finish()
             task.runtime.stop(StopCause.SHUTDOWN)
         }
+
+    /**
+     * Returns once the task [close] found has ended, at once when none was opened: its latest run
+     * is [Phase.Stopped], its running call released, its queued calls answered, and [working] is
+     * false. Called after [close]; no time limit of its own.
+     */
+    public suspend fun awaitClosed() {
+        val (task, run) = mutex.withLock { current to latestRun.value }
+        if (task != null) task.finished.await()
+        if (run != null) run.phase.first { it is Phase.Stopped }
+    }
 
     /** [call] queued in [task], or refused because the queue is full. */
     private suspend fun offer(
@@ -221,10 +266,10 @@ public class ClientTasks(
         return queued
     }
 
-    /** A new task with [call] queued, its first turn opened. */
+    /** A new task with [call] queued, its first turn opened; refused when the phone's task slot is taken. */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
-        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit)
-        val launch = launcher.launch(driver)
+        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
+        val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
         val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
         val task = ClientTask(this, driver, launch, runtime)
         current = task
@@ -268,14 +313,14 @@ public class ClientTasks(
     ) {
         task.driver.release()
         val stopped = phase as? Phase.Stopped
-        if (stopped != null && task.stopping && !pausedFlow.value) {
+        if (stopped != null && task.keptOnStop) {
             task.stopping = false
             task.stopped = true
-            if (task.driver.hasQueued()) revive(task)
+            if (task.driver.hasQueued) revive(task)
             return
         }
-        if (stopped?.cause == StopCause.USER) pausedFlow.value = true
-        task.ended = true
+        if (stopped?.cause == StopCause.USER && !task.pausedByPhone && !task.closedByServer) pausedFlow.value = true
+        task.finish()
         val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
     }
@@ -331,16 +376,34 @@ internal class ClientTask(
     val launch: ClientLaunch,
     @Volatile var runtime: TaskRuntime,
 ) {
+    /** Done once it is over ([finish]). */
+    val finished = CompletableDeferred<Unit>()
+
     /** Over: no more calls go to it. */
-    var ended = false
+    val ended: Boolean get() = finished.isCompleted
 
     /** Its run is being stopped for a call given up. */
     var stopping = false
+
+    /** Its server closed ([ClientTasks.close]): whatever stops its run, it is over then. */
+    var closedByServer = false
+
+    /** The user on the phone paused the computer ([ClientTasks.pause]): it is over once its run stops. */
+    var pausedByPhone = false
+
+    /** Whether its run stopping is for a call given up, so it is kept for the next call. */
+    val keptOnStop: Boolean get() = stopping && !pausedByPhone && !closedByServer
 
     /** Its run was stopped for a call given up; the next call resumes it. */
     var stopped = false
 
     val taskId: TaskId get() = launch.setup.taskId
+
+    /** Ends it: no more calls go to it. */
+    fun finish() {
+        finished.complete(Unit)
+    }
+
     private val reading = Mutex()
     private val log = SessionFollower(launch.setup.files)
     private val results = mutableMapOf<ToolCallId, ToolResultRecorded>()

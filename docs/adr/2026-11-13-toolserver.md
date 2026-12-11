@@ -23,7 +23,7 @@ MCP 规格在 2026-07-28 版有大改（2026-11-13 核对 modelcontextprotocol.i
 
 在用的客户端里，还有大量只会旧版握手的：2025-11-25、2025-06-18。
 
-设计清单见协调目录 `reports/wp10/design.md`，逐条决定见 `reports/wp10/decisions.md`（D1–D23）。
+App 一侧（服务、电脑页、配对、任务槽）见 phase1 §8。
 
 ## 决定
 
@@ -50,7 +50,7 @@ MCP 规格在 2026-07-28 版有大改（2026-11-13 核对 modelcontextprotocol.i
 - **合法 JSON 的边界检查**：嵌套超过 64 层、对象里有重复的 key，都在解析前用一次线性扫描拒绝，不用正则。
 - **错误信息**：一律是固定的英文文字。除了 `-32022` 规格要求带回的 `requested`，不回显客户端的任何值。
 
-### 2. 工具级：电脑当作模型（ClientDriver，B 段）
+### 2. 工具级：电脑当作模型（ClientDriver）
 
 core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑发来的一个 `tools/call`。调用照常走 `AgentLoop`：
 
@@ -61,12 +61,10 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 - 逐个 Part 对应，Text 变 text 块，Image 变 base64 的 image 块，顺序不变；
 - `isError` 等于 `status != OK`；
-- `_meta` 只带 `dev.phoneagent/status`、`task`、`call` 三个键；
-- `details` 和 `control` 不出手机；
+- `_meta` 带 `dev.phoneagent/status`、`task`、`call` 三个键；结果里有一段文字显示屏幕时，再加 `dev.phoneagent/screen`：`{snapshot, part, form}`，分别是快照 id（note 没有）、这段文字在 `content` 里的下标、`page`/`diff`/`note`。电脑端按它只裁掉旧屏幕那一段；
+- `details` 的其他内容和 `control` 不出手机；
 - 图片的 blob 读不到时不回结果（`-32603`），也不另编文字。
-- 禁止截屏（SECURE）的页面：结果里有页面的文字（打码照旧），没有图，vision 关着也一样。这和 App 里的模型看到的是同一份投影：D12 只要求截图不发给电脑，不扣下文字。
-
-**屏幕元数据**：等 WP17 B1 的 `screenPart` 合入后，`_meta` 再加 `dev.phoneagent/screen`（D11）。
+- 禁止截屏（SECURE）的页面：结果里有页面的文字（打码照旧），没有图，vision 关着也一样。这和 App 里的模型看到的是同一份投影：禁止截屏只扣下截图，不扣下文字。
 
 **agent 包一行不改**。电脑的调用归到一个按令牌建的"电脑任务"：它是普通任务，有自己的 TaskId 和 session 日志，占唯一的任务槽。
 
@@ -76,9 +74,11 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - 客户端放弃这个调用就停止这次运行，确认卡撤回；
 - 设置成"无人值守"时直接拒绝。
 
-**电脑任务的生命周期**（`ClientTasks`，B 段）：
+**电脑任务的生命周期**（`ClientTasks`）：
 
 - **打开**：同一时刻最多一个，第一个调用来时打开。任务由装配的 `ClientLauncher` 搭好，第一条用户消息是固定文字。
+  - 手机只有一个任务槽。槽被手机自己的任务占着时，`ClientLauncher` 返回 null，这个调用回固定文字"手机上正在进行另一个任务"，不打开任务，下一个调用再试。打开以后槽归电脑任务，之后的调用不会碰到这种情况。
+  - `ClientLauncher` 是在 `ClientTasks` 的锁里调的，手机要暂停电脑任务时也要拿这把锁，所以它只能立刻回答，不能等槽空出来。
 - **排队**：调用按到达顺序一次跑一个，每个都是这个任务的一步；队列满了（默认 4）立刻回固定的拒绝文字。
 - **回答**：从日志读出这次调用的 `tool/result` 再投影，被 policy 拒的调用回的就是日志里那条。日志读不了、没有这条记录、blob 坏了，都回 `-32603`。
 - **放弃**：客户端断流或发 `notifications/cancelled`。
@@ -87,18 +87,20 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 正在执行的调用：这次运行以 `StopCause.USER` 停止，调用记 CANCELLED。任务保留，下一个调用来时 resume；`session/resumed` 让 policy 忘掉屏幕，屏幕动作要先 observe。
   - 两种情况下，这个调用都不再有回答，它的流直接结束。旧版取消原文是 "SHOULD Not send a response"。这也包括流以别的方式结束、却还没有回答的时候，比如 `ToolServer.close()` 取消了连接：结束前照样放弃这个调用，确认卡撤回。
 - **结束**：空闲（默认 10 分钟，ClientDriver 给出最终回答）、到步数上限（默认 400）、工具结束了这一轮、失败，或别的停止。还在排队的调用回"没有执行"，下一个调用开新任务。
-- **暂停**（D10）：用户在手机上停止电脑任务，或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。
-- **拒绝的审计**（`McpAudit`）：回"队列已满""已暂停""没有执行"这三种固定文字之前，服务器先往自己的审计文件 `mcp/audit.jsonl`（走 StoragePort）追加一行，再发送；写不进去就回 `-32603`，不发那段文字。
-  - 一行记时间、JSON-RPC id、工具名、文字的键（`queueFull`、`paused`、`notRun`，不是全文）和 taskId（没有任务时为 null）。不记参数：参数里可能有要输入的文字。
+- **暂停**：用户在手机上停止电脑任务，或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。
+- **拒绝的审计**（`McpAudit`）：回"队列已满""已暂停""没有执行""另一个任务在进行"这四种固定文字之前，服务器先往自己的审计文件 `mcp/audit.jsonl`（走 StoragePort）追加一行，再发送；写不进去就回 `-32603`，不发那段文字。
+  - 一行记时间、JSON-RPC id、工具名、文字的键（`queueFull`、`paused`、`notRun`、`busy`，不是全文）和 taskId（没有任务时为 null）。不记参数：参数里可能有要输入的文字。
   - 不写进 session 日志：回 paused、notRun 的时候，那个任务的日志通常已经关了；回 queueFull 的时候，日志在 AgentLoop 手里；要写进去就得改 agent 包，还会碰到 SessionInvariants。
   - 文件至少留最近 `maxLines` 行（`McpAudit`，默认 1000，可设 10–10000），最多是它的两倍：再多就改写成只剩最近那些行，末尾写了一半的行丢掉。每一行在写之前就计数，所以调用方在写完后被取消也算数；没写成的行只会让改写提前。
-  - 一个存储只有一个审计：拥有存储的一方（App 的 filesDir）创建 `McpAudit`，交给这个存储上的每个 `ClientTasks`，进程用完时由它关闭。同一个存储上有两个审计会丢行：一个改写文件时，另一个打开着的句柄还指着旧文件。`ClientTasks.close()` 不关审计，所以服务器关闭以后的拒绝照样记下。
+  - 一个存储同一时间只开一个审计：拥有存储的一方创建 `McpAudit`，交给这个存储上的 `ClientTasks`，关掉以后才建下一个。App 的服务器每次启动建一个，这次启动的任务收尾以后关掉。同一个存储上同时开着两个审计会丢行：一个改写文件时，另一个打开着的句柄还指着旧文件。`ClientTasks.close()` 不关审计，所以服务器关闭过程中的拒绝照样记下。
   - **边界**：
     - 只有不带手机数据的固定文字，可以不经记录直接给电脑：instructions 和进度通知，它们由金样钉住；进度里回显的 progressToken 是客户端自己的值。
     - 被拒的回答一定先进审计文件。
     - 审计文件和 session 日志一样留在手机上，默认不上传（AGENTS §6）。
-
-细节见 design.md §3。
+  - **电脑发来的内容留下哪些**（都只在手机上，不进 logcat，默认不上传）：
+    - session 日志：已接纳调用的工具名、参数和 reason，以及客户端自报的名字（任务的第一条用户消息）。它们是模型可见的步骤，回放靠它们重建请求，不能省。
+    - 审计：被拒调用的 JSON-RPC id 和工具名。字符串 id 最长 128 个字符（`JsonRpcId.MAX_LENGTH`），更长的请求本身无效，走不到审计。被拒调用的参数不记。
+    - 令牌只留 SHA-256 摘要。
 
 ### 3. tools/list 和 instructions：和 App 同一份定义
 
@@ -119,13 +121,17 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - agent 等契约包不认识它。
 - **覆盖门槛**：`core.protocol` 和 `core.protocol.http` 都进 `koverVerifyCritical`，要求 100% 分支覆盖。
 
-### 5. HTTP、令牌和服务（B、C 段，这里只记结论）
+### 5. HTTP、令牌和服务（这里只记结论）
 
 - **HTTP 服务**：手写 HTTP/1.1，放在 `core.protocol.http`，不新增依赖。
-  - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。
+  - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。实测的三个客户端（§7"请求行前面有空行"一条列出）发的请求都带 `Content-Length`，没有一个用 chunked；其他客户端未实测。
   - **头值里有非法字符**（可见 ASCII、空格、制表符以外的字符）：回 400，正文是不带 id 的 JSON-RPC 错误 `-32020`，文字固定。规格 2026-07-28 Server Validation 的原文是 "When rejecting a request due to header validation failure, servers MUST return HTTP status 400 Bad Request and MUST include a JSON-RPC error response using the following error code"，列出的失败条件里有 "A header value contains invalid characters"，对应的码是 `-32020`。空正文会让两代都支持的客户端以为这是旧版服务器，退回去发 `initialize`。请求行不合格、头名不是 token、折行这些是 HTTP 本身的格式错误，照旧回不带正文的 400。
   - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
-  - 只绑 127.0.0.1，默认端口 47311，默认关闭。
+  - 只绑 127.0.0.1，默认端口 29470，默认关闭。端口选在别的程序取端口的范围之外：
+    - Linux 和 Android 的临时端口是 32768–60999，adbd 的无线调试端口和各个 App 的出站连接都从这里取。原来的 47311 就在里面，偶尔会撞上。
+    - macOS 和 Windows 的临时端口是 49152–65535。电脑上 `adb forward tcp:<端口>` 绑的是电脑这头的同一个端口。
+    - App 找无线调试端口时，回退扫描的是 30000–65535，29470 不在里面，扫描不会碰到自己的服务器。
+    - IANA 的 29170–29998 整段没有分配。开发机上常见的 adb 服务（5037）、模拟器（5554–5585）、frida（27042）也都避开了。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
   - **检查顺序**（`Gate`）：Host → Origin → 限速 → 令牌 → 路径 → 方法 → `Content-Type` → 请求体长度。令牌验过以后才读请求体；没令牌的请求看不出后面哪一项有问题。
     - 所以不带令牌的 `OPTIONS` 回 401，带令牌的才回 405；不发任何 CORS 头。依据是 2026-07-28 Streamable HTTP 的 "Security & Endpoint"，原文是 "Servers MUST validate the `Origin` header on all incoming connections to prevent DNS rebinding attacks."、"If the `Origin` header is present and invalid, servers MUST respond with HTTP 403 Forbidden." 和 "Servers SHOULD implement proper authentication for all connections."；2025-11-25 Transports 的 "Security Warning" 是同样的三句。Origin 那句和认证那句说的都是所有连接，没有给 `OPTIONS` 开例外，所以它和别的请求一样先查 Origin，再查令牌。前提有两条：不支持浏览器里的 MCP 客户端（浏览器要带 `Authorization` 就得先发预检，预检不带令牌，过不了 401）；Origin 检查排在令牌前面，浏览器发来的跨源请求在 403 就停下。
@@ -148,12 +154,13 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - **`tools/call` 的回答**：用 SSE 流。等待期间每 15 秒发一个 keep-alive 注释。调用在等手机上的用户，并且请求带了 `progressToken` 时，改发 `notifications/progress`；它的 message 是固定文字，不带确认卡的任何内容。其他请求回 JSON。
   - **拒绝之后**：先半关输出，再把客户端还在发的内容读 1 秒丢掉。直接关闭会触发 RST，响应可能丢。
 - **令牌**：
-  - 由电脑上的脚本生成，经一个只接受 shell uid 的 ContentProvider，把它的 SHA-256 交给手机；
+  - 通常由电脑上的脚本（`scripts/toolserver.sh`）生成，经一个只接受 shell uid 的 ContentProvider，把它的 SHA-256 交给手机；
+  - 也可以在手机的电脑页生成：只显示一次，显示它的对话框禁止截屏和录屏（`FLAG_SECURE`），关掉以后手机上就没有原文了；
   - 手机只存摘要，比较用常量时间；
   - 令牌和摘要都不进 logcat。
-- **前台服务**：用单独的 `ToolServerService`。
+- **前台服务**：用单独的 `ToolServerService`，设置开着时从可见的页面启动（phase1 §8）。
 
-### 6. 旧版里断线也算取消（D3）
+### 6. 旧版里断线也算取消
 
 旧版规格（2025-11-25、2025-06-18 的 Streamable HTTP，"Sending Messages to the Server"）原文是 "Disconnection SHOULD NOT be interpreted as the client cancelling its request." 和 "To cancel, the client SHOULD explicitly send an MCP `CancelledNotification`."。我们不支持续传：流一断，结果就送不到了。为一个没人会收到结果的 GUI 动作继续执行，比停下更危险，所以旧版的断线也按取消处理：停止这次运行，确认卡撤回，调用记 CANCELLED。这是有意偏离那条 SHOULD NOT；2026-07-28 本来就改成了 "Closing the SSE response stream MUST be treated by the server as cancellation"。`notifications/cancelled` 照样有效（`McpOutcome.Cancel`）。
 
@@ -163,11 +170,11 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 - **不发 priming 事件**：2025-11-25 的 Streamable HTTP 原文是 "The server SHOULD immediately send an SSE event consisting of an event ID and an empty `data` field in order to prime the client to reconnect (using that event ID as `Last-Event-ID`)."。我们不支持 GET，也不支持 `Last-Event-ID` 续传，发了 priming 只会让客户端来一个回 405 的 GET。2025-06-18 没有这一条，2026-07-28 删掉了。
 - **`initialize` 要 2026-07-28 时回 2025-11-25**：2025-11-25 Lifecycle 的原文是 "If the server supports the requested protocol version, it MUST respond with the same version. Otherwise, the server MUST respond with another protocol version it supports. This SHOULD be the _latest_ version supported by the server."。我们的读法：2026-07-28 没有握手，Versioning 里 "An `initialize` request selects legacy semantics"，所以握手只能谈成一个旧版本，回的是最新的旧版本 2025-11-25。
-- **电脑任务跨调用延续，客户端不传 id**：2026-07-28 Statelessness 的原文是 "State that needs to span multiple requests (e.g., long-running tasks, application-level handles) MUST be referenced by an explicit identifier the client passes on each request."。我们的读法：电脑任务是手机这台设备的状态，和前台是哪个 App、屏幕上是什么一样，不是客户端的会话。手机上只有一个任务槽，客户端怎么连都进当前这一个任务。协议层面的上下文（版本、能力、客户端身份）每个请求自带，不靠之前的请求或连接推断。WP11 要让两个用例之间不串任务，用 `task_cancel`（design.md §8）。
+- **电脑任务跨调用延续，客户端不传 id**：2026-07-28 Statelessness 的原文是 "State that needs to span multiple requests (e.g., long-running tasks, application-level handles) MUST be referenced by an explicit identifier the client passes on each request."。我们的读法：电脑任务是手机这台设备的状态，和前台是哪个 App、屏幕上是什么一样，不是客户端的会话。手机上只有一个任务槽，客户端怎么连都进当前这一个任务。协议层面的上下文（版本、能力、客户端身份）每个请求自带，不靠之前的请求或连接推断。评测 harness 要让两个用例之间不串任务，用 `task_cancel`。
 - **静态 Bearer 令牌，不走 MCP 的 OAuth**：Authorization 的原文是 "Authorization is OPTIONAL for MCP implementations."，Base Protocol 的原文是 "clients and servers MAY negotiate their own custom authentication and authorization strategies."。401 只带 `WWW-Authenticate: Bearer`，没有 `resource_metadata`；令牌在路径前检查，所以 `/.well-known/oauth-protected-resource` 也回 401。
 - **没实现的方法先回 404，再查 `Mcp-Name`**：2026-07-28 的 Streamable HTTP 有两条 MUST："If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code `-32601`"；Server Validation 里 "A required standard header (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) is missing" 回 `-32020`。规格没说两条谁先。`resources/read` 这类方法我们不执行，回 `-32601` 对客户端更有用，所以先查方法。
 - **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。MCP 规范没有相关条文，这是本项目的兼容性决定。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。
-- **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：主流 MCP 客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。
+- **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：实测的三个客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。实测（2026-11）用 MCP Inspector CLI 2.16.0、官方 Python SDK 2.3.0、Claude Code 2.1.330 的 `claude mcp list`，连本机 JVM 上的服务器，抓线上字节：同一连接上连发的请求，请求行前面都没有空行。其他客户端未实测。
 
 ## Alternatives considered
 
@@ -180,11 +187,11 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **用 NanoHTTPD 2.3.1**：2016 年以后没有发布，没有 SSE。
 - **令牌的交付方式**：
   - `run-as` 读文件：release 构建用不了，手机上还得存明文；
-  - 设置页显示：用户得手抄，录屏和截图会带出去；
+  - 只在设置页显示：用户得手抄到电脑上；对话框不禁止截屏的话，录屏和截图会带出去；
   - 打进 logcat：违反隐私规则；
   - 写到 /sdcard：别的 App 能读。
 
-  所以选 shell 专用的 provider，只交摘要。
+  所以主路径是 shell 专用的 provider，只交摘要；电脑页生成令牌是备用的，只显示一次，禁止截屏。
 - **把 MCP 类型放进契约包**：只有 assembly 需要组合它们，放进契约包会让 agent 能看到电脑驱动。
 - **`hand_to_user` 按 RiskClass 标只读**：客户端会当它没有副作用，不问用户就调，可它会打断手机上的用户。**为它改 RiskClass**：会改变 policy 的判定，而 policy 只看它对 App 的影响。所以只在 annotations 映射里开一个例外。
 - **请求头每次读一个超时**：一秒一个字节的连接永远不会超时，一个连接槽就被一直占着。所以从第一个字节起算总期限。
@@ -196,9 +203,9 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 要能配 Bearer 请求头。只支持 OAuth 的客户端连不上，我们不实现 MCP 的 OAuth 授权，规格允许自定义认证。
   - 现行版本的客户端必须发齐 `Mcp-Method`、`Mcp-Name`，不发的会被拒绝。
 - **确认等待可能比客户端默认的工具超时长**（电脑任务默认等 5 分钟）。要在接入说明里写明，让用户调高超时；客户端带了 progressToken 时，等待期间会收到进度通知。
-- **契约变更**：电脑任务的请求头协议记 `ModelProtocol.EXTERNAL`（D7，B 段）。
+- **契约变更**：电脑任务的请求头协议记 `ModelProtocol.EXTERNAL`。
 - **什么时候重新评估**：
   - 规格变了（2026-07-28 刚发布几个月）；
   - 主流客户端都用上了现行版本：可以去掉旧版；
-  - 客户端需要 chunked 请求体：C 段用真客户端实测，结果报给协调者；
+  - 有客户端要发 chunked 请求体：实测的三个客户端都不发（§5），其他客户端未实测；
   - 要支持局域网监听：M1 没有这个设置项，要做必须另写 ADR。

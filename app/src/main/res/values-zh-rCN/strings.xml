@@ -8,6 +8,7 @@
     <string name="nav_chat">对话</string>
     <string name="nav_models">模型</string>
     <string name="nav_setup">手机设置</string>
+    <string name="nav_computer">电脑</string>
 
     <!-- Model settings: state -->
     <string name="settings_loading">正在读取模型设置…</string>
@@ -119,6 +120,7 @@
     <string name="chat_empty">告诉 PhoneAgent 要在这台手机上做什么。</string>
     <string name="chat_input_hint">要做什么？</string>
     <string name="chat_answer_hint">输入你的回答</string>
+    <string name="chat_computer_hint">发命令会停止电脑的操作，开始新任务</string>
     <string name="chat_send">发送</string>
     <string name="chat_stop">停止</string>
     <string name="chat_new_task">新任务</string>
@@ -263,6 +265,46 @@
     <string name="task_waiting_handoff">轮到你在手机上操作</string>
     <string name="task_waiting_lock">等屏幕解锁</string>
     <string name="task_stop">停止</string>
+
+    <!-- MCP 服务（电脑页和服务的通知） -->
+    <string name="toolserver_channel">电脑连接</string>
+    <string name="toolserver_closing">正在关闭电脑连接</string>
+    <string name="toolserver_starting">正在打开电脑连接</string>
+    <string name="toolserver_listening">电脑可以通过 MCP 操作手机 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_paused">已暂停电脑的操作 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_working">电脑正在操作手机 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_port_taken">端口 %1$d 被占用，请在“电脑”页换一个端口。</string>
+    <string name="toolserver_unpaired">还没有配对电脑</string>
+    <string name="toolserver_settings_broken">电脑连接的设置无法读取，请在“电脑”页重置。</string>
+    <string name="toolserver_turn_off">关闭</string>
+    <string name="toolserver_allow">允许继续</string>
+    <string name="toolserver_pause">暂停</string>
+    <string name="computer_title">让电脑操作这台手机</string>
+    <string name="computer_risk">打开以后，只要配对了电脑，那台电脑上的 MCP 客户端就能在这台手机上运行任务：打开应用、点按、输入、读取屏幕，和对话里的任务一样。它通过 USB 调试（adb forward）连到手机，并且要用配对的令牌。只配对你自己控制的电脑，用完就关掉。</string>
+    <string name="computer_loading">正在读取电脑连接的设置…</string>
+    <string name="computer_reset">重置电脑连接的设置</string>
+    <string name="computer_switch">电脑连接</string>
+    <string name="computer_off">已关闭</string>
+    <string name="computer_port">127.0.0.1 上的端口</string>
+    <string name="computer_port_hint">1024–65535。电脑用 adb 转发同一个端口。</string>
+    <string name="computer_port_use">使用这个端口</string>
+    <string name="computer_port_invalid">端口必须是 1024 到 65535 之间的数字。</string>
+    <string name="computer_confirm">电脑的任务需要你确认时</string>
+    <string name="computer_confirm_wait">在手机上等我确认</string>
+    <string name="computer_confirm_refuse">直接拒绝</string>
+    <string name="computer_screenshots">把截图发给电脑</string>
+    <string name="computer_paired">已配对一台电脑。</string>
+    <string name="computer_unpaired_how">还没有配对电脑。可以在电脑上通过 adb 配对，也可以在这里生成令牌。</string>
+    <string name="computer_new_token">生成新令牌</string>
+    <string name="computer_new_token_replaces">新令牌会替换已配对的令牌，正在用旧令牌的电脑会断开。</string>
+    <string name="computer_cancel">取消</string>
+    <string name="computer_unpair">取消配对</string>
+    <string name="computer_token_title">电脑的令牌</string>
+    <string name="computer_token_once">现在把它填进电脑的 MCP 客户端。它只显示这一次，手机上不保存。</string>
+    <string name="computer_token_done">完成</string>
+    <string name="computer_token_copy">复制</string>
+    <string name="computer_counts">应用启动以来没有处理的连接。拒绝：%1$d · 丢弃：%2$d · 接受失败：%3$d</string>
+    <string name="computer_storage">改动没能保存，请再试一次。</string>
 
     <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">手机设置还没完成：%1$s</string>

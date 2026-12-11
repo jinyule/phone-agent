@@ -45,6 +45,8 @@ internal class ClientDriver(
     private val idleMs: Long,
     private val idleText: String,
     private val queueLimit: Int,
+    /** Set whenever a call is queued or running, cleared once none is: the tasks' [ClientTasks.working]. */
+    private val working: MutableStateFlow<Boolean>,
 ) : ChatModel {
     override val info: ModelInfo =
         ModelInfo(
@@ -68,6 +70,9 @@ internal class ClientDriver(
     private var closed = false
     private var handedOut = 0
 
+    /** Whether a call is queued or running; read and told to [working] holding [lock]. */
+    private val busy: Boolean get() = queue.isNotEmpty() || taken != null
+
     /** A counter that moves whenever the running call or the closed state changes. */
     val changes: StateFlow<Int> = version.asStateFlow()
 
@@ -78,16 +83,22 @@ internal class ClientDriver(
      * idleness still queues: whoever settles its run gets the call back from [close].
      */
     fun offer(call: QueuedCall): Boolean {
-        val accepted = synchronized(lock) { queue.size < queueLimit && queue.add(call) }
+        val accepted =
+            synchronized(lock) {
+                (queue.size < queueLimit && queue.add(call)).also { if (it) working.value = busy }
+            }
         arrivals.trySend(Unit)
         return accepted
     }
 
     /** Takes [call] out of the queue; `false` when it is not there (handed out, or never queued). */
-    fun withdraw(call: QueuedCall): Boolean = synchronized(lock) { queue.remove(call) }
+    fun withdraw(call: QueuedCall): Boolean =
+        synchronized(lock) {
+            queue.remove(call).also { if (it) working.value = busy }
+        }
 
     /** Whether calls are queued. */
-    fun hasQueued(): Boolean = synchronized(lock) { queue.isNotEmpty() }
+    val hasQueued: Boolean get() = synchronized(lock) { queue.isNotEmpty() }
 
     /** The call handed out and not released yet, if any. */
     fun running(): QueuedCall? = synchronized(lock) { taken?.call }
@@ -97,17 +108,35 @@ internal class ClientDriver(
 
     /** Settles the running call as run: its result is in the log. Nothing when none runs. */
     fun release() {
-        val released = synchronized(lock) { taken.also { taken = null } } ?: return
+        val released =
+            synchronized(lock) {
+                taken?.also {
+                    taken = null
+                    working.value = busy
+                }
+            } ?: return
         released.call.settle(Settled.Ran(released.id))
         version.update { it + 1 }
     }
+
+    /** Takes every queued call out of the queue, the driver left as it is. Returns them. */
+    fun drain(): List<QueuedCall> =
+        synchronized(lock) {
+            queue.toList().also {
+                queue.clear()
+                working.value = busy
+            }
+        }
 
     /** Ends the driver: it hands out no call any more. Returns the calls that were still queued. */
     fun close(): List<QueuedCall> {
         val queued =
             synchronized(lock) {
                 closed = true
-                queue.toList().also { queue.clear() }
+                queue.toList().also {
+                    queue.clear()
+                    working.value = busy
+                }
             }
         arrivals.trySend(Unit)
         version.update { it + 1 }

@@ -21,6 +21,7 @@ internal enum class RefusalText(
     QUEUE_FULL("queueFull"),
     PAUSED("paused"),
     NOT_RUN("notRun"),
+    BUSY("busy"),
     ;
 
     /** The text itself, in [texts]. */
@@ -29,6 +30,7 @@ internal enum class RefusalText(
             QUEUE_FULL -> texts.queueFull
             PAUSED -> texts.paused
             NOT_RUN -> texts.notRun
+            BUSY -> texts.busy
         }
 }
 
@@ -41,11 +43,11 @@ internal enum class RefusalText(
  * arguments, which may hold what was to be typed. Like the session log, the file stays on the
  * phone (AGENTS.md §6).
  *
- * One audit per storage: whoever owns [storage] (the app for its files dir) creates it, gives it to
- * every [ClientTasks] on that storage and closes it when the process is done with the file. A
- * second audit over the same storage loses lines: its rewrite replaces the file under the first
- * one's open handle. [ClientTasks.close] leaves the audit open, so a closed server's late refusals
- * are written too.
+ * One audit open at a time per storage: whoever owns [storage] creates it, gives it to the
+ * [ClientTasks] on that storage, and closes it before creating the next (the app's server creates
+ * one for each start, closed once that start's tasks have ended). Two audits open over the same
+ * storage lose lines: one's rewrite replaces the file under the other's open handle.
+ * [ClientTasks.close] leaves the audit open, so the refusals of a closing server are written too.
  *
  * Size: the file keeps at least the last [maxLines] lines (10–10,000, else
  * [IllegalArgumentException]) and never more than twice that; past that it is rewritten with the

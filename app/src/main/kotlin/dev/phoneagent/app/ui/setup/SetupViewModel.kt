@@ -1,11 +1,6 @@
 package dev.phoneagent.app.ui.setup
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -19,6 +14,7 @@ import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupCoordinator
 import dev.phoneagent.app.setup.SetupMonitor
 import dev.phoneagent.app.setup.SetupState
+import dev.phoneagent.app.ui.copySensitive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
@@ -145,9 +141,5 @@ internal fun copyDiagnostics(
     context: Context,
     text: String,
 ) {
-    val clip = ClipData.newPlainText(context.getString(R.string.setup_diagnostics_label), text)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    copySensitive(context, context.getString(R.string.setup_diagnostics_label), text)
 }

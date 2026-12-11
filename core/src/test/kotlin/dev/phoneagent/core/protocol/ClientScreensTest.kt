@@ -3,6 +3,9 @@
 package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.Effect
+import dev.phoneagent.core.ports.ActionOutcome.Status
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Frame
@@ -10,21 +13,26 @@ import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.screen.ScreenDiffer
 import dev.phoneagent.core.session.ScreenFrame
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
 import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tools.PhaseOneTools
+import dev.phoneagent.core.tools.Samples
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.Base64
@@ -109,6 +117,38 @@ class ClientScreensTest {
         for (blob in blobs) damage(rig.storage.files, blob)
         return handle.answer()
     }
+
+    /** The answer of [rig] to [call], which must be a result. */
+    private suspend fun TestScope.answer(
+        rig: ClientRig,
+        call: McpOutcome.Call,
+    ): CallToolResult {
+        val answer = async { rig.tasks.submit(call).answer() }
+        runCurrent()
+        return (answer.await() as ClientAnswer.Result).result
+    }
+
+    /** A tap of `e1` on [screen] as request [id]. */
+    private fun tap(
+        screen: String,
+        id: Long,
+    ) = call(
+        "phone_tap",
+        id,
+        buildJsonObject {
+            put("screen", screen)
+            put("ref", "e1")
+            put("reason", "返回")
+        },
+    )
+
+    /** Where [this] says its screen is. */
+    private val CallToolResult.screen get() = meta[CallToolResult.SCREEN]
+
+    /** The text of [this] at [index]. */
+    private fun CallToolResult.textAt(index: Int): String = (content[index] as ContentBlock.Text).text
+
+    private fun json(text: String): JsonObject = Json.parseToJsonElement(text) as JsonObject
 
     private fun CallToolResult.images(): List<ContentBlock.Image> = content.filterIsInstance<ContentBlock.Image>()
 
@@ -226,5 +266,58 @@ class ClientScreensTest {
             val (result, screen) = observed(Screens.CHAT, vision = false)
             assertEquals(emptyList<ContentBlock.Image>(), result.images())
             assertTrue(screen.frameRequests.isEmpty())
+        }
+
+    @Test
+    fun `an observe names its page and the text that shows it`() =
+        runTest {
+            val rig = rig(screenOf(Screens.CHAT))
+            val result = answer(rig, call("phone_observe", arguments = look))
+            assertEquals(json("""{"snapshot":"s12","part":0,"form":"page"}"""), result.screen)
+            assertTrue(result.textAt(0).startsWith("screen s12 · "), result.textAt(0))
+        }
+
+    @Test
+    fun `an action names the diff after it and the text that shows it`() =
+        runTest {
+            val sent = Samples.chatWith("s13", sent = "我：十点半")
+            val screen = screenOf(Screens.CHAT)
+            val rig = rig(screen)
+            answer(rig, call("phone_observe", arguments = look))
+            screen.answers(ActionOutcome(Status.Ok, Effect.CHANGED, sent, ScreenDiffer().diff(Screens.CHAT, sent)))
+            val result = answer(rig, tap("s12", 2))
+            assertEquals(json("""{"snapshot":"s13","part":1,"form":"diff"}"""), result.screen)
+            assertEquals("已点击 @e1。", result.textAt(0))
+            assertTrue(result.textAt(1).startsWith("screen s13 · ") && "我：十点半" in result.textAt(1), result.textAt(1))
+        }
+
+    @Test
+    fun `an action whose page could not be read names its note, and no snapshot`() =
+        runTest {
+            val screen = screenOf(Screens.CHAT)
+            val rig = rig(screen)
+            answer(rig, call("phone_observe", arguments = look))
+            screen.answers(ActionOutcome(Status.Ok, Effect.CHANGED))
+            val result = answer(rig, tap("s12", 2))
+            assertEquals(json("""{"part":1,"form":"note"}"""), result.screen)
+            assertTrue(result.textAt(1).contains("phone_observe"), result.textAt(1))
+        }
+
+    @Test
+    fun `a withheld page is named like any other, and still shows nothing of itself`() =
+        runTest {
+            val (result, _) = observed(bank)
+            assertEquals(json("""{"snapshot":"s20","part":0,"form":"page"}"""), result.screen)
+            assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
+        }
+
+    @Test
+    fun `a result that shows no screen names none`() =
+        runTest {
+            val rig = rig(screenOf(Screens.CHAT))
+            answer(rig, call("phone_observe", arguments = look))
+            val result = answer(rig, tap("s99", 2))
+            assertTrue(result.isError)
+            assertNull(result.screen)
         }
 }

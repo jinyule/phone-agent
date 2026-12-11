@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +37,12 @@ import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.server.ToolServerHub
+import dev.phoneagent.app.server.ToolServerService
+import dev.phoneagent.app.server.ToolServerSettings
+import dev.phoneagent.app.server.ToolServerState
+import dev.phoneagent.app.server.ToolServerStore
+import dev.phoneagent.app.server.awaitUntil
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
@@ -53,6 +61,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import java.io.File
 
@@ -70,6 +79,130 @@ class MainActivityTest {
     val compose = createEmptyComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test
+    fun openingWithTheComputerSettingOnStartsTheServersService() {
+        ToolServerStore(context.filesDir, context.noBackupFilesDir).save(ToolServerSettings(enabled = true))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitUntil("the server's service started") {
+                shadowOf(context as Application).peekNextStartedService()?.component?.className ==
+                    ToolServerService::class.java.name
+            }
+        }
+    }
+
+    @Test
+    fun openingWithTheComputerSettingOffStartsNoService() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitUntil("the setting read") {
+                ToolServerHub
+                    .of(context)
+                    .store.state.value is ToolServerState.Loaded
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(null, shadowOf(context as Application).peekNextStartedService())
+        }
+    }
+
+    private fun computerPage() = Intent(context, MainActivity::class.java).putExtra(EXTRA_PAGE, PAGE_COMPUTER)
+
+    @Test
+    fun theComputerPageIsATabAndBackReturnsToTheChat() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.nav_computer)).performClick()
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+            scenario.onActivity { activity -> activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+        }
+    }
+
+    @Test
+    fun anIntentNamingTheComputerPageOpensIt() {
+        ActivityScenario.launch<MainActivity>(computerPage()).use {
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+        }
+    }
+
+    @Test
+    fun anIntentNamingNoPageOrAnotherOpensTheChat() {
+        val other = Intent(context, MainActivity::class.java).putExtra(EXTRA_PAGE, "models")
+        ActivityScenario.launch<MainActivity>(other).use {
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+        }
+    }
+
+    @Test
+    fun anIntentNamingTheComputerPageOpensItWhileTheAppIsOpen() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            activity.newIntent(computerPage())
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun aRecreatedActivityStaysOnThePageTheUserChose() {
+        ActivityScenario.launch<MainActivity>(computerPage()).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.nav_chat)).performClick()
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            scenario.recreate()
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertDoesNotExist()
+        }
+    }
+
+    private fun setupPage() = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_SETUP, true)
+
+    @Test
+    fun anIntentAskingForTheSetupOpensIt() {
+        ActivityScenario.launch<MainActivity>(setupPage()).use {
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+        }
+    }
+
+    @Test
+    fun anIntentAskingForTheSetupOpensItWhileTheAppIsOpen() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            activity.newIntent(setupPage())
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun theSetupAskedForAfterTheComputerPageOpensTheSetup() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java, computerPage()).setup()
+        try {
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+            activity.newIntent(setupPage())
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertDoesNotExist()
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun theComputerPageAskedForAfterTheSetupOpensItAndTheSetupOpensAgainWhenAskedAgain() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java, setupPage()).setup()
+        try {
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+            activity.newIntent(computerPage())
+            compose.onNodeWithText(context.getString(R.string.computer_risk)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertDoesNotExist()
+            activity.newIntent(setupPage())
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
 
     @Test
     fun opensOnAnEmptyChatWithTheModelSettingsOneTabAway() {

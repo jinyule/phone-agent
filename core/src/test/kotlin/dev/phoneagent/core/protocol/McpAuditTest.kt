@@ -178,9 +178,9 @@ class McpAuditTest {
 
     @Test
     fun `each text is named by its field in the texts`() {
-        val texts = ClientTexts(queueFull = "q", paused = "p", notRun = "n")
+        val texts = ClientTexts(queueFull = "q", paused = "p", notRun = "n", busy = "b")
         assertEquals(
-            mapOf("queueFull" to "q", "paused" to "p", "notRun" to "n"),
+            mapOf("queueFull" to "q", "paused" to "p", "notRun" to "n", "busy" to "b"),
             RefusalText.entries.associate { it.key to it.of(texts) },
         )
     }

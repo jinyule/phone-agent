@@ -202,3 +202,20 @@ internal class FakeTask(
         return record
     }
 }
+
+/**
+ * A server's computer tasks as the test drives them: the runs it publishes, whether one has work,
+ * and the pauses asked for. A pause stops the latest run, as the server does for a live task,
+ * unless [pauseStopsRun] is off (the server's task had already ended).
+ */
+internal class FakeExternal : ExternalTasks {
+    override val latest: MutableStateFlow<TaskRuntime?> = MutableStateFlow(null)
+    override val working: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    var pauses = 0
+    var pauseStopsRun = true
+
+    override suspend fun pause() {
+        pauses++
+        if (pauseStopsRun) latest.value?.stop(StopCause.USER)
+    }
+}

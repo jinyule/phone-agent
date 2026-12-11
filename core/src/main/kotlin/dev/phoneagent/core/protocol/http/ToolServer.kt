@@ -4,10 +4,14 @@ import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.McpDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -27,15 +31,17 @@ import kotlin.time.TimeSource
  *
  * At most [ToolServerConfig.maxConnections] connections are served at once; up to
  * [ToolServerConfig.maxTurnedAway] more are answered 503 with `Retry-After` and closed, and any
- * past those are closed at once, unanswered: a flood of connections costs no more than that.
+ * past those are closed at once, unanswered: a flood of connections costs no more than that. Each
+ * one turned away or closed unanswered is told to [ToolServerEvents] first.
  * Constructing one fails ([IllegalArgumentException]) unless
  * that is at least the tasks' queue limit + 2, so a full queue is answered as such, not with 503.
- * [close] stops listening and drops every connection; the calls they streamed count as given up.
+ * [close] stops listening and drops every connection, also one accepted as it closes; the calls
+ * they streamed count as given up. [awaitClosed] returns once all of that is done.
  * Closing [tasks] is the owner's. A connection that fails otherwise than by I/O (a bug, or a
  * launcher that throws more than `IOException`) fails alone, to the exception handler of the
  * scope it was started in. An accept that fails while the socket is still open (a full descriptor
- * table, say) is told to `acceptFailed` and waited out, from [ACCEPT_PAUSE_MS] doubling up to
- * [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
+ * table, say) is told to [ToolServerEvents.acceptFailed] and waited out, from [ACCEPT_PAUSE_MS]
+ * doubling up to [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
  *
  * The blocking socket calls, accepting included, run on the server's own view of
  * [Dispatchers.IO], at most [ToolServerConfig.threads] at once: the server never takes the rest of
@@ -50,7 +56,7 @@ public class ToolServer internal constructor(
 ) {
     /**
      * @param time the clock of the deadlines and the authentication limit (tests pass their own).
-     * @param acceptFailed told the class name of each accept failure waited out (never its message).
+     * @param events told of the connections not served and the accepts that failed.
      */
     public constructor(
         config: ToolServerConfig,
@@ -58,17 +64,18 @@ public class ToolServer internal constructor(
         dispatcher: McpDispatcher,
         tasks: ClientTasks,
         time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
-        acceptFailed: (exceptionClass: String) -> Unit = {},
-    ) : this(config, tokens, dispatcher, tasks, serverHost(config, time, acceptFailed))
+        events: ToolServerEvents = ToolServerEvents(),
+    ) : this(config, tokens, dispatcher, tasks, serverHost(config, time, events))
 
     /**
-     * What the server runs on: [time], the [io] its blocking socket calls run on, where accept
-     * failures are told ([acceptFailed]), and how its socket is [bind]ed (tests pass their own).
+     * What the server runs on: [time], the [io] its blocking socket calls run on, who is told of
+     * the connections not served and the accepts that failed ([events]), and how its socket is
+     * [bind]ed (tests pass their own).
      */
     internal class Host(
         val time: TimeSource.WithComparableMarks,
         val io: CoroutineDispatcher,
-        val acceptFailed: (exceptionClass: String) -> Unit,
+        val events: ToolServerEvents,
         val bind: (port: Int) -> ServerSocket,
     )
 
@@ -111,31 +118,82 @@ public class ToolServer internal constructor(
                 CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)),
             )
         listening = started
-        started.scope.launch { accept(started) }
+        // On the server's IO: a socket accepted as the server closes is handed over without a
+        // dispatch to another thread, which a cancelled scope would never make.
+        started.scope.launch(io) { accept(started) }
         return socket.localSocketAddress as InetSocketAddress
     }
 
-    /** Stops listening and drops every connection. Nothing when not started. */
+    /**
+     * Stops listening and drops every connection, also when closing the socket fails: that is not
+     * thrown. Nothing when not started.
+     */
     @Synchronized
     public fun close() {
         listening?.let {
-            it.socket.close()
+            try {
+                it.socket.close()
+            } catch (
+                @Suppress("SwallowedException") failed: IOException,
+            ) {
+                // Nothing more to do with the socket; its connections are dropped all the same.
+            }
             it.scope.cancel()
         }
     }
 
+    /**
+     * Returns once the server, closed, has stopped accepting and every connection has ended, each
+     * having given its call up first. At once when never started; waits for [close] until then.
+     */
+    public suspend fun awaitClosed() {
+        val started = synchronized(this) { listening } ?: return
+        started.scope.coroutineContext.job
+            .join()
+    }
+
     private suspend fun accept(listening: Listening) {
-        while (true) {
+        // Also stops once the scope is cancelled without a close: no blocking accept after that.
+        while (currentCoroutineContext().isActive) {
             val client = next(listening.socket) ?: break
             when {
-                slots.tryAcquire() -> listening.scope.launch { holding(slots) { connected(client).serve() } }
-                turning.tryAcquire() -> listening.scope.launch { holding(turning) { connected(client).turnAway() } }
-                else -> dropped(client)
+                slots.tryAcquire() -> {
+                    owned(listening, slots, client) { serve() }
+                }
+
+                turning.tryAcquire() -> {
+                    host.events.turnedAway()
+                    owned(listening, turning, client) { turnAway() }
+                }
+
+                else -> {
+                    host.events.dropped()
+                    dropped(client)
+                }
             }
         }
     }
 
     private fun connected(client: Socket): McpConnection = McpConnection(SocketConnection(client, io), serving)
+
+    /**
+     * Has [client] served as [served] says in [listening]'s scope, holding a permit of [permits],
+     * and closed in the end: also when the server closed before its connection could start.
+     */
+    private fun owned(
+        listening: Listening,
+        permits: Semaphore,
+        client: Socket,
+        served: suspend McpConnection.() -> Unit,
+    ) {
+        listening.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                holding(permits) { connected(client).served() }
+            } finally {
+                dropped(client)
+            }
+        }
+    }
 
     /** Runs [block], then gives back the permit of [permits] it was started with. */
     private suspend fun holding(
@@ -149,7 +207,7 @@ public class ToolServer internal constructor(
         }
     }
 
-    /** Closes [client] unanswered: past the connections served and turned away. */
+    /** Closes [client]: unanswered past the connections served and turned away, else once it is done. */
     private fun dropped(client: Socket) {
         try {
             client.close()
@@ -165,13 +223,14 @@ public class ToolServer internal constructor(
         var pause = ACCEPT_PAUSE_MS
         while (true) {
             try {
-                return withContext(io) { socket.accept() }
+                // A socket accepted as the server closes is still handed over, to be closed by its owner.
+                return withContext(io + NonCancellable) { socket.accept() }
             } catch (
                 @Suppress("SwallowedException") failed: IOException,
             ) {
                 // close() closed the socket: no more connections. Else (EMFILE, say) it may pass.
                 if (socket.isClosed) return null
-                host.acceptFailed(failed::class.java.name)
+                host.events.acceptFailed(failed::class.java.name)
             }
             delay(pause)
             pause = minOf(pause * 2, ACCEPT_PAUSE_MAX_MS)
@@ -195,16 +254,16 @@ internal const val ACCEPT_PAUSE_MAX_MS: Long = 1_000
 
 /**
  * The [ToolServer.Host] the public constructor gives a server: [time], its own view of [io] that runs
- * at most [ToolServerConfig.threads] of the blocking socket calls at once, [acceptFailed], and [bind]
+ * at most [ToolServerConfig.threads] of the blocking socket calls at once, [events], and [bind]
  * to make its listening socket. Tests build theirs here as well and pass only a [bind] of their own.
  */
 internal fun serverHost(
     config: ToolServerConfig,
     time: TimeSource.WithComparableMarks,
-    acceptFailed: (exceptionClass: String) -> Unit,
+    events: ToolServerEvents,
     bind: (port: Int) -> ServerSocket = ::loopback,
     io: CoroutineDispatcher = Dispatchers.IO,
-): ToolServer.Host = ToolServer.Host(time, io.limitedParallelism(config.threads), acceptFailed, bind)
+): ToolServer.Host = ToolServer.Host(time, io.limitedParallelism(config.threads), events, bind)
 
 private fun loopback(port: Int): ServerSocket = ServerSocket(port, BACKLOG, LOOPBACK)
 

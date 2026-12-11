@@ -7,6 +7,7 @@ import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.JsonRpc
 import dev.phoneagent.core.protocol.JsonRpcError
 import dev.phoneagent.core.protocol.McpOutcome
+import dev.phoneagent.core.protocol.McpPost
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -145,7 +146,7 @@ internal class CallStream(
         } else {
             val params =
                 buildJsonObject {
-                    put("progressToken", token.toJson())
+                    put(McpPost.PROGRESS_TOKEN, token.toJson())
                     put("progress", n)
                     put("message", serving.texts.waiting(waiting))
                 }

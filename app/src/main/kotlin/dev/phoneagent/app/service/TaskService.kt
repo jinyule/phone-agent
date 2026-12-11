@@ -16,9 +16,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
@@ -33,18 +35,22 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the process and the CPU up while the app's task has work ([TaskView.busy]): a foreground
+ * Keeps the process and the CPU up while the phone's own task has work ([TaskView.busy], a task
+ * the chat opened; a computer's task is the server's service's, `ToolServerService`): a foreground
  * service of type `specialUse` (an agent operating the phone for the user fits no other type) with
  * a notification that says what the task does, opens the chat and offers Stop, and a partial wake
  * lock.
  *
  * The chat starts it ([start]) right after it hands a command to [Tasks]; it stops itself once
- * the task has no work. A [ACTION_STOP] start stops the task's run ([TaskController.stop]). Should
- * the system destroy it while the task still has work, the run stops as a shutdown.
+ * the task has no work, or a computer's task has taken the slot. A [ACTION_STOP] start stops the
+ * task's run ([TaskController.stop]) while the phone's task has work, and does nothing otherwise.
+ * Should the system destroy it while the phone's task still has work, the run stops as a
+ * shutdown; a computer's task that took the slot meanwhile is left alone.
  *
- * While the task waits for a handoff, a second notification ([HandoffNotice]) asks the user to do
- * the step; its actions start this service with [ACTION_HANDOFF_DONE] or [ACTION_HANDOFF_DECLINE],
- * which answer that handoff only while the same task still waits for it.
+ * While the phone's task (not a computer's) waits for a handoff, a second notification
+ * ([HandoffNotice]) asks the user to do the step; its actions start this service with
+ * [ACTION_HANDOFF_DONE] or [ACTION_HANDOFF_DECLINE], which answer that handoff only while the same
+ * task still waits for it.
  *
  * The wake lock is renewed on every change of the task, each time for [WAKE_MS], longer than any
  * wait for the user ([LoopConfig] defaults), so it lapses only for a task that shows no change at
@@ -82,15 +88,17 @@ class TaskService : Service() {
         startId: Int,
     ): Int {
         val tasks = Tasks.of(this)
+        // A stop from this service's notification is for the phone's work only: once a computer's
+        // task holds the slot with nothing of the phone's queued, it would pause the computer.
         when (intent?.action) {
-            ACTION_STOP -> tasks.stop()
+            ACTION_STOP -> if (tasks.view.value.phonesWork) tasks.stop()
             ACTION_HANDOFF_DONE -> answerHandoff(tasks, intent, UserReply.HandoffDone)
             ACTION_HANDOFF_DECLINE -> answerHandoff(tasks, intent, UserReply.Decline)
         }
         // Every start through startForegroundService must reach startForeground, even a stop.
         val view = tasks.view.value
         val text = textOf(view.status)
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(text), FOREGROUND_TYPE)
+        ServiceCompat.startForeground(this, NotificationIds.TASK, notification(text), FOREGROUND_TYPE)
         posted = text
         if (watching == null) watching = scope.launch { tasks.view.collect(::shown) }
         return START_NOT_STICKY
@@ -113,8 +121,11 @@ class TaskService : Service() {
     }
 
     private fun shown(view: TaskView) {
-        handoffs.show(view.task, view.chat?.waitingFor as? PendingPrompt.Handoff)
-        if (!view.busy) {
+        // A computer's task's handoff is not the phone's to notify, also while a command of the
+        // phone waits for that task to stop.
+        val handoff = if (view.origin == TaskOrigin.CHAT) view.chat?.waitingFor as? PendingPrompt.Handoff else null
+        handoffs.show(view.task, handoff)
+        if (!view.phonesWork) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -126,7 +137,7 @@ class TaskService : Service() {
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
             @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
-            manager.notify(NOTIFICATION_ID, notification(text))
+            manager.notify(NotificationIds.TASK, notification(text))
             posted = text
         }
     }
@@ -136,7 +147,7 @@ class TaskService : Service() {
         handoffs.show(null, null)
         if (wakeLock.isHeld) wakeLock.release()
         val tasks = Tasks.of(this)
-        if (tasks.view.value.busy) tasks.stop(StopCause.SHUTDOWN)
+        if (tasks.view.value.phonesWork) tasks.stop(StopCause.SHUTDOWN)
         super.onDestroy()
     }
 
@@ -184,7 +195,6 @@ class TaskService : Service() {
         const val ACTION_HANDOFF_DECLINE: String = "dev.phoneagent.action.HANDOFF_DECLINE"
 
         private const val CHANNEL = "task"
-        private const val NOTIFICATION_ID = 1
         private const val WAKE_TAG = "PhoneAgent:task"
         private const val MARGIN_MS = 10 * 60_000L
         private val WAKE_MS =
@@ -221,3 +231,11 @@ class TaskService : Service() {
             }
     }
 }
+
+/**
+ * Whether the phone's own task has work: what [TaskService] runs for. A command the phone queued or
+ * handed while a computer's task is still shown (the phone taking the slot back) is the phone's
+ * work, though the view still shows the computer's task.
+ */
+private val TaskView.phonesWork: Boolean
+    get() = starting || queued > 0 || handed > 0 || (busy && origin == TaskOrigin.CHAT)

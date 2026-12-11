@@ -1,7 +1,6 @@
 package dev.phoneagent.app.task
 
 import android.util.Log
-import dev.phoneagent.core.agent.LoopEvent
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
@@ -11,7 +10,6 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.SessionLog
-import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +24,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.util.TreeMap
 
 /**
  * One task: the way to open the next run of it after a stop (phase1 §3.7: the task goes on in a
@@ -119,6 +117,9 @@ internal enum class TaskProblem {
  *   task, so a prompt is named by both.
  * @property displayLost whether the current task's agent display was lost, so that the next
  *   command starts a new task; it stays so while [problem] changes, until the task is forgotten.
+ * @property origin who opened the task.
+ * @property working for a computer's task, whether it has a call queued or running
+ *   ([ExternalTasks.working]).
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -131,10 +132,18 @@ internal data class TaskView(
     val returned: String? = null,
     val task: TaskId? = null,
     val displayLost: Boolean = false,
+    val origin: TaskOrigin = TaskOrigin.CHAT,
+    val working: Boolean = false,
 ) {
-    /** Whether the task has work: a command on its way, a turn open, or a run that runs or waits. */
+    /**
+     * Whether the task has work: a command on its way, a turn open, or a run that runs or waits.
+     * A computer's task has work only while it has a call queued or running: its turn stays open
+     * while it waits for the computer's next call, which is no work of the phone's.
+     */
     val busy: Boolean
-        get() = starting || queued > 0 || handed > 0 || chat?.busy == true
+        get() =
+            starting || queued > 0 || handed > 0 ||
+                if (origin == TaskOrigin.COMPUTER) working else chat?.busy == true
 
     /**
      * Whether the task can be stopped: a command waits to be handed or waits in the run's inbox
@@ -195,9 +204,16 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * A stop drops every command sent before it: those handed to the run (the runtime clears its
  * inbox) and those not handed yet. A stop that comes while a run is being opened is kept, and the
  * run is stopped as soon as it is open, before anything is handed to it.
- * A view that missed events still shows the truth (`TaskRuntime.events`): when a record comes after
- * a gap in seq, or the task waits for a prompt the view does not know, the view is rebuilt from the
- * log.
+ * The view follows the task's runs through a [ChatFollower].
+ *
+ * The slot is shared with a computer's tasks ([serve]): one takes it ([claimForClient]) when no
+ * task of the phone's own has work and no command is on its way; the phone's idle task is stopped
+ * and dropped for it. The chat then shows the computer's task, whose prompts [answer] answers.
+ * The phone always wins: [stop] and [newTask] pause the computer ([ExternalTasks.pause]), and a
+ * command pauses it, waits for its run to stop and goes to a new task of the phone's own, never
+ * to the computer's. Once the server no longer serves its tasks ([serve] with others or `null`),
+ * its latest run, until it has stopped, still holds the slot: no computer's task takes it, and a
+ * command waits for it as for the computer's run.
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock, with no time limit, until the stopped run is [Phase.Stopped]. This
@@ -207,15 +223,15 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * only ending the process frees it.
  *
  * Threading: [scope] runs on one thread (the main thread in the app), and every method is called
- * there; the controller's state is touched nowhere else. Runtimes run where [launcher] and the
- * [TaskSession] put them.
+ * there but [claimForClient], which moves there; the controller's state is touched nowhere else.
+ * Runtimes run where [launcher], the [TaskSession] and the computer's tasks put them.
  */
 @Suppress("TooManyFunctions") // One lock over the task, its runs and its view; the steps share that state.
 internal class TaskController(
     private val scope: CoroutineScope,
     private val questions: StartQuestions = StartQuestions(),
     private val launcher: TaskLauncher,
-) {
+) : SharedTaskSlot {
     private val lock = Mutex()
     private val current = MutableStateFlow(TaskView())
 
@@ -227,6 +243,20 @@ internal class TaskController(
     private var session: TaskSession? = null
     private var runtime: TaskRuntime? = null
     private var stopping: TaskRuntime? = null
+    private var follower: ChatFollower? = null
+
+    /** The computer's task that holds the slot. */
+    private var computer: TaskId? = null
+
+    /** The computer's tasks while the MCP server runs ([serve]). */
+    private var served: ExternalTasks? = null
+
+    /** The latest run of the computer's tasks served before [served] ([serve]). */
+    private var before: TaskRuntime? = null
+
+    /** [before] until it has stopped. */
+    private val holding: TaskRuntime? get() = before?.takeIf { it.phase.value !is Phase.Stopped }
+    private var observing: Job? = null
 
     /**
      * Counts the stops; a command sent before the latest one is dropped. Each [stop] counts once,
@@ -245,18 +275,11 @@ internal class TaskController(
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
     private var pendingStop: StopCause? = null
-    private var watching: Job? = null
-
-    /** Records heard while a log read was under way; kept until no read is. */
-    private val heard = TreeMap<Long, SessionRecord>()
-    private var reading = 0
-
-    /** Where the newest log read shown ended (its last seq); a read that ends before it is stale. */
-    private var shownLog = 0L
 
     /**
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
-     * opens the next run after a stop. [TaskView.busy] holds from this call on.
+     * opens the next run after a stop. [TaskView.busy] holds from this call on. A computer's task
+     * does not take it: the computer is paused, and the command goes to a new task.
      */
     fun send(text: String) {
         val command = text.trim()
@@ -301,31 +324,42 @@ internal class TaskController(
      * ([StartQuestions.cancel]), as when the user cancels it, unless its session is being made
      * already: its question, if one is asked, is answered [StartOption.CANCEL], and none is asked
      * after the stop, and a command sent after the stop starts the task anew. Otherwise the next
-     * command continues the task.
+     * command continues the task. A computer's task is not stopped but paused, whatever the cause:
+     * the server stops it and refuses the computer's calls until the user allows them.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
-        if (opening) {
-            pendingStop = pendingStop ?: cause
-            questions.cancel()
-            return
+        val running = runtime
+        when {
+            current.value.origin == TaskOrigin.COMPUTER -> {
+                served?.let { tasks -> scope.launch { tasks.pause() } }
+            }
+
+            opening -> {
+                pendingStop = pendingStop ?: cause
+                questions.cancel()
+            }
+
+            running != null -> {
+                stopping = running
+                running.stop(cause)
+            }
         }
-        val running = runtime ?: return
-        stopping = running
-        running.stop(cause)
     }
 
     /**
      * Forgets the task unless it is busy, so the next command starts a new one. Its run is stopped
-     * first ([StopCause.USER]) and waited for until [Phase.Stopped], by when it has closed its log
-     * and ended its coroutines; only then is the task closed ([TaskSession.close]) and does the
+     * first ([StopCause.USER]; a computer's task after pausing the computer) and waited for until
+     * [Phase.Stopped], by when it has closed its log and ended its coroutines; only then is the task
+     * closed ([TaskSession.close]) and does the
      * view stop following it. A command sent while the run is waited for stays counted
      * ([TaskView.queued]) and goes to the new task.
      */
     fun newTask() {
         scope.launch {
             lock.withLock {
-                if (!current.value.busy) forget()
+                if (current.value.busy) return@withLock
+                if (current.value.origin == TaskOrigin.COMPUTER) leaveComputer() else forget()
             }
         }
     }
@@ -336,17 +370,23 @@ internal class TaskController(
             if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
             old.phase.first { it is Phase.Stopped }
         }
-        watching?.cancel()
-        watching = null
-        session?.close()
+        val task = session
+        dropShown()
+        task?.close()
+        // Commands sent meanwhile are counted outside the lock and go to the new task.
+        current.update { TaskView(queued = it.queued) }
+    }
+
+    /** Stops following the task the chat shows and forgets it; waits for nothing and closes nothing. */
+    private fun dropShown() {
+        follower?.close()
+        follower = null
         session = null
         runtime = null
         stopping = null
+        computer = null
+        before = null
         displayLost = false
-        heard.clear()
-        shownLog = 0L
-        // Commands sent meanwhile are counted outside the lock and go to the new task.
-        current.update { TaskView(queued = it.queued) }
     }
 
     /**
@@ -363,11 +403,81 @@ internal class TaskController(
     }
 
     /**
+     * Shares the slot with the computer's tasks of [tasks] from now on, no longer with those of the
+     * server before; `null` while the MCP server does not run. Shows the runs of the computer's task
+     * that holds the slot, and whether it has work, as [tasks] tell them. Called by the server's
+     * owner, on the controller's thread.
+     */
+    override fun serve(tasks: ExternalTasks?) {
+        observing?.cancel()
+        served?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
+        served = tasks
+        if (current.value.origin == TaskOrigin.COMPUTER) {
+            current.update { it.copy(working = tasks?.working?.value == true) }
+        }
+        observing =
+            tasks?.let { serving ->
+                scope.launch {
+                    launch {
+                        serving.working.collect { working ->
+                            if (current.value.origin == TaskOrigin.COMPUTER) {
+                                current.update { it.copy(working = working) }
+                            }
+                        }
+                    }
+                    serving.latest.collect { run ->
+                        if (run != null) {
+                            lock.withLock {
+                                val task = session
+                                if (run.id == computer && run !== runtime && task != null) watch(task, run)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    /**
+     * Takes the slot for the computer's task [task] unless the phone's task has work, a command is
+     * on its way, the controller is busy with one, no computer's tasks are served, or the latest run
+     * of those served before has not stopped: the task shown before is stopped (not waited for) and
+     * dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows [shown] and
+     * its runs from now on.
+     */
+    override suspend fun claimForClient(
+        task: TaskId,
+        shown: TaskSession,
+    ): Boolean =
+        withContext(scope.coroutineContext.minusKey(Job)) {
+            if (!lock.tryLock()) return@withContext false
+            try {
+                val view = current.value
+                val phones = view.origin == TaskOrigin.CHAT && view.busy
+                val taken = opening || view.queued > 0 || view.starting || phones || served == null || holding != null
+                if (!taken) {
+                    val old = session
+                    val run = runtime
+                    run?.takeIf { it.phase.value !is Phase.Stopped }?.stop(StopCause.USER)
+                    dropShown()
+                    if (old != null) scope.launch { closeOnceStopped(old, run) }
+                    session = shown
+                    computer = task
+                    val working = served?.working?.value == true
+                    current.value = TaskView(origin = TaskOrigin.COMPUTER, working = working)
+                }
+                !taken
+            } finally {
+                lock.unlock()
+            }
+        }
+
+    /**
      * The run that takes a command sent after stop number [sentAfter]: the current one, or the next
      * one opened; `null` when none opens or a stop came after the command. Waits for a stop to take
      * effect first. A task whose agent display was lost is forgotten first, and a new one started.
      */
     private suspend fun runtimeForCommand(sentAfter: Int): TaskRuntime? {
+        if (current.value.origin == TaskOrigin.COMPUTER) leaveComputer()
         stopping?.takeIf { it === runtime }?.phase?.first { it is Phase.Stopped }
         if (sentAfter != stops) return null
         if (displayLost) forget()
@@ -432,97 +542,54 @@ internal class TaskController(
     }
 
     /**
-     * Shows [next], the current run of [task]: subscribes to its events first, then reads the log,
-     * so every record reaches the view one way or the other (seq keeps one of each). Follows the
-     * loss of the task's agent display until the next run is shown or the task is forgotten.
+     * Ends the computer's task for a command on the phone: pauses the computer, stops the task's
+     * latest run (the latest of the server before while none is served; one the server already ended
+     * is not stopped by the pause) and waits until it is [Phase.Stopped], then forgets the task
+     * ([forget]), keeping the commands on their way.
+     */
+    private suspend fun leaveComputer() {
+        val tasks = served
+        tasks?.pause()
+        val run = tasks?.latest?.value?.takeIf { it.id == computer } ?: holding ?: runtime
+        if (run != null) {
+            if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)
+            run.phase.first { it is Phase.Stopped }
+        }
+        forget()
+    }
+
+    /**
+     * Shows [next], the current run of [task], in place of the run before; the task's follower
+     * ([ChatFollower]) also follows the loss of its agent display.
      */
     private suspend fun watch(
         task: TaskSession,
         next: TaskRuntime,
     ) {
-        watching?.cancel()
+        if (task !== session) follower?.close()
+        val following =
+            follower?.takeIf { task === session } ?: ChatFollower(scope, task, current, shownProblem, ::lost)
+        follower = following
         session = task
         runtime = next
-        current.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main, task = next.id) }
-        val job = Job(scope.coroutineContext[Job])
-        watching = job
-        val shown = CoroutineScope(scope.coroutineContext + job)
-        shown.launch(start = CoroutineStart.UNDISPATCHED) { next.events.collect { show(task, it) } }
-        rebuild(task)
-        shown.launch { next.phase.collect { phased(task, it) } }
-        shown.launch { task.lost.collect { lost() } }
-    }
-
-    private suspend fun phased(
-        task: TaskSession,
-        phase: Phase,
-    ) {
-        val chat = current.value.chat ?: ChatState(cards = task.cards)
-        val unknown = phase is Phase.Waiting && phase.promptId != null && phase.promptId !in chat.prompts
-        if (unknown) {
-            rebuild(task)
-        } else {
-            showChat(chat.phase(phase))
-        }
-    }
-
-    /** Folds [event]'s record in (cards come from the records); one after a gap in seq rebuilds the view instead. */
-    private suspend fun show(
-        task: TaskSession,
-        event: LoopEvent,
-    ) {
-        if (event !is LoopEvent.Recorded) return
-        if (reading > 0) heard[event.record.seq] = event.record
-        val chat = current.value.chat ?: ChatState(cards = task.cards)
-        if (chat.follows(event.record)) showChat(chat.recorded(event.record)) else rebuild(task)
-    }
-
-    /**
-     * Rebuilds the view from [task]'s log and the records heard while it was read. A record is in
-     * the file before its event is sent, so only a record appended during the read can be missing
-     * from it (cut off as a torn last line).
-     *
-     * Reads overlap (a gap and an unknown prompt each start one) and may end in any order: a read
-     * whose log ends before that of a read already shown is dropped, since showing it could take
-     * back records only that newer log holds (ones whose events were lost). Order by where the log
-     * ends, not by when the read started: reads run off this thread.
-     */
-    private suspend fun rebuild(task: TaskSession) {
-        reading++
-        val log =
-            try {
-                guarded(shownProblem) { task.log() }
-            } finally {
-                reading--
-            }
-        if (log != null && log.lastSeq >= shownLog) {
-            shownLog = log.lastSeq
-            val records = TreeMap(heard)
-            log.records.forEach { records.putIfAbsent(it.seq, it) }
-            val phase = runtime?.phase?.value ?: Phase.Idle
-            showChat(ChatState.of(records.values, phase, task.cards).through(log.lastSeq))
-        }
-        if (reading == 0) heard.clear()
-    }
-
-    /**
-     * Shows [chat]: the commands it took since the view before are no longer handed, and a stopped
-     * run takes none of those left.
-     */
-    private fun showChat(chat: ChatState) {
-        current.update { view ->
-            val taken = (chat.commands - (view.chat?.commands ?: 0)).coerceAtLeast(0)
-            val handed = if (chat.phase is Phase.Stopped) 0 else (view.handed - taken).coerceAtLeast(0)
-            view.copy(chat = chat, handed = handed)
-        }
+        following.follow(next)
     }
 }
 
 private const val TAG = "PhoneAgentTask"
 
+/** Closes [task] ([TaskSession.close]) once [run], its last run, has stopped; at once without one. */
+private suspend fun closeOnceStopped(
+    task: TaskSession,
+    run: TaskRuntime?,
+) {
+    run?.phase?.first { it is Phase.Stopped }
+    task.close()
+}
+
 /** [action]'s result, or `null` with the [problem] reported. Cancellation propagates. */
 @Suppress("TooGenericExceptionCaught") // Any failure becomes a problem shown; only its class is logged.
-private suspend fun <T : Any> guarded(
+internal suspend fun <T : Any> guarded(
     problem: (TaskProblem) -> Unit,
     action: suspend () -> T?,
 ): T? =

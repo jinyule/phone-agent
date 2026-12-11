@@ -17,6 +17,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
+import dev.phoneagent.app.server.ToolServerHub
 import dev.phoneagent.core.adb.AdbClient
 import dev.phoneagent.core.adb.AdbCommand
 import dev.phoneagent.core.adb.AdbConnectPort
@@ -218,7 +219,7 @@ internal class BuiltinAdb(
                 record = pairingRecordOf(app),
                 finder = NsdAdbServiceFinder.of(app),
                 identityName = "phoneagent@${Build.MODEL}",
-                scan = { loopbackScan(ephemeral.value) },
+                scan = { appScan(app, ephemeral.value) },
                 wirelessDebugging = { WirelessDebuggingSetting.read(app.contentResolver) },
             )
         }
@@ -292,12 +293,19 @@ internal object WirelessDebuggingSetting {
 
 /**
  * The scan [BuiltinAdb.search] ends with: [range] on loopback only, so no probe leaves the device
- * (ADR 2026-11-03-adb-trust-model), skipping the ports this app listens on.
+ * (ADR 2026-11-03-adb-trust-model), skipping [ownPorts], the ports this app listens on (read once
+ * per scan).
  */
-internal fun loopbackScan(range: IntRange): LocalPortScan =
-    LocalPortScan(
-        { listOf(PortSearchConfig.LOOPBACK) },
-        range,
-        // The app listens on no port yet; ToolServer (phase1 §8) adds its own here.
-        ownPorts = { emptySet() },
-    )
+internal fun loopbackScan(
+    range: IntRange,
+    ownPorts: () -> Set<Int> = { emptySet() },
+): LocalPortScan = LocalPortScan({ listOf(PortSearchConfig.LOOPBACK) }, range, ownPorts = ownPorts)
+
+/**
+ * The app's [loopbackScan] of [range]: it skips the port the MCP server listens on
+ * ([ToolServerHub.ownPorts]).
+ */
+internal fun appScan(
+    app: Context,
+    range: IntRange,
+): LocalPortScan = loopbackScan(range) { ToolServerHub.of(app).ownPorts() }

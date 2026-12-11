@@ -108,6 +108,23 @@ class ClientAuditTest {
         }
 
     @Test
+    fun `a call while the phone's task slot is taken is audited, refused, and opens nothing`() =
+        runTest {
+            val rig = ClientRig(this, listOf(taps()))
+            rig.slotTaken = true
+            assertAudited(rig, 1, ran(rig, tap(1)), RefusalText.BUSY, null)
+            assertEquals(emptyList<ClientLaunch>(), rig.launches)
+            assertEquals(null, rig.tasks.latest.value, "no run to show")
+
+            rig.slotTaken = false
+            assertEquals("点了", ran(rig, tap(2)).result().text(), "once the slot is free, the next call opens a task")
+            assertEquals(1, rig.launches.size)
+            rig.slotTaken = true
+            assertEquals("点了", ran(rig, tap(3)).result().text(), "the computer's own task holds the slot")
+            assertEquals(1, audited(rig).size)
+        }
+
+    @Test
     fun `a task closing is audited for what was queued and what comes later`() =
         runTest {
             val gate = CompletableDeferred<Unit>()
