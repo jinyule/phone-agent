@@ -293,7 +293,7 @@ class ProviderTextQuoteTest {
             val upstream = "s" + "k-proj-" + "abcdefghijklmnop1234"
             val missing = "No API key. Use Bearer auth (i.e. Authorization: Bearer YOUR_KEY), or log in."
             val rewritten = """{"error":{"type":"$AUTH","detail":"send $BS"Bearer YOUR_KEY$BS""}}"""
-            val masked = """{"error":{"type":"$AUTH","detail":"send $BS"Bearer ***""}}"""
+            val masked = """{"error":{"type":"$AUTH","detail":"send $BS"Bearer ***$BS""}}"""
             val cases =
                 listOf(
                     error(AUTH, "Invalid bearer token") to "authentication failed: Invalid bearer ***",

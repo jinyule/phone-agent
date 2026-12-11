@@ -84,7 +84,11 @@ internal class Redactor(
      * of a secret, an `sk-` key or a JWT), the text is not quoted at all ([WITHHELD]), since masking
      * it as written would miss what the escape hides and leave the rest readable; otherwise it is
      * masked as [text] masks it, so a credential shape with nothing to decode is masked in place
-     * and `Bearer …` masks only the token after it.
+     * and `Bearer …` masks only the token after it. That too is withheld when the decoding changed
+     * the text and what it shows, decoded, shows more than the decoded text masked as [text] masks
+     * it ([showsNoMore]): masked as written, a gap written as an escape hides the token after it
+     * (`Bearer\tx`), and an escape taken for the token leaves the token after it (`Bearer \n x`), as
+     * a body cut by the read limit is quoted as written.
      */
     fun quote(raw: String): String {
         val masked = exact(raw)
@@ -92,7 +96,10 @@ internal class Redactor(
         val hides =
             decoded != masked &&
                 (exact(decoded) != decoded || Shape.entries.any { CredentialShapes.find(decoded, 0, it) != null })
-        return if (hides) WITHHELD else text(masked)
+        if (hides) return WITHHELD
+        val shown = text(masked)
+        val showsMore = decoded != masked && !showsNoMore(JsonEscapes.lenientDecode(shown), text(decoded))
+        return if (showsMore) WITHHELD else shown
     }
 
     /**
@@ -174,25 +181,44 @@ private fun String.endsWithStartOf(
 
 /**
  * [text] with the token after each `Bearer` masked (model-layer §2 rule 4): the word `bearer` and
- * the whitespace after it stay, and the token becomes [Redactor.MASK] together with any words
- * ending in `bearer` in a row before it, so no `Bearer` passes for the token: `Bearer Bearer x`
- * shows `Bearer ***`, `forbearer Bearer x` shows `forbearer ***`. When nothing follows the run, its
- * last word is the token. Case does not matter, and there is no word boundary before the word: an
+ * the gap after it stay, and the token becomes [Redactor.MASK] together with any words ending in
+ * `bearer` in a row before it, so no `Bearer` passes for the token: `Bearer Bearer x` shows
+ * `Bearer ***`, `forbearer Bearer x` shows `forbearer ***`. When nothing follows the run, its last
+ * word is the token. Case does not matter, and there is no word boundary before the word: an
  * escape a provider wrote as text right before it (`\nBearer`) ends in a letter and would leave
  * none. A word that ends in `bearer` (`forbearer x`) masks the word after it too, which only shows
- * less. The whitespace after a word is any of the 25 White_Space characters ([UNICODE_SPACES]), so
- * `Bearer<NBSP>x` masks `x`; a word is a run of characters other than ASCII whitespace (space, tab,
- * line feed, vertical tab, form feed, carriage return), `"`, `'`, `,` and `;`, so a token with other
- * White_Space inside is masked whole: each the stricter reading of the two platforms (model-layer
- * §2). One pass, in constant stack depth however long the run.
+ * less. The gap after a word is a run of code points each of the 25 White_Space characters
+ * ([UNICODE_SPACES]) or a format (Cf), control (Cc) or unassigned (Cn) code point, so
+ * `Bearer<NBSP>x`, `Bearer<ZWSP>x` and `Bearer<U+001C>x` mask `x`; unassigned counts so that a
+ * format character newer than a platform's Unicode data is gap there too. A word is a run of
+ * characters other than ASCII whitespace (space, tab, line feed, vertical tab, form feed, carriage
+ * return), `"`, `'`, `,` and `;`, so a token with other White_Space, format or control characters
+ * inside is masked whole: each the stricter reading of the two platforms (model-layer §2). A
+ * bearer word of a run may end in gap code points, as word ends are ASCII: they are its gap, so
+ * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. It ends too where a quote follows those that would
+ * otherwise be inside the word, after backslashes or spelled as an entity, and the token starts
+ * there (`Bearer Bearer<ZWSP>\"x\"` and `Bearer Bearer<ZWSP>&quot;x&quot;` mask `x`). A token
+ * that opens with a quote, after any backslashes (`\"`), is quoted: it is masked, with the
+ * backslashes and its opening quote, up to the next quote of the same spelling, which stays, or to
+ * the end of the text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`,
+ * `'` or an HTML reference to one: `&quot;` and `&apos;` in any case, or a numeric reference with
+ * any leading zeros, decimal or hex (`&#039;`, `&#x22;`), which is the same spelling as every other
+ * numeric reference to the same character ([quoteAt]); more of the same spelling right after it
+ * open with it (`""x""` reads as `"x"`). Quotes with the end of the text right after them, or more
+ * than one with White_Space right after them, open no quoted token, and the word rule applies. A
+ * lone quote with White_Space right after it opens a token as any quote does (`Bearer " x"` shows
+ * `Bearer ***"`), unless the same quote, written the same way (case aside), stands right before
+ * `bearer`: then it is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown
+ * whole), it opens nothing at all, and the word after it is no token either. No
+ * gap, no token: `Bearer"x"` is shown. One pass, in constant stack depth however long the run.
  */
 private fun maskBearer(text: String): String {
     val masked = StringBuilder(text.length)
     var kept = 0
     var at = text.indexOf(SCHEME, ignoreCase = true)
     while (at >= 0) {
-        val scheme = text.spaceEnd(at + SCHEME.length)
-        val end = if (scheme > at + SCHEME.length) text.tokenEnd(scheme) else NO_TOKEN
+        val scheme = text.gapEnd(at + SCHEME.length)
+        val end = if (scheme > at + SCHEME.length) text.tokenEnd(scheme, at) else NO_TOKEN
         if (end != NO_TOKEN) {
             masked.append(text, kept, scheme).append(Redactor.MASK)
             kept = end
@@ -202,27 +228,101 @@ private fun maskBearer(text: String): String {
     return masked.append(text, kept, text.length).toString()
 }
 
-/** The end of the token from [from] on, past the words ending in `bearer` before it; [NO_TOKEN] when there is none. */
-private fun String.tokenEnd(from: Int): Int {
+/**
+ * The end of the token from [from] on, after the `bearer` at [bearer] and its gap, past the words
+ * ending in `bearer` before it; [NO_TOKEN] when there is none. A bearer word of the run also ends
+ * where a quote follows its gap code points ([gluedQuote]): `"` and `'` end a word, but backslashes
+ * before them do not, and an entity ends one only at its `;`, after the rest of it. After a quote
+ * that opens nothing, the last word of the run, up to such a quote, is the token.
+ */
+private fun String.tokenEnd(
+    from: Int,
+    bearer: Int,
+): Int {
     var start = from
     var end = wordEnd(start)
     var lastOfRun = NO_TOKEN
-    while (isRunWord(start, end)) {
+    var glued = gluedQuote(start, end)
+    while (glued == NO_TOKEN && isRunWord(start, end)) {
         lastOfRun = end
-        start = spaceEnd(end)
+        start = gapEnd(end)
         end = wordEnd(start)
+        glued = gluedQuote(start, end)
     }
-    return if (end > start) end else lastOfRun
+    if (glued != NO_TOKEN) {
+        lastOfRun = glued
+        start = glued
+    }
+    val quoted = quotedEnd(start, bearer)
+    return when {
+        quoted == OPENS_NOTHING -> lastOfRun
+        quoted != NO_TOKEN -> quoted
+        end > start -> end
+        else -> lastOfRun
+    }
 }
 
-/** Whether the word from [start] to [end] ends in `bearer` and whitespace follows it. */
+/**
+ * The first index in the word from [start] to [end] where a quote, after any backslashes, follows
+ * `bearer` and gap code points: the bearer word of the run ends there, and the token starts there.
+ * [NO_TOKEN] when there is none. Each run of gap code points is walked back once, from the
+ * backslash or `&` right after it.
+ */
+private fun String.gluedQuote(
+    start: Int,
+    end: Int,
+): Int =
+    (start until end).firstOrNull { at ->
+        this[at] in QUOTE_STARTS_IN_A_WORD && isRunWord(start, at) && quoteAt(runEnd(at, BACKSLASH)) != null
+    } ?: NO_TOKEN
+
+/**
+ * Where a quoted token from [from] on ends: after any backslashes, a quote and any more of the same
+ * spelling ([quoteAt]), then text up to the next same spelling (its index) or the end of the text.
+ * [OPENS_NOTHING] when White_Space follows a lone quote and the same quote, written the same way,
+ * stands right before the `bearer` at [bearer]; [NO_TOKEN] when no quote opens there, or the end of
+ * the text, or White_Space after more than one quote, follows the quotes.
+ */
+private fun String.quotedEnd(
+    from: Int,
+    bearer: Int,
+): Int {
+    val open = runEnd(from, BACKSLASH)
+    val quote = quoteAt(open) ?: return NO_TOKEN
+    var content = quote.end
+    var next = quoteAt(content)
+    while (next != null && next.spelling == quote.spelling) {
+        content = next.end
+        next = quoteAt(content)
+    }
+    val written = quote.end - open
+    return when {
+        content == length -> NO_TOKEN
+        !this[content].isUnicodeSpace() -> closingQuote(content, quote.spelling)
+        content != quote.end -> NO_TOKEN
+        regionMatches(bearer - written, this, open, written, ignoreCase = true) -> OPENS_NOTHING
+        else -> closingQuote(content, quote.spelling)
+    }
+}
+
+/**
+ * Whether the word from [start] to [end] is a bearer word of a run: it ends in `bearer` and then
+ * gap code points, which are its gap, or it ends in `bearer` and a gap follows it.
+ */
 private fun String.isRunWord(
     start: Int,
     end: Int,
-): Boolean =
-    end - start >= SCHEME.length &&
-        spaceEnd(end) > end &&
-        regionMatches(end - SCHEME.length, SCHEME, 0, SCHEME.length, ignoreCase = true)
+): Boolean {
+    var stem = end
+    while (stem > start) {
+        val point = Character.codePointBefore(this, stem)
+        if (!isGap(point)) break
+        stem -= Character.charCount(point)
+    }
+    return stem - start >= SCHEME.length &&
+        (stem < end || gapEnd(end) > end) &&
+        regionMatches(stem - SCHEME.length, SCHEME, 0, SCHEME.length, ignoreCase = true)
+}
 
 private fun String.wordEnd(from: Int): Int {
     var end = from
@@ -230,11 +330,23 @@ private fun String.wordEnd(from: Int): Int {
     return end
 }
 
-private fun String.spaceEnd(from: Int): Int {
+/** The end of the gap from [from] on, by code point (see [maskBearer]). */
+private fun String.gapEnd(from: Int): Int {
     var end = from
-    while (end < length && this[end].isUnicodeSpace()) end++
+    while (end < length) {
+        val point = Character.codePointAt(this, end)
+        if (!isGap(point)) break
+        end += Character.charCount(point)
+    }
     return end
 }
+
+/** Whether [point] is White_Space, or a format, control or unassigned code point. */
+private fun isGap(point: Int): Boolean =
+    when (Character.getType(point)) {
+        FORMAT, CONTROL, UNASSIGNED -> true
+        else -> Character.isBmpCodePoint(point) && point.toChar().isUnicodeSpace()
+    }
 
 /** ASCII whitespace, which ends a word: space, tab, line feed, vertical tab, form feed, carriage return. */
 private fun Char.isAsciiSpace(): Boolean = this == ' ' || this in '\t'..'\r'
@@ -246,8 +358,23 @@ private const val SCHEME = "bearer"
 /** Characters other than whitespace that end a word. */
 private const val WORD_ENDS = "\"',;"
 
-/** No token after `bearer` and its whitespace: nothing to mask there. */
+private const val BACKSLASH = '\\'
+
+/** What starts a quote inside a word: a backslash before one, or the `&` of an entity. */
+private const val QUOTE_STARTS_IN_A_WORD = "\\&"
+
+private const val FORMAT = Character.FORMAT.toInt()
+private const val CONTROL = Character.CONTROL.toInt()
+private const val UNASSIGNED = Character.UNASSIGNED.toInt()
+
+/** No token after `bearer` and its gap: nothing to mask there. */
 private const val NO_TOKEN = -1
+
+/**
+ * A quote that closes a quoted scheme: it opens no token, and leaves the word after it none either
+ * (see [quotedEnd]).
+ */
+private const val OPENS_NOTHING = -2
 
 /** A credential shape [Redactor.text] masks wherever it stands (model-layer §2), by the characters it starts with. */
 internal enum class Shape(

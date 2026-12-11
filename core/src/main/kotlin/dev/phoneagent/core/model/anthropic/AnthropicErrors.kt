@@ -28,9 +28,13 @@ internal data class AnthropicError(
     companion object {
         private const val DETAIL_LIMIT = 500
 
+        /** The bare literals that are JSON values besides numbers. */
+        private val JSON_WORDS = setOf("true", "false", "null")
+
         /**
-         * Parses an error body; a body that is not JSON becomes its own message as [Redactor.quote]
-         * shows it, and JSON that is not an object as [whole] shows it. Only the request's secrets
+         * Parses an error body; a body that is not JSON (a bare literal that is no JSON value
+         * included, [holdsBareText]) becomes its own message as [Redactor.quote] shows it, and JSON
+         * that is not an object as [whole] shows it. Only the request's secrets
          * are masked before the body is parsed ([Redactor.exact]); credential shapes are masked in
          * what was decoded, since a shape matched before decoding stops at the first escape inside
          * it.
@@ -48,7 +52,11 @@ internal data class AnthropicError(
                     val text = clean.trim().takeIf { it.isNotEmpty() }?.let(redactor::quote)
                     return AnthropicError(null, text ?: "(empty body: ${notJson::class.simpleName})")
                 }
-            return (root as? JsonObject)?.let { of(it, redactor) } ?: AnthropicError(null, whole(root, redactor))
+            return when {
+                root.holdsBareText() -> AnthropicError(null, redactor.quote(clean.trim()))
+                root is JsonObject -> of(root, redactor)
+                else -> AnthropicError(null, whole(root, redactor))
+            }
         }
 
         /**
@@ -72,11 +80,13 @@ internal data class AnthropicError(
          * All of [root], JSON the server wrote that has no message field to read: not shown at all
          * when [Redactor.quote] would not show a string in it (a member name or a value, decoded),
          * else written back with each string masked while it is decoded text ([masked]), then masked
-         * whole once more for what no string holds (a secret written as a number). The whole written
-         * back is neither what is checked nor what shapes are matched on: writing it back escapes
-         * each backslash again, so one decoding would only take that layer off, and turns a control
-         * character into an escape that ends in a letter (`\n`, `\t`), so a credential shape right
-         * after it would lose the word boundary it starts with. The OpenAI adapters' `whole` (WP03).
+         * whole once more for what no string holds (a secret written as a number), by the exact
+         * forms of the secrets only ([Redactor.exact]). The whole written back is neither what is
+         * checked nor what shapes are matched on: writing it back escapes each backslash again, so
+         * one decoding would only take that layer off, and turns a control character into an
+         * escape that ends in a letter (`\n`, `\t`), so a credential shape right after it would
+         * lose the word boundary it starts with; and a quote of the JSON itself would pass for the
+         * quote of a token after `Bearer`. The OpenAI adapters' `whole` is the same.
          */
         private fun whole(
             root: JsonElement,
@@ -85,25 +95,48 @@ internal data class AnthropicError(
             if (root.strings().any { redactor.quote(it) == Redactor.WITHHELD }) {
                 Redactor.WITHHELD
             } else {
-                redactor.text(root.masked(redactor).toString())
+                redactor.exact(root.masked(redactor).toString())
             }
 
         /**
          * This element with each string in it (member names and string values, at any depth) masked
-         * as [Redactor.text] masks decoded text. Members whose names mask alike are kept as one, the
-         * later value: it only shows less.
+         * as [Redactor.text] masks decoded text, a bare literal that is no JSON value ([isBareText])
+         * as a string, written back quoted. Members whose names mask alike are kept as one, the later
+         * value: it only shows less.
          */
         private fun JsonElement.masked(redactor: Redactor): JsonElement =
             when (this) {
-                is JsonPrimitive -> if (isString) JsonPrimitive(redactor.text(content)) else this
+                is JsonPrimitive -> if (isString || isBareText()) JsonPrimitive(redactor.text(content)) else this
                 is JsonObject -> JsonObject(entries.associate { redactor.text(it.key) to it.value.masked(redactor) })
                 is JsonArray -> JsonArray(map { it.masked(redactor) })
             }
 
-        /** Every string in this element: member names and string values, at any depth. */
+        /** Whether this element holds a bare literal that is no JSON value ([isBareText]), at any depth. */
+        private fun JsonElement.holdsBareText(): Boolean =
+            when (this) {
+                is JsonPrimitive -> isBareText()
+                is JsonObject -> values.any { it.holdsBareText() }
+                is JsonArray -> any { it.holdsBareText() }
+            }
+
+        /**
+         * Whether this is a bare literal that is no JSON value. kotlinx reads text with no quotes,
+         * ASCII white space or `{}[],:` as a literal, alone or as a value (`sk-…`, `Bearer<NBSP>…`,
+         * `<p>…</p>`), and checks nothing in it: a body that holds one is not JSON, and a stream's
+         * error event, which has no text of its own to quote, takes it for a string ([whole]). Only
+         * `true`, `false`, `null` and numbers are values, a number as kotlinx's own serializer reads
+         * a literal it writes back: one that toDoubleOrNull reads (toLongOrNull and toULongOrNull,
+         * which it tries first, read a part of those). So `NaN`, `Infinity`, `1e400`, `1f` and `0x1p0`
+         * are numbers too, written back as they are: none is a credential shape, and the request's
+         * own secrets are masked in their exact forms ([Redactor.exact]) all the same.
+         */
+        private fun JsonPrimitive.isBareText(): Boolean =
+            !isString && content !in JSON_WORDS && content.toDoubleOrNull() == null
+
+        /** Every string in this element: member names, string values and [isBareText] literals, at any depth. */
         private fun JsonElement.strings(): Sequence<String> =
             when (this) {
-                is JsonPrimitive -> if (isString) sequenceOf(content) else emptySequence()
+                is JsonPrimitive -> if (isString || isBareText()) sequenceOf(content) else emptySequence()
                 is JsonObject -> keys.asSequence() + values.asSequence().flatMap { it.strings() }
                 is JsonArray -> asSequence().flatMap { it.strings() }
             }
