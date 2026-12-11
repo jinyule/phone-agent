@@ -39,8 +39,8 @@ internal class ScreenObserver(
     private val analyzer: SnapshotAnalyzer,
     private val snapshotIds: () -> SnapshotId,
     val history: SnapshotHistory,
-    private val timings: ScreenTimings = ScreenTimings(),
-    private val isolate: suspend (read: suspend () -> Capture) -> Capture = { it() },
+    private val timings: ScreenTimings,
+    private val isolate: suspend (read: suspend () -> Capture) -> Capture,
 ) {
     /** The windows found to show secure content, each captured within [ScreenTimings.screenshotWaitMs]. */
     val secure: SecureWindows = SecureWindows(timings.screenshotWaitMs)

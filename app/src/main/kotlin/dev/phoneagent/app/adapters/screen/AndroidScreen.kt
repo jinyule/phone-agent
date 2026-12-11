@@ -107,25 +107,7 @@ internal class AndroidScreen(
     val tuning: PolicyTuning get() = options.tuning
 
     private val displayId = surface.displayId
-    private val reads = IsolatedReads(options.io)
-    private val parts =
-        PortParts(
-            surface = surface,
-            system = system,
-            analyzer = analyzer,
-            observer =
-                ScreenObserver(
-                    surface,
-                    system,
-                    analyzer,
-                    options.snapshotIds,
-                    SnapshotHistory(options.timings.snapshotsKept),
-                    options.timings,
-                    isolate = { reads.read(it) },
-                ),
-            options = options,
-            reads = reads,
-        )
+    private val parts = portParts(surface, system, analyzer, options)
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =
         withContext(this.options.io) {
@@ -403,4 +385,28 @@ private fun unavailableIfDisplayGone(
         throw ScreenUnavailableException("display $displayId cannot be captured")
     }
     return null
+}
+
+/**
+ * The parts of one port of [surface]: its observer captures through the very [PortParts.reads]
+ * the port's other reads are made in, so they all share its one place.
+ */
+internal fun portParts(
+    surface: SurfaceRef,
+    system: ScreenSystem,
+    analyzer: SnapshotAnalyzer,
+    options: AndroidScreen.Options,
+): PortParts {
+    val reads = IsolatedReads(options.io)
+    val observer =
+        ScreenObserver(
+            surface,
+            system,
+            analyzer,
+            options.snapshotIds,
+            SnapshotHistory(options.timings.snapshotsKept),
+            options.timings,
+            isolate = { reads.read(it) },
+        )
+    return PortParts(surface, system, analyzer, observer, options, reads)
 }

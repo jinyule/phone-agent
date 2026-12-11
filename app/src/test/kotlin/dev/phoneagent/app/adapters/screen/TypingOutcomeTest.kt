@@ -73,9 +73,7 @@ class TypingOutcomeTest {
         host.show(field)
         val analyzer = RefDiffAnalyzer()
         val surface = SurfaceRef(0, SurfaceKind.MAIN)
-        val observer =
-            ScreenObserver(surface, system, analyzer, AndroidScreen.sequentialSnapshotIds(), SnapshotHistory(keep = 8))
-        val parts = PortParts(surface, system, analyzer, observer, AndroidScreen.Options())
+        val parts = portParts(surface, system, analyzer, AndroidScreen.Options())
         val element = UiElement(ElementRef("e1"), ElementRole.INPUT, bounds = Bounds(0, 100, 999, 150))
         val identity = ElementIdentity(1, ElementRole.INPUT, resourceId = null, name = "Amount", context = null)
         val read =
@@ -95,7 +93,7 @@ class TypingOutcomeTest {
                     Seen(listOf(element), emptyList(), listOf(element.ref), SnapshotDetail.BRIEF),
                 ),
             )
-        val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
+        val baseline = parts.observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(
             parts,
             host,

@@ -21,7 +21,8 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * What every run of one [AndroidScreen] shares.
+ * What every run of one [AndroidScreen] shares; built by [portParts], which has [observer] capture
+ * through these very [reads].
  *
  * @param options the port's options: its [timings], its [injector], and the policy's tuning, by
  *   which it judges swipes as the policy does ([AndroidScreen.Options.tuning]).
@@ -35,7 +36,7 @@ internal class PortParts(
     val analyzer: SnapshotAnalyzer,
     val observer: ScreenObserver,
     options: AndroidScreen.Options,
-    val reads: IsolatedReads = IsolatedReads(options.io),
+    val reads: IsolatedReads,
 ) {
     /** Waits and gesture durations. */
     val timings: ScreenTimings = options.timings
