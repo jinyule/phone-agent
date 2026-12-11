@@ -228,18 +228,25 @@ internal class Actuator(
             }
         }
 
-    /** Sends the IME action (search, send, done…) of [field]. */
-    fun enter(field: AccessibilityNodeInfo?): Result =
+    /**
+     * Sends the IME action (search, send, done…) of [field]: the field's own, else, on the main
+     * display, through the keyboard's connection bound to it.
+     */
+    suspend fun enter(field: AccessibilityNodeInfo?): Result =
         when {
             field == null -> Result.NotDone("no focused text field to press enter in")
             NodeActions.imeEnter(field) || (!agentDisplay && imeConnectionEnter(field)) -> Result.Done(Via.NODE)
             else -> Result.NotDone("the focused field has no keyboard action; tap the send or search button instead")
         }
 
-    private fun imeConnectionEnter(field: AccessibilityNodeInfo): Boolean {
-        val ime = host.imeConnection() ?: return false
-        val bound = field.isFocused && ime.editorPackage == field.packageName?.toString()
-        return bound && ime.performEditorAction()
+    private suspend fun imeConnectionEnter(field: AccessibilityNodeInfo): Boolean {
+        // Only a connection bound to the field: its editor is the field's app's, and the field has focus.
+        val ime =
+            host.imeConnection()?.takeIf { field.isFocused && it.editorPackage == field.packageName?.toString() }
+                ?: return false
+        // The connection was looked up once the field did not take the action: a stop then ends it here.
+        currentCoroutineContext().ensureActive()
+        return ime.performEditorAction()
     }
 
     private suspend fun global(

@@ -460,7 +460,7 @@ internal class ActionRun(
         return finish(result, watch, if (action.submit) timings.settleCapMs else timings.quietMs)
     }
 
-    private fun submit(field: AccessibilityNodeInfo): Actuator.Result {
+    private suspend fun submit(field: AccessibilityNodeInfo): Actuator.Result {
         field.refresh()
         val pressed = actuator.enter(field)
         return if (pressed is Actuator.Result.NotDone) {

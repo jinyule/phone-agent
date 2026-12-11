@@ -33,10 +33,12 @@ import kotlin.time.Duration.Companion.seconds
  * A stop that lands in a query the port makes after the check let the action through, before
  * anything reached the device, leaves the device untouched from then on: the last look before
  * each touch, the focused field ENTER and typing without a target go to, how the main display
- * samples a swipe. Each kind of action, its check answering `true`, cancelled in the first query of
- * the windows or the display after that (the second, for a tap the system refused and the helper
- * makes, past the look before the system's); the cancellation is thrown, and nothing is done after
- * it. Where that query is the read after the action, the action was made before the stop.
+ * samples a swipe, the keyboard's connection ENTER goes through when the field's own action is not
+ * taken. Each kind of action, its check answering `true`, cancelled in the first query of the
+ * windows or the display after that (the second, for a tap the system refused and the helper makes,
+ * past the look before the system's; the lookup of the keyboard's connection, for ENTER through
+ * it); the cancellation is thrown, and nothing is done after it. Where that query is the read after
+ * the action, the action was made before the stop.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [FocusShadow::class])
@@ -78,14 +80,46 @@ class StopAfterCheckTest {
                 ): Boolean = false
             }
 
-        /** Called on each query of the windows or the display, before it answers. */
-        var onQuery: () -> Unit = {}
+        /** IME actions sent through the keyboard's connection. */
+        var editorActions = 0
+
+        /** The keyboard's connection to the field, taking every IME action. */
+        val ime =
+            object : ImeConnection {
+                override val editorPackage: String = APP
+
+                override fun commit(
+                    text: String,
+                    replace: Boolean,
+                ): Boolean = false
+
+                override fun performEditorAction(): Boolean {
+                    editorActions++
+                    return true
+                }
+
+                override fun setSelection(
+                    start: Int,
+                    end: Int,
+                ): Boolean = false
+
+                override fun selection(): Pair<Int, Int>? = null
+
+                override fun cursorAtEnd(): Boolean? = null
+
+                override fun selectAll(): Boolean? = null
+
+                override fun commitThroughEnd(text: String): Boolean = false
+            }
+
+        /** Called on each query of the windows, the display or the keyboard, with its kind, before it answers. */
+        var onQuery: (Query) -> Unit = {}
 
         /** The host the port reads, every query of it going by [onQuery]. */
         val reading: ScreenHost =
             object : ScreenHost by host {
                 override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> {
-                    onQuery()
+                    onQuery(Query.WINDOWS)
                     return host.windowsOn(displayId)
                 }
 
@@ -93,13 +127,18 @@ class StopAfterCheckTest {
                     displayId: Int,
                     size: Size,
                 ): TouchSurface? {
-                    onQuery()
+                    onQuery(Query.DISPLAY)
                     return host.touchOf(displayId, size)
                 }
 
                 override fun gestureSampleMs(displayId: Int): Int? {
-                    onQuery()
+                    onQuery(Query.DISPLAY)
                     return host.gestureSampleMs(displayId)
+                }
+
+                override fun imeConnection(): ImeConnection? {
+                    onQuery(Query.KEYBOARD)
+                    return host.imeConnection()
                 }
             }
 
@@ -108,9 +147,9 @@ class StopAfterCheckTest {
             FocusShadow.focused = field
         }
 
-        /** Everything that reached the device: gestures, global actions, node actions, injections. */
+        /** Everything that reached the device: gestures, global actions, node and IME actions, injections. */
         fun effects(): Int =
-            host.gestures.size + host.globalActions.size + injected.size +
+            host.gestures.size + host.globalActions.size + injected.size + editorActions +
                 listOf<AccessibilityNodeInfo>(go, field, list).sumOf { it.log.actions.size }
     }
 
@@ -129,10 +168,18 @@ class StopAfterCheckTest {
                 ),
         )
 
-    /** A kind of action, made by ref where it names one; [refused] the system refuses its gesture. */
+    /** What the port asks the host. */
+    private enum class Query { WINDOWS, DISPLAY, KEYBOARD }
+
+    /**
+     * A kind of action, made by ref where it names one; [refused] the system refuses its gesture;
+     * [keyboard] the field does not take its own IME action, and ENTER goes through the keyboard's
+     * connection.
+     */
     private class Kind(
         val name: String,
         val refused: Boolean = false,
+        val keyboard: Boolean = false,
         val action: (ref: (String) -> ElementRef) -> UiAction,
     )
 
@@ -141,6 +188,7 @@ class StopAfterCheckTest {
             Kind("BACK") { UiAction.Key(SystemKey.BACK) },
             Kind("HOME") { UiAction.Key(SystemKey.HOME) },
             Kind("ENTER") { UiAction.Key(SystemKey.ENTER) },
+            Kind("ENTER through the keyboard's connection", keyboard = true) { UiAction.Key(SystemKey.ENTER) },
             Kind("tap at a point") { UiAction.Tap(Target.Point(500, 300)) },
             Kind("tap at a point the system refuses", refused = true) { UiAction.Tap(Target.Point(500, 300)) },
             Kind("long press at a point") { UiAction.Tap(Target.Point(500, 300), long = true) },
@@ -163,10 +211,15 @@ class StopAfterCheckTest {
     private suspend fun TestScope.stopped(kind: Kind): String {
         val device = Device()
         device.host.gestureAnswer = if (kind.refused) GestureAnswer.REFUSED else GestureAnswer.COMPLETED
+        if (kind.keyboard) {
+            device.host.ime = device.ime
+            device.field.log.answer = { action, _ -> action != AccessibilityAction.ACTION_IME_ENTER.id }
+        }
         val port = port(device)
         val planned = port.snapshot(SnapshotOptions())
         val action = kind.action { id -> planned.elements.single { it.resourceId == id }.ref }
         val stopIn = if (kind.refused) 2 else 1
+        val counted = { query: Query -> !kind.keyboard || query == Query.KEYBOARD }
         var queried = 0
         var atStop = -1
         var returned = false
@@ -174,9 +227,8 @@ class StopAfterCheckTest {
             launch {
                 port.act(action, planned.id, planned.id) {
                     val owner = currentCoroutineContext().job
-                    device.onQuery = {
-                        queried++
-                        if (queried == stopIn) {
+                    device.onQuery = { query ->
+                        if (counted(query) && ++queried == stopIn) {
                             atStop = device.effects()
                             owner.cancel()
                         }
