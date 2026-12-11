@@ -243,7 +243,8 @@ internal class AutoSetup(
 
     /**
      * Our service is listed, and the system has not bound it: repairs it (design §4.3), unless the
-     * service is bound by the time the repair would start, the user did not agree, the app does not
+     * service is bound by the time the repair would start (read again after the permission and the
+     * unlock are checked, before the budget is spent), the user did not agree, the app does not
      * hold the permission, the user has not unlocked the phone, it is being turned on or repaired
      * already, or a repair of this process got stuck, was refused or found the [budget] spent since
      * it was last bound. With the budget spent, it is [RepairStage.KEEPS_STOPPING] instead. A bind
@@ -258,6 +259,8 @@ internal class AutoSetup(
                 // Bound by now, as after turning on gave up waiting for it: nothing to repair.
                 val due = now.agreed && !now.busy && now.repair !in GAVE_UP && service.value == null
                 if (!due || !held() || !unlocked()) return@launch
+                // Read again after those Binder calls, which may take long, and before the budget is spent.
+                if (service.value != null) return@launch
                 if (!budget.take()) {
                     current.update { it.copy(repair = RepairStage.KEEPS_STOPPING) }
                     if (service.value != null) {

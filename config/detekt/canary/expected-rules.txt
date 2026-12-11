@@ -1,7 +1,11 @@
-# Rules that must keep firing on Canary.kt (one per line). Add a rule here whenever
+# Rules that must keep firing on the canary (one per line). Add a rule here whenever
 # docs/design/engineering-baseline.md §2 starts relying on it. A rule followed by text needs a
 # finding whose message holds it: each method a rule forbids is listed on its own, so dropping
-# one from detekt.yml fails verifyDetektCanary.
+# one from detekt.yml fails verifyDetektCanary. A line `!<rule> <path>` needs the rule to have no
+# finding in a file whose path holds <path> as whole path segments. Such a line also fails when the
+# rule has no finding anywhere in the canary (a misspelt rule), or when no Kotlin file of the
+# canary has a path holding <path> (a misspelt path, or its file removed). It still passes when
+# that file is there but emptied of what the rule would report: keep the code in it.
 UndocumentedPublicClass
 UndocumentedPublicFunction
 UndocumentedPublicProperty
@@ -13,6 +17,14 @@ EmptyCatchBlock
 TooGenericExceptionCaught
 SwallowedException
 ElseCaseInsteadOfExhaustiveWhen
+# secureSettings: the methods are spread over app/src/main (Secure, and the setup's other files:
+# ContentResolver.call), app/src/debug (Global), app/src/release (System), privileged/src/main
+# (NameValueTable, ContentProviderClient), privileged/src/debug (Secure.putFloat) and
+# privileged/src/release (Secure.setLocationProviderEnabled), so the rule's includes and its one
+# exempt file are pinned too; it reads neither the app's tests nor anything else.
+!ForbiddenMethodCall/secureSettings app/src/main/kotlin/dev/phoneagent/app/setup/SecureSettings.kt
+!ForbiddenMethodCall/secureSettings app/src/test/
+!ForbiddenMethodCall/secureSettings canary/unscoped/
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putString`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putInt`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putLong`
@@ -21,4 +33,13 @@ ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putString`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putInt`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putLong`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putString`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putInt`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putLong`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putConfiguration`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.setShowGTalkServiceStatus`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.setLocationProviderEnabled`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.NameValueTable.putString`
 ForbiddenMethodCall/secureSettings `android.content.ContentResolver.call`
+ForbiddenMethodCall/secureSettings `android.content.ContentProviderClient.call`

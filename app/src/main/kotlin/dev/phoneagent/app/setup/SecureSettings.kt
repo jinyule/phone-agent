@@ -20,9 +20,10 @@ internal enum class WrittenSetting(
 
 /**
  * The secure settings the setup reads and writes (design §4.1, §10.1): [AndroidSecureSettings] on
- * the phone, a map in tests. Only this package writes settings (detekt's
- * `ForbiddenMethodCall/secureSettings`), and only those [WrittenSetting] names. A write needs
- * WRITE_SECURE_SETTINGS: without it, it throws SecurityException.
+ * the phone, a map in tests. Only this file ([AndroidSecureSettings]) writes settings (the gate is
+ * `verify<Variant>SettingsWriters`; detekt's `ForbiddenMethodCall/secureSettings` warns earlier),
+ * and only those [WrittenSetting] names. A write needs WRITE_SECURE_SETTINGS: without it, it
+ * throws SecurityException.
  */
 internal interface SecureSettings {
     /** The setting [name], or `null` when it is not set. */

@@ -22,7 +22,8 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
  * Android application (`:app`): Compose, version from gradle.properties, strict lint, and unit
  * tests for every build type: AGP only creates them for the tested one (debug) by default. The
  * release ones run only the release checks ([runOnlyReleaseChecksOnRelease]). Each variant's
- * classes are checked against [APP_CLASS_BOUNDARIES].
+ * classes are checked against [APP_CLASS_BOUNDARIES] and, with the project modules they link, for
+ * settings writers ([verifySettingsWriters]); the sources are Kotlin only ([verifyKotlinOnly]).
  */
 class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -51,12 +52,16 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 beforeVariants { variant ->
                     variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
                 }
-                onVariants { variant -> verifyClassBoundaries(variant) }
+                onVariants { variant ->
+                    verifyClassBoundaries(variant)
+                    verifySettingsWriters(variant)
+                }
             }
             configureKotlinAndroid(explicitApi = false)
             configureRobolectricJvm()
             runOnlyReleaseChecksOnRelease()
             resolveModuleJavaInDetekt()
+            verifyKotlinOnly()
         }
 }
 
@@ -82,7 +87,10 @@ private fun Project.runOnlyReleaseChecksOnRelease() {
 
 private const val RELEASE_UNIT_TESTS = "testReleaseUnitTest"
 
-/** Android library (`:privileged`): explicit API like `:core`, strict lint. */
+/**
+ * Android library (`:privileged`): explicit API like `:core`, strict lint. Its code is linked into
+ * the app and runs with the app's grants, so its sources are Kotlin only too ([verifyKotlinOnly]).
+ */
 class AndroidLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
         with(target) {
@@ -97,6 +105,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             configureKotlinAndroid(explicitApi = true)
             configureRobolectricJvm()
             resolveModuleJavaInDetekt()
+            verifyKotlinOnly()
         }
 }
 

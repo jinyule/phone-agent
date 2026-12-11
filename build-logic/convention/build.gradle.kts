@@ -17,6 +17,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // SettingsWritersTest compares the settings writers with detekt's list of them.
+    val detektConfig = "../../config/detekt/detekt.yml"
+    inputs.file(detektConfig).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("phoneagent.detektConfig", detektConfig)
+    // VerifyCiRunsChecksTaskTest and YamlBlocksTest read the CI workflow.
+    val ciWorkflow = "../../.github/workflows/ci.yml"
+    inputs.file(ciWorkflow).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("phoneagent.ciWorkflow", ciWorkflow)
 }
 
 gradlePlugin {

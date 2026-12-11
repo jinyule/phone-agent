@@ -28,7 +28,7 @@ git diff --name-only origin/main...HEAD   # 已提交的部分
 | `config/detekt/**` | `./gradlew verifyDetektCanary detektMain detektTest detektTestFixtures` |
 | 任何模块的 `src/main/**`、`src/debug/**`、`src/release/**` 里的正则，或 `config/regex-portability/**` | 再加 `./gradlew verifyRegexPortability` |
 | `gradle/libs.versions.toml`、任何 `*.gradle.kts` | 先重新生成校验文件（见 AGENTS.md §2），再跑 `./gradlew check :app:assembleDebug` |
-| `.github/**` | 有 actionlint 就跑 `actionlint`；没有就仔细读 diff，并说明没有本地验证 |
+| `.github/**` | `./gradlew verifyCiRunsChecks`（ci.yml 还点名 `check` 的每个 verify 任务）；有 actionlint 就跑 `actionlint`；没有就仔细读 diff，并说明没有本地验证 |
 | 只改了 `docs/**` 或 `*.md` | `./gradlew spotlessCheck` |
 
 任何 Kotlin 或 kts 改动，最后都跑一次 `./gradlew spotlessCheck`（pre-commit 钩子会自动 `spotlessApply`）。

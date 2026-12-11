@@ -68,6 +68,21 @@ internal class PairingSearch(
     }
 
     /**
+     * Moves the end of the search under way to [SetupConfig.pairingSearchMs] from now, in the same
+     * lock as its end: one that ended is not started again. Whether one was under way.
+     */
+    fun extendIfSearching(): Boolean {
+        val until =
+            synchronized(lock) {
+                if (running == null) return false
+                deadline = now() + config.pairingSearchMs
+                deadline
+            }
+        extended(until)
+        return true
+    }
+
+    /**
      * The port to pair with: the one announced last, or, when none is, the first one announced
      * within [SetupConfig.pairingPortWaitMs]; `null` when none is. Sending a code is a user
      * action: it [extend]s the search first, starting it when none runs.
@@ -78,11 +93,17 @@ internal class PairingSearch(
         return withTimeoutOrNull(config.pairingPortWaitMs) { latest.filterNotNull().first() }
     }
 
-    /** Ends the search now, as when its time is up: the user is done with pairing. */
-    fun stop() {
+    /**
+     * Ends the search now, as when its time is up: the user is done with pairing. Then runs [then]
+     * under the same lock, so a [whileSearching] block, an [extend] or a [stop] on another thread
+     * comes wholly before the end and [then] or wholly after them. [then] must neither suspend nor
+     * wait for another thread, and must not take this search's lock again (call into it).
+     */
+    fun stop(then: () -> Unit = {}) {
         synchronized(lock) {
             running?.cancel()
             end()
+            then()
         }
     }
 

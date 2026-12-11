@@ -249,6 +249,20 @@ class PairingSearchTest {
             assertEquals(40_008, search.port())
         }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun `the discovery of a stopped search that ends after the next extend leaves the new search running`() =
+        runTest {
+            val search = search()
+            search.extend()
+            runCurrent()
+            search.stop()
+            // A new search, before the stopped one's discovery has ended.
+            search.extend()
+            val before = listOf(search.searching, ended)
+            runCurrent()
+            assertEquals(listOf(listOf(true, 1), true, 1, 1), listOf(before, search.searching, ended, collecting))
+        }
+
     private companion object {
         const val TIMEOUT_MS = 30_000L
         const val WINDOW_MS = 600_000L

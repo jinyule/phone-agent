@@ -43,6 +43,7 @@ phone-agent/
 
 原则（来自 dsh）：
 - **能机械检查的规则，必须接进 CI 门禁，并且至少有一个会被它拒绝的反例**。
+  - CI 不跑 `check`，只跑 ci.yml 列出的任务。约定插件挂在 `check` 上的 verify 任务，都要在 ci.yml 里、`all-checks-passed` 的 `needs` 列出的 job 里有一条 run 命令点名：`verifyCiRunsChecks` 核对这一点（§5）。
 - 存量问题做成基线，**只能减少，不能增加**。
 
 | 规则 | 执行手段 |
@@ -51,7 +52,7 @@ phone-agent/
 | 公开 API 必须有 KDoc，写清不明显的契约（前置条件、失败方式、线程/协程语义） | detekt `UndocumentedPublicClass/Function/Property`（仅 core、privileged） |
 | 禁用 `!!` | detekt `UnsafeCallOnNullableType` |
 | 禁用 `GlobalScope`；core 里禁用 `runBlocking` 和 `Thread.sleep`；协程必须结构化 | detekt `GlobalCoroutineUsage`、`ForbiddenMethodCall` |
-| App 拿到 WRITE_SECURE_SETTINGS 以后，只有 `app.setup` 能写 `Settings.Secure` 和 `Settings.Global`（WP15 design §10.3） | detekt `ForbiddenMethodCall/secureSettings`（各个 `put*` 和 `ContentResolver.call`；`insert/update` 分不出 URI，是已知缺口）：查 app 的 main、debug、release 源码，`app.setup` 的 main 源码除外；测试照样能布置设置 |
+| App 拿到 WRITE_SECURE_SETTINGS 以后，只有 `app.setup` 的 `SecureSettings.kt` 能写 `Settings.Secure`、`Settings.Global` 和 `Settings.System`（ADR 2026-11-14-onboarding 决定 3） | 门禁：`:app:verify<Variant>SettingsWriters` 查编译后的 class（App 每个 variant 的，加上链进 App 的项目模块的），常量池里的方法引用指向下面的方法表就拒绝，只放过 App 自己的 `AndroidSecureSettings`，以及和它从同一个源文件（SourceFile）编出来的 `$` 类，链进来的模块里没有豁免；第三方库不扫。方法表：`Settings` 上全部公开的静态写入口（三张表的各个 `put*`、`System.putConfiguration` 和两个已废弃的 `set*`），它们父类 `Settings.NameValueTable` 的 `putString`，`ContentResolver.call` 和 `ContentProviderClient.call`。早提示：detekt `ForbiddenMethodCall/secureSettings`，同一张表，查 App 的 main、debug、release 源码，以及链进 App 的 privileged 源码（main、debug、release），只有 `SecureSettings.kt` 除外；`@Suppress` 只压得住它，压不住门禁。测试照样能布置设置。detekt 只读 Kotlin，`verifyKotlinOnly` 拒绝 app 和 privileged 的 Java 源文件。已知缺口：通用的 `insert/update/delete/bulkInsert/applyBatch` 分不出 URI；反射和 JNI；第三方库；App 里别的目录或源集另一个也叫 `SecureSettings.kt` 的文件取名 `AndroidSecureSettings$…`（detekt 仍报） |
 | 判别分支用 sealed + 穷尽的 `when`，不写 `else` 兜底 | 编译器 + detekt `ElseCaseInsteadOfExhaustiveWhen` |
 | 跨边界的 id 用 `@JvmInline value class`（`TaskId`、`SessionId`、`SnapshotId`、`ToolCallId`），不用裸 `String` | 人工 review；code-review 技能列为必查项 |
 | **只在边界做校验**：模型输出的工具 JSON、配置、文件、Binder/IPC、网络。同进程内有类型的值信任编译器 | 人工 review |
@@ -214,7 +215,7 @@ core/src/test/resources/sessions/<scenario>/
 
 | Workflow | 触发 | Job | 优先级 |
 |---|---|---|---|
-| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries`）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
+| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、app 和 privileged 的 `verifyKotlinOnly`（没有 Java 源文件）、`verifyCiRunsChecks`（任何模块的 `check` 直接依赖的 verify 任务，都要在 `all-checks-passed` 等着的 job 里有一条 run 命令点名）、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries` + 两个变体的写设置检查 `verify<Variant>SettingsWriters`，含链进来的模块）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
 | `main.yml` | push main | ci.yml 的全部内容 + 模拟器端口契约测试（API 34/35/36，`reactivecircus/android-emulator-runner`）+ 构建未签名的 release 包 | P1 |
 | `e2e.yml` | 每日定时 + 手动 | 真实模型 API 测试；secret 为空时直接判红 | P1 |
 | `eval.yml` | 每日定时 + 手动 | 自建 runner 接 USB 真机跑保留池，产出 `summary.md` 和 `metrics.json`；成功率下降超过阈值就标红 | P1 |

@@ -3,12 +3,11 @@ package dev.phoneagent.app.setup
 import android.util.Log
 import dev.phoneagent.app.adb.PairingOutcome
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -74,6 +73,28 @@ internal fun interface PairingClient {
     ): PairingOutcome
 }
 
+/**
+ * What a [Pairing.submit] tells the one who sent it, each under a lock as it says: none may suspend
+ * or wait for another thread. Lock order: the submits', the search's, then whatever these take.
+ */
+internal interface SubmitListener {
+    /** It is this submit's turn, before it tries; under the submits' lock. */
+    fun accepted() {}
+
+    /**
+     * It paired: under the search's lock, once the search stopped and the stage is IDLE, so a
+     * [Pairing.start] comes wholly after it.
+     */
+    fun paired() {}
+
+    /**
+     * It did not pair, or did not end (cancelled, or an [Error] went through), and the search runs:
+     * under the search's lock, as the stage is written SEARCHING with [problem], so the next submit
+     * comes after it. Not called with no search.
+     */
+    fun failed(problem: PairingProblem?) {}
+}
+
 /** The last [PairingProblem], kept across processes (design §2.4: `last_pairing_failure`). */
 internal interface PairingNote {
     /** The problem kept, or `null`; may read the disk. */
@@ -90,15 +111,19 @@ internal interface PairingNote {
  * helper launches, design §3.6); a failure keeps its problem in [note], and the search goes on.
  * One [submit] at a time; the next one waits. A code sent while another one is under way (one
  * replied to the notification and one typed in the app) is not paired once that one paired: the
- * pairing is done, and it ends as paired. [state] begins with the problem [note] kept. The code is
- * never logged, kept or put anywhere but [client].
+ * pairing is done, and it ends as paired. Sent counts from when the caller took [pairings], before
+ * its submit was scheduled. [state] begins with the problem [note] kept. The code is never logged,
+ * kept or put anywhere but [client].
  */
 internal class Pairing(
     private val client: PairingClient,
     private val search: PairingSearch,
     private val note: PairingNote,
     private val paired: () -> Unit,
-    /** Runs as a stage is read from the search and not yet written; only tests replace it. */
+    /**
+     * Runs under the search's lock as a stage is about to be written: read from the search, or IDLE
+     * as a pairing stopped it. Only tests replace it.
+     */
     private val beforeStageWrite: () -> Unit = {},
 ) {
     private val oneAtATime = Mutex()
@@ -110,6 +135,9 @@ internal class Pairing(
 
     /** Where it stands; the first read reads [note]. */
     val state: StateFlow<PairingState> get() = current.asStateFlow()
+
+    /** How many submits paired so far: what a code sent now is sent after ([submit]). */
+    val pairings: Int get() = successes
 
     /**
      * The user goes to pair: the search starts, or goes on longer; the last problem is forgotten.
@@ -144,9 +172,26 @@ internal class Pairing(
         current.update { it.copy(withoutNotifications = false) }
     }
 
-    /** The user is back at the pairing step: the search goes on longer, when one runs. */
+    /**
+     * The user is back at the pairing step: the search under way goes on longer; none is started
+     * ([PairingSearch.extendIfSearching]).
+     */
     fun touch() {
-        if (search.searching) search.extend()
+        search.extendIfSearching()
+    }
+
+    /**
+     * Calls [ask] with the problem [state] keeps while a search is under way and the stage is
+     * SEARCHING; under the search's lock, which its end takes to take the notification back: an
+     * end before [ask] reads as no search, and nothing is asked; one after it takes back what
+     * [ask] asked. With no search, the page alone shows the problem. Lock order as [endStage]'s;
+     * [ask] must neither suspend nor wait for another thread.
+     */
+    fun askIfSearching(ask: (PairingProblem?) -> Unit) {
+        search.whileSearching { searching ->
+            val now = current.value
+            if (searching && now.stage == PairingStage.SEARCHING) ask(now.problem)
+        }
     }
 
     /**
@@ -159,38 +204,50 @@ internal class Pairing(
 
     /**
      * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
-     * finds within its wait. `null` when it paired, or when another submit paired after this one
-     * was sent: then nothing is tried, searched for or changed. Else the problem, which [state]
-     * shows too.
+     * finds within its wait. `null` when it paired, or when another submit paired since [after]
+     * (the [pairings] the caller took as the code was sent): then nothing is tried, searched for
+     * or changed, and [listener] hears nothing. Else it hears [SubmitListener.accepted] once it is
+     * this submit's turn and before it tries; then the problem, which [state] shows too. A try
+     * that is cancelled, or that throws an [Error] (one the client lets out, such as a class the
+     * ROM lacks), leaves the stage where the search stands, and that goes on to the caller; nothing
+     * is kept in [note] for it. Paired, the search's end and the stage IDLE are written under the
+     * search's lock ([PairingSearch.stop]): a [start] comes wholly before them (its search ends with
+     * this one) or wholly after (a new one). [successes] counts it before any of that shows: a code sent once the
+     * pairing shows as done is sent after it, and is tried.
      */
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
-    ): PairingProblem? {
-        val sent = successes
-        return oneAtATime.withLock {
-            if (successes != sent) return@withLock null
+        after: Int = successes,
+        listener: SubmitListener = SILENT,
+    ): PairingProblem? =
+        oneAtATime.withLock {
+            if (successes != after) return@withLock null
+            listener.accepted()
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
+            var ended = false
             val problem =
                 try {
-                    tried(code, port)
+                    tried(code, port).also { ended = true }
                 } finally {
-                    // Cancelled: this try did not end, and none is under way any more.
-                    if (!currentCoroutineContext().isActive) endStage { copy(stage = it) }
+                    // Cancelled, or an Error went through: this try did not end, and none is under way any more.
+                    if (!ended) endStage(listener) { copy(stage = it) }
                 }
             if (problem == null) {
                 successes++
-                search.stop()
                 note.write(null)
-                current.value = PairingState.IDLE
+                search.stop {
+                    beforeStageWrite()
+                    current.value = PairingState.IDLE
+                    listener.paired()
+                }
                 paired()
             } else {
                 note.write(problem)
-                endStage { copy(stage = it, problem = problem) }
+                endStage(listener) { copy(stage = it, problem = problem) }
             }
             problem
         }
-    }
 
     @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
     private suspend fun tried(
@@ -208,17 +265,22 @@ internal class Pairing(
         }
 
     /**
-     * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write].
-     * The search's state is read and the stage written under the search's lock
-     * ([PairingSearch.whileSearching]), which its end takes to call [searchEnded]: an end before
-     * the write reads as no search; one after it finds SEARCHING, and [searchEnded] makes it IDLE.
-     * Lock order: the search's, then [current]'s, whose update calls no collector.
+     * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write],
+     * and tells [listener] it failed while searching. The search's state is read and the stage
+     * written under the search's lock ([PairingSearch.whileSearching]), which its end takes to call
+     * [searchEnded]: an end before the write reads as no search; one after it finds SEARCHING, and
+     * [searchEnded] makes it IDLE. Lock order: the search's, then [current]'s, whose update calls no
+     * collector.
      */
-    private fun endStage(write: PairingState.(PairingStage) -> PairingState) {
+    private fun endStage(
+        listener: SubmitListener,
+        write: PairingState.(PairingStage) -> PairingState,
+    ) {
         search.whileSearching { searching ->
             val stage = if (searching) PairingStage.SEARCHING else PairingStage.IDLE
             beforeStageWrite()
-            current.update { it.write(stage) }
+            val now = current.updateAndGet { it.write(stage) }
+            if (searching) listener.failed(now.problem)
         }
     }
 
@@ -250,3 +312,6 @@ internal fun problemOf(outcome: PairingOutcome): PairingProblem? =
     }
 
 private const val TAG = "PhoneAgentSetup"
+
+/** Hears nothing: a submit from the app, whose page shows how it ended. */
+private val SILENT = object : SubmitListener {}

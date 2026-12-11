@@ -37,6 +37,8 @@ internal fun Project.registerAidlDetektCanary() {
             group = "verification"
             report.set(canary.flatMap { it.reports.checkstyle.outputLocation })
             expectedRules.set(canaryDir.file("expected-rules.txt"))
+            sources.set(canaryDir)
+            sourcesPath.set("config/detekt/canary-aidl")
             marker.set(layout.buildDirectory.file("detekt-canary/verified"))
         }
     tasks.matching { it.name == "check" }.configureEach { dependsOn(verify) }

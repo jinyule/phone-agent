@@ -273,6 +273,31 @@ class AccessibilityRepairTest {
             assertEquals("a/.A:$OURS", notKept.values[LIST])
         }
 
+    @Test
+    fun `a service the system binds before the first try is not taken out`() =
+        runTest {
+            val settings = settings("$OURS:a/.A")
+            service.value = Any()
+            assertEquals(RepairResult.REPAIRED, repair(settings).repair())
+            assertEquals(emptyList<String>(), timeline)
+            assertEquals("$OURS:a/.A", settings.values[LIST])
+        }
+
+    @Test
+    fun `a service the system binds during the backoff is not taken out again`() =
+        runTest {
+            val settings = settings("$OURS:a/.A")
+            val gap = config.a11yRepairGapMs
+            val bindsAt = gap + config.a11yConnectTimeoutMs + config.a11yRepairBackoffMs / 2
+            backgroundScope.launch {
+                delay(bindsAt)
+                service.value = Any()
+            }
+            assertEquals(RepairResult.REPAIRED, repair(settings).repair())
+            // The first try only: out, then back at the end.
+            assertEquals(listOf("0 $LIST=a/.A", "$gap $LIST=a/.A:$OURS"), timeline)
+        }
+
     private companion object {
         const val PACKAGE = "dev.phoneagent.test"
         const val CLASS = "dev.phoneagent.test.Agent"

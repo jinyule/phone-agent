@@ -248,8 +248,8 @@ class PairingFlowTest {
             runCurrent()
             assertEquals(listOf("40001 482913"), paired)
             assertPairedOnce()
-            // The reply's notification says it paired.
-            assertEquals(listOf("replied", "pairing", "withdraw", "paired"), shown)
+            // The reply posts nothing more: the search's end took the notification back.
+            assertEquals(listOf("replied", "withdraw"), shown)
         }
 
     @Test(timeout = TIMEOUT_MS)
@@ -351,6 +351,19 @@ class PairingFlowTest {
             runCurrent()
             assertEquals(listOf("askAgain(WRONG_CODE)"), shown)
             assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE), core.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back while a code pairs, nothing is asked for`() =
+        runTest {
+            val flow = started()
+            answer = { CompletableDeferred<PairingOutcome>().await() }
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            flow.touch()
+            runCurrent()
+            assertEquals(emptyList<String>(), shown)
+            assertEquals(PairingStage.PAIRING, core.state.value.stage)
         }
 
     @Test(timeout = TIMEOUT_MS)
