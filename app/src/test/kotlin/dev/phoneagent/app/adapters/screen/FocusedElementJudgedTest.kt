@@ -39,7 +39,10 @@ import kotlin.time.Duration.Companion.seconds
  * were judged again on, or on nothing: the production rules and `rejudge` against the real port.
  * ENTER is judged by the first focused element the read shows, whatever it is; when that is not a
  * text field, the field holding input focus is not the one judged, and ENTER is stale (MOVED),
- * nothing done. Typing without a target is judged by the first focused text field.
+ * nothing done. Typing without a target is judged by the first focused text field. The shapes put a
+ * focused element that is not a text field before the field and after it, and two focused fields
+ * one way round, so that the port and the policy are compared whichever of them took the other
+ * element.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [FocusShadow::class])
@@ -65,6 +68,12 @@ class FocusedElementJudgedTest {
 
         /** The same, the text in a window above the field's. */
         LABEL_ABOVE,
+
+        /** A focused message field before a focused text saying search, in one window. */
+        FIELD_FIRST,
+
+        /** A focused search field before a focused message field, which holds input focus. */
+        TWO_FIELDS,
     }
 
     /** The nodes of a fresh [Shape], by their resource id. */
@@ -116,6 +125,14 @@ class FocusedElementJudgedTest {
             Shape.LABEL_ABOVE -> {
                 val above = node("android.widget.FrameLayout", Rect(0, 0, 1000, 400)).with(nodes.label)
                 show(focused, extra = listOf(window(above, id = 2, layer = 5)))
+            }
+
+            Shape.FIELD_FIRST -> {
+                show(focused, nodes.label)
+            }
+
+            Shape.TWO_FIELDS -> {
+                show(nodes.search, focused)
             }
         }
         FocusShadow.focused = focused
@@ -195,6 +212,11 @@ class FocusedElementJudgedTest {
                     Shape.SEARCH_ALONE to "${ActionOutcome.Status.Ok} judged search acted [search]",
                     Shape.LABEL_FIRST to "$moved judged label acted []",
                     Shape.LABEL_ABOVE to "$moved judged label acted []",
+                    // The first focused element is the field holding input focus, judged as it is.
+                    Shape.FIELD_FIRST to
+                        "${ActionOutcome.Status.StaleRef(StaleReason.REJUDGED)} judged message acted []",
+                    // Judged by the search field, which does not hold input focus.
+                    Shape.TWO_FIELDS to "$moved judged search acted []",
                 )
             assertEquals(
                 cells.mapValues { (cell, _) ->
@@ -224,10 +246,29 @@ class FocusedElementJudgedTest {
                     acted != "[]" && acted != "[$judged]"
                 }
             assertEquals(emptyMap<String, String>(), elsewhere)
-            // Typing goes to the focused field past a focused text before it, as the policy judged.
-            for (detail in SnapshotDetail.entries) {
-                val typed = cells.getValue("$detail ${Shape.LABEL_FIRST} ${UiAction.Type(null, "hello")}")
-                assertEquals(detail.name, "message acted [message]", typed.substringAfter(" judged "))
-            }
+            // Typing goes to the focused field past a focused text before or after it, as the policy
+            // judged; not to a field after the one judged.
+            val typing = UiAction.Type(null, "hello")
+            val typed =
+                cells.filterKeys { cell ->
+                    cell.endsWith(" $typing") &&
+                        listOf(Shape.LABEL_FIRST, Shape.FIELD_FIRST, Shape.TWO_FIELDS).any { cell.contains(" $it ") }
+                }
+            val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+            assertEquals(
+                typed.mapValues { (cell, _) ->
+                    if (cell.contains(
+                            " ${Shape.TWO_FIELDS} ",
+                        )
+                    ) {
+                        "$moved judged search acted []"
+                    } else {
+                        "message acted [message]"
+                    }
+                },
+                typed.mapValues { (cell, made) ->
+                    if (cell.contains(" ${Shape.TWO_FIELDS} ")) made else made.substringAfter(" judged ")
+                },
+            )
         }
 }
