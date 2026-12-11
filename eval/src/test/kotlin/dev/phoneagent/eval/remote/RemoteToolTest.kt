@@ -21,6 +21,7 @@ import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.InMemoryStoragePort
+import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.mcp.JvmPhone
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,10 @@ class RemoteToolTest {
         assertEquals(phoneResult.result.toPart(phoneResult.callId).parts, result.content)
         assertEquals("pc-1", result.details!![PHONE_TASK]!!.jsonPrimitive.content)
         assertEquals(phoneResult.callId.value, result.details!![PHONE_CALL]!!.jsonPrimitive.content)
+        val shown = phoneResult.result
+        assertNotNull(shown.screenPart, "the phone's result shows a screen")
+        assertEquals(listOf(shown.screenPart, shown.screenForm), listOf(result.screenPart, result.screenForm))
+        assertEquals(shown.details!![ToolResult.SCREEN], result.details!![ToolResult.SCREEN])
         assertEquals("pc-1", run.phoneTask)
         assertFalse(run.failure.isCompleted)
     }

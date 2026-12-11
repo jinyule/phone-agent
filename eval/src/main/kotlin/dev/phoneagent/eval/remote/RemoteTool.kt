@@ -5,6 +5,7 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.CallToolResult
 import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.protocol.ContentBlock
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolContext
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -64,8 +66,8 @@ internal class RemoteRun {
  * call returns only after the phone's own timeout, which leaves out the time a confirmation or a
  * handoff waits there. The result is the phone's ([restored]): its status from
  * `_meta.dev.phoneagent/status`, its content as sent, images stored as blobs of this log, the
- * phone's task and call in `details`. An exchange that fails or does not hold together is told to
- * [run] and never reaches the model (see [RemoteRun]).
+ * phone's task and call in `details`, with where its screen is. An exchange that fails or does not
+ * hold together is told to [run] and never reaches the model (see [RemoteRun]).
  */
 internal class RemoteTool(
     private val local: Tool,
@@ -92,7 +94,8 @@ internal class RemoteTool(
 /**
  * [result] as the computer's log records it: the status the phone recorded, which must agree with
  * `isError`; the text as sent; each image decoded and stored by [store]; `details` naming the
- * phone's task and call. Anything missing or inconsistent is an [McpException].
+ * phone's task and call, and where the screen is when `_meta` says it ([screenIn]). Anything missing or
+ * inconsistent is an [McpException].
  */
 internal suspend fun restored(
     result: CallToolResult,
@@ -116,12 +119,53 @@ internal suspend fun restored(
                 is ContentBlock.Image -> image(block, store)
             }
         }
+    val screen = result.meta[CallToolResult.SCREEN]?.let { screenIn(it, content) }
     val details =
         buildJsonObject {
             put(PHONE_TASK, task)
             put(PHONE_CALL, call)
+            screen?.let {
+                it.snapshot?.let { snapshot -> put(ToolResult.SCREEN, snapshot) }
+                put(ToolResult.SCREEN_PART, it.part)
+                put(ToolResult.SCREEN_FORM, it.form.value)
+            }
         }
     return ToolResult(status, content, details)
+}
+
+/** Where a result's screen is: the text at [part] of its content, holding [form], of [snapshot]. */
+private class Screen(
+    val snapshot: String?,
+    val part: Int,
+    val form: ScreenForm,
+)
+
+/**
+ * The screen [meta] (`_meta.dev.phoneagent/screen`) places in [content], as core's result requires
+ * it: the index of a text, a form core knows, and a snapshot id with a page or a diff and none with
+ * a note. Anything else is an [McpException] that quotes none of the result.
+ */
+private fun screenIn(
+    meta: JsonElement,
+    content: List<Part>,
+): Screen {
+    val screen = meta as? JsonObject ?: broken("the result's screen is not an object")
+    val part =
+        (screen[CallToolResult.SCREEN_PART] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+            ?: broken("the result's screen names no part")
+    if (content.getOrNull(part) !is Part.Text) broken("the result's screen part $part is not a text of it")
+    val form =
+        screen[CallToolResult.SCREEN_FORM].text()?.let(ScreenForm::of)
+            ?: broken("the result's screen holds no form the computer knows")
+    val snapshot =
+        screen[CallToolResult.SCREEN_SNAPSHOT]?.let {
+            it.text()
+                ?: broken("the result's screen snapshot is not a string")
+        }
+    if ((form == ScreenForm.NOTE) != (snapshot == null)) {
+        broken("the result's screen has a snapshot with a note, or none with a page or a diff")
+    }
+    return Screen(snapshot, part, form)
 }
 
 private suspend fun image(

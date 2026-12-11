@@ -4,9 +4,12 @@ import dev.phoneagent.core.ids.BlobRef
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.CallToolResult
 import dev.phoneagent.core.protocol.ContentBlock
+import dev.phoneagent.core.tool.ScreenForm
+import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.mcp.McpException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -99,6 +102,70 @@ class RestoredTest {
             },
         )
         assertNull(result.screenPart)
+    }
+
+    /** A result of [texts] whose `_meta` says where its screen is: [screen], `null` for nowhere. */
+    private fun shown(
+        screen: JsonElement?,
+        vararg texts: String,
+    ): CallToolResult {
+        val meta = JsonObject(meta() + listOfNotNull(screen?.let { CallToolResult.SCREEN to it }))
+        return CallToolResult(texts.map(ContentBlock::Text), false, meta)
+    }
+
+    private fun screen(
+        part: Any?,
+        form: String?,
+        snapshot: Any? = null,
+    ): JsonObject =
+        buildJsonObject {
+            when (part) {
+                is Int -> put(CallToolResult.SCREEN_PART, part)
+                is String -> put(CallToolResult.SCREEN_PART, part)
+                is Double -> put(CallToolResult.SCREEN_PART, part)
+            }
+            form?.let { put(CallToolResult.SCREEN_FORM, it) }
+            when (snapshot) {
+                is String -> put(CallToolResult.SCREEN_SNAPSHOT, snapshot)
+                is Int -> put(CallToolResult.SCREEN_SNAPSHOT, snapshot)
+            }
+        }
+
+    @Test
+    fun `where the screen is comes back in details, as the phone's record has it`() {
+        val page = restore(shown(screen(1, "page", "s-3"), "已点按", "【页面】设置"))
+        assertEquals(listOf<Any?>(1, ScreenForm.PAGE), listOf(page.screenPart, page.screenForm))
+        assertEquals("s-3", page.details!![ToolResult.SCREEN]!!.jsonPrimitive.content)
+        assertEquals("pc-1", page.details!![PHONE_TASK]!!.jsonPrimitive.content)
+        val diff = restore(shown(screen(0, "diff", "s-4"), "【变化】"))
+        assertEquals(ScreenForm.DIFF, diff.screenForm)
+        val note = restore(shown(screen(0, "note"), "屏幕没变"))
+        assertEquals(listOf<Any?>(0, ScreenForm.NOTE), listOf(note.screenPart, note.screenForm))
+        assertNull(note.details!![ToolResult.SCREEN])
+        assertNull(restore(shown(null, "好")).screenForm)
+    }
+
+    @Test
+    fun `a screen that does not fit the result is broken, without its text`() {
+        val cells =
+            listOf(
+                JsonPrimitive("page"),
+                screen(null, "page", "s-1"),
+                screen("0", "page", "s-1"),
+                screen(0.5, "page", "s-1"),
+                screen(1, "page", "s-1"),
+                screen(-1, "page", "s-1"),
+                screen(0, null, "s-1"),
+                screen(0, "frame", "s-1"),
+                screen(0, "page"),
+                screen(0, "note", "s-1"),
+                screen(0, "page", 7),
+            )
+        for (cell in cells) {
+            val message = broken(shown(cell, "【页面】秘密"))
+            assertTrue("screen" in message, "$cell: $message")
+            assertTrue("秘密" !in message, "$cell: $message")
+        }
     }
 
     @Test
