@@ -38,6 +38,9 @@ private const val DEADLINE_MS = 12_000L
 /** How long the blocked call of the extra read takes, well past the deadline. */
 private const val BLOCKED_MS = 15_000L
 
+/** By when a tap with nothing blocked has returned, on the virtual clock: well past its [DEADLINE_MS]. */
+private const val TAP_WITHIN_MS = 30_000L
+
 /**
  * The extra read after a tap is made off the action: when one of its blocking accessibility calls
  * does not return (here a window query that takes [BLOCKED_MS], the virtual clock moving on while
@@ -232,7 +235,10 @@ class AbandonedLateReadTest {
             assertEquals(SnapshotId("s3"), first.after?.id)
 
             withTimeout(BLOCKED_MS) { returned.await() }
-            val second = port.tapClose(requireNotNull(first.after))
+            // Its place kept, the next tap would wait for it for good: it fails here, not on the cell's limit.
+            val tapped = withTimeoutOrNull(TAP_WITHIN_MS) { port.tapClose(requireNotNull(first.after)) }
+            assertNotNull("its place is back", tapped)
+            val second = requireNotNull(tapped)
 
             assertEquals(
                 "late wait: a window changed; the second read ${second.after?.id} returned",

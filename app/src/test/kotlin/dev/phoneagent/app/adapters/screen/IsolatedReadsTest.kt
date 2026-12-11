@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -24,6 +25,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /** How long a cell waits for a read that should be made at once; it fails, not hangs, past it. */
 private const val AT_ONCE_MS = 1_000L
+
+/** What a read of the test's own throws: no exception the coroutines library makes or wraps. */
+private class ReadFailed(
+    message: String,
+) : Exception(message)
 
 /**
  * [IsolatedReads] holds one place for a read: taken by the caller before the read is started, given
@@ -142,5 +148,28 @@ class IsolatedReadsTest {
             assertFalse("not cancelled by the closed scope", read.isCancelled)
             assertEquals(1, ran)
             assertSame(found, read.await())
+        }
+
+    @Test
+    fun aReadThatThrowsGivesItsPlaceBackAndItsCallerGetsWhatItThrew() =
+        runTest(timeout = 10.seconds) {
+            val reads = reads()
+            val thrown = thrownAtOnce { reads.read<Capture> { throw ReadFailed("no window") } }
+
+            assertTrue("what the read threw, not another exception: $thrown", thrown is ReadFailed)
+            assertEquals("no window", thrown?.message)
+            assertSame("its place is back", found, withTimeoutOrNull(AT_ONCE_MS) { reads.read { found } })
+        }
+
+    /**
+     * What [block] threw, once the work due now is done (`null` if it returned); it fails if [block]
+     * has not ended by then. Run in a scope of its own, so what it throws is not thrown into the test.
+     */
+    private suspend fun TestScope.thrownAtOnce(block: suspend () -> Any?): Throwable? =
+        supervisorScope {
+            val running = async { block() }
+            runCurrent()
+            assertTrue("ended at once", running.isCompleted)
+            running.getCompletionExceptionOrNull()
         }
 }
