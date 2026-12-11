@@ -24,6 +24,25 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- BrowserPages: the browsers (apps that open both https and http links) and their Custom Tabs
+         services. QUERY_ALL_PACKAGES already shows them; these keep ChatGPT sign-in working without
+         it. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <!-- Model providers ("test and save", and tasks from B on). The built-in adb client
          (phase1-architecture §7.1 ④) also needs it: it talks to this device's adbd over loopback
          and finds its port by mDNS, and sockets need INTERNET even for loopback. -->

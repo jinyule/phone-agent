@@ -179,12 +179,18 @@ class PlanErrorsTest {
                 """{"message":"m","code":"x"}""" to BodyShape.OTHER,
                 """[{"error":{"message":"m"}}]""" to BodyShape.OTHER,
                 "<html>Bad gateway</html>" to BodyShape.OTHER,
+                // A bare word kotlinx reads as a literal: the body is text, whatever object holds it.
+                "Unauthorized" to BodyShape.OTHER,
+                """{"detail":plain_word}""" to BodyShape.OTHER,
+                """{"error":{"type":"x","code":"c1","note":plain_word}}""" to BodyShape.OTHER,
                 "" to BodyShape.EMPTY,
                 "  \n " to BodyShape.EMPTY,
             )
         for ((text, shape) in shapes) {
             val seen = http(502, text).diagnostic
             if (seen?.status != 502 || seen.body != shape) mismatches += "'$text': $seen, expected $shape"
+            val parsed = ProviderError.parse(text, Redactor.SHAPES_ONLY).body
+            if (parsed != shape) mismatches += "'$text' parsed: $parsed, expected $shape"
         }
         assertEquals(emptyList<String>(), mismatches)
     }

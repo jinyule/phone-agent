@@ -63,6 +63,7 @@ class ModelServicesTest {
         val noBackupDir = lazy { noBackup }
         val made = ModelServices(filesDir, noBackupDir, cipher)
         made.credentials
+        made.chatGptVault
         made.state.value
         assertFalse(filesDir.isInitialized())
         assertFalse(noBackupDir.isInitialized())
@@ -333,7 +334,7 @@ class ModelServicesTest {
                     aad: ByteArray,
                 ): ByteArray {
                     opens++
-                    if (opens == 1) throw CipherUnreadable(null)
+                    if (opens == 1) throw CipherUnreadable(null, permanent = false)
                     return cipher.open(sealed, aad)
                 }
             }

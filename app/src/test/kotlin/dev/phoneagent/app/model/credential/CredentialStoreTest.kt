@@ -75,6 +75,15 @@ class CredentialStoreTest {
     }
 
     @Test
+    fun aKeystoreThatFailsForNowReadsAsUnreadableAndKeepsTheKey() {
+        store.put(ref, KEY)
+        cipher.openFailure = java.security.KeyStoreException()
+        assertUnreadable(ref)
+        cipher.openFailure = null
+        assertEquals(KEY, secret(Credential.ApiKey(ref)))
+    }
+
+    @Test
     fun aTamperedFileReadsAsUnreadable() {
         store.put(ref, KEY)
         val file = onlyFile()

@@ -1,0 +1,322 @@
+package dev.phoneagent.app.model.credential
+
+import android.os.Build
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.model.SecretRef
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.IOException
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(AndroidJUnit4::class)
+class KeystoreCipherTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val slot = SoftwareSlot()
+    private val cipher = KeystoreCipher(ALIAS, slot)
+    private val dir by lazy { temp.newFolder("chatgpt") }
+    private val vault by lazy { ChatGptVaultFiles(dir, cipher) }
+    private val ref = SecretRef("chatgpt-1")
+
+    private fun store() = vault.store(ref, RECORD.toByteArray(Charsets.UTF_8))
+
+    // Asserted before use, so a wrong outcome fails an assertion rather than a cast.
+    private fun loadedText(): String {
+        val read = vault.load(ref)
+        assertTrue("$read", read is VaultRead.Record)
+        return String((read as VaultRead.Record).bytes, Charsets.UTF_8)
+    }
+
+    /** What [vault] reads while the key lookup throws [failure]; the record must read again after. */
+    private fun readDuringLookupFailure(failure: Exception): Result<VaultRead> {
+        store()
+        slot.lookupFailure = failure
+        val during = runCatching { vault.load(ref) }
+        slot.lookupFailure = null
+        assertEquals(RECORD, loadedText())
+        return during
+    }
+
+    @Test
+    fun aSealedSecretOpensUnderOneKeyAndAWrongAadOrTagIsPermanent() {
+        val sealed = cipher.seal(byteArrayOf(1, 2, 3), AAD)
+        val again = cipher.seal(byteArrayOf(4), AAD)
+        val tampered = Sealed(sealed.iv, sealed.ciphertext.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() })
+
+        assertEquals(listOf<Byte>(1, 2, 3), cipher.open(sealed, AAD).toList())
+        assertEquals(listOf<Byte>(4), cipher.open(again, AAD).toList())
+        assertEquals(1, slot.creates)
+        assertEquals(Result.success(true), runCatching { unreadable { cipher.open(sealed, OTHER_AAD) }.permanent })
+        assertEquals(Result.success(true), runCatching { unreadable { cipher.open(tampered, AAD) }.permanent })
+    }
+
+    @Test
+    fun twoFirstSealsUnderOneAliasMakeOneKeyAndBothOpen() {
+        val sealers = ConcurrentHashMap.newKeySet<Thread>()
+        val creating = ConcurrentHashMap.newKeySet<Thread>()
+        val done = ConcurrentHashMap.newKeySet<Thread>()
+        // Both seals have looked the key up and found none before either goes on.
+        val bothLookedUp = CyclicBarrier(2)
+        val lookups = AtomicInteger()
+        slot.afterLookup = { if (lookups.incrementAndGet() <= 2) bothLookedUp.await(WAIT_SECONDS, TimeUnit.SECONDS) }
+        // A key is made only once the other seal waits for the lock, makes a key too, or is done:
+        // without the lock, both seals make one.
+        slot.beforeCreate = {
+            creating += Thread.currentThread()
+            awaitOthers(sealers) { it.state == Thread.State.BLOCKED || it in creating || it in done }
+        }
+        val another = KeystoreCipher(ALIAS, slot)
+        val pool = Executors.newFixedThreadPool(2)
+        val sealed =
+            try {
+                listOf(cipher, another)
+                    .mapIndexed { i, sealer ->
+                        pool.submit<Sealed> {
+                            sealers += Thread.currentThread()
+                            try {
+                                sealer.seal(byteArrayOf(i.toByte()), AAD)
+                            } finally {
+                                done += Thread.currentThread()
+                            }
+                        }
+                    }.map { it.get(WAIT_SECONDS, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+        slot.afterLookup = {}
+        slot.beforeCreate = {}
+
+        assertEquals(1, slot.creates)
+        assertEquals(
+            listOf(listOf<Byte>(0), listOf<Byte>(1)),
+            sealed.map { runCatching { cipher.open(it, AAD).toList() }.getOrNull() },
+        )
+    }
+
+    /** Returns once every thread in [threads] but this one is [stopped]. */
+    private fun awaitOthers(
+        threads: Set<Thread>,
+        stopped: (Thread) -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (!threads.all { it === Thread.currentThread() || stopped(it) }) {
+            check(System.nanoTime() < deadline) { "the other seal never stopped" }
+            Thread.onSpinWait()
+        }
+    }
+
+    @Test
+    fun aKeystoreServiceThatIsNotRunningLeavesTheRecordForLater() {
+        val read = readDuringLookupFailure(IllegalStateException("Could not connect to Keystore service"))
+
+        assertEquals(Result.success(unavailable("java.lang.IllegalStateException")), read)
+    }
+
+    @Test
+    @Config(sdk = [30, 33, 36])
+    fun aMissingServiceIsRecognizedOnlyWhereThatApiFailsOnIt() {
+        val frames =
+            listOf(
+                KEYSTORE1 to "contains",
+                KEYSTORE1 to "delete2",
+                KEYSTORE1 to "begin",
+                KEYSTORE1 to "generateKeyInternal",
+                KEYSTORE1 to "get",
+                KEYSTORE2 to "getService",
+                KEYSTORE2 to "getKeyEntry",
+            )
+        val expected =
+            when (Build.VERSION.SDK_INT) {
+                Build.VERSION_CODES.R -> {
+                    setOf(
+                        "contains",
+                        "delete2",
+                        "begin",
+                    ).map { "$KEYSTORE1.$it" }.toSet()
+                }
+
+                Build.VERSION_CODES.TIRAMISU -> {
+                    setOf("$KEYSTORE2.getService")
+                }
+
+                else -> {
+                    emptySet()
+                }
+            }
+
+        val unavailable =
+            frames.associate { (className, method) ->
+                val npe = frameworkNullPointer(className, method)
+                val read = readDuringLookupFailure(npe)
+                "$className.$method" to (if (read.exceptionOrNull() === npe) "thrown" else "${read.getOrNull()}")
+            }
+
+        val forNow = "${unavailable("java.lang.NullPointerException")}"
+        assertEquals(
+            frames.associate { (className, method) ->
+                "$className.$method".let { it to if (it in expected) forNow else "thrown" }
+            },
+            unavailable,
+        )
+    }
+
+    @Test
+    @Config(sdk = [30, 33])
+    fun aNullPointerOfAnyoneElseIsNoMissingServiceAndPassesOn() {
+        val bug = NullPointerException("synthetic bug")
+        val read = readDuringLookupFailure(bug)
+        val newer = "newer".toByteArray()
+        slot.lookupFailure = bug
+        val stored = runCatching { vault.store(ref, newer) }
+        slot.lookupFailure = null
+
+        assertSame(bug, read.exceptionOrNull())
+        assertSame(bug, stored.exceptionOrNull())
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loadedText())
+    }
+
+    @Test
+    @Config(sdk = [30, 33, 36])
+    fun aServiceThatIsNotRunningFailsASealAsAKeystoreFailureAndKeepsTheOldRecord() {
+        store()
+        val newer = "newer".toByteArray()
+        slot.lookupFailure = serviceNotRunning("contains")
+        val stored = runCatching { vault.store(ref, newer) }
+        slot.lookupFailure = null
+        // A first seal, which creates the key.
+        val fresh = SoftwareSlot().apply { beforeCreate = { throw serviceNotRunning("delete2") } }
+        val created = runCatching { KeystoreCipher(ALIAS, fresh).seal(byteArrayOf(1), AAD) }
+
+        assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loadedText())
+        assertEquals(ProviderException::class.java, created.exceptionOrNull()?.javaClass)
+        assertEquals(0, fresh.creates)
+    }
+
+    /** What this API version throws for a Keystore service that is not running, at [keystore1Call] on API 30. */
+    private fun serviceNotRunning(keystore1Call: String): RuntimeException =
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
+                IllegalStateException("Could not connect to Keystore service")
+            }
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                frameworkNullPointer(KEYSTORE2, "getService")
+            }
+
+            else -> {
+                frameworkNullPointer(KEYSTORE1, keystore1Call)
+            }
+        }
+
+    /** A NullPointerException thrown in [className].[method], as the framework throws one. */
+    private fun frameworkNullPointer(
+        className: String,
+        method: String,
+    ): NullPointerException =
+        NullPointerException("synthetic null service").apply {
+            stackTrace = arrayOf(StackTraceElement(className, method, "Synthetic.java", 1)) + stackTrace
+        }
+
+    @Test
+    fun aKeystoreSystemErrorAtLookupLeavesTheRecordForLater() {
+        val read = readDuringLookupFailure(wrapped(UnrecoverableKeyException("lookup refused"), "SYSTEM_ERROR"))
+
+        assertEquals(Result.success(unavailable("java.security.UnrecoverableKeyException")), read)
+    }
+
+    @Test
+    fun aKeystoreInternalFailureAtLookupLeavesTheRecordForLater() {
+        val read = readDuringLookupFailure(ProviderException("lookup failed"))
+
+        assertEquals(Result.success(unavailable("java.security.ProviderException")), read)
+    }
+
+    @Test
+    fun aKeyTheKeystoreReportsCorruptedAtLookupIsLost() {
+        val read = readDuringLookupFailure(wrapped(UnrecoverableKeyException("lookup refused"), "VALUE_CORRUPTED"))
+
+        assertTrue("$read", read.getOrNull() is VaultRead.Lost)
+    }
+
+    @Test
+    fun aMissingKeyIsLost() {
+        store()
+        slot.delete()
+
+        assertEquals(Result.success(true), runCatching { vault.load(ref) is VaultRead.Lost })
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun aMissingKeyIsLostFromApi31() {
+        store()
+        slot.delete()
+
+        assertEquals(Result.success(true), runCatching { vault.load(ref) is VaultRead.Lost })
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun aMissingKeyOnApi30MayBeAKeystoreFailureSoTheRecordStays() {
+        store()
+        val key = slot.current
+        // API 30's Keystore answers "no key" when it could not be reached, too.
+        slot.delete()
+        val read = runCatching { vault.load(ref) }
+        slot.current = key
+
+        assertEquals(Result.success(true), read.map { it is VaultRead.Unavailable })
+        assertEquals(RECORD, loadedText())
+    }
+
+    @Test
+    fun deleteDeletesTheKey() {
+        cipher.seal(byteArrayOf(1), AAD)
+        cipher.delete()
+
+        assertEquals(null, slot.current)
+        assertEquals(ALIAS, cipher.alias)
+    }
+
+    private fun unreadable(open: () -> ByteArray): CipherUnreadable =
+        try {
+            open()
+            throw AssertionError("opened")
+        } catch (expected: CipherUnreadable) {
+            expected
+        }
+
+    private fun unavailable(causeClass: String): VaultRead =
+        VaultRead.Unavailable("stored secret cannot be decrypted for now ($causeClass)")
+
+    private fun wrapped(
+        outer: Exception,
+        code: String,
+    ): Exception = outer.apply { initCause(keystoreError(code)) }
+
+    private companion object {
+        const val ALIAS = "phoneagent.test"
+        const val KEYSTORE1 = "android.security.KeyStore"
+        const val KEYSTORE2 = "android.security.KeyStore2"
+        const val WAIT_SECONDS = 20L
+        const val RECORD = "synthetic sign-in record"
+        val AAD = "aad".toByteArray()
+        val OTHER_AAD = "other".toByteArray()
+    }
+}

@@ -38,7 +38,7 @@ import java.security.MessageDigest
  */
 internal class CredentialStore(
     private val directory: Lazy<File>,
-    private val cipher: SecretCipher,
+    val cipher: SecretCipher,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : CredentialResolver {
     /** A store in [dir], which is already known. */

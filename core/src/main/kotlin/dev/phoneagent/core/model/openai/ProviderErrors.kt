@@ -45,8 +45,9 @@ internal data class ProviderError(
          * Parses an error body, read with the request's secrets masked in their exact forms
          * ([HttpReply.maskedText]). It is parsed before anything else is masked, so what the server
          * wrote is checked decoded ([of]); a body that is not JSON (a bare literal that is no JSON
-         * value included, [holdsBareText]) becomes its own message as [Redactor.quote] shows it, and
-         * JSON that is not an error object as [whole] shows it.
+         * value included, [holdsBareText]) becomes its own message as [Redactor.quote] shows it, with
+         * no code and the shape [BodyShape.OTHER] whatever object holds the literal, and JSON that is not
+         * an error object as [whole] shows it.
          */
         fun parse(
             body: String,
@@ -64,13 +65,15 @@ internal data class ProviderError(
                 }
             // Gemini's compatibility layer wraps the error object in an array.
             val obj = (if (root is JsonArray) root.firstOrNull() else root) as? JsonObject
+            val bare = root.holdsBareText()
             val parsed =
                 when {
-                    root.holdsBareText() -> ProviderError(redactor.quote(clean.trim()), null, null, null)
+                    bare -> ProviderError(redactor.quote(clean.trim()), null, null, null)
                     obj != null -> of(obj, redactor)
                     else -> ProviderError(whole(root, redactor), null, null, null)
                 }
-            return parsed.copy(body = shapeOf(root))
+            // A bare literal makes the whole body text, whatever object holds it.
+            return parsed.copy(body = if (bare) BodyShape.OTHER else shapeOf(root))
         }
 
         /** What a parsed body held: an error object, an admission `detail`, or something else. */
