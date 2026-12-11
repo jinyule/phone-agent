@@ -42,7 +42,8 @@ public enum class SurfaceKind {
  * @property id unique within the task; the screen format prints it (`screen s12`).
  * @property surface the display observed.
  * @property pkg foreground package, or `null` when the window has none (e.g. a system overlay).
- * @property activity foreground activity class, or `null` when unknown.
+ * @property activity the activity of the window [pkg] comes from, by that window's own
+ *   window-state change, or `null` when unknown.
  * @property elements accessibility elements in reading order; refs are unique within the snapshot.
  * @property ocr text found by OCR that the tree lacks; `null` = OCR not run, empty = ran and found nothing new.
  * @property quality how much the tree can be trusted; decides whether a frame is attached.
@@ -57,6 +58,13 @@ public enum class SurfaceKind {
  *   the port; `null` when the port does not know, and then the policy judges swipes by its own
  *   bounds ([PressRules]). Metadata the screen format does not print; left out of the encoding
  *   when `null`, so a log without it reads as `null`.
+ * @property packageActivity the activity of [pkg]'s latest window-state change on this display,
+ *   whichever window it came from, filled in by the port; `null` when it is [activity] or there is
+ *   none. [activity] is the top window's own, `null` when that window said none (a dialog or a
+ *   popup over an activity, one whose own change was not seen): this is what such a window may
+ *   belong to. For the policy alone, which reads both: the screen format does not print it, the
+ *   fingerprint does not digest it, and it is not in a model request. Left out of the encoding when
+ *   `null`, so a log without it reads as `null`.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -72,6 +80,7 @@ public data class ScreenSnapshot(
     val fingerprint: String,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val detail: SnapshotDetail = SnapshotDetail.BRIEF,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val touch: TouchSurface? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val packageActivity: String? = null,
 ) {
     init {
         val duplicate =

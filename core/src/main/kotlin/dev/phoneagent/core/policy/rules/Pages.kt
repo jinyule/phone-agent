@@ -99,9 +99,9 @@ internal class SettingsPages(
     private val pages: Pages,
 ) {
     /**
-     * A sensitive settings page (accessibility, developer options …), told by its activity or by
-     * any title candidate: a short text in the top band that is not part of a control, from the
-     * tree or from OCR.
+     * A sensitive settings page (accessibility, developer options …), told by its activity (either
+     * one, see [activityHas]) or by any title candidate: a short text in the top band that is not
+     * part of a control, from the tree or from OCR.
      */
     fun isSensitive(screen: ScreenSnapshot): Boolean =
         screen.pkg == Pages.SETTINGS &&
@@ -116,7 +116,7 @@ internal class SettingsPages(
     /**
      * A settings page of one app where it can be stopped, cleared, disabled or uninstalled: its
      * app info page, its storage page, and the dialogs they open ("要删除应用数据吗？"); told by
-     * the activity or by any short text on the screen.
+     * the activity (either one, see [activityHas]) or by any short text on the screen.
      */
     fun isAppDetails(screen: ScreenSnapshot): Boolean =
         screen.pkg == Pages.SETTINGS &&
@@ -154,13 +154,18 @@ internal class SettingsPages(
             .filter { it.length <= tuning.shortText }
     }
 
+    /**
+     * Whether [ScreenSnapshot.activity] or [ScreenSnapshot.packageActivity] holds one of
+     * [fragments]: a window without an activity of its own may be a dialog over that page.
+     */
     private fun activityHas(
         screen: ScreenSnapshot,
         fragments: List<String>,
-    ): Boolean {
-        val activity = screen.activity.orEmpty().lowercase(Locale.ROOT)
-        return fragments.any { it in activity }
-    }
+    ): Boolean =
+        listOfNotNull(screen.activity, screen.packageActivity).any { name ->
+            val activity = name.lowercase(Locale.ROOT)
+            fragments.any { it in activity }
+        }
 
     private fun manages(text: String): Boolean = Text.compact(text).let { t -> MANAGEMENT.any { it in t } }
 

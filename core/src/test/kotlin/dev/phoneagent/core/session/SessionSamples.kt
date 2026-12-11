@@ -332,7 +332,7 @@ object SessionSamples {
             PolicyRejudged(
                 call,
                 beforeStart.size.toLong(),
-                snapshot.copy(id = SnapshotId("s3")),
+                snapshot.copy(id = SnapshotId("s3"), packageActivity = "com.example.chat.ProfileActivity"),
                 TouchMatch.DIGITS_ONLY,
                 ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),
                 Verdict.Confirm(card),
