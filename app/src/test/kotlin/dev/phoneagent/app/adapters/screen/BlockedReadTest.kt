@@ -271,4 +271,22 @@ class BlockedReadTest {
             awaitReturned()
             assertEquals("the read back is not registered", SnapshotId("s2"), port.snapshot().id)
         }
+
+    @Test
+    fun aFrameBlockedInItsLookAtTheWindowsEndsWhenItsCallerStopsWaiting() =
+        runTest(timeout = 10.seconds) {
+            host.takeWindowShot = { Screenshot.Secure }
+            val port = mainPort(host, system)
+            blockWindowQuery()
+            val start = currentTime
+
+            val frame = withTimeoutOrNull(CALLER_MS) { port.frame() }
+
+            assertNull(frame)
+            assertEquals("the caller's wait, not the blocked call", CALLER_MS, currentTime - start)
+            awaitReturned()
+            assertEquals("no window captured by the look given up", emptyList<Int>(), host.windowShots)
+            assertNull("the next frame looks at the top window", port.frame())
+            assertEquals(listOf(1), host.windowShots)
+        }
 }

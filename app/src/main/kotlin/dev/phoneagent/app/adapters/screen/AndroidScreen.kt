@@ -59,11 +59,12 @@ import kotlin.time.TimeSource
  *
  * Calls are serialized by the caller (ScreenPort contract). Every read of the display (a
  * snapshot, the read before an action or a launch and its read back, the extra read after a tap
- * or ENTER) is made in the port's own scope ([IsolatedReads]), which [close] cancels: a call whose
- * caller stops waiting (a timeout, a stop) ends then, also while a blocking call of the read has
- * not returned, and that read registers nothing; the port's next read waits for it to end. Other
- * blocking calls an action makes between its reads (a look at the windows just before a touch,
- * at the focused field before ENTER) are made in the call and hold it until they return.
+ * or ENTER, the look at the windows before a frame) is made in the port's own scope
+ * ([IsolatedReads]), which [close] cancels: a call whose caller stops waiting (a timeout, a stop)
+ * ends then, also while a blocking call of the read has not returned, and that read registers
+ * nothing; the port's next read waits for it to end. Other blocking calls an action makes between
+ * its reads (a look at the windows just before a touch, at the focused field before ENTER) are
+ * made in the call and hold it until they return.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -272,7 +273,9 @@ internal class AndroidScreen(
             val host = host()
             geometry(host)
             val waitMs = options.timings.screenshotWaitMs
-            if (parts.observer.secure.probe(host, host.windowsOn(displayId))) return@withContext null
+            // The look at the windows is made off the call, as a read is ([IsolatedReads]).
+            val top = parts.reads.read { ScreenReader.topApp(host.windowsOn(displayId))?.first?.id }
+            if (parts.observer.secure.probe(host, top)) return@withContext null
             // Set-of-Mark boxes arrive with OCR in M3; until then no box is placed and the frame
             // says som = false, as ScreenPort.frame has it for boxes that cannot be placed.
             when (val shot = screenshotWithin(waitMs) { host.screenshot(displayId) } ?: TIMED_OUT) {
