@@ -21,6 +21,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLog
 import kotlin.time.Duration.Companion.seconds
 
 /** How long a cell waits for a read that should be made at once; it fails, not hangs, past it. */
@@ -35,7 +36,8 @@ private class ReadFailed(
  * [IsolatedReads] holds one place for a read: taken by the caller before the read is started, given
  * back once the read ended however it ended, cancelled before it ran included; while it is taken
  * the next read waits for it, and that wait ends with its caller. Once closed, a read is made in
- * the caller. A read asked for inside a read fails at once.
+ * the caller. A read asked for inside a read fails at once. A wait for a read given up, and that
+ * read's end, are logged.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -174,6 +176,29 @@ class IsolatedReadsTest {
             assertSame("the place is back", found, withTimeoutOrNull(AT_ONCE_MS) { reads.read { found } })
         }
 
+    @Test
+    fun aWaitForAReadGivenUpAndThatReadsEndAreLoggedAndNothingElse() =
+        runTest(timeout = 10.seconds) {
+            val reads = reads()
+            assertSame(found, reads.read { found })
+            val gate = CompletableDeferred<Unit>()
+            val given = launch { reads.read { withContext(NonCancellable) { gate.await() }.let { found } } }
+            runCurrent()
+            given.cancel()
+            runCurrent()
+            assertEquals("a read made or given up logs nothing", emptyList<String>(), logs())
+
+            val next = async { reads.read { found } }
+            runCurrent()
+            assertEquals(listOf("a read waits for a read given up to end"), logs())
+            gate.complete(Unit)
+            runCurrent()
+
+            assertSame(found, next.await())
+            assertEquals(2, logs().size)
+            assertTrue(logs()[1], logs()[1].matches(Regex("a read given up ended after \\d+ ms")))
+        }
+
     /**
      * What [block] threw, once the work due now is done (`null` if it returned); it fails if [block]
      * has not ended by then. Run in a scope of its own, so what it throws is not thrown into the test.
@@ -185,4 +210,6 @@ class IsolatedReadsTest {
             assertTrue("ended at once", running.isCompleted)
             running.getCompletionExceptionOrNull()
         }
+
+    private fun logs(): List<String> = ShadowLog.getLogsForTag(AndroidScreen.TAG).map { it.msg }
 }

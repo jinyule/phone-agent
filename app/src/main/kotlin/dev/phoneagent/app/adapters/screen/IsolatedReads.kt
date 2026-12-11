@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.screen
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,10 +13,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.time.TimeSource
 
 /**
  * Where the port's reads of the display are made ([read]): in the port's own scope, not in the
@@ -59,6 +62,9 @@ internal class IsolatedReads(
      * caller, as no read can be started in the port's scope any more (no call is made then:
      * the port is closed once its last call returned).
      *
+     * A wait for the place, which in the port's serial calls only a read given up holds, and the
+     * end of a read given up, with how long it ran, are written to logcat ([AndroidScreen.TAG]).
+     *
      * A read is never made inside a read: it would wait for its own place for good. Asked for
      * inside one ([block] of any [read]), it fails at once ([IllegalStateException]).
      */
@@ -66,18 +72,31 @@ internal class IsolatedReads(
     suspend fun <T> read(block: suspend () -> T): T {
         check(currentCoroutineContext()[InRead] == null) { "a read of the display is made inside another" }
         if (closed) return block()
-        while (!running.compareAndSet(expect = false, update = true)) running.first { !it }
+        if (!running.compareAndSet(expect = false, update = true)) {
+            Log.i(AndroidScreen.TAG, "a read waits for a read given up to end")
+            while (!running.compareAndSet(expect = false, update = true)) running.first { !it }
+        }
+        val started = TimeSource.Monotonic.markNow()
+        val givenUp = AtomicBoolean(false)
         val reading =
             scope.async(InRead()) {
                 // Cancelled after it began to run, before the read: no blocking call is made.
                 ensureActive()
                 block()
             }
-        reading.invokeOnCompletion { running.value = false }
+        reading.invokeOnCompletion {
+            running.value = false
+            if (givenUp.get()) {
+                Log.i(AndroidScreen.TAG, "a read given up ended after ${started.elapsedNow().inWholeMilliseconds} ms")
+            }
+        }
         return suspendCancellableCoroutine { waiting ->
             // A caller stopped stops the read at once, not once the caller has its turn again:
             // the read makes no blocking call after its next check.
-            waiting.invokeOnCancellation { reading.cancel() }
+            waiting.invokeOnCancellation {
+                givenUp.set(true)
+                reading.cancel()
+            }
             reading.invokeOnCompletion { cause ->
                 if (cause == null) waiting.resume(reading.getCompleted()) else waiting.resumeWithException(cause)
             }
