@@ -121,16 +121,20 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   that could not be read; and of the application windows (an app's own, its dialogs and pop-ups)
  *   whose root could not be read. Those hold no element, so for the policy they count only where
  *   no element places a send in a window (the snapshot's `partialWindows`: no sure draft field
- *   found, or the anchor's window not known): one of them may hold the draft. The other content windows
- *   whose root could not be read are left out, the system's (the notification shade, a heads-up
- *   notification, the volume panel, a system dialog): they come and go on their own and hold no
- *   draft an app sends; a touch on one is refused all the same ([TouchWindow.tree]). Kept apart
- *   from [TouchWindow.tree]: a window walked in part was walked, and its elements the read did get
- *   are paired as any other's, and pressed by ref through the node action of the element that
- *   takes the press; no touch checked as a press ([PointCheck]) is made on it: a tap at a point, a
- *   swipe that presses where it starts, the touch at the center of a press by ref no element takes
- *   (a long press of a control that takes only clicks). A swipe that does not press, and the
- *   port's own swipe for a scroll, are made on it as on any window.
+ *   found, or the anchor's window not known): one of them may hold the draft. The other content
+ *   windows whose root could not be read are left out, those accessibility reports as TYPE_SYSTEM:
+ *   the system's (the notification shade, a heads-up notification, the volume panel, a system
+ *   dialog), which come and go on their own and hold no draft an app sends, and other apps'
+ *   overlays, where no page is known to hold a draft whose send is in another window; a touch on
+ *   one is refused all the same ([TouchWindow.tree]). That holds for a root not read only: a
+ *   TYPE_SYSTEM window walked in part counts as any other, so with no sure draft field found it
+ *   leaves a send unbound at every level, on the main display mostly (policy-rules.md §6.5).
+ *   Kept apart from [TouchWindow.tree]: a window walked in part was walked, and its elements the
+ *   read did get are paired as any other's, and pressed by ref through the node action of the
+ *   element that takes the press; no touch checked as a press ([PointCheck]) is made on it: a tap
+ *   at a point, a swipe that presses where it starts, the touch at the center of a press by ref no
+ *   element takes (a long press of a control that takes only clicks). A swipe that does not press,
+ *   and the port's own swipe for a scroll, are made on it as on any window.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
