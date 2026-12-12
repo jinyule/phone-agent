@@ -5,6 +5,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +22,7 @@ import mockwebserver3.RecordedRequest
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * An OpenAI-compatible Chat Completions server on loopback for "test and save": a model listing,
@@ -68,11 +70,17 @@ internal class FakeProvider : AutoCloseable {
         /** Completes when the first trial starts waiting. */
         val arrival: Deferred<Unit> get() = first
 
-        /** The next waiting trial's model, or null if [request] ends before that trial. */
+        /**
+         * The next waiting trial's model, or null if [request] ends before that trial. Throws
+         * `TimeoutCancellationException` when neither happens within [HANG], a limit that only ends
+         * a run that hangs.
+         */
         suspend fun nextTrial(request: Job): String? =
-            select {
-                arrivals.onReceive { it }
-                request.onJoin { null }
+            withTimeout(HANG) {
+                select {
+                    arrivals.onReceive { it }
+                    request.onJoin { null }
+                }
             }
 
         /** Lets [count] trials answer, waiting ones first; by default every one from now on. */
@@ -86,6 +94,7 @@ internal class FakeProvider : AutoCloseable {
 
         private companion object {
             const val ALL = 1_000
+            val HANG = 120.seconds
         }
     }
 

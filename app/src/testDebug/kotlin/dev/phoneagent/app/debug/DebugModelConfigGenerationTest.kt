@@ -35,6 +35,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
@@ -85,17 +86,19 @@ class DebugModelConfigGenerationTest {
                     withContext(Dispatchers.IO) {
                         supervisorScope {
                             // Starting in place on I/O reaches the lock. Reading the mark without the lock
-                            // would instead refuse the task here, before the writer is let go.
+                            // would instead refuse the task here, before the writer is let go. This check
+                            // relies on the start running up to that lock without changing threads: were
+                            // it dispatched before the lock, it would not have ended here either way.
                             val starting = async(start = CoroutineStart.UNDISPATCHED) { app.start() }
                             val early = starting.isCompleted
                             write.release()
                             assertFalse("a task started, or was refused, before the count was written", early)
-                            starting.await()
+                            withTimeout(WAIT) { starting.await() }
                         }
                     }
                 } finally {
                     write.release()
-                    saving.join()
+                    withTimeout(WAIT) { saving.join() }
                 }
             }
         assertEquals(List(1 + COUNT) { NEW }, app.rateLimited(task))
@@ -112,7 +115,7 @@ class DebugModelConfigGenerationTest {
             assertTrue("the screen saved its settings", app.screenSaves(app.form(MAIN)) is SetupOutcome.Saved)
         } finally {
             write.release()
-            runBlocking { saving.join() }
+            runBlocking { withTimeout(WAIT) { saving.join() } }
         }
         assertEquals("passed", statusOf(racing))
         assertEquals(MAIN, app.savedModel())
@@ -229,7 +232,7 @@ class DebugModelConfigGenerationTest {
         } finally {
             mark.release()
             hold.release()
-            runBlocking { saving.join() }
+            runBlocking { withTimeout(WAIT) { saving.join() } }
         }
         assertEquals("passed" to false, statusOf(config) to pending(config))
     }
@@ -292,7 +295,10 @@ class DebugModelConfigGenerationTest {
         app.refusedWith(TaskUnavailableException::class.java)
     }
 
-    /** Holds a synchronous file write while the test observes the request or starts a task. */
+    /**
+     * Holds a synchronous file write while the test observes the request or starts a task. Events
+     * decide every result; [HANG] and [WAIT] only end a run that hangs.
+     */
     private class WritePause {
         private val waiting = CompletableDeferred<Unit>()
         private val released = CompletableDeferred<Unit>()
@@ -300,14 +306,16 @@ class DebugModelConfigGenerationTest {
         fun hold() =
             runBlocking {
                 waiting.complete(Unit)
-                released.await()
+                checkNotNull(withTimeoutOrNull(HANG) { released.await() }) { "the write was not let go" }
             }
 
         suspend fun await(saving: Job) {
             val reached =
-                select {
-                    waiting.onAwait { true }
-                    saving.onJoin { false }
+                withTimeout(HANG) {
+                    select {
+                        waiting.onAwait { true }
+                        saving.onJoin { false }
+                    }
                 }
             assertTrue("the write was reached before the request ended", reached)
         }
@@ -443,6 +451,7 @@ class DebugModelConfigGenerationTest {
         const val UNSAVED = "retries_unsaved"
         const val POLL_MS = 20L
         val WAIT = 20.seconds
+        val HANG = 120.seconds
     }
 }
 
