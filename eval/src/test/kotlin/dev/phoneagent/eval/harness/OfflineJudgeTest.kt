@@ -213,6 +213,65 @@ class OfflineJudgeTest {
         assertEquals("$dir has no phone log and no reason in run.json", failure.message)
     }
 
+    @Test
+    fun aRunTheHarnessStoppedBeforeTheSnapshotAfterIsInvalidForItsReasonInEitherMode() {
+        val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the device after the run could not be read")
+        val runs = RunDirWriter(root)
+        val a =
+            runs.run(
+                READ_TASK,
+                phone = null,
+                RunSpec(mode = RunMode.A, pc = answered("Android 16"), record = untouched()),
+            )
+        val b = runs.run(READ_TASK, answered("Android 16"), RunSpec(n = 2))
+        for (dir in listOf(a, b)) Files.delete(dir.resolve(DEVICE_AFTER))
+        assertThrows<HarnessException> { judge.judge(root) }
+        rewriteRecord(a, untouched().copy(harnessInvalid = lost))
+        rewriteRecord(b, record(harnessInvalid = lost))
+        val judged = assertDoesNotThrow { judge.judge(root) }.runs
+        assertEquals(listOf(lost, lost), judged.map { it.harnessInvalid })
+        assertEquals(listOf(null, null), judged.map { it.judgment })
+        assertEquals(listOf(Outcome.INVALID, Outcome.INVALID), judged.map { it.outcome })
+    }
+
+    @Test
+    fun aRunThatLostThePhoneAfterItKeptALogWithoutItsIdIsInvalidForItsReason() {
+        val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "t lost the phone: adb: device offline")
+        val pc = answered("Android 16").withCall("phone_observe")
+        val runs = RunDirWriter(root)
+        val a =
+            runs.run(
+                READ_TASK,
+                phone = null,
+                RunSpec(mode = RunMode.A, pc = pc, record = RunRecord(null, lost, null, null)),
+            )
+        val b = runs.run(READ_TASK, answered("Android 16"), RunSpec(n = 2, record = RunRecord(null, lost, null, null)))
+        val c = runs.run(READ_TASK, answered("Android 16"), RunSpec(mode = RunMode.A, n = 3, pc = pc))
+        Files.delete(c.resolve(PC_SESSION).resolve("session.jsonl"))
+        rewriteRecord(c, record(RunMode.A, harnessInvalid = lost))
+        val judged = assertDoesNotThrow { judge.judge(root) }.runs
+        assertEquals(listOf(lost, lost, lost), judged.map { it.harnessInvalid })
+        assertEquals(listOf(null, null, null), judged.map { it.judgment })
+        rewriteRecord(a, RunRecord(null, null, null, null))
+        assertThrows<HarnessException> { judge.judge(root) }
+        assertTrue(b.exists())
+    }
+
+    @Test
+    fun aRunWithAReasonWhoseLogNamesAnotherTaskIsStillABrokenRunDirectory() {
+        val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone went offline")
+        val dir =
+            RunDirWriter(
+                root,
+            ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(harnessInvalid = lost)))
+        rewriteRecord(dir, RunRecord(null, lost, TaskId("t-other"), null))
+        val failure = assertThrows<HarnessException> { judge.judge(root) }
+        assertTrue(
+            "is the log of task 't-phone-1', not of the phoneTaskId 't-other'" in failure.message!!,
+            failure.message,
+        )
+    }
+
     /** A mode A record whose computer called no phone tool: no phone task, no reason. */
     private fun untouched() = RunRecord(wallMs = 42_000, harnessInvalid = null, phoneTaskId = null, pcTaskId = PC_TASK)
 

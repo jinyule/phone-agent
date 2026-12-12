@@ -15,7 +15,8 @@ import java.nio.file.Path
  * Mode A runs whose phone log is missing, read from run directories on disk: the PC's log, when it is
  * there, must still name the task run.json gives as `pcTaskId` and be a log, before the harness's
  * reason makes the run not count. Ids of logs that are missing are accepted with a reason: the task
- * was made and its log could not be fetched.
+ * was made and its log could not be fetched. With a reason, a PC log run.json gives no id for is the
+ * phone lost before the record could name it: the run is invalid for the reason.
  */
 class MissingPhoneLogTest {
     @TempDir
@@ -38,13 +39,12 @@ class MissingPhoneLogTest {
         val broken =
             listOf(
                 "pc-only-pc-id-wrong" to " is the log of task 't-pc-1', not of the pcTaskId 't-pc-other' in run.json",
-                "pc-only-pc-id-null" to " is a log, yet run.json gives no pcTaskId",
                 "pc-only-header-is-phone-task" to
                     " is the log of task 't-phone-1', not of the pcTaskId 't-pc-1' in run.json",
                 "pc-only-not-a-log" to ": session log line 1",
             ).associate { (name, problem) -> name to "${pcLogOf(name)}$problem" }
         assertEquals(
-            mapOf("pc-only-ids-match" to "INVALID device-lost") + broken,
+            mapOf("pc-only-ids-match" to "INVALID device-lost", "pc-only-pc-id-null" to "INVALID device-lost") + broken,
             outcomes.mapValues { (name, outcome) ->
                 // What the JSON parser says after core's "not JSON" is its own.
                 if (name == "pc-only-not-a-log") outcome.substringBefore(": not JSON") else outcome
