@@ -1,0 +1,15 @@
+package dev.phoneagent.core.testing
+
+/**
+ * The package the product's policy knows the app by on a phone (`ProductConfig.ownPackages`, as
+ * the app's `productConfig` gives it). An app test pins `productConfig` to it; core's live import
+ * refuses a `live.json` that names others, since a phone's log does not say them.
+ */
+val PRODUCT_OWN_PACKAGES: Set<String> = setOf("dev.phoneagent")
+
+/**
+ * The labels the product's policy knows the app by on a phone (`ProductConfig.ownLabels`, as the
+ * app's `productConfig` gives them): its name and its accessibility service's label, in every
+ * language the app is translated to. Pinned and used as [PRODUCT_OWN_PACKAGES] is.
+ */
+val PRODUCT_OWN_LABELS: Set<String> = setOf("PhoneAgent", "PhoneAgent screen control", "PhoneAgent 屏幕控制")

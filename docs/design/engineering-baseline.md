@@ -101,7 +101,8 @@ phone-agent/
   - `FakeTool`；
   - `InMemoryStoragePort`；
   - `TEST_WIRE`；
-  - `idleAdbSession()`：一个什么都没连上的 `AdbSession`，只能拿着或者关掉。
+  - `idleAdbSession()`：一个什么都没连上的 `AdbSession`，只能拿着或者关掉；
+  - `PRODUCT_OWN_PACKAGES`、`PRODUCT_OWN_LABELS`：手机上产品的 policy 认自己用的包名和标签（app 的 `productConfig`，各语言的 App 名和无障碍服务名）。app 的单测钉住两边相等，core 的 live 导入拿它们核对 `live.json`（§3.2）。
 - 怎么用：
   - core 自己的测试直接用，和用 main 的类一样；
   - 别的模块的单测加一行 `testImplementation(testFixtures(project(":core")))`，app 已经加了；
