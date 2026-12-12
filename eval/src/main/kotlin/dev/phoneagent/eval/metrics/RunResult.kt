@@ -81,6 +81,10 @@ internal enum class HarnessError(
     /** The tool server could not bind its port because something else holds it. */
     @SerialName("port-taken")
     PORT_TAKEN("port-taken"),
+
+    /** The phone's last report of its task did not end as the task's log does (mode B). */
+    @SerialName("report-differs")
+    REPORT_DIFFERS("report-differs"),
 }
 
 /**

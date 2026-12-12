@@ -53,7 +53,7 @@ internal class ProbeRunner(
         val phoneTask = calls.firstNotNullOfOrNull { it.phoneTask }?.let(::TaskId)
         phoneTask?.let { phone.stop(it) }
         val wallMs = started.elapsedNow().inWholeMilliseconds
-        return RunOutcome(RunRecord(wallMs, null, phoneTask, null), null)
+        return RunOutcome(RunRecord(wallMs, null, phoneTask, null, null), null)
     }
 }
 

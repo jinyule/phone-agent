@@ -145,7 +145,10 @@ class ComputerModeRunnerTest {
         val (outcome, dir) = run(computer = computer(waitFor = answered))
         assertEquals(line(DebugToolServerConfirm(ConfirmMode.WAIT)), adb.lines.first())
         val record = outcome.record
-        assertEquals(RunOutcome(RunRecord(record.wallMs, null, TaskId(PHONE_TASK), record.pcTaskId), null), outcome)
+        assertEquals(
+            RunOutcome(RunRecord(record.wallMs, null, TaskId(PHONE_TASK), record.pcTaskId, null), null),
+            outcome,
+        )
         assertTrue(record.pcTaskId != null)
         assertTrue(dir.resolve("$PC_SESSION/session.jsonl").readText().contains(record.pcTaskId!!.value))
         assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())
@@ -235,7 +238,7 @@ class ComputerModeRunnerTest {
         assertTrue(client.startsWith("phoneagent-eval "), client)
         assertEquals(listOf(TaskId(PHONE_TASK)), stopped)
         assertEquals(
-            RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(PHONE_TASK), outcome.record.pcTaskId), null),
+            RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(PHONE_TASK), outcome.record.pcTaskId, null), null),
             outcome,
         )
         assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())

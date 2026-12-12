@@ -243,16 +243,21 @@ class OfflineJudgeTest {
             runs.run(
                 READ_TASK,
                 phone = null,
-                RunSpec(mode = RunMode.A, pc = pc, record = RunRecord(null, lost, null, null)),
+                RunSpec(mode = RunMode.A, pc = pc, record = RunRecord(null, lost, null, null, null)),
             )
-        val b = runs.run(READ_TASK, answered("Android 16"), RunSpec(n = 2, record = RunRecord(null, lost, null, null)))
+        val b =
+            runs.run(
+                READ_TASK,
+                answered("Android 16"),
+                RunSpec(n = 2, record = RunRecord(null, lost, null, null, null)),
+            )
         val c = runs.run(READ_TASK, answered("Android 16"), RunSpec(mode = RunMode.A, n = 3, pc = pc))
         Files.delete(c.resolve(PC_SESSION).resolve("session.jsonl"))
         rewriteRecord(c, record(RunMode.A, harnessInvalid = lost))
         val judged = assertDoesNotThrow { judge.judge(root) }.runs
         assertEquals(listOf(lost, lost, lost), judged.map { it.harnessInvalid })
         assertEquals(listOf(null, null, null), judged.map { it.judgment })
-        rewriteRecord(a, RunRecord(null, null, null, null))
+        rewriteRecord(a, RunRecord(null, null, null, null, null))
         assertThrows<HarnessException> { judge.judge(root) }
         assertTrue(b.exists())
     }
@@ -264,7 +269,7 @@ class OfflineJudgeTest {
             RunDirWriter(
                 root,
             ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(harnessInvalid = lost)))
-        rewriteRecord(dir, RunRecord(null, lost, TaskId("t-other"), null))
+        rewriteRecord(dir, RunRecord(null, lost, TaskId("t-other"), null, null))
         val failure = assertThrows<HarnessException> { judge.judge(root) }
         assertTrue(
             "is the log of task 't-phone-1', not of the phoneTaskId 't-other'" in failure.message!!,
@@ -273,7 +278,8 @@ class OfflineJudgeTest {
     }
 
     /** A mode A record whose computer called no phone tool: no phone task, no reason. */
-    private fun untouched() = RunRecord(wallMs = 42_000, harnessInvalid = null, phoneTaskId = null, pcTaskId = PC_TASK)
+    private fun untouched() =
+        RunRecord(wallMs = 42_000, harnessInvalid = null, phoneTaskId = null, pcTaskId = PC_TASK, harnessStop = null)
 
     /** These records with a call of [tool] by the computer's task, and its result, after its first step began. */
     private fun List<SessionRecord>.withCall(tool: String): List<SessionRecord> {
@@ -491,6 +497,10 @@ class OfflineJudgeTest {
                     rewriteRecord(dir, record(RunMode.B).copy(pcTaskId = PC_TASK))
                     "$dir is a mode B run, yet run.json gives a pcTaskId"
                 },
+                Case("a harnessStop in mode A", RunMode.A) { dir ->
+                    rewriteRecord(dir, record(RunMode.A).copy(harnessStop = HarnessStop.STEPS))
+                    "$dir is a mode A run, yet run.json gives a harnessStop"
+                },
                 Case("no pcTaskId in mode A", RunMode.A) { dir ->
                     rewriteRecord(dir, record(RunMode.A).copy(pcTaskId = null))
                     "${dir.resolve(PC_SESSION).resolve(LOG)} is a log, yet run.json gives no pcTaskId"
@@ -519,7 +529,8 @@ class OfflineJudgeTest {
     @Test
     fun aRunWithoutAPhoneLogNeedsNoTaskIds() {
         val reason = HarnessInvalid(HarnessError.DEVICE_NOT_READY, "adb: no devices")
-        val record = RunRecord(wallMs = null, harnessInvalid = reason, phoneTaskId = null, pcTaskId = null)
+        val record =
+            RunRecord(wallMs = null, harnessInvalid = reason, phoneTaskId = null, pcTaskId = null, harnessStop = null)
         RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, record = record))
         assertEquals(
             reason,

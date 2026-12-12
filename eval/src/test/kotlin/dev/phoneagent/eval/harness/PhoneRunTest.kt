@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /** Mode B: the phone runs the task; the harness waits, answers as the user, and cancels past a limit. */
@@ -25,7 +26,7 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.DONE, steps = 3))
             tools.next(report(TaskReport.State.DONE, steps = 3))
             val result = runner.run(task)
-            assertEquals(PhoneRunResult(PhoneEnd.ENDED, TASK, report(TaskReport.State.DONE, steps = 3)), result)
+            assertEquals(PhoneRunResult(null, TASK, report(TaskReport.State.DONE, steps = 3)), result)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, AWAIT, STATUS), tools.calls)
             assertEquals(listOf(2), answers, "answered once, after the wait that found it waiting")
         }
@@ -48,7 +49,7 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.WAITING_FOR_USER, steps = 1, waiting = TaskReport.Waiting.UNLOCK))
             tools.next(stopped(steps = 1))
             tools.next(stopped(steps = 1))
-            assertEquals(PhoneEnd.LOCKED, runner.run(task).end)
+            assertEquals(HarnessStop.UNLOCK, runner.run(task).stop)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
             assertEquals(emptyList<Int>(), answers)
         }
@@ -61,18 +62,18 @@ class PhoneRunTest {
             tools.next(stopped(steps = 6))
             tools.next(stopped(steps = 6))
             val result = runner.run(task)
-            assertEquals(PhoneEnd.LIMIT, result.end)
+            assertEquals(HarnessStop.STEPS, result.stop)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
         }
 
     @Test
-    fun `a task past the batch's requests is cancelled as over the budget`() =
+    fun `a task that used all the requests it had is cancelled, one short of them it is not`() =
         runTest {
-            tools.next(report(TaskReport.State.RUNNING, steps = 1, requests = 10))
-            tools.next(report(TaskReport.State.RUNNING, steps = 2, requests = 11))
+            tools.next(report(TaskReport.State.RUNNING, steps = 1, requests = 9))
+            tools.next(report(TaskReport.State.RUNNING, steps = 2, requests = 10))
             tools.next(stopped(steps = 2))
             tools.next(stopped(steps = 2))
-            assertEquals(PhoneEnd.OVER_BUDGET, runner.run(task).end)
+            assertEquals(HarnessStop.REQUESTS, runner.run(task).stop)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
         }
 
@@ -85,11 +86,23 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.RUNNING, steps = 1))
             tools.next(stopped(steps = 1))
             tools.next(stopped(steps = 1))
-            assertEquals(PhoneEnd.TIMED_OUT, runner.run(task).end)
+            assertEquals(HarnessStop.WALL_CLOCK, runner.run(task).stop)
             assertEquals(
                 listOf("run 打开设置 false 5", AWAIT, AWAIT, CANCEL, STATUS),
                 tools.calls,
             )
+        }
+
+    @Test
+    fun `a wait is no longer than the task's wall time left`() =
+        runTest {
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.onAwait = { time += 118.seconds }
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.next(report(TaskReport.State.DONE, steps = 1))
+            tools.next(report(TaskReport.State.DONE, steps = 1))
+            assertEquals(null, runner.run(task).stop)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 2000", STATUS), tools.calls)
         }
 
     @Test

@@ -124,6 +124,8 @@ internal object RunJson {
  *   tool result in mode A), `null` when the phone ran none. The phone log's header must name it.
  * @property pcTaskId in mode A, the PC's task as core made it; always `null` in mode B. The PC log's
  *   header must name it, and it is never [phoneTaskId], so logs put in each other's place show.
+ * @property harnessStop in mode B, why the harness cancelled the phone's task, which its log only
+ *   tells was stopped; `null` when it ended by itself, and always in mode A.
  */
 @Serializable
 internal data class RunRecord(
@@ -131,6 +133,7 @@ internal data class RunRecord(
     val harnessInvalid: HarnessInvalid?,
     val phoneTaskId: TaskId?,
     val pcTaskId: TaskId?,
+    val harnessStop: HarnessStop?,
 )
 
 @Serializable

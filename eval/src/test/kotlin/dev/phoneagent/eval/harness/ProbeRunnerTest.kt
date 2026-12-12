@@ -79,7 +79,7 @@ class ProbeRunnerTest {
         val recorded = phone.events().filterIsInstance<ToolCallRecorded>().map { it.call }
         assertEquals(List(3) { "设备探针：看这一屏" }, recorded.map { it.reason })
         assertEquals(listOf("pc-1"), stopped)
-        assertEquals(RunOutcome(RunRecord(4, null, TaskId("pc-1"), null), null), outcome)
+        assertEquals(RunOutcome(RunRecord(4, null, TaskId("pc-1"), null, null), null), outcome)
     }
 
     @Test

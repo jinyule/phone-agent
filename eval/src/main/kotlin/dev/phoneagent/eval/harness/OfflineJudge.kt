@@ -181,12 +181,20 @@ internal class OfflineJudge(
         return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
     }
 
-    /** The task ids of [record] fit [mode]: no PC task in mode B, and never the phone's id for the PC's. */
+    /**
+     * The task ids of [record] fit [mode]: no PC task in mode B, and never the phone's id for the PC's;
+     * nor does a mode A run say the harness cancelled the phone's task, which only mode B does.
+     */
     private fun ids(
         dir: Path,
         mode: RunMode,
         record: RunRecord,
     ) {
+        if (mode == RunMode.A &&
+            record.harnessStop != null
+        ) {
+            badFile(dir, "is a mode A run, yet $RUN_RECORD gives a harnessStop")
+        }
         val pc = record.pcTaskId ?: return
         if (mode == RunMode.B) badFile(dir, "is a mode B run, yet $RUN_RECORD gives a pcTaskId")
         if (pc == record.phoneTaskId) badFile(dir, "gives the PC and the phone the same task id '$pc' in $RUN_RECORD")

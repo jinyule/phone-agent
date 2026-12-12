@@ -127,7 +127,7 @@ internal fun record(
     mode: RunMode = RunMode.B,
     wallMs: Long? = null,
     harnessInvalid: HarnessInvalid? = null,
-): RunRecord = RunRecord(wallMs, harnessInvalid, PHONE_TASK, PC_TASK.takeIf { mode == RunMode.A })
+): RunRecord = RunRecord(wallMs, harnessInvalid, PHONE_TASK, PC_TASK.takeIf { mode == RunMode.A }, null)
 
 /** The phone's task in the logs [RunDirWriter] writes. */
 internal val PHONE_TASK: TaskId = TaskId("t-phone-1")

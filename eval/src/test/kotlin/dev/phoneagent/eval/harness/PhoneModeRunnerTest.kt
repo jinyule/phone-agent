@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.RequestRetry
@@ -10,6 +11,8 @@ import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFormat
 import dev.phoneagent.core.session.SessionHeader
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.eval.device.AdbException
 import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.AppDir
@@ -70,7 +73,7 @@ class PhoneModeRunnerTest {
     @Test
     fun `a task gets the requests left, spends what it sent, and its log is pulled`() {
         val (outcome, dir) = run(log { start() })
-        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null), null), outcome)
+        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null, null), null), outcome)
         assertEquals(listOf("run 做点什么 false 25", "status $TASK"), tools.calls)
         assertEquals(LIMIT - 4, budget.left)
         assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())
@@ -91,6 +94,102 @@ class PhoneModeRunnerTest {
         assertEquals(over, outcome.stop)
         assertEquals(listOf("run 做点什么 false 25", "cancel $TASK", "status $TASK"), tools.calls)
         assertEquals(0, budget.left)
+    }
+
+    @Test
+    fun `a task that ended by itself counts with all the requests it had, and not with one more`() {
+        for ((sent, counts) in listOf(2 to true, 3 to true, 4 to false)) {
+            budget = RequestBudget(3)
+            val (outcome, _) = run(log { start() }, report(TaskReport.State.RUNNING, 0), done(sent), done(sent))
+            val over = "the phone's task sent $sent requests, more than the batch's 3 left"
+            val invalid = HarnessInvalid(HarnessError.RATE_LIMITED, over).takeUnless { counts }
+            assertEquals(
+                RunOutcome(RunRecord(outcome.record.wallMs, invalid, TaskId(TASK), null, null), invalid?.detail),
+                outcome,
+                "$sent",
+            )
+            assertEquals(listOf("run 做点什么 false 25", "await $TASK $WAIT_MS", "status $TASK"), tools.calls, "$sent")
+        }
+    }
+
+    @Test
+    fun `a task still running with all the requests it had is cancelled, and makes the run not count`() {
+        budget = RequestBudget(3)
+        val (outcome, _) =
+            run(
+                log { start() },
+                report(TaskReport.State.RUNNING, 2),
+                report(TaskReport.State.RUNNING, 3),
+                report(TaskReport.State.STOPPED, 3),
+                report(TaskReport.State.STOPPED, 3),
+            )
+        val used = "the phone's task used the batch's 3 requests left and was cancelled"
+        assertEquals(
+            RunRecord(
+                outcome.record.wallMs,
+                HarnessInvalid(HarnessError.RATE_LIMITED, used),
+                TaskId(TASK),
+                null,
+                HarnessStop.REQUESTS,
+            ),
+            outcome.record,
+        )
+        assertEquals(used, outcome.stop)
+        assertEquals(listOf("run 做点什么 false 25", "await $TASK $WAIT_MS", "cancel $TASK", "status $TASK"), tools.calls)
+        assertEquals(0, budget.left)
+    }
+
+    @Test
+    fun `a log that sent more than the report says is what the budget spends`() {
+        budget = RequestBudget(3)
+        val (outcome, _) =
+            run(
+                log {
+                    start()
+                    repeat(4) { assistant(Part.Text("好")) }
+                },
+                done(2),
+                done(2),
+            )
+        val over = "the phone's task sent 4 requests, more than the batch's 3 left"
+        assertEquals(HarnessInvalid(HarnessError.RATE_LIMITED, over), outcome.record.harnessInvalid)
+        assertEquals(0, budget.left)
+    }
+
+    @Test
+    fun `a task the harness cancelled past its steps counts, and its record says why`() {
+        val (outcome, _) =
+            run(
+                log { start() },
+                report(TaskReport.State.RUNNING, 3, steps = 26),
+                report(TaskReport.State.STOPPED, 3, steps = 26),
+                report(TaskReport.State.STOPPED, 3, steps = 26),
+            )
+        assertEquals(
+            RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null, HarnessStop.STEPS), null),
+            outcome,
+        )
+        assertEquals(listOf("run 做点什么 false 25", "cancel $TASK", "status $TASK"), tools.calls)
+    }
+
+    @Test
+    fun `a report that ended otherwise than its log makes the run not count and stops the batch`() {
+        val ended =
+            log {
+                start()
+                add(TurnStarted(1))
+                assistant(Part.Text("完成了"))
+                turnEnd(TurnEndReason.COMPLETED)
+            }
+        val completed = done(1).copy(turnEnd = TurnEndReason.COMPLETED, answer = "完成了")
+        val (same, _) = run(ended, completed, completed)
+        assertEquals(RunOutcome(RunRecord(same.record.wallMs, null, TaskId(TASK), null, null), null), same)
+        val differs = "the phone's report of how its task ended differs from its log"
+        for (report in listOf(completed.copy(answer = "别的"), completed.copy(turnEnd = TurnEndReason.LIMIT))) {
+            val (outcome, _) = run(ended, report, report)
+            assertEquals(HarnessInvalid(HarnessError.REPORT_DIFFERS, differs), outcome.record.harnessInvalid, "$report")
+            assertEquals(differs, outcome.stop)
+        }
     }
 
     @Test
@@ -143,7 +242,7 @@ class PhoneModeRunnerTest {
         val runner =
             PhoneModeRunner(tools, BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer {} }, WEB_PORT), WAIT_MS)
         val outcome = runBlocking { runner.run(appsTask("browser"), dir) }
-        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null), null), outcome)
+        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null, null), null), outcome)
     }
 
     @Test
@@ -209,6 +308,7 @@ class PhoneModeRunnerTest {
         fun report(
             state: TaskReport.State,
             requests: Int,
+            steps: Int = 2,
         ) = TaskReport(
             TaskId(TASK),
             state,
@@ -216,7 +316,7 @@ class PhoneModeRunnerTest {
             TaskReport.Stop.USER.takeIf { state == TaskReport.State.STOPPED },
             null,
             null,
-            2,
+            steps,
             requests,
             1,
             1,

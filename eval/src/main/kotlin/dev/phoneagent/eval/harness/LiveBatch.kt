@@ -88,7 +88,7 @@ internal class LiveBatch(
                     before = taskDevice.snapshot(web.states())
                 }?.let { HarnessInvalid(HarnessError.SETUP_FAILED, it) }
         if (unready != null) {
-            writer.record(dir, RunRecord(null, unready, null, null))
+            writer.record(dir, RunRecord(null, unready, null, null, null))
             return "${task.id} could not be set up: ${unready.detail}"
         }
         writer.snapshot(dir, DEVICE_BEFORE, checkNotNull(before))
@@ -160,7 +160,7 @@ internal class LiveBatch(
             }
         val detail = oneLine("${task.id} lost the phone: ${lost.message.orEmpty()}")
         val invalid = HarnessInvalid(HarnessError.DEVICE_LOST, detail)
-        return RunOutcome(RunRecord(null, invalid, known?.phoneTaskId, known?.pcTaskId), detail)
+        return RunOutcome(RunRecord(null, invalid, known?.phoneTaskId, known?.pcTaskId, null), detail)
     }
 
     /** Writes what [taskDevice] shows of [task]'s run into [dir]; a device that fails it is logged, not fatal. */

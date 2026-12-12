@@ -100,7 +100,7 @@ internal class ComputerModeRunner(
         val phoneTask = traced.task ?: (ran as? Ran.Done)?.result?.phoneTask
         val session = keepingTasks(phoneTask, pcTask) { pulled(dir, phoneTask, before, auditBefore) }
         val invalid = invalid(ran, limit, traced, phoneTask, session != null)
-        return RunOutcome(RunRecord(wallMs, invalid, phoneTask, pcTask), invalid?.detail)
+        return RunOutcome(RunRecord(wallMs, invalid, phoneTask, pcTask, null), invalid?.detail)
     }
 
     /** The computer's log of [session], copied into the run directory [dir]; `null` when it wrote none. */

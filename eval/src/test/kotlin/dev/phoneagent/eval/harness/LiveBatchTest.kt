@@ -244,7 +244,7 @@ class LiveBatchTest {
         val dir = writer.root.resolve("a/b-1")
         val lostRun = HarnessInvalid(HarnessError.DEVICE_LOST, "a lost the phone: adb: device offline")
         assertEquals(
-            RunRecord(null, lostRun, TaskId("t-phone"), TaskId("t-pc")),
+            RunRecord(null, lostRun, TaskId("t-phone"), TaskId("t-pc"), null),
             RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()),
         )
     }
@@ -266,7 +266,7 @@ class LiveBatchTest {
         assertEquals(listOf("a@b-1"), ran)
         val dir = writer.root.resolve("b/b-1")
         assertEquals(
-            RunRecord(null, HarnessInvalid(HarnessError.DEVICE_NOT_READY, taken), null, null),
+            RunRecord(null, HarnessInvalid(HarnessError.DEVICE_NOT_READY, taken), null, null, null),
             RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()),
         )
         assertFalse(dir.resolve(DEVICE_BEFORE).exists())

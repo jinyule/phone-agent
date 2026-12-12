@@ -5,31 +5,41 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.eval.mcp.TaskTools
 import dev.phoneagent.eval.mcp.ended
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
-/** How a mode B run ended. */
-internal enum class PhoneEnd {
-    /** The phone's task ended by itself: done, idle or stopped. */
-    ENDED,
+/**
+ * Why the harness cancelled a mode B task before it ended by itself; the run's record keeps it
+ * (`harnessStop` in `run.json`), since the phone's log only says the task was stopped.
+ */
+@Serializable
+internal enum class HarnessStop {
+    /** The task took more steps than its limit. */
+    @SerialName("steps")
+    STEPS,
 
-    /** The task took more steps than its limit; the harness cancelled it. */
-    LIMIT,
+    /** The task ran out of its wall time. */
+    @SerialName("wall-clock")
+    WALL_CLOCK,
 
-    /** The task ran out of its time; the harness cancelled it. */
-    TIMED_OUT,
+    /** The task used up the model requests the batch had left when it started. */
+    @SerialName("requests")
+    REQUESTS,
 
-    /** The task sent more model requests than the batch had left; the harness cancelled it. */
-    OVER_BUDGET,
-
-    /** The task waited for the phone to be unlocked, which the stand-in cannot do; the harness cancelled it. */
-    LOCKED,
+    /** The task waited for the phone to be unlocked, which the stand-in cannot do. */
+    @SerialName("unlock")
+    UNLOCK,
 }
 
-/** A mode B run: how it ended, the phone's task, and its report once it no longer ran. */
+/**
+ * A mode B run: the phone's task, its report once it no longer ran, and why the harness cancelled
+ * it ([stop]), `null` when it ended by itself.
+ */
 internal data class PhoneRunResult(
-    val end: PhoneEnd,
+    val stop: HarnessStop?,
     val taskId: TaskId,
     val report: TaskReport,
 )
@@ -53,12 +63,14 @@ internal data class PhoneTask(
 
 /**
  * Mode B: the phone runs the task with its own main model, through its task-level [tools]. [run]
- * starts it (`task_run`, capped at the task's steps), then waits on it [waitMs] at a time
- * (`task_wait`). While it waits for the user, the [user] answers the prompt it shows, each prompt
- * once; an unattended task has none to answer. Between waits [run] cancels the task when it went
- * past its steps, its requests or its time, so it may run up to one wait longer (the judge counts
- * the steps from the log), and when it waits for the phone to be unlocked, which nobody does. Once
- * the task no longer runs, `task_status` gives its last report. Once started, the phone lost is a
+ * starts it (`task_run`, capped at the task's steps), then waits on it (`task_wait`) [waitMs] at a
+ * time, or what is left of its wall time when that is less. While it waits for the user, the [user]
+ * answers the prompt it shows, each prompt once; an unattended task has none to answer. Between
+ * waits [run] cancels the task when it went past its steps, used all the requests it had, or ran
+ * out of its time, so it may take up to one wait more steps (the judge counts the steps from the
+ * log) and send the requests of one wait more, and when it waits for the phone to be unlocked,
+ * which nobody does. Once the task no longer runs, `task_status` gives its last report; whether it
+ * sent more requests than it had is for the caller to check on that report. Once started, the phone lost is a
  * [RunLostException] naming the task, which is cancelled first as far as the phone still answers.
  */
 internal class PhoneRun(
@@ -83,17 +95,18 @@ internal class PhoneRun(
         val clock = time.markNow()
         val answered = mutableSetOf<PromptId>()
         var report = started
-        var end: PhoneEnd? = null
+        var stop: HarnessStop? = null
         while (!report.ended) {
-            end = over(task, report, clock.elapsedNow())
-            if (end != null) {
+            stop = over(task, report, clock.elapsedNow())
+            if (stop != null) {
                 tools.cancel(id)
                 break
             }
             if (report.state == TaskReport.State.WAITING_FOR_USER && !task.unattended) user.answer(answered)
-            report = tools.await(id, waitMs)
+            val left = (task.timeout - clock.elapsedNow()).inWholeMilliseconds
+            report = tools.await(id, left.coerceIn(1, waitMs))
         }
-        return PhoneRunResult(end ?: PhoneEnd.ENDED, id, tools.status(id))
+        return PhoneRunResult(stop, id, tools.status(id))
     }
 
     /** Cancels [id] once [lost] stopped following it, as far as the phone still answers; a failure joins [lost]. */
@@ -109,17 +122,20 @@ internal class PhoneRun(
         }
     }
 
-    /** Why [report]'s task is cancelled after [elapsed]: it waits to be unlocked or is past a limit. */
+    /**
+     * Why [report]'s task is cancelled after [elapsed]: it waits to be unlocked, is past its steps,
+     * has no request left (its next one would be past the batch's budget), or is out of time.
+     */
     private fun over(
         task: PhoneTask,
         report: TaskReport,
         elapsed: Duration,
-    ): PhoneEnd? =
+    ): HarnessStop? =
         when {
-            report.waitingFor == TaskReport.Waiting.UNLOCK -> PhoneEnd.LOCKED
-            report.steps > task.steps -> PhoneEnd.LIMIT
-            report.requests > task.requests -> PhoneEnd.OVER_BUDGET
-            elapsed >= task.timeout -> PhoneEnd.TIMED_OUT
+            report.waitingFor == TaskReport.Waiting.UNLOCK -> HarnessStop.UNLOCK
+            report.steps > task.steps -> HarnessStop.STEPS
+            report.requests >= task.requests -> HarnessStop.REQUESTS
+            elapsed >= task.timeout -> HarnessStop.WALL_CLOCK
             else -> null
         }
 }
