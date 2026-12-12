@@ -1,10 +1,12 @@
 package dev.phoneagent.core.protocol
 
+import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.Delta
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.testing.FakeTool
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -17,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -36,6 +39,11 @@ class ClientPauseAskedTest {
     private val second = FakeTool("test_second")
 
     private fun TestScope.rig() = ClientRig(this, listOf(first, second))
+
+    private companion object {
+        /** Longer than a stopped run of these tests takes to end, in virtual time. */
+        const val STOP_WAIT_MS = 5_000L
+    }
 
     /** [call]'s answer, which must be there already, without virtual time passing. */
     private suspend fun TestScope.answeredNow(call: ClientCall): ClientAnswer {
@@ -123,6 +131,63 @@ class ClientPauseAskedTest {
             assertFalse(rig.tasks.paused.value)
             assertFalse(rig.tasks.pausePending)
             assertEquals(1L, rig.tasks.pauseRequests)
+            answeredNow(opening.await())
+            assertEquals(1, first.calls.size)
+        }
+
+    @Test
+    fun `allow does not withdraw a command's pause, so the run its asker stops next ends under the pause`() =
+        runTest(timeout = 20.seconds) {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            // The phone takes over for a command: the pause is asked for and waits for the lock.
+            val pause = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause(PauseSource.COMMAND) }
+            val stops = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+
+            rig.tasks.allow()
+            assertTrue(rig.tasks.pausePending, "the command's pause is still asked for")
+            assertEquals(2L, rig.tasks.pauseRequests)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(pause.isCompleted)
+            assertTrue(stops.isCompleted, "the stop's pause asked for with it was withdrawn")
+            assertTrue(rig.tasks.paused.value, "the command's pause went through")
+            assertFalse(rig.tasks.pausePending)
+            assertEquals(texts.paused, answeredNow(opening.await()).text(), "the pause answered the queued call")
+            assertTrue(first.calls.isEmpty(), "which never ran")
+            // The asker goes on as the phone does: stops the shown run itself and waits for it.
+            val run = checkNotNull(rig.tasks.latest.value)
+            run.stop(StopCause.USER)
+            withTimeout(STOP_WAIT_MS) { run.phase.first { it is Phase.Stopped } }
+            runCurrent()
+            assertEquals(null, rig.tasks.openTask, "the task ended")
+            assertTrue(rig.tasks.paused.value)
+
+            rig.tasks.allow()
+            assertFalse(rig.tasks.pausePending, "nothing is kept of a pause that went through")
+            answeredNow(rig.tasks.submit(call("test_second", 2)))
+            assertEquals(1, second.calls.size, "allowed again after it, the calls run")
+        }
+
+    @Test
+    fun `a command's pause cancelled while it waits for the lock is not kept past allow`() =
+        runTest {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val pause = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause(PauseSource.COMMAND) }
+
+            pause.cancel()
+            runCurrent()
+            assertFalse(rig.tasks.pausePending)
+            rig.tasks.allow()
+            assertFalse(rig.tasks.pausePending, "allow brings nothing back")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertFalse(rig.tasks.paused.value)
             answeredNow(opening.await())
             assertEquals(1, first.calls.size)
         }

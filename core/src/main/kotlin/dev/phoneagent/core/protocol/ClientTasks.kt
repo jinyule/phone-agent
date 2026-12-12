@@ -161,7 +161,11 @@ public interface ClientCall {
  *   it): a call that gets the lock after that is answered [ClientTexts.paused], also one that was
  *   waiting for the lock before the pause was asked for. Nor is a call queued in the task handed
  *   to its loop from then on: the queue waits for the pause, which answers its calls
- *   [ClientTexts.paused]; [allow] withdraws pauses still waiting for the lock. The call running
+ *   [ClientTexts.paused]; [allow] withdraws the pauses still waiting for the lock that the
+ *   user's stop asked for ([PauseSource.STOP]), not one a command on the phone asked for
+ *   ([PauseSource.COMMAND]): the phone stops the task's run itself after that pause, which would
+ *   pause the server anyway, so the pause goes through, and the server is paused again by it
+ *   though it was allowed meanwhile. The call running
  *   as the pause is asked for goes on until the pause stops its run. Nor is a task kept for a
  *   call given up resumed from then on, also by its run's watcher that waited for the lock
  *   before the pause was asked for; a pause cancelled before it
@@ -237,7 +241,8 @@ public class ClientTasks(
 
     /**
      * Whether a pause asked for ([pause]) is pending: from before it waits for the lock until it
-     * went through ([paused] then), was withdrawn by [allow], or was cancelled. Read on any thread.
+     * went through ([paused] then), was withdrawn by [allow] (only one of [PauseSource.STOP]), or
+     * was cancelled. Read on any thread.
      */
     public val pausePending: Boolean get() = pauses.pending
 
@@ -301,11 +306,15 @@ public class ClientTasks(
      * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
      * the computer's task, also while a client gives a call up. Counts before it first suspends
      * (it waits for the lock): calls that get the lock from then on are refused, and the calls
-     * queued in the task are not handed out, as described above. A pause cancelled or withdrawn
-     * by [allow] before it has the lock has no further effect.
+     * queued in the task are not handed out, as described above. A pause cancelled before it has
+     * the lock has no further effect, nor has one of [PauseSource.STOP] withdrawn by [allow]
+     * before it has the lock: nothing is stopped then, and the server is not paused. One of
+     * [PauseSource.COMMAND] is not withdrawn by [allow]: whoever asks for it stops the task's run
+     * itself next, so it goes through and pauses the server, also after the user allowed the
+     * computer again while it waited.
      */
-    public suspend fun pause() {
-        val request = pauses.ask()
+    public suspend fun pause(source: PauseSource = PauseSource.STOP) {
+        val request = pauses.ask(source)
         try {
             mutex.withLock {
                 if (!pauses.begin(request)) return@withLock
@@ -349,7 +358,11 @@ public class ClientTasks(
         return last
     }
 
-    /** The user allows the computer's calls again and withdraws pauses waiting for the lock. */
+    /**
+     * The user allows the computer's calls again and withdraws the pauses of [PauseSource.STOP]
+     * waiting for the lock. A pause of [PauseSource.COMMAND] waiting for it stays pending
+     * ([pausePending]) and pauses the server again as it goes through.
+     */
     public fun allow() {
         pauses.allow()
     }

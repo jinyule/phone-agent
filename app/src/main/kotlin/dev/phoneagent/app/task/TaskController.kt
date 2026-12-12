@@ -961,7 +961,7 @@ internal class TaskController(
     private suspend fun leave(pausing: Boolean) {
         if (current.value.origin == TaskOrigin.COMPUTER) {
             val tasks = served
-            if (pausing) tasks?.pause()
+            if (pausing) tasks?.takeOver()
             val run = tasks?.latest?.value?.takeIf { it.id == showing.computer } ?: holding ?: showing.runtime
             if (run != null) {
                 if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)

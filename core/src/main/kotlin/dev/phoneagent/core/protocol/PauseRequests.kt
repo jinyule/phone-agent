@@ -13,13 +13,17 @@ import kotlinx.coroutines.flow.updateAndGet
  * pause counts from the moment of [ask]: from then on, the calls that get the tasks' lock
  * are refused, the driver hands out no call queued in the task ([ClientDriver]), and the phone's
  * task slot is not given to the computer. [allow] withdraws every request still waiting for the
- * tasks' lock. A request already applying keeps the driver gated until it has requested the task
- * to stop and refused its queued calls. The request count includes withdrawn requests.
+ * tasks' lock that the user's stop asked for ([PauseSource.STOP]); one a command on the phone
+ * asked for ([PauseSource.COMMAND]) stays pending and goes through. A request already applying
+ * keeps the driver gated until it has requested the task to stop and refused its queued calls.
+ * The request count includes withdrawn requests.
  */
 internal class PauseRequests {
     private data class Requests(
         val asked: Long = 0,
         val pending: Set<Long> = emptySet(),
+        /** The pending requests [allow] does not withdraw ([PauseSource.COMMAND]). */
+        val kept: Set<Long> = emptySet(),
         val applying: Long? = null,
     )
 
@@ -34,12 +38,13 @@ internal class PauseRequests {
     /** Whether a pause is pending. */
     val pending: Boolean get() = requests.value.pending.isNotEmpty()
 
-    /** Counts the request and returns its number for [begin] and [done]. */
-    fun ask(): Long =
+    /** Counts the request of [source] and returns its number for [begin] and [done]. */
+    fun ask(source: PauseSource = PauseSource.STOP): Long =
         requests
             .updateAndGet {
                 val next = it.asked + 1
-                it.copy(asked = next, pending = it.pending + next)
+                val kept = if (source == PauseSource.COMMAND) it.kept + next else it.kept
+                it.copy(asked = next, pending = it.pending + next, kept = kept)
             }.asked
 
     /** Applies a pause under the tasks' lock if the user has not since allowed calls. */
@@ -56,9 +61,13 @@ internal class PauseRequests {
         pausedFlow.value = true
     }
 
+    /**
+     * The user allows calls again: the requests of [PauseSource.STOP] waiting for the lock are
+     * withdrawn. Those of [PauseSource.COMMAND] stay pending, and pause again as they go through.
+     */
     @Synchronized
     fun allow() {
-        requests.update { it.copy(pending = setOfNotNull(it.applying)) }
+        requests.update { it.copy(pending = it.kept + setOfNotNull(it.applying)) }
         pausedFlow.value = false
     }
 
@@ -67,6 +76,7 @@ internal class PauseRequests {
         requests.update {
             it.copy(
                 pending = it.pending - request,
+                kept = it.kept - request,
                 applying =
                     it.applying.takeUnless { applying ->
                         applying == request
@@ -79,4 +89,21 @@ internal class PauseRequests {
     suspend fun awaitNone() {
         requests.first { it.pending.isEmpty() }
     }
+}
+
+/** What asked for a pause of the computer's calls ([ClientTasks.pause]). */
+public enum class PauseSource {
+    /**
+     * The user stopped or paused the computer (the pause button, the stop of its task): allowing
+     * the computer again ([ClientTasks.allow]) withdraws the pause while it waits for the tasks'
+     * lock.
+     */
+    STOP,
+
+    /**
+     * The user gave the phone a command of their own while the computer's task was shown: the
+     * phone takes over, and stops that task's run itself once the pause returns. Allowing the
+     * computer again does not withdraw it; it goes through, and the computer is paused by it.
+     */
+    COMMAND,
 }

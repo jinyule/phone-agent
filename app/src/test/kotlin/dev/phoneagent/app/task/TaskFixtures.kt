@@ -211,7 +211,8 @@ internal class FakeTask(
  * A server's computer tasks as the test drives them: the runs it publishes, whether one has work,
  * the pauses and the ends asked for. A pause stops the latest run, as the server does for a live task,
  * unless [pauseStopsRun] is off (the server's task had already ended); it is [paused] from then on,
- * and it waits for [pauseGate] first, as the server's pause waits for its lock.
+ * and it waits for [pauseGate] first, as the server's pause waits for its lock. Allowed again
+ * ([allow]) while it waits there, a [pause] is taken back and does nothing; a [takeOver] goes through.
  */
 internal class FakeExternal : ExternalTasks {
     override val latest: MutableStateFlow<TaskRuntime?> = MutableStateFlow(null)
@@ -219,7 +220,11 @@ internal class FakeExternal : ExternalTasks {
     override var open: TaskId? = null
     override var opening: Boolean = false
     override var paused: Boolean = false
+
+    /** The pauses asked for, [takeOver]s included; [takeovers] counts those alone. */
     var pauses = 0
+    var takeovers = 0
+    private var allows = 0
     override val pauseRequests: Long get() = pauses.toLong()
     var pauseStopsRun = true
     var pauseGate: CompletableDeferred<Unit>? = null
@@ -227,9 +232,24 @@ internal class FakeExternal : ExternalTasks {
     /** The tasks the computer ended ([end]), each as asked. */
     val ends = mutableListOf<TaskId>()
 
-    override suspend fun pause() {
+    override suspend fun pause(): Unit = paused(kept = false)
+
+    override suspend fun takeOver() {
+        takeovers++
+        paused(kept = true)
+    }
+
+    /** The user allows the computer again, as the server's own controls do. */
+    fun allow() {
+        allows++
+        paused = false
+    }
+
+    private suspend fun paused(kept: Boolean) {
         pauses++
+        val allowed = allows
         pauseGate?.await()
+        if (!kept && allows != allowed) return
         paused = true
         if (pauseStopsRun) latest.value?.stop(StopCause.USER)
     }
