@@ -19,6 +19,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What a batch on the device [serial] changes, as it found it, kept in [dir] before the first change
@@ -35,6 +36,7 @@ import java.nio.file.StandardOpenOption
 internal class BatchJournal(
     private val dir: Path,
     val serial: String,
+    private val opens: (Path) -> FileChannel = ::lockChannel,
 ) {
     private val name = "$PREFIX${serial.map { if (it in FILE_SAFE) it else '_' }.joinToString("")}"
 
@@ -47,20 +49,41 @@ internal class BatchJournal(
     /**
      * Takes the lock of [lockFile], held until the result is closed; `null` when another batch holds
      * it, in this JVM or another. The lock is the system's: a process that ends, killed or not,
-     * releases it, so what a killed batch left is still put back by the next.
+     * releases it, so what a killed batch left is still put back by the next. One this JVM holds is
+     * refused by the file's real path ([HELD]) before any channel to it is opened: on some systems,
+     * closing a second channel to a file releases every lock this JVM holds on it.
      */
     fun lock(): AutoCloseable? {
-        val channel =
+        val held =
             try {
                 Files.createDirectories(dir)
-                FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+                dir.toRealPath().resolve(lockFile.fileName)
+            } catch (failed: IOException) {
+                // Without the lock no batch may start: another may be running on the device.
+                throw HarnessException("cannot open $lockFile: ${failed.message}", failed)
+            }
+        if (!HELD.add(held)) return null
+        var taken: AutoCloseable? = null
+        try {
+            taken = lockedChannel()?.let { channel -> AutoCloseable { released(channel, held) } }
+        } finally {
+            if (taken == null) HELD.remove(held)
+        }
+        return taken
+    }
+
+    /** A channel to [lockFile] holding its lock, or `null` when another process holds it. */
+    private fun lockedChannel(): FileChannel? {
+        val channel =
+            try {
+                opens(lockFile)
             } catch (failed: IOException) {
                 // Without the lock no batch may start: another may be running on the device.
                 throw HarnessException("cannot open $lockFile: ${failed.message}", failed)
             }
         val lock = locked(channel)
         if (lock == null) channel.close()
-        return lock?.let { AutoCloseable { channel.close() } }
+        return lock?.let { channel }
     }
 
     /** The lock of [channel], or `null` when another batch holds it. */
@@ -68,7 +91,7 @@ internal class BatchJournal(
         try {
             channel.tryLock()
         } catch (ignoredHeld: OverlappingFileLockException) {
-            // A batch in this JVM holds it.
+            // This JVM holds it by another path than [HELD] knows (a hard link): held all the same.
             null
         } catch (failed: IOException) {
             // Whether another batch holds it is not known.
@@ -263,6 +286,25 @@ private data class KeptSetting(
     val key: String,
     val value: String?,
 )
+
+/** Closes [channel], which releases its lock, and lets this JVM take [held] again. */
+private fun released(
+    channel: FileChannel,
+    held: Path,
+) {
+    try {
+        channel.close()
+    } finally {
+        HELD.remove(held)
+    }
+}
+
+/** The lock files, by real path, whose lock a batch in this JVM holds ([BatchJournal.lock]). */
+private val HELD: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
+/** A channel to take [file]'s lock by, the file made when it is not there. */
+private fun lockChannel(file: Path): FileChannel =
+    FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
 
 private val WIRE = Json { explicitNulls = true }
 private const val FORMAT = 2

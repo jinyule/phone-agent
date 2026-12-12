@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -36,6 +38,25 @@ class BatchJournalTest {
         journal.drop()
         assertNull(journal.left()?.settings)
         journal.drop()
+    }
+
+    @Test
+    fun `a device's lock held in this JVM is refused without opening its file again, and taken once released`() {
+        var opened = 0
+        val opens = { file: Path ->
+            opened++
+            FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        }
+        val first = checkNotNull(BatchJournal(dir, SERIAL, opens).lock()) { "the first lock is taken" }
+        // A second channel on the file, once closed, releases the first's lock on some systems.
+        assertNull(BatchJournal(dir, SERIAL, opens).lock())
+        val roundabout = Files.createDirectories(dir.resolve("sub")).resolve("..")
+        assertNull(BatchJournal(roundabout, SERIAL, opens).lock(), "the same file by another path")
+        assertEquals(1, opened, "channels opened on the lock file")
+        first.close()
+        val again = checkNotNull(BatchJournal(dir, SERIAL, opens).lock()) { "the lock is taken once released" }
+        again.close()
+        assertEquals(2, opened, "channels opened on the lock file")
     }
 
     @Test
