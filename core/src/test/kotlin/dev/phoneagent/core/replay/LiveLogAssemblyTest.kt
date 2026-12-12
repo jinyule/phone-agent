@@ -178,6 +178,8 @@ class LiveLogAssemblyTest {
                         (observeTap() to phone.copy(ownPackages = PRODUCT_OWN_PACKAGES + "dev.phoneagent.debug")) to
                             listOf(PACKAGES)
                     ),
+                "a label more" to
+                    ((observeTap() to phone.copy(ownLabels = PRODUCT_OWN_LABELS + "手机助理")) to listOf(LABELS)),
                 "no label" to ((observeTap() to phone.copy(ownLabels = emptySet())) to listOf(LABELS)),
                 "the authored defaults: one label" to ((observeTap() to Assembly()) to listOf(LABELS)),
                 "neither owner" to
