@@ -124,11 +124,14 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   found, or the anchor's window not known): one of them may hold the draft. The other content
  *   windows whose root could not be read are left out, those accessibility reports as TYPE_SYSTEM:
  *   the system's (the notification shade, a heads-up notification, the volume panel, a system
- *   dialog), which come and go on their own and hold no draft an app sends, and other apps'
- *   overlays, where no page is known to hold a draft whose send is in another window; a touch on
- *   one is refused all the same ([TouchWindow.tree]). That holds for a root not read only: a
- *   TYPE_SYSTEM window walked in part counts as any other, so with no sure draft field found it
- *   leaves a send unbound at every level, on the main display mostly (policy-rules.md §6.5).
+ *   dialog) and apps' overlays, whoever's. A draft in one of them is sent by a send button in the
+ *   same window (an inline reply in the shade), and with its root not read nothing in it can be
+ *   pressed: no element to press by ref, a touch refused ([TouchWindow.tree]), and an enter or
+ *   typing without a ref goes to a focused field read only, so that draft is not sent. That holds
+ *   for a root not read only: a TYPE_SYSTEM window walked in part counts as any other, so with no
+ *   sure draft field found it leaves a send unbound at every level, on the main display mostly
+ *   (policy-rules.md §6.5). Telling those apart by type later may drop only that branch: a send
+ *   whose anchor is in such a window is still unbound.
  *   Kept apart from [TouchWindow.tree]: a window walked in part was walked, and its elements the
  *   read did get are paired as any other's, and pressed by ref through the node action of the
  *   element that takes the press; no touch checked as a press ([PointCheck]) is made on it: a tap
