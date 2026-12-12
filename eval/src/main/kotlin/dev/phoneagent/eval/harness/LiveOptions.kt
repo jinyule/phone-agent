@@ -16,7 +16,8 @@ import java.nio.file.Path
  * - `eval.tasks`: the task ids, comma-separated, required; each runs in each of `eval.modes`
  *   (`A`, `B` or `A,B`, the default), `eval.repeats` times (1 to [MAX_REPEATS], default 1), in
  *   that order: task by task, mode by mode, repeat by repeat.
- * - `eval.runs`: where the run directory is made, required.
+ * - `eval.runs`: where the run directory is made, and where a batch keeps what it changes on the
+ *   device until its teardown put it back ([BatchJournal]), required.
  * - `eval.commit` (40 hex digits) and `eval.dirty` (`true` or `false`): the checkout's commit and
  *   whether it had changes, for the manifest, both required.
  * - `eval.tasksDir`, `eval.devicesDir`, `eval.policyRules`, `eval.files`: the checkout's tasks,

@@ -91,8 +91,9 @@ internal class LiveCommand(
                         LivePhone(adb, BatchDevice(adb, profile), ToolServer(adb), PhoneModelConfig(adb)) { task ->
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }
-                    LiveRun(phone, gateway, writer, web) { "eval-${writer.root.fileName}" }
-                        .run(options.apk, apkSha256, token.digest, plan) { port -> runners(port, wiring, gateway) }
+                    LiveRun(phone, gateway, writer, web, BatchJournal(options.runs, options.serial)) {
+                        "eval-${writer.root.fileName}"
+                    }.run(options.apk, apkSha256, token.digest, plan) { port -> runners(port, wiring, gateway) }
                 }
             } finally {
                 // The computer's logs were copied, redacted, into the run directory after each run.

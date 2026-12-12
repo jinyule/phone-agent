@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.device
 
 import dev.phoneagent.eval.task.DeviceProfile
+import dev.phoneagent.eval.task.EVAL_FILES_DIR
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.OWN_PACKAGE
 import dev.phoneagent.eval.task.SettingKey
@@ -111,11 +112,13 @@ internal class BatchDevice(
      * this app's service off and unbound (when the preparation did not get to turning it on, it
      * must be unbound already), and only then the app cleared, which deletes its saved key and logs
      * (pulled before), since clearing it while bound leaves the service crashed; the settings it
-     * put put back as [originals] has them; no helper process left.
+     * put put back as [originals] has them; no helper process left, unless not to look for one
+     * ([helper] `false`).
      */
     fun tearDown(
         done: Prepared,
         originals: Originals,
+        helper: Boolean = true,
     ): List<String> {
         val problems = mutableListOf<String>()
 
@@ -145,8 +148,10 @@ internal class BatchDevice(
         for ((key, value) in originals.values.filterKeys { it in done.settings }) {
             attempt("putting back $key") { adb.ok(if (value == null) SettingsDelete(key) else SettingsPut(key, value)) }
         }
-        attempt("looking for a helper process") {
-            if (adb.run(PidofHelper).exitCode == 0) problems += "a helper process of $OWN_PACKAGE is left"
+        if (helper) {
+            attempt("looking for a helper process") {
+                if (adb.run(PidofHelper).exitCode == 0) problems += "a helper process of $OWN_PACKAGE is left"
+            }
         }
         return problems
     }
@@ -203,6 +208,27 @@ private fun put(
 ) {
     done.settings += key
     adb.ok(SettingsPut(key, value))
+}
+
+/**
+ * Puts back what a batch on [device] (over [adb]) changed and did not tear down, [left] holding each
+ * setting as that batch found it, and returns the problems; a step that fails is reported and the
+ * rest still run. As [BatchDevice.tearDown] with every setting of [left] put (this app's
+ * accessibility service among them turned off first, and the app cleared once it is unbound) and no
+ * port, without looking for a helper process; then the test contacts and the files in
+ * [EVAL_FILES_DIR] a run may have left are deleted.
+ */
+internal fun restoreLeft(
+    adb: Adb,
+    device: BatchDevice,
+    left: Originals,
+): List<String> {
+    val done = Prepared().apply { settings += left.values.keys }
+    val problems = device.tearDown(done, left, helper = false).toMutableList()
+    deviceFailure { Contacts(adb).deleteTests() }?.let { problems += "deleting the test contacts: $it" }
+    deviceFailure { for (name in fileNames(adb.run(Ls))) adb.ok(Rm(name)) }
+        ?.let { problems += "deleting the files in $EVAL_FILES_DIR: $it" }
+    return problems
 }
 
 /** The state of this app's accessibility service, as [adb] reads it now. */

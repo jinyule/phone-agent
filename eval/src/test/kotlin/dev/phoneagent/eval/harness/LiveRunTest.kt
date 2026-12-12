@@ -40,6 +40,7 @@ import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.TEST_DEVICE
+import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.web.FakeWebServer
 import kotlinx.coroutines.runBlocking
@@ -81,8 +82,10 @@ class LiveRunTest {
                 PhoneModelConfig(transport) {},
             ) { task -> TaskDevice(transport, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
         val gateway = if (withGateway) BatchGateway(config, budget) else null
-        return LiveRun(phone, gateway, writer, web) { NONCE }
+        return LiveRun(phone, gateway, writer, web, journal()) { NONCE }
     }
+
+    private fun journal() = BatchJournal(runs, SERIAL)
 
     private val builds = mutableListOf<String>()
     private var build = BuildCheck { builds += "checked at ${adb.lines.size}" }
@@ -363,6 +366,62 @@ class LiveRunTest {
     }
 
     @Test
+    fun `what the batch changes is kept before it changes, with the baseline before the first run, then dropped`() {
+        ready(runs = 1)
+        var atFirstPut: Map<SettingKey, String?>? = null
+        adb.effect(line(SettingsPut(ANIMATIONS.first(), "0"))) { atFirstPut = journal().left() }
+        var atRun: Map<SettingKey, String?>? = null
+        val end =
+            runBlocking {
+                live().run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                    BatchRunners(
+                        mapOf(RunMode.A to ModeRunner { _, _ -> RunOutcome(record(RunMode.A, wallMs = 5), null) }),
+                        {},
+                    ) { atRun = journal().left() }
+                }
+            }
+        assertEquals(null, end.batch.stop, end.toString())
+        val originals = ANIMATIONS.associateWith { "1.0" } + listOf(STAY_ON, ENABLED, A11Y_ON).associateWith { "" }
+        assertEquals(originals, atFirstPut)
+        assertEquals(TRACKED_SETTINGS.associateWith { "" } + originals, atRun)
+        assertEquals(null, journal().left())
+    }
+
+    @Test
+    fun `a teardown with problems leaves what was kept, and the next batch on the device puts it back first`() {
+        ready(runs = 1, UNPAIR to listOf(bundle("result=storage")))
+        run(BOTH.take(1))
+        val kept = journal().left()
+        assertEquals(ANIMATIONS.associateWith { "1.0" }, kept?.filterKeys { it in ANIMATIONS })
+        ready(runs = 1, A11Y to listOf(UNBOUND) + List(3) { BOUND } + UNBOUND)
+        val end = run(BOTH.take(1))
+        assertEquals(LiveEnd(BatchEnd(BOTH.take(1), emptyList(), null), emptyList(), FINGERPRINT), end)
+        val checked = adb.lines.indexOf(line(ListPackages))
+        val putBack = ANIMATIONS.map { adb.lines.indexOf(line(SettingsPut(it, "1.0"))) } + adb.lines.indexOf(CLEAR)
+        assertTrue(putBack.all { it in 0 until checked }, adb.lines.toString())
+        assertTrue(line(PidofHelper) !in adb.lines.take(checked), adb.lines.toString())
+        val log = writer.root.resolve(HARNESS_LOG).readText()
+        assertTrue("put back what the last batch on this device changed and did not tear down" in log, log)
+        assertEquals(null, journal().left())
+    }
+
+    @Test
+    fun `a device the last batch left that cannot be put back is refused before anything, and what was kept stays`() {
+        journal().keep(mapOf(FONT to "1.0"))
+        ready(runs = 0, A11Y to listOf(UNBOUND))
+        val put = SettingsPut(FONT, "1.0")
+        adb.answer(line(put), out("", exit = 1, stderr = "boom"))
+        val end = run(BOTH)
+        val stop =
+            "the device could not be checked: the last batch on this device was not torn down, and putting back " +
+                "what it changed left: putting back $FONT: ${put.line} exited 1: boom"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+        assertTrue(adb.lines.none { it.startsWith("install") }, adb.lines.toString())
+        assertTrue(line(ListPackages) !in adb.lines, adb.lines.toString())
+        assertEquals(mapOf(FONT to "1.0"), journal().left())
+    }
+
+    @Test
     fun `a run that throws still tears the device down`() {
         ready(runs = 1)
         val failing =
@@ -398,6 +457,11 @@ class LiveRunTest {
         val SDK = line(Getprop("ro.build.version.sdk"))
         const val GATEWAY = 3425
         val OK = bundle("result=ok")
+        const val SERIAL = "emulator-5554"
+        val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
+        val STAY_ON = SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in")
+        val ENABLED = SettingKey(Namespace.SECURE, "enabled_accessibility_services")
+        val A11Y_ON = SettingKey(Namespace.SECURE, "accessibility_enabled")
         val ANIMATIONS =
             listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
                 .map { SettingKey(Namespace.GLOBAL, it) }

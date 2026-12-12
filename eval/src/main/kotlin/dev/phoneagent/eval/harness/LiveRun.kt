@@ -12,6 +12,7 @@ import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.device.deviceFailure
 import dev.phoneagent.eval.device.oneLine
 import dev.phoneagent.eval.device.propertyValue
+import dev.phoneagent.eval.device.restoreLeft
 import dev.phoneagent.eval.device.text
 import dev.phoneagent.eval.device.trackedSettings
 import dev.phoneagent.eval.evidence.RunMode
@@ -25,15 +26,18 @@ import java.nio.file.Path
 /**
  * A live batch on one device from start to end, around [LiveBatch]:
  *
- * 1. the device is checked against its profile before anything on it changes, and the APK installed
- *    and checked to be the one the device holds;
- * 2. the tool server's port is read from the phone, and what the preparation changes is read;
+ * 1. what the last batch on the device changed and did not put back ([journal]) is put back
+ *    ([restoreLeft]), or the device is refused; the device is checked against its profile before
+ *    anything on it changes, and the APK installed and checked to be the one the device holds;
+ * 2. the tool server's port is read from the phone, and what the preparation changes is read and
+ *    kept in [journal] before any of it changes;
  * 3. the device is prepared, with the [gateway]'s port ([LiveConfig.baseUrl]) and [web]'s
  *    reversed and the tool server's forwarded;
  * 4. the tool server is started and paired with the batch's token; then the device goes home (the
  *    start may open this app's page) and the server, still serving there, must listen on the port
  *    forwarded;
- * 5. the tracked settings are read as the baseline the runs are reset to;
+ * 5. the tracked settings are read as the baseline the runs are reset to, and kept in [journal]
+ *    with what step 2 read before the first run changes them;
  * 6. the phone must be this checkout's build ([BatchRunners.build]), whatever modes the batch runs;
  * 7. with a mode B run planned, the phone's model is set ([PhoneModelConfig]), counted as
  *    [TEST_AND_SAVE_REQUESTS] of the gateway's budget spent before it starts; a budget without that
@@ -42,12 +46,15 @@ import java.nio.file.Path
  * 9. once step 3 has begun, however the batch ended (a failure of any kind, in the preparation
  *    too), what it changed is undone: the tool server stopped once its start began, and the device
  *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
- *    is not a device step's is thrown as it was, once the teardown ran and logged its problems.
+ *    is not a device step's is thrown as it was, once the teardown ran and logged its problems. A
+ *    teardown with no problem drops what [journal] kept; one with problems leaves it for the next
+ *    batch on the device to put back.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
  * request ([ProbeRunner]).
  *
+ * @param journal where what the batch changes is kept until its teardown put it back.
  * @param nonce the id of the phone's model request.
  */
 internal class LiveRun(
@@ -55,6 +62,7 @@ internal class LiveRun(
     private val gateway: BatchGateway?,
     private val writer: RunWriter,
     private val web: FakeWebServer,
+    private val journal: BatchJournal,
     private val nonce: () -> String,
 ) {
     private val adb = phone.adb
@@ -79,6 +87,7 @@ internal class LiveRun(
             checked ?: return LiveEnd(notRun(plan, "the device could not be checked: $unchecked"), emptyList(), null)
         val reversed = listOfNotNull(gateway?.config?.baseUrl?.port) + web.address.port
         val ports = BatchPorts(reversed, forwarded)
+        journal.keep(originals.values)
         val prepared = Prepared()
         var serverStarted = false
         var started: Started? = null
@@ -91,11 +100,15 @@ internal class LiveRun(
                         serverStarted = true
                         started = started(digest, forwarded)
                     }
-                started?.let { ready(plan, runners(forwarded), it.baseline) }
+                started?.let {
+                    journal.keep(it.baseline + originals.values)
+                    ready(plan, runners(forwarded), it.baseline)
+                }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
             } finally {
                 left = (if (serverStarted) server.stop() else emptyList()) + device.tearDown(prepared, originals)
                 left.forEach { writer.log("teardown: $it") }
+                if (left.isEmpty()) journal.drop()
             }
         return LiveEnd(end, left, started?.fingerprint)
     }
@@ -108,10 +121,28 @@ internal class LiveRun(
         apk: Path,
         sha256: String,
     ): Pair<Int, Originals> {
+        putBackLeft()
         device.checkProfile()
         device.install(apk, sha256)
         val port = server.status().port ?: throw DeviceStateException("the tool server's port cannot be read")
         return port to device.originals()
+    }
+
+    /**
+     * Puts back what the last batch on this device changed and did not put back, as [journal] kept
+     * it; a device that is not all put back is refused, the journal kept for the next try.
+     */
+    private fun putBackLeft() {
+        val left = journal.left() ?: return
+        val problems = restoreLeft(adb, device, Originals(left))
+        if (problems.isNotEmpty()) {
+            throw DeviceStateException(
+                "the last batch on this device was not torn down, and putting back what it changed left: " +
+                    problems.joinToString("; "),
+            )
+        }
+        journal.drop()
+        writer.log("put back what the last batch on this device changed and did not tear down")
     }
 
     /**

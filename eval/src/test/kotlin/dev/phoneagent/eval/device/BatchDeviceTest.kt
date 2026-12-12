@@ -268,6 +268,52 @@ class BatchDeviceTest {
     }
 
     @Test
+    fun `what a batch left is put back as its teardown would, with no helper looked for, then its test data deleted`() {
+        adb.answer(get(ENABLED), "$READER:$SERVICE\n")
+        adb.answer(A11Y, out(BOUND), out(UNBOUND))
+        adb.answer(RAW_QUERY, "Row: 0 _id=14, display_name=测试-李四\n")
+        adb.answer(line(Ls), "临时-1.txt\n")
+        val left = Originals(mapOf(WINDOW to "1.0", ENABLED to READER, FONT to null))
+        assertEquals(emptyList<String>(), restoreLeft(adb, device, left))
+        assertEquals(
+            listOf(
+                get(ENABLED),
+                put(ENABLED, READER),
+                A11Y,
+                A11Y,
+                sh("pm", "clear", "dev.phoneagent"),
+                put(WINDOW, "1.0"),
+                put(ENABLED, READER),
+                sh("settings", "delete", "system", "font_scale"),
+                RAW_QUERY,
+                line(ContentDelete(ContentUri.RAW_CONTACTS, listOf(Equals(Column.ID, "14")))),
+                line(Ls),
+                line(Rm("临时-1.txt")),
+            ),
+            adb.lines,
+        )
+    }
+
+    @Test
+    fun `a step of putting back what a batch left that fails is reported, and the rest still run`() {
+        adb.answer(A11Y, UNBOUND)
+        adb.answer(put(WINDOW, "1.0"), out("", exit = 1, stderr = "boom"))
+        adb.answer(RAW_QUERY, out("", exit = 1, stderr = "offline"))
+        adb.answer(line(Ls), out("", exit = 1, stderr = "offline"))
+        val left = Originals(mapOf(WINDOW to "1.0", STAY_ON to "0"))
+        assertEquals(
+            listOf(
+                "putting back $WINDOW: adb ${put(WINDOW, "1.0")} exited 1: boom",
+                "deleting the test contacts: adb $RAW_QUERY exited 1: offline",
+                "deleting the files in /sdcard/Download/eval: ls /sdcard/Download/eval exited 1: offline",
+            ),
+            restoreLeft(adb, device, left),
+        )
+        assertTrue(put(STAY_ON, "0") in adb.lines, adb.lines.toString())
+        assertTrue(sh("pm", "clear", "dev.phoneagent") in adb.lines, adb.lines.toString())
+    }
+
+    @Test
     fun `the service alone enabled is deleted from the setting when turned off`() {
         adb.answer(get(ENABLED), "$SERVICE\n")
         adb.answer(A11Y, UNBOUND)
@@ -306,6 +352,7 @@ class BatchDeviceTest {
         val ENABLED = SettingKey(Namespace.SECURE, "enabled_accessibility_services")
         val A11Y_ON = SettingKey(Namespace.SECURE, "accessibility_enabled")
         val RESTORED = listOf(WINDOW, TRANSITION, ANIMATOR, STAY_ON, ENABLED, A11Y_ON)
+        val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
         val PORTS = BatchPorts(reversed = listOf(3425, 8099), toolServer = 47311)
         val A11Y = line(DumpsysAccessibility)
         val FOCUS = line(DumpsysWindowFocus)
