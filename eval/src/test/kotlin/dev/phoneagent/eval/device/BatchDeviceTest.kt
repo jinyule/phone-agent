@@ -171,6 +171,33 @@ class BatchDeviceTest {
     }
 
     @Test
+    fun `a forward whose result is not known is removed only where it is listed as made, else left`() {
+        val otherwise =
+            "removing the forward of 47311: the computer's port 47311 forwarded is mapped otherwise than " +
+                "this batch may have made it: left as it is"
+        val cases =
+            listOf(
+                "" to emptyList(),
+                "emulator-5554 tcp:47311 tcp:47311\n" to emptyList(),
+                "emulator-5556 tcp:47311 tcp:47311\n" to listOf(otherwise),
+            )
+        for ((listed, problems) in cases) {
+            val fake = FakeAdb()
+            fake.answer(A11Y, UNBOUND)
+            fake.answer(line(ForwardList), listed)
+            fake.answer(line(PidofHelper), out("", exit = 1))
+            val done =
+                Prepared("emulator-5554").apply {
+                    forwarded = 47311
+                    unsure += PortMapping(PortMapping.Direction.FORWARD, 47311)
+                }
+            assertEquals(problems, BatchDevice(fake, TEST_DEVICE) {}.tearDown(done, Originals(emptyMap())), listed)
+            val removed = "forward --remove tcp:47311" in fake.lines
+            assertEquals(listed.startsWith("emulator-5554"), removed, fake.lines.toString())
+        }
+    }
+
+    @Test
     fun `a port mapped already, by anyone, is refused, not taken over, and the teardown leaves it`() {
         val lists =
             listOf(

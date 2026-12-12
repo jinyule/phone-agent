@@ -60,16 +60,19 @@ internal class BatchDevice(
     /**
      * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
      * in, this app's accessibility service on and bound, the [ports] mapped, and the device awake,
-     * unlocked and at home. Each change goes into [done] before it is made (a mapping whose command
-     * fails is taken out again), so a preparation that fails halfway, or a teardown that begins while
-     * a command is in flight, finds in [done] what [tearDown] has to undo. A port that is mapped
-     * already, by anyone, is refused rather than taken over, so the teardown removes only the
-     * mappings this batch made; [mapping] is told of each mapping before it is made, to keep it.
+     * unlocked and at home. Each change goes into [done] before it is made, so a preparation that
+     * fails halfway, or a teardown that begins while a command is in flight, finds in [done] what
+     * [tearDown] has to undo. A port that is mapped already, by anyone, is refused rather than taken
+     * over, so the teardown removes only the mappings this batch made; [mappings] is told of each
+     * mapping before it is made, to keep it. A mapping whose command adb ran and that failed (an exit
+     * code) was not made: it is taken out of [done], and [mappings] told. One whose result is not
+     * known (adb did not end in time, or could not run) may have been: it stays, noted as unsure, and
+     * the teardown removes it only where it is listed as this batch made it.
      */
     fun prepare(
         ports: BatchPorts,
         done: Prepared,
-        mapping: (PortMapping) -> Unit = {},
+        mappings: Mappings = NO_MAPPINGS,
     ) {
         for (key in ANIMATIONS) put(adb, done, key, NO_ANIMATION)
         put(adb, done, STAY_ON, STAY_ON_ALWAYS)
@@ -78,16 +81,24 @@ internal class BatchDevice(
         val reversed = mappedPorts(adb.text(ReverseList))
         for (port in ports.reversed) {
             if (port in reversed) refuse("the device's port $port is reversed already, by another batch or tool")
-            mapping(PortMapping(PortMapping.Direction.REVERSE, port))
+            val mapping = PortMapping(PortMapping.Direction.REVERSE, port)
+            mappings.making(mapping)
             done.reversed += port
-            unless(adb, Reverse(port)) { done.reversed -= port }
+            map(adb, Reverse(port), mapping, done) {
+                done.reversed -= port
+                mappings.unmade(mapping)
+            }
         }
         if (ports.toolServer in mappedPorts(adb.text(ForwardList))) {
             refuse("the computer's port ${ports.toolServer} is forwarded already, by another batch or tool")
         }
-        mapping(PortMapping(PortMapping.Direction.FORWARD, ports.toolServer))
+        val forward = PortMapping(PortMapping.Direction.FORWARD, ports.toolServer)
+        mappings.making(forward)
         done.forwarded = ports.toolServer
-        unless(adb, Forward(ports.toolServer)) { done.forwarded = null }
+        map(adb, Forward(ports.toolServer), forward, done) {
+            done.forwarded = null
+            mappings.unmade(forward)
+        }
         adb.ok(KeyEvent(Key.WAKEUP))
         adb.ok(DismissKeyguard)
         goHome()
@@ -143,8 +154,16 @@ internal class BatchDevice(
             problems += "$what: $failure"
             return false
         }
-        for (port in done.reversed) attempt("removing the reverse of $port") { adb.ok(ReverseRemove(port)) }
-        done.forwarded?.let { port -> attempt("removing the forward of $port") { adb.ok(ForwardRemove(port)) } }
+        for (port in done.reversed) {
+            attempt("removing the reverse of $port") {
+                unmap(adb, PortMapping(PortMapping.Direction.REVERSE, port), ReverseRemove(port), done)
+            }
+        }
+        done.forwarded?.let { port ->
+            attempt("removing the forward of $port") {
+                unmap(adb, PortMapping(PortMapping.Direction.FORWARD, port), ForwardRemove(port), done)
+            }
+        }
         val unbound =
             if (ENABLED_SERVICES in done.settings) {
                 attempt("turning this app's accessibility service off") { serviceOff() }
@@ -212,19 +231,45 @@ internal class BatchDevice(
     }
 }
 
-/** Runs [command] over [adb]; when it fails, [undo]es what was noted of it before, and fails. */
-private fun unless(
+/**
+ * Makes [mapping] by [command], noted in [done] as unsure while the command runs; a command adb
+ * ran that failed did not make it: [unmade] takes back what was noted of it, and it fails. One
+ * whose result is not known fails with the mapping left noted as unsure.
+ */
+private fun map(
     adb: Adb,
     command: AdbCommand,
-    undo: () -> Unit,
+    mapping: PortMapping,
+    done: Prepared,
+    unmade: () -> Unit,
 ) {
-    try {
-        adb.ok(command)
-    } catch (notMade: AdbException) {
-        // The mapping was not made: the teardown has nothing of it to remove.
-        undo()
-        throw notMade
+    done.unsure += mapping
+    val output = adb.run(command)
+    done.unsure -= mapping
+    if (output.exitCode != 0) {
+        unmade()
+        throw AdbException("${command.line} exited ${output.exitCode}: ${output.error}")
     }
+}
+
+/**
+ * Removes [mapping] by [remove]; one [done] notes as unsure only where it is listed as made (one
+ * not listed was not made, or is gone; one listed otherwise may be another tool's, and is left
+ * as a problem).
+ */
+private fun unmap(
+    adb: Adb,
+    mapping: PortMapping,
+    remove: AdbCommand,
+    done: Prepared,
+) {
+    val listed =
+        mapping !in done.unsure ||
+            (
+                stillMapped(adb, mapping, done.serial)
+                    ?: refuse("${mapping.what} is mapped otherwise than this batch may have made it: left as it is")
+            )
+    if (listed) adb.ok(remove)
 }
 
 /** Puts [value] into [key] over [adb], noting it in [done] first. */
@@ -300,18 +345,40 @@ internal data class BatchPorts(
 )
 
 /**
- * What [BatchDevice.prepare] changed so far, filled in as it goes: the [settings] it put, or was
- * putting when it failed (this app's accessibility service is on once the enabled services are among
- * them), the ports it [reversed], and the tool server's port once [forwarded]. One batch's; safe to
- * read from another thread while it is filled in (the shutdown hook's teardown), each part on its own.
+ * What [BatchDevice.prepare] changed so far on the device [serial], filled in as it goes: the
+ * [settings] it put, or was putting when it failed (this app's accessibility service is on once the
+ * enabled services are among them), the ports it [reversed], and the tool server's port once
+ * [forwarded]; of these mappings, those that may not have been made ([unsure]: their command is
+ * running, or its result is not known). One batch's; safe to read from another thread while it is
+ * filled in (the shutdown hook's teardown), each part on its own.
  */
-internal class Prepared {
+internal class Prepared(
+    val serial: String = "",
+) {
     val settings: MutableSet<SettingKey> = ConcurrentHashMap.newKeySet()
     val reversed: MutableList<Int> = CopyOnWriteArrayList()
+    val unsure: MutableSet<PortMapping> = ConcurrentHashMap.newKeySet()
 
     @Volatile
     var forwarded: Int? = null
 }
+
+/** Told of the port mappings a preparation makes ([BatchDevice.prepare]), to keep them. */
+internal interface Mappings {
+    /** [mapping] is about to be made. */
+    fun making(mapping: PortMapping)
+
+    /** [mapping]'s command failed: it was not made. */
+    fun unmade(mapping: PortMapping)
+}
+
+/** Keeps no mapping. */
+internal val NO_MAPPINGS: Mappings =
+    object : Mappings {
+        override fun making(mapping: PortMapping) = Unit
+
+        override fun unmade(mapping: PortMapping) = Unit
+    }
 
 /** What the preparation changed, as it found it: each setting's value, `null` for unset. */
 internal data class Originals(

@@ -6,6 +6,7 @@ import dev.phoneagent.eval.device.DeviceStateException
 import dev.phoneagent.eval.device.GatedAdb
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.JvmShutdownHooks
+import dev.phoneagent.eval.device.Mappings
 import dev.phoneagent.eval.device.Originals
 import dev.phoneagent.eval.device.PortMapping
 import dev.phoneagent.eval.device.Prepared
@@ -40,7 +41,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * 2. the tool server's port is read from the phone, and what the preparation changes is read and
  *    kept in [journal] before any of it changes;
  * 3. the device is prepared, with the [gateway]'s port ([LiveConfig.baseUrl]) and [web]'s
- *    reversed and the tool server's forwarded, each mapping kept in [journal] before it is made;
+ *    reversed and the tool server's forwarded, each mapping kept in [journal] before it is made, and
+ *    taken out again when its command failed (an exit code); one whose result is not known stays
+ *    kept, and the teardown removes it only where it is listed as made;
  * 4. the tool server is started and paired with the batch's token; then the device goes home (the
  *    start may open this app's page) and the server, still serving there, must listen on the port
  *    forwarded;
@@ -135,7 +138,7 @@ internal class LiveRun(
         val ports = BatchPorts(reversed, forwarded)
         val kept = Changes(originals.values)
         journal.keep(kept.settings)
-        val prepared = Prepared()
+        val prepared = Prepared(journal.serial)
         val serverStarted = AtomicBoolean(false)
         val teardown =
             OnceTeardown {
@@ -156,10 +159,7 @@ internal class LiveRun(
             try {
                 val unprepared =
                     deviceFailure {
-                        device.prepare(ports, prepared) { mapping ->
-                            kept.mappings += mapping
-                            journal.keep(kept.settings, kept.mappings)
-                        }
+                        device.prepare(ports, prepared, kept.keptIn(journal))
                         serverStarted.set(true)
                         started = started(digest, forwarded)
                     }
@@ -352,6 +352,24 @@ private class Changes(
     var settings: Map<SettingKey, String?>,
 ) {
     val mappings: MutableList<PortMapping> = CopyOnWriteArrayList()
+
+    /**
+     * The mappings a preparation makes, each kept in [journal] before it is made, and taken out of it
+     * again when its command failed: the next batch then leaves alone one like it, which is not this
+     * batch's.
+     */
+    fun keptIn(journal: BatchJournal): Mappings =
+        object : Mappings {
+            override fun making(mapping: PortMapping) {
+                mappings += mapping
+                journal.keep(settings, mappings)
+            }
+
+            override fun unmade(mapping: PortMapping) {
+                mappings -= mapping
+                journal.keep(settings, mappings)
+            }
+        }
 }
 
 /** What starting the tool server read: the device's build [fingerprint], and the tracked settings' [baseline]. */

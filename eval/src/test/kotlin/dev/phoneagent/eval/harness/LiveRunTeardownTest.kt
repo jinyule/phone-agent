@@ -206,7 +206,10 @@ internal class LiveRunTeardownTest : LiveRunBench() {
     fun `a shutdown mid-preparation lets the command in flight end, then only the teardown reaches the device`() {
         ready(runs = 0)
         var hook: Thread? = null
+        var forwarded = false
+        adb.state(line(ForwardList)) { out(if (forwarded) "$SERIAL tcp:$PORT tcp:$PORT\n" else "") }
         adb.effect(line(Forward(PORT))) {
+            forwarded = true
             hook = thread { hooksAdded.single().invoke() }
             while (!gate.isClosed) Thread.sleep(1)
         }
