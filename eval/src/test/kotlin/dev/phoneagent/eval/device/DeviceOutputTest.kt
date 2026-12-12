@@ -91,11 +91,11 @@ class DeviceOutputTest {
             emptySet<String>(),
             fileNames(out("", exit = 1, stderr = "ls: /sdcard/Download/eval: No such file or directory\n")),
         )
-        assertThrows<AdbException> {
-            fileNames(
-                out("", exit = 1, stderr = "ls: /sdcard/Download/eval: Permission denied\n"),
-            )
-        }
+        val denied =
+            assertThrows<AdbException> {
+                fileNames(out("", exit = 1, stderr = "ls: /sdcard/Download/eval: Permission denied\nmore\n"))
+            }
+        assertEquals("ls /sdcard/Download/eval exited 1: ls: /sdcard/Download/eval: Permission denied", denied.message)
     }
 
     @Test

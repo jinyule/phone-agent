@@ -23,7 +23,8 @@ import java.nio.file.StandardOpenOption
  */
 internal class RunWriter private constructor(
     val root: Path,
-    private val redaction: Redaction,
+    /** The secrets every file is redacted of, which what the batch prints is redacted of too. */
+    val redaction: Redaction,
 ) {
     private val log = root.resolve(HARNESS_LOG)
     private val written = RedactedFiles(redaction)

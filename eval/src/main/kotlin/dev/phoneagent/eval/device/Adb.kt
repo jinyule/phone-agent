@@ -17,6 +17,18 @@ internal class AdbOutput(
 ) {
     /** [stdout] as UTF-8 text. */
     val text: String get() = stdout.toString(Charsets.UTF_8)
+
+    /**
+     * The first line of [stderr] that is not blank, trimmed, or `""`: all a failure says of what
+     * the command printed, so a command that dumps more than its error keeps the rest out of the
+     * failure, which the batch prints and logs.
+     */
+    val error: String get() =
+        stderr
+            .lineSequence()
+            .map(String::trim)
+            .firstOrNull(String::isNotEmpty)
+            .orEmpty()
 }
 
 /** A command that could not run, failed, or printed what the harness cannot read. */
@@ -30,11 +42,11 @@ internal class DeviceStateException(
     message: String,
 ) : RuntimeException(message)
 
-/** [command]'s output; an exit code other than 0 is an [AdbException] with what it printed on stderr. */
+/** [command]'s output; an exit code other than 0 is an [AdbException] with its [AdbOutput.error]. */
 internal fun Adb.ok(command: AdbCommand): AdbOutput {
     val output = run(command)
     if (output.exitCode != 0) {
-        throw AdbException("${command.line} exited ${output.exitCode}: ${output.stderr.trim()}")
+        throw AdbException("${command.line} exited ${output.exitCode}: ${output.error}")
     }
     return output
 }

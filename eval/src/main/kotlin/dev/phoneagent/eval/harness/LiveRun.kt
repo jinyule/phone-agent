@@ -93,7 +93,10 @@ internal class LiveRun(
         var checked: Pair<Int, Originals>? = null
         val unchecked = deviceFailure { checked = checked(apk, apkSha256) }
         val (forwarded, originals) =
-            checked ?: return LiveEnd(notRun(plan, "the device could not be checked: $unchecked"), emptyList(), null)
+            checked
+                ?: return writer.redacted(
+                    LiveEnd(notRun(plan, "the device could not be checked: $unchecked"), emptyList(), null),
+                )
         val reversed = listOfNotNull(gateway?.config?.baseUrl?.port) + web.address.port
         val ports = BatchPorts(reversed, forwarded)
         journal.keep(originals.values)
@@ -122,7 +125,7 @@ internal class LiveRun(
             } finally {
                 left = tornDown(teardown, hook)
             }
-        return LiveEnd(end, left, started?.fingerprint)
+        return writer.redacted(LiveEnd(end, left, started?.fingerprint))
     }
 
     /**
@@ -318,6 +321,16 @@ internal data class LiveEnd(
     val teardown: List<String>,
     val fingerprint: String?,
 )
+
+/**
+ * [end] with its stop and teardown problems redacted as the run directory's files are: they hold
+ * what adb printed, and are printed to the terminal.
+ */
+private fun RunWriter.redacted(end: LiveEnd): LiveEnd =
+    end.copy(
+        batch = end.batch.copy(stop = end.batch.stop?.let(redaction::redact)),
+        teardown = end.teardown.map(redaction::redact),
+    )
 
 /** A batch that stopped for [stop] before its first run: none of [plan] ran. */
 private fun notRun(

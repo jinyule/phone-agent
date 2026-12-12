@@ -67,7 +67,7 @@ internal fun appDirNames(
     when {
         output.exitCode == 0 -> withoutNewline(output.text).lines().filter { it.isNotEmpty() }.toSet()
         NO_SUCH_FILE in output.stderr -> emptySet()
-        else -> unreadable("ls of files/${dir.path} exited ${output.exitCode}: ${output.stderr.trim()}")
+        else -> unreadable("ls of files/${dir.path} exited ${output.exitCode}: ${output.error}")
     }
 
 /**

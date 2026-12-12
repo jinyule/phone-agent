@@ -62,7 +62,7 @@ internal fun fileNames(output: AdbOutput): Set<String> =
     when {
         output.exitCode == 0 -> withoutNewline(output.text).lines().filter { it.isNotEmpty() }.toSet()
         NO_SUCH_FILE in output.stderr -> emptySet()
-        else -> unreadable("ls $EVAL_FILES_DIR exited ${output.exitCode}: ${output.stderr.trim()}")
+        else -> unreadable("ls $EVAL_FILES_DIR exited ${output.exitCode}: ${output.error}")
     }
 
 /**

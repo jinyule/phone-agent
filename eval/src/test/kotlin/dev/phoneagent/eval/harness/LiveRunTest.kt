@@ -23,6 +23,7 @@ import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Reverse
 import dev.phoneagent.eval.device.ReverseList
+import dev.phoneagent.eval.device.ReverseRemove
 import dev.phoneagent.eval.device.SettingsGet
 import dev.phoneagent.eval.device.SettingsPut
 import dev.phoneagent.eval.device.Sha256Sum
@@ -350,6 +351,25 @@ class LiveRunTest {
         assertEquals(listOf("reverse --remove tcp:$GATEWAY"), undone)
         assertTrue(CLEAR in adb.lines, adb.lines.toString())
         assertTrue(ANIMATIONS.all { line(SettingsPut(it, "1.0")) in adb.lines }, adb.lines.toString())
+    }
+
+    @Test
+    fun `what adb printed reaches the stop and the teardown as its first line, redacted`() {
+        ready(runs = 0)
+        val port = web.address.port
+        val printed = "\n  error: never-written\nnever-written, again\n"
+        adb.state(line(Reverse(port))) { out("", exit = 1, stderr = printed) }
+        adb.state(line(ReverseRemove(GATEWAY))) { out("", exit = 1, stderr = "never-written gone\nsecond") }
+        val end = run(BOTH)
+        val stop =
+            "the batch could not be set up: adb reverse --no-rebind tcp:$port tcp:$port exited 1: error: {{secret:1}}"
+        assertEquals(stop, end.batch.stop)
+        val left =
+            "removing the reverse of $GATEWAY: adb reverse --remove tcp:$GATEWAY exited 1: {{secret:1}} gone"
+        assertEquals(listOf(left), end.teardown)
+        ready(runs = 0)
+        adb.state(SDK) { out("", exit = 1, stderr = "never-written\nmore") }
+        assertEquals("the device could not be checked: adb $SDK exited 1: {{secret:1}}", run(BOTH).batch.stop)
     }
 
     @Test
