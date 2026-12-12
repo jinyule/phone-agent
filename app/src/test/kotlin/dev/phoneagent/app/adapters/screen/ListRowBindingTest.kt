@@ -27,6 +27,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
@@ -38,7 +40,8 @@ import kotlin.time.Duration.Companion.seconds
  * changed: at execution, judged again on the port's read ([rejudge]), it is not made (REJUDGED, no
  * stroke); approved, the re-check on a read made after the change asks again. A change in another
  * row of a list without a field does not bind it. Every read the port makes, at either detail, as
- * planned, as S' and as E, gives the lists ([ScreenSnapshot.lists]).
+ * planned, as S' and as E, gives the lists ([ScreenSnapshot.lists]), by the refs the snapshot shows
+ * (not the positions of this read) and for its elements only.
  */
 @RunWith(AndroidJUnit4::class)
 class ListRowBindingTest {
@@ -100,11 +103,13 @@ class ListRowBindingTest {
 
     /**
      * A contact list whose rows, plain containers, each hold a name and a 发送 button ([first] in
-     * the first row, [second] in the other); the draft field is below the list.
+     * the first row, [second] in the other); the draft field is below the list. [above], a line
+     * come in at the top, if any.
      */
     private fun FakeHost.contacts(
         first: String,
         second: String = "联系人丙",
+        above: String? = null,
     ) {
         val list =
             node("androidx.recyclerview.widget.RecyclerView", Rect(0, 300, 1000, 1500)) {
@@ -124,7 +129,8 @@ class ListRowBindingTest {
                     button("发送", Rect(700, 470, 950, 580), viewId = "send"),
                 ),
             )
-        show(text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
+        val top = listOfNotNull(above?.let { text(it, Rect(100, 20, 900, 80)) })
+        show(*top.toTypedArray(), text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
     }
 
     /**
@@ -375,5 +381,60 @@ class ListRowBindingTest {
                     rechecked({ changed -> contacts("联系人甲", if (changed) "联系人丁" else "联系人丙") }, detail, true)
                 }
             assertEquals(listOf("allow", "allow"), asked)
+        }
+
+    /**
+     * The contact list read once, then with a line come in at the top: every element carried over
+     * has a ref other than its position (the read numbers the line first).
+     */
+    private suspend fun TestScope.shifted(
+        host: FakeHost,
+        detail: SnapshotDetail,
+    ): Pair<AndroidScreen, ScreenSnapshot> {
+        val port = mainPort(host)
+        host.contacts("联系人甲")
+        port.snapshot(SnapshotOptions(detail = detail))
+        host.contacts("联系人甲", above = "新来的一行")
+        val read = port.snapshot(SnapshotOptions(detail = detail))
+        assertNotEquals("$detail", read.elements.indices.map { "e${it + 1}" }, read.elements.map { it.ref.value })
+        return port to read
+    }
+
+    @Test
+    fun theListsGoByTheRefsTheSnapshotShowsAndOnlyItsElements() =
+        runTest(timeout = 90.seconds) {
+            for (detail in SnapshotDetail.entries) {
+                val (_, read) = shifted(FakeHost(), detail)
+                val lists = checkNotNull(read.lists)
+                val names = read.elements.associate { it.ref to it.name }
+                assertTrue("$detail", read.elements.map { it.ref }.containsAll(lists.keys))
+                // The rows, plain containers without a name, are elements of a full read only.
+                val rows = if (detail == SnapshotDetail.FULL) setOf(null) else emptySet()
+                assertEquals("$detail", setOf("联系人甲", "发送", "联系人丙") + rows, lists.keys.map { names[it] }.toSet())
+                assertEquals("$detail", 1, lists[read.elements.first { it.name == "联系人甲" }.ref]?.size)
+            }
+        }
+
+    @Test
+    fun aSendPlannedOnAReadWhoseRefsAreNotPositionsIsBoundByTheNameInItsRow() =
+        runTest(timeout = 90.seconds) {
+            val asked =
+                SnapshotDetail.entries.flatMap { detail ->
+                    listOf(true, false).map { changed ->
+                        val host = FakeHost()
+                        val (port, planned) = shifted(host, detail)
+                        val call = tap(planned)
+                        val approved = approval(call, planned)
+                        host.contacts(if (changed) "联系人乙" else "联系人甲", above = "新来的一行")
+                        val verdict =
+                            judged(call, approved.copy(screen = port.snapshot(SnapshotOptions(detail = detail))))
+                        when {
+                            verdict == Verdict.Allow -> "allow"
+                            verdict == Verdict.Confirm(approved.approved!!) -> "ask"
+                            else -> verdict.toString()
+                        }
+                    }
+                }
+            assertEquals(listOf("ask", "allow", "ask", "allow"), asked)
         }
 }
