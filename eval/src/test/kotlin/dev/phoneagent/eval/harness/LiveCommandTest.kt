@@ -126,6 +126,9 @@ class LiveCommandTest {
     /** The links to [JvmPhone], blocking calls on [io]. */
     private fun links(io: CoroutineDispatcher = Dispatchers.IO) = PhoneLinks(adb, JvmPhone.HTTP, io)
 
+    /** Where the batch keeps what it changes: apart from `eval.runs`. */
+    private val journals: Path get() = root.resolve("state")
+
     private val apk: Path by lazy { root.resolve("app-debug.apk").also { it.writeBytes(byteArrayOf(1, 2, 3)) } }
 
     /** A mode A batch of one run on a [ready] device, the stub gateway answering [answer]. */
@@ -141,7 +144,7 @@ class LiveCommandTest {
         val env = mapOf("PA_EVAL_API_KEY" to KEY, "PA_EVAL_BASE_URL" to gateway.url("/v1").toString())
         val config = LiveConfig.of(env, mapOf("eval.maxRequests" to "3"))
         val links = links()
-        return runBlocking { LiveCommand(options, LiveKind.Tasks(config), links, token, RUN_ID).run() }
+        return runBlocking { LiveCommand(options, LiveKind.Tasks(config), links, token, RUN_ID, journals).run() }
     }
 
     @Test
@@ -213,7 +216,8 @@ class LiveCommandTest {
     fun `a probe opens and reads each task's screen with no gateway, and is not judged`() {
         ready()
         val links = links()
-        val report = runBlocking { LiveCommand(LiveOptions.of(values()), LiveKind.Probe, links, token, RUN_ID).run() }
+        val report =
+            runBlocking { LiveCommand(LiveOptions.of(values()), LiveKind.Probe, links, token, RUN_ID, journals).run() }
         val dir = report.runDir.resolve("read-android-version/a-1")
         val calls = probeCalls(dir.resolve(PROBE).readText())
         assertEquals(listOf("phone_launch", "phone_observe", "phone_observe"), calls.map { it.tool })
@@ -237,6 +241,27 @@ class LiveCommandTest {
     }
 
     @Test
+    fun `what the last batch left is read from the journal directory, not from where the runs go, before adb`() {
+        Files.createDirectories(journals)
+        Files.writeString(journals.resolve("pending-teardown-emulator-5554.json"), "{}")
+        val failure =
+            assertThrows<HarnessException> {
+                runBlocking {
+                    LiveCommand(
+                        LiveOptions.of(values()),
+                        LiveKind.Probe,
+                        links(),
+                        token,
+                        RUN_ID,
+                        journals,
+                    ).run()
+                }
+            }
+        assertTrue("$journals" in "${failure.message}", failure.message)
+        assertEquals(emptyList<String>(), adb.lines)
+    }
+
+    @Test
     fun `the checkout's tasks and rules are read before adb, and files that do not load stop the batch`() {
         val broken = Files.createDirectories(root.resolve("tasks"))
         Files.writeString(broken.resolve("broken.yaml"), "id: broken\n")
@@ -251,7 +276,7 @@ class LiveCommandTest {
             val options = LiveOptions.of(values() + value)
             val failure =
                 assertThrows<HarnessException> {
-                    runBlocking { LiveCommand(options, LiveKind.Probe, links(), token, RUN_ID).run() }
+                    runBlocking { LiveCommand(options, LiveKind.Probe, links(), token, RUN_ID, journals).run() }
                 }
             assertTrue(expected in "${failure.message}", "$value: ${failure.message}")
         }

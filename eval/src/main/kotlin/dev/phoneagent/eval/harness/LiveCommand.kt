@@ -58,7 +58,8 @@ import java.util.concurrent.TimeUnit
  * [LiveOptions.runs], redacting the key and [token] (the phone's tool server is paired with it),
  * the fake server started, the batch run ([LiveRun]) with a runner for each mode, and the manifest
  * written; the runs of [LiveKind.Tasks] are then judged ([OfflineJudge]). [links] reach the phone;
- * each adb command is in the harness log ([LoggedAdb]).
+ * each adb command is in the harness log ([LoggedAdb]). What the batch changes on the device is kept
+ * in [journals] ([BatchJournal]) until its teardown puts it back.
  *
  * Mode A's model is the gateway's ([LiveConfig]) with its capabilities and its route's default wire
  * options; each run gets its own, reading that run's blobs, and every request it sends is counted
@@ -71,6 +72,7 @@ internal class LiveCommand(
     private val links: PhoneLinks,
     private val token: McpToken,
     private val runId: String,
+    private val journals: Path,
 ) : LiveRunner {
     /** Runs the batch and returns how it ended, with its run directory. */
     override suspend fun run(): LiveReport {
@@ -99,7 +101,7 @@ internal class LiveCommand(
                         ) { task ->
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }
-                    LiveRun(phone, gateway, writer, web, BatchGuards(BatchJournal(options.runs, options.serial))) {
+                    LiveRun(phone, gateway, writer, web, BatchGuards(BatchJournal(journals, options.serial))) {
                         "eval-${writer.root.fileName}"
                     }.run(options.apk, apkSha256, token.digest, plan) { port -> runners(port, wiring, gateway) }
                 }
@@ -265,18 +267,20 @@ internal fun interface LiveRunner {
 /**
  * The live batch of [options] and [kind] on the device [LiveOptions.serial] names, through the
  * host's adb ([LiveOptions.adb]), with a new token and a run id of [now]; MCP exchanges run on
- * [io]. Nothing starts until it runs.
+ * [io], and what the batch changes is kept in [journals] ([journalDir] of this user's environment by
+ * default). Nothing starts until it runs.
  */
 internal fun liveCommand(
     options: LiveOptions,
     kind: LiveKind,
     io: CoroutineDispatcher = Dispatchers.IO,
     now: Instant = Instant.now(),
+    journals: Path = journalDir(System.getenv(), Path.of(System.getProperty("user.home"))),
 ): LiveCommand {
     val adb = ProcessAdb(options.adb, options.serial, ADB_TIMEOUT)
     // A call that waits on the phone's user ends by its own deadline, which cancels it: no read timeout.
     val http = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
-    return LiveCommand(options, kind, PhoneLinks(adb, http, io), McpToken.create(), runId(now))
+    return LiveCommand(options, kind, PhoneLinks(adb, http, io), McpToken.create(), runId(now), journals)
 }
 
 /** A new run id at [now]: the UTC time to the second and six random characters. */

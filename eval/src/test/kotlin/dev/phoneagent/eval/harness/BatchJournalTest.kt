@@ -36,6 +36,19 @@ class BatchJournalTest {
     }
 
     @Test
+    fun `journals are kept in the user's state directory, apart from any checkout`() {
+        val home = Path.of("/home/u")
+        val cells =
+            mapOf(
+                mapOf("XDG_STATE_HOME" to "/state") to "/state/phoneagent-eval",
+                emptyMap<String, String>() to "/home/u/.local/state/phoneagent-eval",
+                mapOf("XDG_STATE_HOME" to "") to "/home/u/.local/state/phoneagent-eval",
+                mapOf("XDG_STATE_HOME" to "state") to "/home/u/.local/state/phoneagent-eval",
+            )
+        assertEquals(cells, cells.mapValues { (env, _) -> journalDir(env, home).toString() })
+    }
+
+    @Test
     fun `each device has its own, named by a serial a file name can hold`() {
         BatchJournal(dir, "10.0.0.2:5555").keep(SETTINGS)
         assertNull(BatchJournal(dir, SERIAL).left()?.settings)

@@ -100,6 +100,20 @@ internal class BatchJournal(
         }
 }
 
+/**
+ * Where batches keep what they change ([BatchJournal]), the same for every checkout, so that a clean
+ * build or another checkout of the harness still finds what a batch left: `phoneagent-eval` under
+ * [env]'s `XDG_STATE_HOME`, or under `.local/state` in [home] when that is unset, empty or not an
+ * absolute path (which the XDG base directory spec says to ignore).
+ */
+internal fun journalDir(
+    env: Map<String, String>,
+    home: Path,
+): Path {
+    val state = env[STATE_HOME]?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }?.takeIf { it.isAbsolute }
+    return (state ?: home.resolve(".local").resolve("state")).resolve(JOURNAL_DIR)
+}
+
 /** What a batch left: each setting as it found it ([settings], `null` for unset), and the port [mappings] it made. */
 internal data class Left(
     val settings: Map<SettingKey, String?>,
@@ -130,4 +144,6 @@ private data class KeptSetting(
 private val WIRE = Json { explicitNulls = true }
 private const val FORMAT = 2
 private const val PREFIX = "pending-teardown-"
+private const val STATE_HOME = "XDG_STATE_HOME"
+private const val JOURNAL_DIR = "phoneagent-eval"
 private val FILE_SAFE = ('A'..'Z').toSet() + ('a'..'z') + ('0'..'9') + setOf('.', '-')
