@@ -1017,10 +1017,12 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 |---|---|---|
 | **M0 工程基线** | `engineering-baseline.md` 里的全部 P0 项：Gradle 约定插件、静态检查、lefthook、AGENTS.md 与技能、`ci.yml` + `all-checks-passed`、PR 模板 | 一个空的 core 测试，在 CI 上完整走通一遍 |
 | **M1 骨架** | core：TaskRuntime（turn/step + inbox）、拦截链、session 事件日志与 JSONL、三种协议适配（API Key 模式）、ToolRegistry、PolicyEngine 硬规则；会话回放测试基础设施；无障碍 ScreenPort（按 displayId 参数化，先在主屏验证）；§5 的工具；ToolServer；最简对话 UI | 在模拟器 / Pixel 上，App 内和 PC 经 MCP 两条路径都能跑通 20 个基础任务；**其中至少 5 个录成回放 fixture，进入 CI** |
-| **M2 后台屏** | privileged 模块；USB 启动脚本 → 内置 ADB 配对 → 助手交接；SurfaceManager（建屏、跨屏启动、跳出回收、接管、静音、探针）；自动开无障碍；onboarding 向导；ChatGPT 订阅登录（先确认适用范围，见 model-layer §4.2）；Anthropic 服务端 context editing / compaction | 普通用户从零完成设置；在 3 个 ROM 上，后台屏任务不影响用户正常使用手机；用 ChatGPT 账号登录后能跑通基础任务 |
+| **M2 后台屏** | privileged 模块；USB 启动脚本 → 内置 ADB 配对 → 助手交接；SurfaceManager（建屏、跨屏启动、跳出回收、接管、静音、探针）；自动开无障碍；onboarding 向导；ChatGPT 订阅登录（先确认适用范围，见 model-layer §4.2）；Anthropic 服务端 context editing / compaction | 普通用户从零完成设置；在 AOSP（模拟器）和 vivo OriginOS 两个 ROM 上，后台屏任务不影响用户正常使用手机；用 ChatGPT 账号登录后能跑通基础任务 |
 | **M3 可靠性** | 事件驱动等稳、差分与效果判定、防过期引用；多级输入 + 无键盘 IME；LoopGuard、对外节奏；OCR 与 SoM 截图；语义级风险识别 + 确认卡 + 悬浮胶囊；`phone_collect` | 保留池成功率有基线，误操作率为 0 |
 | **M4 体验** | App 知识（APP.md 按包名注入）、记忆、定时任务、轨迹回看、Token 统计、自更新、保活引导、VLM 定位（含交叉核验）、更多模型协议 | 覆盖主流国产 App 的常见任务 |
 | **M5 开发者扩展** | CLI、任务级 API 完善、知识贡献流程；可选：浏览器（WebView + CDP）、沙箱 | — |
+
+M2 的已知缺口是尚无第三个 ROM 的验证结果。
 
 ---
 
