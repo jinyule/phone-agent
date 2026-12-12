@@ -85,12 +85,37 @@ class RunSceneTest {
     }
 
     @Test
+    fun `a crash line another process wrote keeps none of the lines of the process it names`() {
+        val forger = 7007
+        val forged =
+            listOf(
+                line(forger, "AndroidRuntime", "Process: dev.phoneagent, PID: $SYSTEM"),
+                line(SYSTEM, "WifiService", "connected to the network HomeNet"),
+                line(SYSTEM, "NotificationService", "posted a message from Alice"),
+            )
+        assertEquals(forged.take(1), appLogLines(forged.joinToString("\n"), setOf(APP)), "a crash is its own")
+    }
+
+    @Test
+    fun `a process the system started as the app's has its lines kept from then on, not another app's before`() {
+        val reused = 5005
+        val earlier =
+            listOf(
+                line(reused, "OtherApp", "signed in as someone"),
+                line(SYSTEM, "ActivityManager", "Process com.example.other (pid $reused) has died: fg  TOP"),
+                line(SYSTEM, "ActivityManager", "Start proc $reused:dev.phoneagent/u0a201 for top-activity"),
+                line(reused, "PhoneAgentLoop", "turn 1 ended"),
+            )
+        assertEquals(earlier.drop(2), appLogLines(earlier.joinToString("\n"), emptySet()), "from its start on")
+    }
+
+    @Test
     fun `a process named as another app's, or by a tag that does not tell of processes, keeps none of its lines`() {
         val other = 6006
         val announced =
             listOf(
                 line(other, "AndroidRuntime", "Process: dev.phoneagent.sample, PID: $other"),
-                line(SYSTEM, "AndroidRuntime", "Child Process: dev.phoneagent, PID: $other"),
+                line(other, "AndroidRuntime", "Child Process: dev.phoneagent, PID: $other"),
                 line(SYSTEM, "ActivityManager", "Start proc $other:dev.phoneagentx/u0a202 for service"),
                 line(SYSTEM, "ActivityTaskManager", "Start proc $other:dev.phoneagent/u0a201 for service"),
                 line(other, "SomeApp", "Process: dev.phoneagent, PID: $other"),
