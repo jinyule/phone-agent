@@ -65,6 +65,18 @@ class PolicyContextSourcesTest {
                     "policy/rejudged.match",
                     "screen/snapshot.snapshot",
                 ),
+            // With "approved": what the call's last policy/verdict before that approval, a Confirm with the
+            // card, was judged on: the screen as for "screen" up to that verdict, and the intent it recorded.
+            "approvedOn" to
+                listOf(
+                    "approval/asked.card",
+                    "approval/decided.result",
+                    "policy/verdict.callId",
+                    "policy/verdict.verdict",
+                    "policy/verdict.intent",
+                    "screen/snapshot.snapshot",
+                    "screen/snapshot.callId",
+                ),
         )
 
     private val properties =

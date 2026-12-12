@@ -16,6 +16,23 @@ internal class Cards(
     private val reading: Reading,
 ) {
     private val intents = ScreenIntents(reading)
+    private val bindings = SendBindings(reading)
+
+    /**
+     * What [step] sends on [screen] is bound to ([SendBindings]) when it may send there ([sends]:
+     * the calls whose card names the conversation and the draft); [Binding.None] otherwise, and
+     * for a step that is not on the screen.
+     */
+    fun binding(
+        step: Step,
+        intent: ActionIntent,
+        screen: ScreenSnapshot?,
+    ): Binding =
+        if (step is ScreenStep && screen != null && sends(step, intent, screen)) {
+            bindings.of(step, intent, screen)
+        } else {
+            Binding.None
+        }
 
     /**
      * The card for [call] asked for [reason]. The action is the model's `reason` (user's language).

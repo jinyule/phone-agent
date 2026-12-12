@@ -317,11 +317,11 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - **只差数字**（只在 `ctx.execution.match` 是 `TouchMatch.DIGITS_ONLY` 时，§6.5：端口只在把窗口里标签的数字去掉以后才找回触点上的目标）：调用有批准、或者 kind 不是 READ、NAVIGATE → Refuse `call.changed_digits`，先于这一步的确认和复核。
    - 一次调用只出一张卡，原因按表里从上到下取第一个。包名比较不分大小写。
    - 无人值守（`ctx.unattended`）时，SPEND 一律 Refuse `spend.unattended`，提示模型如实告诉用户付款没有完成。其他确认照常返回 Confirm，由 runtime 的 `UserInteraction` 返回 UNAVAILABLE，调用不执行。
-   - **批准后复核**（`ctx.approved` 不为 null）是独立的一支，在第 2、3 步之后：不论当前档位和历史还要不要确认，都在新屏 S' 上算出这次调用的卡（原因取档位给的；档位不再要求时取 kind 对应的原因：SPEND、OUTWARD、DELETE、SETTINGS；都没有时用已批准卡的原因），按 §6.3 和已批准的卡比较。SPEND 在无人值守时照样拒绝。
-5. **执行时没变**（只在 `ctx.execution` 不为 null 时，§6.5）：执行时或放行时的 kind 是 SPEND、OUTWARD、DELETE、SETTINGS 之一，而两边 kind 不同，或者按这个 kind 的原因在放行那一屏和执行那一屏上各建一张卡、两张不同 → Refuse `call.changed_at_execution`。
+   - **批准后复核**（`ctx.approved` 不为 null）是独立的一支，在第 2、3 步之后：不论当前档位和历史还要不要确认，都在新屏 S' 上算出这次调用的卡（原因取档位给的；档位不再要求时取 kind 对应的原因：SPEND、OUTWARD、DELETE、SETTINGS；都没有时用已批准卡的原因），按 §6.3 和已批准的卡比较；会发出东西的调用还要发送绑定相同（§6.5）。SPEND 在无人值守时照样拒绝。
+5. **执行时没变**（只在 `ctx.execution` 不为 null 时，§6.5）：执行时或放行时的 kind 是 SPEND、OUTWARD、DELETE、SETTINGS 之一，而两边 kind 不同，或者按这个 kind 的原因在放行那一屏和执行那一屏上各建一张卡、两张不同，或者会发出东西的调用两屏的发送绑定不同（§6.5）→ Refuse `call.changed_at_execution`。
 6. 其他：Allow。
 
-`PolicyContext` 用到的字段：`level`、`unattended`、`screen`、`operatedPackages`、`outwardConfirmedPackages`、`approved`、`execution`（各字段的计算方式见 `PolicyContext` 的 KDoc）。其中 **`operatedPackages`** 只取这个任务里**已经执行**的非 READ 调用的 `intent.pkg`：最终放行、并且日志里有 `tool/started` 的调用才算；被拒绝、转交、确认被用户拒绝或没有执行的调用都不算，null 也不算（和 `PolicyContext` 的 KDoc 一致）。`phone_launch app=<包名>` 执行了就算在内（它的 intent 带包名），所以谨慎档下"启动 App，再第一次点击"时，首次确认落在启动这一步，之后的点击不再是 FIRST_IN_APP；用户拒绝了启动的确认时，这个包不计入，之后不论从哪条路进了这个 App，第一个非 READ 调用仍然出 FIRST_IN_APP（`CallsTest` 有这两个序列）。链接启动（`phone_launch link=…`）的 intent 没有包名，不计入：经链接进入一个 App 之后，谨慎档下的第一个非 READ 调用仍然出 FIRST_IN_APP。policy 只按传进来的集合判断，集合的推导由 runtime 负责（§6.4）。
+`PolicyContext` 用到的字段：`level`、`unattended`、`screen`、`operatedPackages`、`outwardConfirmedPackages`、`approved`、`approvedOn`、`execution`（各字段的计算方式见 `PolicyContext` 的 KDoc）。其中 **`operatedPackages`** 只取这个任务里**已经执行**的非 READ 调用的 `intent.pkg`：最终放行、并且日志里有 `tool/started` 的调用才算；被拒绝、转交、确认被用户拒绝或没有执行的调用都不算，null 也不算（和 `PolicyContext` 的 KDoc 一致）。`phone_launch app=<包名>` 执行了就算在内（它的 intent 带包名），所以谨慎档下"启动 App，再第一次点击"时，首次确认落在启动这一步，之后的点击不再是 FIRST_IN_APP；用户拒绝了启动的确认时，这个包不计入，之后不论从哪条路进了这个 App，第一个非 READ 调用仍然出 FIRST_IN_APP（`CallsTest` 有这两个序列）。链接启动（`phone_launch link=…`）的 intent 没有包名，不计入：经链接进入一个 App 之后，谨慎档下的第一个非 READ 调用仍然出 FIRST_IN_APP。policy 只按传进来的集合判断，集合的推导由 runtime 负责（§6.4）。
 
 ### 6.2 拒绝原因与提示
 
@@ -362,10 +362,9 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 | `amount` | §4 的 `Known` 金额，否则 null |
 | `pkg` | `intent.pkg`；`request_confirmation` 一律为 null |
 
-- **批准后复核**：用户批准后，runtime 在新的一屏 S' 上重新 resolve 和 evaluate，并把已批准的卡放进 `ctx.approved`。这时跳过快照核对；S' 已经是要拒绝或转交的页面时，返回 Refuse 或 HandOff；否则走 §6.1 第 4 步的复核分支：在 S' 上算出的卡和已批准的卡**整张相等**（包括 action 和 content）、并且金额不是 Unclear，才 Allow，否则返回新的 Confirm。按 S' 算不出要确认的卡（例如批准的是付款，S' 上同一个 ref 变成了普通导航），视为不一致，用已批准卡的原因再问一次，不放行。所以一次同意只对这次调用、这个目标、这个金额和这段内容有效。不比较 fingerprint，因为付款页常有倒计时。
+- **批准后复核**：用户批准后，runtime 在新的一屏 S' 上重新 resolve 和 evaluate，并把已批准的卡放进 `ctx.approved`、问用户的那次判定的屏和 intent 放进 `ctx.approvedOn`。这时跳过快照核对；S' 已经是要拒绝或转交的页面时，返回 Refuse 或 HandOff；否则走 §6.1 第 4 步的复核分支：在 S' 上算出的卡和已批准的卡**整张相等**（包括 action 和 content）、并且金额不是 Unclear，会发出东西的调用还要 S' 和问用户的那一屏发送绑定相同（§6.5），才 Allow，否则返回新的 Confirm。按 S' 算不出要确认的卡（例如批准的是付款，S' 上同一个 ref 变成了普通导航），视为不一致，用已批准卡的原因再问一次，不放行。所以一次同意只对这次调用、这个目标、这个金额和这段内容有效。不比较 fingerprint，因为付款页常有倒计时。
 - 卡片是调用、intent 和屏幕的纯函数，同一调用在没变的屏上算出的卡相同，这是复核能通过的前提。"会不会发出东西"也由调用和屏幕重新算出来（`ScreenIntents.sends`），所以复核时按 S' 重算 target 和 content，收件人或草稿变了就不相等。
-- 打码后的 content 相同、但原文不同（例如两个尾号相同的卡号），以及收件人在 target 里看不出的变化，
-  目前比较不出来。等确认卡带上不展示的绑定字段以后补上。
+- 打码后的 content 相同、但原文不同（例如两个尾号相同的卡号），以及收件人在 target 里看不出的变化，卡上比较不出来；会发出东西的调用另比发送绑定（§6.5），卡不变。
 - `request_confirmation` 只会**增加**确认：它的卡没有 pkg，批准它不会计入 `outwardConfirmedPackages`；批准它也不会放行之后的发送或付款，因为那是另一次调用，有另一张卡。
 
 ### 6.4 runtime 的义务
@@ -396,12 +395,12 @@ PolicyEngine 在 `toolPreExecute` 判的是计划时那一屏（批准以后是�
 - **执行时没变**（§6.1 第 5 步）：档位不要求确认就放行的 OUTWARD、SPEND、DELETE、SETTINGS（自主档、已经确认过的包），只比结论挡不住"自主档里换了草稿的发送"。所以执行时 kind 要和放行时相同，并且按这个 kind 的原因（`SPEND`、`OUTWARD`、`DELETE`、`SETTINGS`）在放行那一屏和 E 上各建一张卡，两张相同才放行，否则 `call.changed_at_execution`。执行时才变成这四类之一的（导航变成删除），第 4 步会先要求确认；档位也放行时，由这一步按 kind 不同拒绝。READ、NAVIGATE、INPUT 只看结论。
 - **只差数字**（§6.1 第 4 步）：端口按坐标点的时候，触点所在窗口（列表外）的标签只有数字变了（时钟、倒计时、计数），按配对算 MOVED、把这些数字去掉以后才找回同一个目标，就带 `TouchMatch.DIGITS_ONLY` 来问（`ExecutionRead.match`，phase1 §3.3）。这样的触点只在没有批准、E 上解析出 READ 或 NAVIGATE 时放行，否则 `call.changed_digits`，在确认之前：批准的动作不放松，有风险的 kind 在数字变了的窗口里不做，模型重读以后再来。别的一律是 `TouchMatch.EXACT`，按上面判。
 - **结论**：只有 Allow 才做。Confirm、HandOff、Refuse 都不做，不问用户也不转交：端口返回 `StaleRef(REJUDGED)`，附上 E，模型重新出招，下一次调用照常判定（phase1 §3.3）。每次重判记一条 `policy/rejudged`（调用、它执行所凭的 Allow 的 seq、E 全文、端口怎么找回的目标 `match`、intent、结论），记完才回答端口；回放按记下的 E 重判、比对结论。
-- **比的是卡面内容**：带批准的重判和上面"执行时没变"比的都是卡（`ConfirmCard`），也就是用户批准的那张卡上遮盖、截断过的字段，不是输入框里的原文和真正的收件对象。所以它挡得住卡上看得出的变化，挡不住卡上看不出的，不能当成"草稿变了就不做"。已知的三处边界：
-  - 遮盖以后相同的号码：草稿里能过校验的卡号、身份证号在卡上只留后四位（`Masking`），换成同样长度、同样后四位的另一个号码，两张卡相同；
-  - 超过读屏上限被截断的草稿：端口读输入框的值最多 500 字（`NodeText.MAX_TEXT`），只在这之后改了的草稿，两张卡相同；
-  - 收件人不在顶栏标题里：外发的卡以页面标题为对象（顶栏里第一个有名字的文字，`Pages.title`），收件人写在列表的某一行、标题不变时，换了收件人两张卡相同。
-
-  要真正绑住内容和收件对象，需要端口给出输入框的完整值或摘要、日志另记不显示的字段，另行处理。
+- **发送绑定**：比卡挡得住卡上看得出的变化。卡上的草稿是遮盖过的（`Masking`），收件对象只取页面标题（`Pages.title`），所以会发出东西的调用（§6.3 `target` 一行的"会发出东西"）还要比一份**发送绑定**（`SendBinding.kt`），绑的是屏上的原样，不是卡上的写法：
+  - **草稿**：输入的调用是目标框输入以后会有的文字（`append=true` 时是原有的文字加上这次输入的文字）；点击、回车是有焦点的（或者唯一的）输入框（`Fields.typingTarget`）。比的是未遮盖的原值；密码框没有值，按它是密码框、它的 hint 和名字比。
+  - **范围**：锚点（调用作用的元素；没有时是草稿框）所在的窗口里（锚点没有窗口信息时整屏）：每一个可编辑的元素；列表（`LIST`）里的元素，条件是它上面的每一层列表都含有可编辑的元素（表单排成列表：所有行都算），或者含有锚点、而这个元素就在锚点那一行（列表的、锚点所在的那个直接子元素）。列表外不可编辑的元素不算：标题下的状态、返回钮上的未读数、时钟自己会变，端口的配对本来就在每次动作时比它们（phase1 §3.3）。不含输入框也不含锚点的列表也不算：会话的消息、信息流。范围里每个元素比 role、名字、值、hint、是不是密码框、CHECKED、SELECTED，按读屏顺序；不比编号、边界和别的状态。
+  - **读不到**（`Unknown`）：这一屏超过读取上限（§8）；或者树质量不是 GOOD、又找不到草稿框（画布、没有无障碍的页面，草稿可能只在像素里）。
+  - **比较**：没有批准的执行（上面"执行时没变"）两边都要读得到、并且相同，否则 `call.changed_at_execution`。带批准的重判在 E 和放行那一屏（复核读的 S'）之间比，复核在 S' 和问用户的那一屏（`PolicyContext.approvedOn`）之间比：读得到的两屏要相同；两边都读不到时只比卡；一边读得到、一边读不到算不同；没有 `approvedOn` 时只有不发送的调用算相同。不同的返回 Confirm（复核再问用户，重判时不做）。不会发出东西的调用两边都是"无可绑定"，只比卡。
+  - **已知边界**：复核时按坐标点、收件人是列表外不可编辑的文字（顶栏里的 chip）、标题又没变，P 到 S' 之间换了收件人看不出来（按引用点时编号会变、再问）；端口截断的长草稿（读屏最多 500 字，`NodeText.MAX_TEXT`）只在第 500 字以后改了，两屏的值相同；读屏预算用完、读得不全的窗口也还当作读得到。
 - 没有 `execution` 的判定（计划、复核、读屏判定）和 9 相同；`execution.match` 是 EXACT 的判定和 10 相同。
 
 ---
@@ -470,9 +469,12 @@ OUTWARD、SPEND、DELETE、SETTINGS 在执行时 kind 变了、或者放行那�
 11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
 kind 是 READ 或 NAVIGATE 时放行，否则按 `call.changed_digits` 拒绝；10 里这样的点击端口按 MOVED
 直接不做，不来问。别的判定和 10 相同。
-现在是 12：Activity 名片段同时看快照的 `packageActivity`（§2）：顶层窗口自己的 Activity 是普通页、
+12：Activity 名片段同时看快照的 `packageActivity`（§2）：顶层窗口自己的 Activity 是普通页、
 这个包最近一次的 Activity 是敏感页（或应用信息页）的快照，11 放行，12 按那一页判。没有这个字段的快照
 （旧日志里的都没有）判定和 11 相同。
+现在是 13：会发出东西的调用在执行时和复核时还要比发送绑定（§6.5）：草稿原值和发送周围的页面（可编辑元素、
+可能写着收件人的列表行）。遮盖以后相同的号码换了、标题不变而列表行或收件人输入框换了，12 放行，13 在执行时
+不做、复核时再问。不发送的调用判定和 12 相同。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 

@@ -162,6 +162,10 @@ public sealed interface Verdict {
  * @property execution set only when the call, allowed, is judged again just before the screen port
  *   makes it ([rejudge]): [screen] is then the display as the port read it for the action, and this
  *   says what the call was allowed on. `null` otherwise.
+ * @property approvedOn with [approved], what the call was judged on when [approved] was asked for:
+ *   the screen and the intent of the call's last `policy/verdict` before the approval, a Confirm
+ *   with that card. A send is approved only as it was on that screen (policy-rules.md §6.5). `null`
+ *   otherwise; an approval without it holds only for a call that sends nothing.
  */
 public data class PolicyContext(
     val taskId: TaskId,
@@ -172,6 +176,16 @@ public data class PolicyContext(
     val outwardConfirmedPackages: Set<String> = emptySet(),
     val approved: ConfirmCard? = null,
     val execution: ExecutionRead? = null,
+    val approvedOn: JudgedRead? = null,
+)
+
+/**
+ * What a call was judged on (`PolicyContext.approvedOn`): the context's [screen] (`null` when it
+ * had none) and the [intent] the call resolved to there.
+ */
+public data class JudgedRead(
+    val screen: ScreenSnapshot?,
+    val intent: ActionIntent,
 )
 
 /**

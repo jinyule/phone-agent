@@ -195,8 +195,13 @@ public data class PolicyTuning(
          * [packageActivity][dev.phoneagent.core.ports.ScreenSnapshot.packageActivity] as well as in
          * its activity, so a snapshot whose top window names an ordinary page and whose package's
          * latest change names a sensitive one is refused as that one (policy-rules.md §2, §8).
+         * 13: a call that may send runs only bound to what it was allowed or approved on: the
+         * draft as its field holds it (not as the card masks it) and the page around the send
+         * (the editable elements and the list rows that may name the recipient), compared at
+         * execution against the screen it was allowed on and on the re-check against the screen
+         * its card was asked on (`PolicyContext.approvedOn`, policy-rules.md §6.5).
          */
-        public const val RULES_VERSION: Int = 12
+        public const val RULES_VERSION: Int = 13
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

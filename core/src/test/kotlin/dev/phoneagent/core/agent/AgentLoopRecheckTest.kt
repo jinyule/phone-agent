@@ -11,6 +11,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
@@ -204,6 +205,18 @@ class AgentLoopRecheckTest {
             )
             assertEquals(listOf(null, sendCard, changed), policy.contexts.map { it.approved })
             assertEquals(listOf(null, "s1", "s2"), policy.contexts.map { it.screen?.id?.value })
+            // Each re-check is told what the judgment that asked for its card was judged on: the plan
+            // screen (none here) and its intent, then S'; the intents are the ones the log recorded.
+            val recorded = run.harness.events().only<PolicyVerdictRecorded>()
+            assertEquals(policy.intents, recorded.map { it.intent })
+            assertEquals(
+                listOf(
+                    null,
+                    JudgedRead(null, recorded[0].intent),
+                    JudgedRead(policy.contexts[1].screen, recorded[1].intent),
+                ),
+                policy.contexts.map { it.approvedOn },
+            )
         }
 
     @Test

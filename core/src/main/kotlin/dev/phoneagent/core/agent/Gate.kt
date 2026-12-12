@@ -2,6 +2,8 @@ package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
@@ -33,7 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * with its callId, so once the call has its result S' is the screen later calls are judged on,
  * unless the call started a non-READ execution after it or another boundary of [latestSnapshot]
  * followed); the policy then resolves and judges the call again with the card as
- * `PolicyContext.approved`, on S', or on no screen when there is no screen port or the read failed
+ * `PolicyContext.approved`, and the screen and intent of the judgment that asked for it as
+ * `PolicyContext.approvedOn`, on S', or on no screen when there is no screen port or the read failed
  * or took longer than [LoopConfig.recheckScreenTimeoutMs]. Whether a call may run
  * without a screen is the policy's decision, never the runtime's. Allow runs it; Refuse and
  * HandOff end as such. A hand-off whose move failed never ran, and the turn goes on: as REFUSED
@@ -73,7 +76,7 @@ internal class Gate(
     ): Ruling {
         val requested = chain.proceed(PreExecuteInput(call, tool))
         val planned = latestSnapshot(loop.log.records())
-        val judged = judge(call, tool, planned, approved = null, requested)
+        val judged = judge(call, tool, planned, Approval(card = null, on = null), requested)
         val read = planned?.let { SnapshotOptions(detail = it.detail) } ?: SnapshotOptions()
         return decided(call, tool, judged, interaction, Rechecks(read, reconfirmed = 0))
     }
@@ -101,7 +104,7 @@ internal class Gate(
 
             is Verdict.Confirm -> {
                 when (interaction.confirm(verdict.card)) {
-                    ConfirmResult.APPROVED -> recheck(call, tool, verdict.card, interaction, rechecks)
+                    ConfirmResult.APPROVED -> recheck(call, tool, Approval(verdict.card, judged), interaction, rechecks)
                     ConfirmResult.REJECTED -> refused(loop.texts.rejected)
                     ConfirmResult.EXPIRED -> refused(loop.texts.confirmExpired)
                     ConfirmResult.UNAVAILABLE -> refused(loop.texts.confirmUnavailable)
@@ -112,12 +115,12 @@ internal class Gate(
     private suspend fun recheck(
         call: ToolCall,
         tool: Tool,
-        card: ConfirmCard,
+        approval: Approval,
         interaction: UserInteraction,
         rechecks: Rechecks,
     ): Ruling {
         val screen = freshScreen(loop, call.id, rechecks.read)
-        val judged = judge(call, tool, screen, card, Verdict.Allow)
+        val judged = judge(call, tool, screen, approval, Verdict.Allow)
         val exhausted = judged.verdict is Verdict.Confirm && rechecks.reconfirmed >= loop.config.maxReconfirmations
         return if (exhausted) {
             refused(loop.texts.changedSinceApproval)
@@ -142,30 +145,43 @@ internal class Gate(
     )
 
     /**
-     * Records the policy's verdict on [call], judged on [screen], and returns the stricter of it and
-     * [requested] with the record's seq and the context it was judged in. Allow comes out only when
-     * the policy allowed, so [Judged.seq] is then the call's latest verdict, an Allow: the one
-     * `tool/started` names.
+     * Records the policy's verdict on [call], judged on [screen] with [approval], and returns the
+     * stricter of it and [requested] with the record's seq, the context it was judged in and the
+     * intent. Allow comes out only when the policy allowed, so [Judged.seq] is then the call's latest
+     * verdict, an Allow: the one `tool/started` names.
      */
     private suspend fun judge(
         call: ToolCall,
         tool: Tool,
         screen: ScreenSnapshot?,
-        approved: ConfirmCard?,
+        approval: Approval,
         requested: Verdict,
     ): Judged {
         val setup = loop.setup
         val intent = setup.intents.resolve(call, tool.risk, screen)
-        val context = policyContextOf(loop.log.records(), setup.taskId, screen, approved)
+        val context =
+            policyContextOf(loop.log.records(), setup.taskId, screen, approval.card)
+                .copy(approvedOn = approval.on?.let { JudgedRead(it.context.screen, it.intent) })
         val verdict = setup.policy.evaluate(call, intent, context)
         val record = loop.log.append(PolicyVerdictRecorded(call.id, context.level, intent, verdict))
-        return Judged(if (strictness(requested) > strictness(verdict)) requested else verdict, record.seq, context)
+        val stricter = if (strictness(requested) > strictness(verdict)) requested else verdict
+        return Judged(stricter, record.seq, context, intent)
     }
 
     private class Judged(
         val verdict: Verdict,
         val seq: Long,
         val context: PolicyContext,
+        val intent: ActionIntent,
+    )
+
+    /**
+     * The [card] the user approved for a call and the judgment that asked for it, [on]; both
+     * `null` before any approval.
+     */
+    private class Approval(
+        val card: ConfirmCard?,
+        val on: Judged?,
     )
 
     /**

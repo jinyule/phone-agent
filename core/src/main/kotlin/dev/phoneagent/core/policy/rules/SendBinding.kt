@@ -1,0 +1,188 @@
+package dev.phoneagent.core.policy.rules
+
+import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TreeQuality
+import dev.phoneagent.core.ports.UiElement
+
+/**
+ * What a call that may send is bound to on one screen (policy-rules.md §6.5): the draft it sends
+ * and the part of the page that may say to whom, as the screen holds them, not as a card shows
+ * them (masked, and only the page's title). Compared between the screen a call was allowed or
+ * approved on and the one it is judged on again ([sameSend]).
+ */
+internal sealed interface Binding {
+    /** The call sends nothing on that screen: there is nothing to bind. */
+    data object None : Binding
+
+    /**
+     * The [draft], the field the call types into or the field a tap or Enter sends (the focused
+     * one, else the only one), `null` when there is none; and the [scope] around the send, in
+     * reading order ([SendBindings]).
+     */
+    data class Bound(
+        val draft: BoundElement?,
+        val scope: List<BoundElement>,
+    ) : Binding
+
+    /** The screen does not let the policy read what is sent or to whom. */
+    data object Unknown : Binding
+}
+
+/**
+ * One element as a binding compares it: its role, name, value, hint, whether it is secret (a
+ * password field has no value: it is told by being secret, with its name and hint), checked or
+ * selected. Not its ref, bounds or other states.
+ */
+internal data class BoundElement(
+    val role: ElementRole,
+    val name: String?,
+    val value: String?,
+    val hint: String?,
+    val secret: Boolean,
+    val checked: Boolean,
+    val selected: Boolean,
+)
+
+/**
+ * Whether [before] and [now] bind a send alike. [Binding.Unknown] is like nothing, itself
+ * included, unless [approved]: once the user approved a card saying that the send cannot be
+ * checked, two screens that cannot be read leave only the cards to compare. A screen that can be
+ * read and one that cannot are never alike.
+ */
+internal fun sameSend(
+    before: Binding,
+    now: Binding,
+    approved: Boolean,
+): Boolean =
+    if (before == Binding.Unknown || now == Binding.Unknown) {
+        approved && before == now
+    } else {
+        before == now
+    }
+
+/**
+ * Binds a call that may send to [Binding.Bound] on a screen (policy-rules.md §6.5):
+ * - the draft: the field the call types into, with the text it will hold, else the focused or
+ *   only field ([Fields.typingTarget]), with the text it holds, unmasked;
+ * - the scope: in the window of the anchor (the element the call acts on, else the draft; every
+ *   window when neither, or the anchor's is not known), every editable element, and the elements
+ *   in lists, each list above them either holding an editable element (a form laid out as a list:
+ *   all its rows) or the anchor (only the anchor's row, the list's child it is in). Elements
+ *   outside lists that are not editable are left out: a status under the title, a count on a back
+ *   button, a clock change on their own, and the screen port pairs them for every action already.
+ *   Lists that hold neither, a conversation's messages, a feed, are left out too.
+ *
+ * [Binding.Unknown] on a screen beyond the policy's limits ([Reading.readable]), and on one that
+ * is not read well ([TreeQuality] other than GOOD) where no draft field is found: what is sent may
+ * then be drawn where the tree does not reach.
+ */
+internal class SendBindings(
+    private val reading: Reading,
+) {
+    fun of(
+        step: ScreenStep,
+        intent: ActionIntent,
+        screen: ScreenSnapshot,
+    ): Binding {
+        if (!reading.readable(screen)) return Binding.Unknown
+        val typed = step as? Step.Type
+        val draft = if (typed != null) intent.target else reading.fields.typingTarget(screen)
+        return if (draft == null &&
+            screen.quality != TreeQuality.GOOD
+        ) {
+            Binding.Unknown
+        } else {
+            bound(intent, screen, draft, typed)
+        }
+    }
+
+    /** The binding on a [screen] it can be read on, with the [draft] field as [typed] leaves it. */
+    private fun bound(
+        intent: ActionIntent,
+        screen: ScreenSnapshot,
+        draft: UiElement?,
+        typed: Step.Type?,
+    ): Binding.Bound {
+        val index = ScreenIndex.of(screen)
+        val anchor = intent.target ?: draft
+        val window = anchor?.window
+        val forms = index.editables.flatMapTo(HashSet()) { lists(it, index) }
+        val rows = anchor?.let { rowsOf(it, index) }.orEmpty()
+        val scope =
+            screen.elements.filter { element ->
+                (window == null || element.window == window) && inScope(element, index, forms, rows)
+            }
+        val held = if (typed == null || draft == null) draft else draft.copy(value = typedValue(typed, draft))
+        return Binding.Bound(held?.let(::bound), scope.map { bound(held?.takeIf { h -> h.ref == it.ref } ?: it) })
+    }
+
+    /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */
+    private fun typedValue(
+        typed: Step.Type,
+        field: UiElement,
+    ): String = if (typed.append) field.value.orEmpty() + typed.text else typed.text
+
+    /**
+     * Editable, or in lists only, each holding an editable element ([forms]) or the anchor with
+     * [element] in the anchor's row ([rows]: for each list above the anchor, its child the anchor
+     * is in).
+     */
+    private fun inScope(
+        element: UiElement,
+        index: ScreenIndex,
+        forms: Set<ElementRef>,
+        rows: Map<ElementRef, ElementRef>,
+    ): Boolean {
+        var lists = 0
+        var held = 0
+        var below = element
+        for (above in index.ancestors(element)) {
+            if (above.role == ElementRole.LIST) {
+                lists++
+                if (above.ref in forms || rows[above.ref] == below.ref) held++
+            }
+            below = above
+        }
+        return Elements.editable(element) || (lists > 0 && held == lists)
+    }
+
+    /** The refs of the lists above [element]. */
+    private fun lists(
+        element: UiElement,
+        index: ScreenIndex,
+    ): List<ElementRef> =
+        index
+            .ancestors(element)
+            .filter { it.role == ElementRole.LIST }
+            .map { it.ref }
+            .toList()
+
+    /** For each list above [anchor], the ref of its child [anchor] is in. */
+    private fun rowsOf(
+        anchor: UiElement,
+        index: ScreenIndex,
+    ): Map<ElementRef, ElementRef> {
+        val rows = HashMap<ElementRef, ElementRef>()
+        var below = anchor
+        for (above in index.ancestors(anchor)) {
+            if (above.role == ElementRole.LIST) rows[above.ref] = below.ref
+            below = above
+        }
+        return rows
+    }
+
+    private fun bound(element: UiElement): BoundElement =
+        BoundElement(
+            role = element.role,
+            name = element.name,
+            value = element.value,
+            hint = element.hint,
+            secret = element.secret,
+            checked = ElementState.CHECKED in element.states,
+            selected = ElementState.SELECTED in element.states,
+        )
+}

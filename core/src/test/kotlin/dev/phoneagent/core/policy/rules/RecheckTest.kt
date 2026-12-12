@@ -1,5 +1,6 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.SecurityLevel.CAUTIOUS
@@ -45,15 +46,23 @@ class RecheckTest {
 
     private fun card(verdict: Verdict): ConfirmCard = assertInstanceOf(Verdict.Confirm::class.java, verdict).card
 
+    /** Where each card [ask] gave was asked for: its screen and the call's intent there. */
+    private val askedOn = HashMap<ConfirmCard, JudgedRead>()
+
     /** The first evaluation, on the screen the model planned on. */
     private fun ask(
         call: ToolCall,
         on: ScreenSnapshot,
         level: SecurityLevel = STANDARD,
         risk: RiskClass = RiskClass.WRITE,
-    ): ConfirmCard = card(decide(call, ctx(level, on, operated = setOf(APP)), risk))
+    ): ConfirmCard =
+        card(decide(call, ctx(level, on, operated = setOf(APP)), risk))
+            .also { askedOn[it] = JudgedRead(on, policy.resolver.resolve(call, risk, on)) }
 
-    /** The re-check on [fresh] with [approved]; an approved outward card already counts for its app. */
+    /**
+     * The re-check on [fresh] with [approved], approved where [ask] asked for it; an approved
+     * outward card already counts for its app.
+     */
     private fun recheck(
         call: ToolCall,
         approved: ConfirmCard,
@@ -62,7 +71,9 @@ class RecheckTest {
         risk: RiskClass = RiskClass.WRITE,
     ): Verdict {
         val confirmed = if (approved.reason == ConfirmReason.OUTWARD) setOfNotNull(approved.pkg) else emptySet()
-        val ctx = ctx(level, fresh, operated = setOf(APP), outwardConfirmed = confirmed).copy(approved = approved)
+        val ctx =
+            ctx(level, fresh, operated = setOf(APP), outwardConfirmed = confirmed)
+                .copy(approved = approved, approvedOn = askedOn[approved])
         return decide(call, ctx, risk)
     }
 
