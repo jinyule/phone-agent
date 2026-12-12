@@ -220,10 +220,22 @@ class CutBindingTest {
         assertEquals(Verdict.Allow, unasked(apart(emptySet(), focused = false)))
         // A focused field is the draft field: only the send's window counts.
         assertEquals(Verdict.Allow, unasked(apart(setOf(2))))
-        // So is the field typed into, focused or not: only its window counts.
+        // So is the field typed into by ref, focused or not: only its window counts.
         val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
         assertEquals(Verdict.Allow, unasked(apart(setOf(1), focused = false), typing))
         assertEquals(true, card(unasked(apart(setOf(2), focused = false), typing)).unverifiable)
+    }
+
+    @Test
+    fun `typing without a ref into the only field read, not focused, is no sure draft field`() {
+        // Without a ref the target is the focused field, else the only field read: a guess.
+        val typing = call("phone_type", "screen" to "s1", "text" to "明天见", "submit" to true)
+        assertEquals(true, card(unasked(apart(setOf(3), focused = false), typing)).unverifiable)
+        assertEquals(true, card(unasked(apart(setOf(1), focused = false), typing)).unverifiable)
+        assertEquals(Verdict.Allow, unasked(apart(emptySet(), focused = false), typing))
+        // A focused target is the draft field: only its window counts.
+        assertEquals(Verdict.Allow, unasked(apart(setOf(3)), typing))
+        assertEquals(Verdict.Allow, unasked(apart(setOf(1)), typing))
     }
 
     @Test
