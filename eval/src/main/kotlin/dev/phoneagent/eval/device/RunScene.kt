@@ -30,26 +30,44 @@ internal fun runScene(adb: Adb): RunScene {
 }
 
 /**
- * The lines of [log] (`logcat -v threadtime`) from a process in [pids], or of a [PID_FIELDS] tag
- * whose message names this app's package or a process in [pids] where that tag writes one
- * ([namesApp]), in order: a system tag's line about another app is not kept. A line of the adb
- * pairing service ([PAIRING_TAG]), from whatever process, or one that tells of a pairing code
- * ([tellsOfPairingCode]) is never kept: the code lets a computer pair with the phone. Lines that are
- * not log lines are not kept.
+ * The lines of [log] (`logcat -v threadtime`) from a process of this app, or of a [PID_FIELDS] tag
+ * whose message names this app's package or a process of this app where that tag writes one
+ * ([namesApp]), in order: a system tag's line about another app is not kept. This app's processes
+ * are [pids], those running now, and those [log] tells were this app's ([ownProcess]), so the lines
+ * of one that crashed and is gone are kept too. A line of the adb pairing service ([PAIRING_TAG]),
+ * from whatever process, or one that tells of a pairing code ([tellsOfPairingCode]) is never kept:
+ * the code lets a computer pair with the phone. Lines that are not log lines are not kept.
  */
 internal fun appLogLines(
     log: String,
     pids: Set<Int>,
-): List<String> =
-    log.lines().filter { line ->
+): List<String> {
+    val lines = log.lines()
+    val own = pids + lines.mapNotNull(::ownProcess)
+    return lines.filter { line ->
         val match = LOG_LINE.find(line)
         val pid = match?.groupValues?.get(1)?.toIntOrNull()
         val tag = match?.groupValues?.get(2)
         match != null &&
-            (pid in pids || namesApp(tag, line.substring(match.range.last + 1), pids)) &&
+            (pid in own || namesApp(tag, line.substring(match.range.last + 1), own)) &&
             tag != PAIRING_TAG &&
             !tellsOfPairingCode(line)
     }
+}
+
+/**
+ * The process of this app [line] tells of as its own: a crash's `Process: dev.phoneagent, PID: <n>`
+ * (`AndroidRuntime`), a start's `Start proc <n>:dev.phoneagent/` (`ActivityManager`), each for this
+ * app's package or a process of it (`dev.phoneagent:<name>`); `null` for any other line.
+ */
+private fun ownProcess(line: String): Int? {
+    val match = LOG_LINE.find(line) ?: return null
+    return OWN_PROCESS[match.groupValues[2]]
+        ?.find(line.substring(match.range.last + 1))
+        ?.groupValues
+        ?.get(1)
+        ?.toIntOrNull()
+}
 
 /** Whether [text] tells of a pairing code, in any case: `pairing code`, `pairing_code`, `PairCode`. */
 internal fun tellsOfPairingCode(text: String): Boolean = PAIRING_CODE.containsMatchIn(text)
@@ -94,6 +112,16 @@ private val PID_FIELDS: Map<String, List<Regex>> =
         "AndroidRuntime" to listOf(PID_COLON),
         "ActivityManager" to listOf(PID_COLON, PID_EQUALS, PID_IN_PARENS, PID_FIRST),
         "ActivityTaskManager" to listOf(PID_EQUALS, PID_IN_PARENS),
+    )
+
+/**
+ * System tags that tell of a process of this app as its own, and how (the process id in group 1):
+ * this app's package as the process's name, or a process of it (`dev.phoneagent:helper`).
+ */
+private val OWN_PROCESS: Map<String, Regex> =
+    mapOf(
+        "AndroidRuntime" to Regex("""^Process: dev\.phoneagent(?::[A-Za-z0-9_.]+)?, PID: ([0-9]+)"""),
+        "ActivityManager" to Regex("""^Start proc ([0-9]+):dev\.phoneagent(?::[A-Za-z0-9_.]+)?/"""),
     )
 
 /** The adb pairing service's tag: its lines tell pairing codes. */

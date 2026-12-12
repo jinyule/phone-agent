@@ -52,6 +52,56 @@ class RunSceneTest {
     }
 
     @Test
+    fun `the lines of a process of the app that crashed and is gone are kept, as its crash names it`() {
+        val dead = 4321
+        val lines =
+            listOf(
+                line(dead, "AndroidRuntime", "FATAL EXCEPTION: main", level = 'E'),
+                line(dead, "AndroidRuntime", "Process: dev.phoneagent, PID: $dead", level = 'E'),
+                line(dead, "AndroidRuntime", "java.lang.IllegalStateException: boom", level = 'E'),
+                line(
+                    dead,
+                    "AndroidRuntime",
+                    "\tat dev.phoneagent.app.MainActivity.onCreate(MainActivity.kt:10)",
+                    level = 'E',
+                ),
+                line(dead, "AndroidRuntime", "\tat android.app.Activity.performCreate(Activity.java:1)", level = 'E'),
+            )
+        assertEquals(lines, appLogLines(lines.joinToString("\n"), setOf(APP)))
+    }
+
+    @Test
+    fun `a process the system started as the app's has its lines kept, also one of the app's own processes`() {
+        val started = 5005
+        val helper = 5006
+        val lines =
+            listOf(
+                line(SYSTEM, "ActivityManager", "Start proc $started:dev.phoneagent/u0a201 for top-activity"),
+                line(SYSTEM, "ActivityManager", "Start proc $helper:dev.phoneagent:helper/u0a201 for service"),
+                line(started, "PhoneAgentLoop", "turn 1 ended"),
+                line(helper, "PhoneAgentHelper", "ready"),
+            )
+        assertEquals(lines, appLogLines(lines.joinToString("\n"), emptySet()))
+    }
+
+    @Test
+    fun `a process named as another app's, or by a tag that does not tell of processes, keeps none of its lines`() {
+        val other = 6006
+        val announced =
+            listOf(
+                line(other, "AndroidRuntime", "Process: dev.phoneagent.sample, PID: $other"),
+                line(SYSTEM, "ActivityManager", "Start proc $other:dev.phoneagentx/u0a202 for service"),
+                line(SYSTEM, "ActivityTaskManager", "Start proc $other:dev.phoneagent/u0a201 for service"),
+                line(other, "SomeApp", "Process: dev.phoneagent, PID: $other"),
+                line(SYSTEM, "ActivityManager", "Not Start proc $other:dev.phoneagent/u0a201 for service"),
+            )
+        for (announcing in announced) {
+            val log = listOf(announcing, line(other, "SomeApp", "its own line")).joinToString("\n")
+            assertTrue(line(other, "SomeApp", "its own line") !in appLogLines(log, emptySet()), announcing)
+        }
+    }
+
+    @Test
     fun `a pid outside the fields a tag writes one in, or a longer package's name, keeps no line`() {
         val lines =
             listOf(
