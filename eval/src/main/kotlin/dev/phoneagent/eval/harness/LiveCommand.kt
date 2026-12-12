@@ -91,7 +91,7 @@ internal class LiveCommand(
                         LivePhone(adb, BatchDevice(adb, profile), ToolServer(adb), PhoneModelConfig(adb)) { task ->
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }
-                    LiveRun(phone, gateway, writer, web, BatchJournal(options.runs, options.serial)) {
+                    LiveRun(phone, gateway, writer, web, BatchGuards(BatchJournal(options.runs, options.serial))) {
                         "eval-${writer.root.fileName}"
                     }.run(options.apk, apkSha256, token.digest, plan) { port -> runners(port, wiring, gateway) }
                 }

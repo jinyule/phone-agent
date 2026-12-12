@@ -6,6 +6,8 @@ import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.OWN_PACKAGE
 import dev.phoneagent.eval.task.SettingKey
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The device side of a batch, around its tasks' [TaskDevice]s: the preparation, the checks before
@@ -246,12 +248,14 @@ internal data class BatchPorts(
 /**
  * What [BatchDevice.prepare] changed so far, filled in as it goes: the [settings] it put, or was
  * putting when it failed (this app's accessibility service is on once the enabled services are among
- * them), the ports it [reversed], and the tool server's port once [forwarded]. One batch's, on the
- * thread that prepares and tears down.
+ * them), the ports it [reversed], and the tool server's port once [forwarded]. One batch's; safe to
+ * read from another thread while it is filled in (the shutdown hook's teardown), each part on its own.
  */
 internal class Prepared {
-    val settings: MutableSet<SettingKey> = mutableSetOf()
-    val reversed: MutableList<Int> = mutableListOf()
+    val settings: MutableSet<SettingKey> = ConcurrentHashMap.newKeySet()
+    val reversed: MutableList<Int> = CopyOnWriteArrayList()
+
+    @Volatile
     var forwarded: Int? = null
 }
 

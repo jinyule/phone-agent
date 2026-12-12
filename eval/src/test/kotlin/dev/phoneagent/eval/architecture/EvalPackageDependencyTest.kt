@@ -23,8 +23,9 @@ import java.io.File
  * the agent's log goes only into `AgentFacts`, which reads none of the records only the phone's log
  * is trusted for (verdicts, cards, handoffs, executed calls, design §4.1), and no `componentN` is
  * used; a `PhoneLog` or an `AgentLog` is made only in `harness`; `@ExcludeFromCoverage` is only on
- * `device.ProcessAdb` and `cli.Main`, with a literal reason that is not blank; no import is renamed
- * and no typealias is declared, so each name the rules look for is spelt as it is declared.
+ * `device.ProcessAdb`, `device.JvmShutdownHooks` and `cli.Main`, with a literal reason that is not
+ * blank; no import is renamed and no typealias is declared, so each name the rules look for is
+ * spelt as it is declared.
  *
  * A use is an import, by the name Konsist parses for it, or a `dev.phoneagent.core…` or
  * `dev.phoneagent.eval…` name in the file's code: its text with comments dropped
@@ -84,7 +85,8 @@ class EvalPackageDependencyTest {
                 "misc/Unknown.kt: eval.misc is not in the package table",
                 "remote/UsesDevice.kt: eval.remote must not use eval.device",
                 "task/UsesDevice.kt: eval.task must not use eval.device",
-                "web/Excluded.kt: @ExcludeFromCoverage only on eval.device.ProcessAdb and eval.cli.Main",
+                "web/Excluded.kt: @ExcludeFromCoverage only on eval.device.ProcessAdb, eval.device.JvmShutdownHooks " +
+                    "and eval.cli.Main",
                 "web/ImportAlias.kt: eval.web imports dev.phoneagent.core.ExcludeFromCoverage as Skip",
                 "web/RuntimeExec.kt: Runtime outside eval.device",
                 "web/SpawnsProcess.kt: ProcessBuilder outside eval.device",
@@ -205,7 +207,7 @@ class EvalPackageDependencyTest {
             val reason = LITERAL_REASON.matchAt(code, usage.range.first)?.let { it.groupValues[1] }
             listOfNotNull(
                 "@ExcludeFromCoverage needs a literal reason that is not blank".takeIf { reason.isNullOrBlank() },
-                "@ExcludeFromCoverage only on eval.device.ProcessAdb and eval.cli.Main".takeIf {
+                EXCLUDE_ONLY.takeIf {
                     "$unit.${file.name}" !in EXCLUDABLE
                 },
             )
@@ -270,7 +272,9 @@ private val LOG_MADE = Regex("::\\s*(PhoneLog|AgentLog)\\b|(?<!\\bclass\\s{1,8})
 private const val EXCLUDE = "@(?:dev\\.phoneagent\\.core\\.)?ExcludeFromCoverage"
 private val EXCLUSION = Regex("$EXCLUDE\\b")
 private val LITERAL_REASON = Regex("$EXCLUDE\\s*\\(\\s*(?:reason\\s*=\\s*)?\"([^\"]*)\"\\s*\\)")
-private val EXCLUDABLE = setOf("device.ProcessAdb", "cli.Main")
+private val EXCLUDABLE = setOf("device.ProcessAdb", "device.JvmShutdownHooks", "cli.Main")
+private const val EXCLUDE_ONLY =
+    "@ExcludeFromCoverage only on eval.device.ProcessAdb, eval.device.JvmShutdownHooks and eval.cli.Main"
 private val FORBIDDEN_CORE = listOf("core.adb", "core.policy.rules")
 private val MODEL_SIDE = setOf("remote", "mcp")
 private val DEVICE_SIDE = setOf("eval.device", "eval.judge")

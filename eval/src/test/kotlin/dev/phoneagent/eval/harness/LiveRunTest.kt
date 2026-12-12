@@ -24,6 +24,7 @@ import dev.phoneagent.eval.device.Reverse
 import dev.phoneagent.eval.device.SettingsGet
 import dev.phoneagent.eval.device.SettingsPut
 import dev.phoneagent.eval.device.Sha256Sum
+import dev.phoneagent.eval.device.ShutdownHooks
 import dev.phoneagent.eval.device.StartComputerPage
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
@@ -82,10 +83,18 @@ class LiveRunTest {
                 PhoneModelConfig(transport) {},
             ) { task -> TaskDevice(transport, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
         val gateway = if (withGateway) BatchGateway(config, budget) else null
-        return LiveRun(phone, gateway, writer, web, journal()) { NONCE }
+        return LiveRun(phone, gateway, writer, web, BatchGuards(journal(), hooks)) { NONCE }
     }
 
     private fun journal() = BatchJournal(runs, SERIAL)
+
+    private val hooksAdded = mutableListOf<() -> Unit>()
+    private var hooksClosed = 0
+    private val hooks =
+        ShutdownHooks { hook ->
+            hooksAdded += hook
+            AutoCloseable { hooksClosed++ }
+        }
 
     private val builds = mutableListOf<String>()
     private var build = BuildCheck { builds += "checked at ${adb.lines.size}" }
@@ -419,6 +428,42 @@ class LiveRunTest {
         assertTrue(adb.lines.none { it.startsWith("install") }, adb.lines.toString())
         assertTrue(line(ListPackages) !in adb.lines, adb.lines.toString())
         assertEquals(mapOf(FONT to "1.0"), journal().left())
+    }
+
+    @Test
+    fun `a JVM that shuts down mid-batch has its hook tear the device down once, and the batch finds it done`() {
+        ready(runs = 1)
+        var atHook = emptyList<String>()
+        val end =
+            runBlocking {
+                live().run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                    val shutdown =
+                        ModeRunner { _, _ ->
+                            hooksAdded.single().invoke()
+                            atHook = adb.lines.toList()
+                            RunOutcome(record(RunMode.A, wallMs = 5), null)
+                        }
+                    BatchRunners(mapOf(RunMode.A to shutdown), {}) {}
+                }
+            }
+        assertTrue(UNPAIR in atHook && CLEAR in atHook && line(ForwardRemove(PORT)) in atHook, atHook.toString())
+        assertEquals(1, adb.lines.count { it == UNPAIR }, adb.lines.toString())
+        assertEquals(1, adb.lines.count { it == CLEAR }, adb.lines.toString())
+        val problem = "the JVM's shutdown hook ran the teardown, whose problems are not known here"
+        assertEquals(listOf(problem), end.teardown)
+        assertEquals(1, hooksClosed)
+        assertTrue(journal().left() != null)
+    }
+
+    @Test
+    fun `the hook is registered once the preparation may begin, and unregistered once the batch tore down`() {
+        ready(runs = 0, SDK to listOf("35\n"))
+        run(BOTH)
+        assertEquals(0 to 0, hooksAdded.size to hooksClosed)
+        ready(runs = 2)
+        val end = run(BOTH)
+        assertEquals(emptyList<String>(), end.teardown)
+        assertEquals(1 to 1, hooksAdded.size to hooksClosed)
     }
 
     @Test

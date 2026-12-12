@@ -5,8 +5,10 @@ import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.BatchPorts
 import dev.phoneagent.eval.device.DeviceStateException
 import dev.phoneagent.eval.device.Getprop
+import dev.phoneagent.eval.device.JvmShutdownHooks
 import dev.phoneagent.eval.device.Originals
 import dev.phoneagent.eval.device.Prepared
+import dev.phoneagent.eval.device.ShutdownHooks
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.device.deviceFailure
@@ -22,6 +24,8 @@ import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.web.FakeWebServer
 import java.io.IOException
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A live batch on one device from start to end, around [LiveBatch]:
@@ -48,13 +52,16 @@ import java.nio.file.Path
  *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
  *    is not a device step's is thrown as it was, once the teardown ran and logged its problems. A
  *    teardown with no problem drops what [journal] kept; one with problems leaves it for the next
- *    batch on the device to put back.
+ *    batch on the device to put back. From step 3 the teardown is also a shutdown hook ([hooks]):
+ *    a JVM that exits before the batch ends (an interrupt) tears the device down with adb, within
+ *    [SHUTDOWN_TEARDOWN], once ([OnceTeardown]); a teardown the batch began is waited for, and
+ *    what [journal] kept stays for the next batch to check.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
  * request ([ProbeRunner]).
  *
- * @param journal where what the batch changes is kept until its teardown put it back.
+ * @param guards what keeps the batch's changes from outliving it.
  * @param nonce the id of the phone's model request.
  */
 internal class LiveRun(
@@ -62,9 +69,11 @@ internal class LiveRun(
     private val gateway: BatchGateway?,
     private val writer: RunWriter,
     private val web: FakeWebServer,
-    private val journal: BatchJournal,
+    guards: BatchGuards,
     private val nonce: () -> String,
 ) {
+    private val journal = guards.journal
+    private val hooks = guards.hooks
     private val adb = phone.adb
     private val device = phone.device
     private val server = phone.server
@@ -89,7 +98,12 @@ internal class LiveRun(
         val ports = BatchPorts(reversed, forwarded)
         journal.keep(originals.values)
         val prepared = Prepared()
-        var serverStarted = false
+        val serverStarted = AtomicBoolean(false)
+        val teardown =
+            OnceTeardown {
+                (if (serverStarted.get()) server.stop() else emptyList()) + device.tearDown(prepared, originals)
+            }
+        val hook = hooks.add { teardown.onShutdown(SHUTDOWN_TEARDOWN) }
         var started: Started? = null
         var left: List<String> = emptyList()
         val end =
@@ -97,7 +111,7 @@ internal class LiveRun(
                 val unprepared =
                     deviceFailure {
                         device.prepare(ports, prepared)
-                        serverStarted = true
+                        serverStarted.set(true)
                         started = started(digest, forwarded)
                     }
                 started?.let {
@@ -106,11 +120,29 @@ internal class LiveRun(
                 }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
             } finally {
-                left = (if (serverStarted) server.stop() else emptyList()) + device.tearDown(prepared, originals)
-                left.forEach { writer.log("teardown: $it") }
-                if (left.isEmpty()) journal.drop()
+                left = tornDown(teardown, hook)
             }
         return LiveEnd(end, left, started?.fingerprint)
+    }
+
+    /**
+     * Runs [teardown] unless the shutdown hook claimed it, then unregisters [hook]; logs the problems
+     * and returns them, and drops what [journal] kept when there are none.
+     */
+    private fun tornDown(
+        teardown: OnceTeardown,
+        hook: AutoCloseable,
+    ): List<String> {
+        val ran =
+            try {
+                teardown.run()
+            } finally {
+                hook.close()
+            }
+        val left = ran ?: listOf(BY_THE_HOOK)
+        left.forEach { writer.log("teardown: $it") }
+        if (ran?.isEmpty() == true) journal.drop()
+        return left
     }
 
     /**
@@ -249,6 +281,16 @@ private class Started(
     val baseline: Map<SettingKey, String?>,
 )
 
+/**
+ * What keeps a batch's changes on the device from outliving it: where they are kept until its
+ * teardown put them back ([journal]), and where the teardown is registered to run when the JVM
+ * shuts down ([hooks]).
+ */
+internal class BatchGuards(
+    val journal: BatchJournal,
+    val hooks: ShutdownHooks = JvmShutdownHooks,
+)
+
 /** The model gateway of a batch's runs ([config]), and the requests they may send to it ([budget]). */
 internal class BatchGateway(
     val config: LiveConfig,
@@ -284,3 +326,9 @@ private fun notRun(
 ) = BatchEnd(emptyList(), plan, stop)
 
 private const val FINGERPRINT = "ro.build.fingerprint"
+
+/** What the batch says of a teardown the shutdown hook claimed, whose problems it does not see. */
+private const val BY_THE_HOOK = "the JVM's shutdown hook ran the teardown, whose problems are not known here"
+
+/** How long the shutdown hook waits for the teardown before the JVM exits anyway. */
+private val SHUTDOWN_TEARDOWN = Duration.ofSeconds(30)
