@@ -140,6 +140,45 @@ class DeferredReleaseOrderTest {
             )
         }
 
+    @Test
+    fun aDeferredReleaseWhoseRecordAnotherHelperTurnedDownLeavesItsMutesLost() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val caller = Hooked(StandardTestDispatcher(testScheduler))
+            val (surfaces, displayId) = surfacesOn(io)
+            val old = checkNotNull(surfaces.displayOf(task))
+            helper.move = { _, _ -> false }
+            val replacement = FakeHelperCore(pid = 101)
+            var before = ""
+            helper.onCall = { call ->
+                when (call) {
+                    "moveTask $ANDROID_TASK 0" -> {
+                        launch(start = CoroutineStart.UNDISPATCHED) { surfaces.release(task) }
+                    }
+
+                    // The helper goes once the display is released, and the loss is followed. Then,
+                    // before the release records its mutes, another helper is connected and goes
+                    // again just as the release reads it: no follow ever sees it.
+                    "releaseDisplay $displayId" -> {
+                        source.connect(null)
+                        caller.beforeTheNextBlock = {
+                            before = "gone ${old.gone}, lost ${surfaces.mutedOnLostDisplays.value}"
+                            source.connect(replacement)
+                            source.afterNextRead = { source.connect(null) }
+                        }
+                    }
+                }
+            }
+            val result = async(caller) { outcome { surfaces.handToUser(task, HandoffKind.LOGIN) } }.await()
+
+            assertEquals(
+                "gone true, lost []; refused true, released 1, muted true, lost [com.mail], after release []",
+                "$before; refused ${result is ScreenUnavailableException}, " +
+                    "released ${helper.released.count { it == displayId }}, muted ${helper.muted["com.mail"]}, " +
+                    "lost ${surfaces.mutedOnLostDisplays.value}, after release ${surfaces.mutedAfterRelease.value}",
+            )
+        }
+
     private companion object {
         const val ANDROID_TASK = 77
     }

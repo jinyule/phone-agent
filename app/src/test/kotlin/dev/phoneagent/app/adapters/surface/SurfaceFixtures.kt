@@ -29,7 +29,17 @@ internal class FakeSource : HelperSource {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     var helper: HelperCore? = null
 
-    override fun current(): HelperCore? = helper
+    /** Runs once, after the next [current] read the helper: a connection that changes just as it is read. */
+    var afterNextRead: (() -> Unit)? = null
+
+    override fun current(): HelperCore? {
+        val read = helper
+        afterNextRead?.let { after ->
+            afterNextRead = null
+            after()
+        }
+        return read
+    }
 
     override fun onChange(listener: () -> Unit): AutoCloseable {
         listeners += listener

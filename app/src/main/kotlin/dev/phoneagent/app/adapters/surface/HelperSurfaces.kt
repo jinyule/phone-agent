@@ -332,15 +332,18 @@ internal class HelperSurfaces(
         }
     }
 
-    /** Under [mutex]: a release can publish its mutes only for the current or last helper. */
+    /**
+     * Under [mutex]: a release can publish its mutes only for the current or last helper. Whether
+     * they were published; when not, they are not the release's to record.
+     */
     private fun leftByRelease(
         display: HeldDisplay,
         left: List<String>,
-    ) {
+    ): Boolean {
         val helper = source.current() ?: lastHelper
-        if (helper == null || display.helper.isSameHelper(helper)) {
-            releaseMutes.add(display.helper, left)
-        }
+        val published = helper == null || display.helper.isSameHelper(helper)
+        if (published) releaseMutes.add(display.helper, left)
+        return published
     }
 
     override suspend fun handToUser(
@@ -498,13 +501,12 @@ internal class HelperSurfaces(
                 moving = null
                 display.releasing
             }
-        // Mutes the release read before a loss was followed are recorded as left by the release only.
+        // Mutes the release published as left by it are not reported as lost too; unpublished ones stay the loss's.
         var recorded = false
         try {
             if (release) {
                 val left = withContext(io) { cleanDisplay(display) }
-                if (left != null) mutex.withLock { leftByRelease(display, left) }
-                recorded = left != null
+                recorded = left != null && mutex.withLock { leftByRelease(display, left) }
             }
         } finally {
             val pending = !recorded && mutex.withLock { display in lostMutesPending }
