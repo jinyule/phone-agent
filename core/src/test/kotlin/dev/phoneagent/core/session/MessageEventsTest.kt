@@ -15,7 +15,7 @@ class MessageEventsTest {
     private val p = SessionSamples
 
     @Test
-    fun `an interrupted reply holds what the user saw, so it is never empty`() {
+    fun `an interrupted reply must hold a generated prefix`() {
         assertThrows<IllegalArgumentException> {
             AssistantMessage(1, p.provider, p.model, emptyList(), null, interrupted = true)
         }

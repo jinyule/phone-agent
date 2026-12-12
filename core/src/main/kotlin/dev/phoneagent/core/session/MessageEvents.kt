@@ -186,7 +186,9 @@ public data class AssistantMessage(
         require(!interrupted || parts.none { it is Part.ToolCall }) {
             "an interrupted assistant/message has no tool calls"
         }
-        require(!interrupted || parts.isNotEmpty()) { "an interrupted assistant/message holds what was shown" }
+        require(!interrupted || parts.isNotEmpty()) {
+            "an interrupted assistant/message requires a nonempty generated prefix"
+        }
     }
 }
 
