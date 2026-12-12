@@ -21,10 +21,14 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * What every run of one [AndroidScreen] shares.
+ * What every run of one [AndroidScreen] shares; built by [portParts], which has [observer] capture
+ * through these very [reads].
  *
  * @param options the port's options: its [timings], its [injector], and the policy's tuning, by
  *   which it judges swipes as the policy does ([AndroidScreen.Options.tuning]).
+ * @property reads where the port's reads of the display are made, off the call ([IsolatedReads]):
+ *   those [observer] registers and makes before an action, the second read of a tap's or ENTER's
+ *   late phase ([lateRead]), and the look at the top window before a frame ([AndroidScreen.frame]).
  */
 internal class PortParts(
     val surface: SurfaceRef,
@@ -32,6 +36,7 @@ internal class PortParts(
     val analyzer: SnapshotAnalyzer,
     val observer: ScreenObserver,
     options: AndroidScreen.Options,
+    val reads: IsolatedReads,
 ) {
     /** Waits and gesture durations. */
     val timings: ScreenTimings = options.timings
@@ -51,9 +56,6 @@ internal class PortParts(
 
     /** How often the display samples a gesture, as far as this port has seen. */
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, press)
-
-    /** Where the second read of a tap's or ENTER's late phase is made ([lateRead]). */
-    val lateReads: LateReads = LateReads(options.io)
 }
 
 /**
@@ -510,9 +512,10 @@ internal class ActionRun(
      * once one came, the display settles again (at most [ScreenTimings.settleCapMs]) and is read
      * back again, and the wait, that settle and that read all end by [lateDeadline]
      * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). The blocking calls
-     * of that read are made off the action ([LateReads]), so the deadline holds while one of them
-     * blocks; the first read back and the read before the action have no such deadline, and a
-     * blocking call in them holds the action until it returns. A window that came while the display
+     * of that read are made off the action ([IsolatedReads]), so the deadline holds while one of them
+     * blocks. The first read back and the read before the action are made off the action too, but
+     * have no deadline of their own: the caller's (the tool's budget, a stop) ends the action while
+     * one of their calls blocks, and the read given up registers nothing. A window that came while the display
      * was then not settled and read again in time is noted on the outcome
      * ([dev.phoneagent.core.ports.OutcomeNote.LATE_READ_UNFINISHED]), whose screen is the first read
      * back. Other events in that time (content changing in a window) neither end the wait nor make
@@ -545,7 +548,7 @@ internal class ActionRun(
         val steps = LateSteps.of(parts, host, geometry, baseline.detail, watch)
         val read =
             if (late && result is Actuator.Result.Done) {
-                lateRead(baseline, lateDeadline, parts.lateReads, steps)
+                lateRead(baseline, lateDeadline, parts.reads, steps)
             } else {
                 ReadAfter(steps.read())
             }

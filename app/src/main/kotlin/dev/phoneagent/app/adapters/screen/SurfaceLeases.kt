@@ -6,7 +6,8 @@ package dev.phoneagent.app.adapters.screen
  * when they come from two ports. That can happen once a stop is given up at its deadline (phase1
  * §3.7): a call of the stopped run may still be under way when the next run of the task, which
  * keeps the port, or a new task (the phone's or a computer's), with a port of its own on the same
- * display, makes its first call.
+ * display, makes its first call. A call is under way until it returns; a read of the display it
+ * gave up when it was stopped may still be running then, outside the lease ([LeasedScreen]).
  *
  * One for the process ([PROCESS]), which every task's port uses. Taking a lease never waits.
  * Thread-safe.

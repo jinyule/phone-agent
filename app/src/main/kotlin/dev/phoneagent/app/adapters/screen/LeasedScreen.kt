@@ -21,7 +21,11 @@ import dev.phoneagent.core.ports.UiAction
  * withholds the reason). A refused act or launch is recorded like one on any unavailable surface,
  * failed with an unknown effect, although it did nothing. Within a run the calls never overlap
  * (`ScreenPort`), so what holds the lease against a call is a call of a run given up at its stop
- * deadline that has not returned; while it does not, the display stays unavailable.
+ * deadline that has not returned; while it does not, the display stays unavailable. A read of
+ * the display is not held by the lease: [AndroidScreen] makes it off the call ([IsolatedReads]),
+ * so a call stopped while one of the read's blocking calls has not returned gives its lease back
+ * at once, and the read goes on until that call returns, registering nothing. A port of another
+ * task on the display may then read alongside it; the same port's next read waits for it.
  */
 internal class LeasedScreen(
     /** The port whose calls are leased. */

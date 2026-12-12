@@ -222,10 +222,8 @@ class AgentDisplayInputTest {
         val system = TestSystem()
         val analyzer = RefDiffAnalyzer()
         val surface = SurfaceRef(AGENT_DISPLAY, SurfaceKind.AGENT)
-        val observer =
-            ScreenObserver(surface, system, analyzer, AndroidScreen.sequentialSnapshotIds(), SnapshotHistory(keep = 8))
         val options = AndroidScreen.Options(timings, injector = RecordingInjector())
-        val parts = PortParts(surface, system, analyzer, observer, options)
+        val parts = portParts(surface, system, analyzer, options)
         val element = UiElement(ElementRef("e1"), ElementRole.INPUT, bounds = Bounds(0, 100, 999, 150))
         val identity = ElementIdentity(1, ElementRole.INPUT, resourceId = null, name = "Amount", context = null)
         val read = ReadElement(element, NodeTarget(field, Rect(bounds)), NodePlace(1, APP, null, 0), true, identity)
@@ -238,7 +236,7 @@ class AgentDisplayInputTest {
                     Seen(listOf(element), emptyList(), listOf(element.ref), SnapshotDetail.BRIEF),
                 ),
             )
-        val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
+        val baseline = parts.observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(
             parts,
             host,

@@ -1,7 +1,5 @@
 package dev.phoneagent.app.adapters.screen
 
-import android.view.accessibility.AccessibilityWindowInfo
-
 /**
  * Windows found to show FLAG_SECURE content, by accessibility window id (ids are not reused while
  * a window lives). Only a capture of the window finds them ([probe]; [look], then [mark]), so a
@@ -23,15 +21,16 @@ internal class SecureWindows(
     operator fun contains(windowId: Int): Boolean = windowId in marked
 
     /**
-     * Captures the top application window of [windows] alone ([ScreenHost.windowScreenshot]) and
-     * remembers what it shows. Returns whether that window is secure: as found now, or as last found
-     * when the capture tells nothing (refused, timed out, before API 34).
+     * Captures window [top], the top application window ([ScreenReader.topApp]), alone
+     * ([ScreenHost.windowScreenshot]) and remembers what it shows. Returns whether that window is
+     * secure: as found now, or as last found when the capture tells nothing (refused, timed out,
+     * before API 34); `false` without a top application window.
      */
     suspend fun probe(
         host: ScreenHost,
-        windows: List<AccessibilityWindowInfo>,
+        top: Int?,
     ): Boolean {
-        val top = ScreenReader.topApp(windows)?.first?.id ?: return false
+        if (top == null) return false
         look(host, top)?.let { mark(top, it) }
         return top in this
     }

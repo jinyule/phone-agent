@@ -31,7 +31,9 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   with every read of the port). Registering makes no
  *   blocking call and does not suspend, but has no bound of its own on how long it takes: it
  *   uses the 5 s left below, with the presenting of the outcome. It bounds only this late phase:
- *   the first read back and the read before the action have no deadline of their own. At most
+ *   the first read back and the read before the action have no deadline of their own, but are
+ *   made off the action as well, so the tool's budget or a stop ends the action while one of
+ *   their calls blocks. At most
  *   the tools' default action budget ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are
  *   left for the outcome to be presented and recorded: one read back of a secure window may take
  *   [screenshotWaitMs] (10 s), and with the default no tap or ENTER whose reads are that slow
@@ -60,7 +62,8 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  * @property readDeadlineMs the shortest time a caller gives one snapshot of the display: the
  *   runtime's own look after an approval or a handoff (`LoopConfig.recheckScreenTimeoutMs`, whose
  *   default this is; a task with another one passes it here). A snapshot still reading the display
- *   again then is cancelled, and the runtime gets no screen.
+ *   again then is cancelled, and the runtime gets no screen then, also while a blocking call of
+ *   the read has not returned (the read is made off the call, [IsolatedReads]).
  */
 internal data class ScreenTimings(
     val quietMs: Long = 300,

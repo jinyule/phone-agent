@@ -57,8 +57,14 @@ import kotlin.time.TimeSource
  *   secure content is **not detected**: frames come back with it blacked out and snapshots never
  *   carry `SECURE`.
  *
- * Calls are serialized by the caller (ScreenPort contract). The extra read after a tap or ENTER
- * is made in the port's own scope ([LateReads]), which [close] cancels.
+ * Calls are serialized by the caller (ScreenPort contract). Every read of the display (a
+ * snapshot, the read before an action or a launch and its read back, the extra read after a tap
+ * or ENTER, the look at the windows before a frame) is made in the port's own scope
+ * ([IsolatedReads]), which [close] cancels: a call whose caller stops waiting (a timeout, a stop)
+ * ends then, also while a blocking call of the read has not returned, and that read registers
+ * nothing; the port's next read waits for it to end. Other blocking calls an action makes between
+ * its reads (a look at the windows just before a touch, at the focused field before ENTER) are
+ * made in the call and hold it until they return.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -77,7 +83,10 @@ internal class AndroidScreen(
      * @property snapshotIds source of snapshot ids, unique within the task (seed it when resuming).
      * @property injector privileged input: the last fallback on the main display, the only touch
      *   input on the agent display. It is `null` without the helper.
-     * @property io dispatcher for the blocking accessibility calls.
+     * @property io dispatcher for the blocking accessibility calls. It must go on running other
+     *   coroutines while one of its threads is held by a blocked read (more than one thread, as
+     *   `Dispatchers.IO` has): a call resumes on it, so a call whose caller stopped waiting would
+     *   otherwise wait for the blocked call to return.
      * @property tuning the policy's tuning, the very one the assembly gives its policy
      *   (`ProductConfig.tuning`), so the port judges a swipe by what the policy judged it by: its
      *   press rules ([PolicyTuning.press]; a swipe on the main display is not made when the display
@@ -101,22 +110,7 @@ internal class AndroidScreen(
     val tuning: PolicyTuning get() = options.tuning
 
     private val displayId = surface.displayId
-    private val parts =
-        PortParts(
-            surface = surface,
-            system = system,
-            analyzer = analyzer,
-            observer =
-                ScreenObserver(
-                    surface,
-                    system,
-                    analyzer,
-                    options.snapshotIds,
-                    SnapshotHistory(options.timings.snapshotsKept),
-                    options.timings,
-                ),
-            options = options,
-        )
+    private val parts = portParts(surface, system, analyzer, options)
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =
         withContext(this.options.io) {
@@ -264,7 +258,9 @@ internal class AndroidScreen(
             val host = host()
             geometry(host)
             val waitMs = options.timings.screenshotWaitMs
-            if (parts.observer.secure.probe(host, host.windowsOn(displayId))) return@withContext null
+            // The look at the windows is made off the call, as a read is ([IsolatedReads]).
+            val top = parts.reads.read { ScreenReader.topApp(host.windowsOn(displayId))?.first?.id }
+            if (parts.observer.secure.probe(host, top)) return@withContext null
             // Set-of-Mark boxes arrive with OCR in M3; until then no box is placed and the frame
             // says som = false, as ScreenPort.frame has it for boxes that cannot be placed.
             when (val shot = screenshotWithin(waitMs) { host.screenshot(displayId) } ?: TIMED_OUT) {
@@ -307,16 +303,16 @@ internal class AndroidScreen(
     }
 
     /** Whether [close] was called. */
-    val closed: Boolean get() = parts.lateReads.closed
+    val closed: Boolean get() = parts.reads.closed
 
     /**
-     * Ends the port: later taps and ENTERs get no extra read. Called only once the port's last
-     * call returned (its task is forgotten): a tap's extra read still blocked in a call then was
-     * given up and cancelled by that tap; it ends once the call returns, makes no other, and
-     * registers nothing ([LateReads.close]).
+     * Ends the port: later taps and ENTERs get no extra read, and a read is made in the call that
+     * asks for it. Called only once the port's last call returned (its task is forgotten): a read
+     * still blocked in a call then was given up and cancelled by the call that made it; it ends
+     * once the blocked call returns, makes no other, and registers nothing ([IsolatedReads.close]).
      */
     override fun close() {
-        parts.lateReads.close()
+        parts.reads.close()
     }
 
     private fun host(): ScreenHost =
@@ -392,4 +388,28 @@ private fun unavailableIfDisplayGone(
         throw ScreenUnavailableException("display $displayId cannot be captured")
     }
     return null
+}
+
+/**
+ * The parts of one port of [surface]: its observer captures through the very [PortParts.reads]
+ * the port's other reads are made in, so they all share its one place.
+ */
+internal fun portParts(
+    surface: SurfaceRef,
+    system: ScreenSystem,
+    analyzer: SnapshotAnalyzer,
+    options: AndroidScreen.Options,
+): PortParts {
+    val reads = IsolatedReads(options.io)
+    val observer =
+        ScreenObserver(
+            surface,
+            system,
+            analyzer,
+            options.snapshotIds,
+            SnapshotHistory(options.timings.snapshotsKept),
+            options.timings,
+            isolate = { reads.read(it) },
+        )
+    return PortParts(surface, system, analyzer, observer, options, reads)
 }

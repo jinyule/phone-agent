@@ -25,7 +25,7 @@ internal class ComputerSession(
 
     override val plan: SurfacePlan = SurfacePlan.Main(reason = null)
 
-    /** Closes the task's screen port (its extra reads, `AndroidScreen.close`); nothing else is held. */
+    /** Closes the task's screen port (its reads made off the call, `AndroidScreen.close`); nothing else is held. */
     override suspend fun close() {
         (setup.screen as? AutoCloseable)?.close()
     }
