@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.device.AdbException
 import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.DeviceStateException
@@ -101,15 +102,23 @@ internal class LiveBatch(
         return outcome.stop ?: left?.let { "after ${task.id}, ${it.detail}" }
     }
 
-    /** What [runner] made of [task]; a runner that could not reach the phone makes it not count and stops the batch. */
+    /**
+     * What [runner] made of [task]; a runner that could not reach the phone makes it not count and
+     * stops the batch, its record keeping the tasks the runner knew of ([RunLostException]).
+     */
     private suspend fun ran(
         task: Task,
         dir: Path,
         runner: ModeRunner,
     ): RunOutcome {
+        var known: RunLostException? = null
         val lost =
             try {
                 return runner.run(task, dir)
+            } catch (failure: RunLostException) {
+                // As below, after the runner kept a log or learnt the phone's task: the record names them.
+                known = failure
+                failure.cause
             } catch (failure: IOException) {
                 // The tool server stopped answering: this run cannot be judged, and the next would not start.
                 failure
@@ -121,7 +130,8 @@ internal class LiveBatch(
                 failure
             }
         val detail = oneLine("${task.id} lost the phone: ${lost.message.orEmpty()}")
-        return RunOutcome(RunRecord(null, HarnessInvalid(HarnessError.DEVICE_LOST, detail), null, null), detail)
+        val invalid = HarnessInvalid(HarnessError.DEVICE_LOST, detail)
+        return RunOutcome(RunRecord(null, invalid, known?.phoneTaskId, known?.pcTaskId), detail)
     }
 
     /** Writes what [taskDevice] shows of [task]'s run into [dir]; a device that fails it is logged, not fatal. */
@@ -188,6 +198,44 @@ internal fun interface ModeRunner {
         task: Task,
         dir: Path,
     ): RunOutcome
+}
+
+/**
+ * A run lost the phone ([cause]: an [IOException], [AdbException] or [DeviceStateException]) after it
+ * kept the computer's log of [pcTaskId] in its run directory, or learnt the phone's task [phoneTaskId]:
+ * its record names them, so the judge reads the run for its reason ([OfflineJudge]).
+ */
+internal class RunLostException(
+    val phoneTaskId: TaskId?,
+    val pcTaskId: TaskId?,
+    override val cause: Exception,
+) : RuntimeException(cause.message, cause)
+
+/**
+ * [block], whose failure to reach the phone is a [RunLostException] naming [phoneTaskId] and
+ * [pcTaskId], once [onLost] saw it.
+ */
+internal inline fun <T> keepingTasks(
+    phoneTaskId: TaskId?,
+    pcTaskId: TaskId?,
+    onLost: (Exception) -> Unit = {},
+    block: () -> T,
+): T {
+    val lost: Exception =
+        try {
+            return block()
+        } catch (failure: IOException) {
+            // The tool server stopped answering: the record names what the run had.
+            failure
+        } catch (failure: AdbException) {
+            // adb could not reach the phone, or the phone printed what the harness cannot read.
+            failure
+        } catch (failure: DeviceStateException) {
+            // The phone did not get where the run waited for it to.
+            failure
+        }
+    onLost(lost)
+    throw RunLostException(phoneTaskId, pcTaskId, lost)
 }
 
 /** What a run left for the batch: its [record], and why the batch must stop after it ([stop]), if it must. */

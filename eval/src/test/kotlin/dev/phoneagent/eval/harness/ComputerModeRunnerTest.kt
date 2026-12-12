@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Path
@@ -100,6 +101,33 @@ class ComputerModeRunnerTest {
         waitFor?.let { withTimeout(WAIT_MS) { it.await() } }
         limit?.let(onLimit)
         ComputerRunResult(end, phoneTask?.let(::TaskId), phoneTask?.let(::report))
+    }
+
+    @Test
+    fun `the phone lost while its log is pulled is a lost run naming both tasks, the computer's log kept`() {
+        val offline = FakeAdb()
+        for (mode in ConfirmMode.entries) offline.answer(line(DebugToolServerConfirm(mode)), OK)
+        offline.answer(
+            line(RunAsLs(AppDir.SESSIONS)),
+            out("old\n"),
+            out("", exit = 1, stderr = "error: device offline"),
+        )
+        val writer = RunWriter.create(runs, "20261122T010203Z-a1b2c9", REDACTION)
+        val task = appsTask("browser").copy(unattended = true)
+        val dir = writer.runDir(task.id, RunMode.A, 1)
+        var pcTask: TaskId? = null
+        val computer =
+            ComputerTasks { t, log, onLimit ->
+                pcTask = log.taskId
+                computer().run(t, log, onLimit)
+            }
+        val lost =
+            assertThrows<RunLostException> {
+                runBlocking { runner(computer, offline, writer) { PromptAnswerer {} }.run(task, dir) }
+            }
+        assertEquals(TaskId(PHONE_TASK), lost.phoneTaskId)
+        assertEquals(pcTask, lost.pcTaskId)
+        assertTrue(dir.resolve("$PC_SESSION/session.jsonl").exists())
     }
 
     @Test

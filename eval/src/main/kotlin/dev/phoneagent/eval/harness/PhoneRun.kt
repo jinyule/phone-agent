@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.eval.mcp.TaskTools
 import dev.phoneagent.eval.mcp.ended
+import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -57,7 +58,8 @@ internal data class PhoneTask(
  * once; an unattended task has none to answer. Between waits [run] cancels the task when it went
  * past its steps, its requests or its time, so it may run up to one wait longer (the judge counts
  * the steps from the log), and when it waits for the phone to be unlocked, which nobody does. Once
- * the task no longer runs, `task_status` gives its last report.
+ * the task no longer runs, `task_status` gives its last report. Once started, the phone lost is a
+ * [RunLostException] naming the task, which is cancelled first as far as the phone still answers.
  */
 internal class PhoneRun(
     private val tools: TaskTools,
@@ -68,6 +70,15 @@ internal class PhoneRun(
     /** Runs [task] on the phone. */
     suspend fun run(task: PhoneTask): PhoneRunResult {
         val started = tools.run(task.prompt, task.unattended, task.steps)
+        val id = started.taskId
+        return keepingTasks(id, null, onLost = { lost -> cancelAfter(id, lost) }) { followed(task, started) }
+    }
+
+    /** Follows the task [started] reports on until it no longer runs. */
+    private suspend fun followed(
+        task: PhoneTask,
+        started: TaskReport,
+    ): PhoneRunResult {
         val id = started.taskId
         val clock = time.markNow()
         val answered = mutableSetOf<PromptId>()
@@ -83,6 +94,19 @@ internal class PhoneRun(
             report = tools.await(id, waitMs)
         }
         return PhoneRunResult(end ?: PhoneEnd.ENDED, id, tools.status(id))
+    }
+
+    /** Cancels [id] once [lost] stopped following it, as far as the phone still answers; a failure joins [lost]. */
+    private suspend fun cancelAfter(
+        id: TaskId,
+        lost: Exception,
+    ) {
+        try {
+            tools.cancel(id)
+        } catch (failed: IOException) {
+            // The tool server is gone too: the batch stops and the teardown turns it off.
+            lost.addSuppressed(failed)
+        }
     }
 
     /** Why [report]'s task is cancelled after [elapsed]: it waits to be unlocked or is past a limit. */

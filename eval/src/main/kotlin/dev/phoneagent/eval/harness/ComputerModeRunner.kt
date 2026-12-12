@@ -44,7 +44,8 @@ import kotlin.time.TimeSource
  *
  * The run does not count, and the batch stops, on a rate limit or a spent quota (the run tells of
  * it), when the phone is not this checkout's build, when an exchange with the phone's tool server
- * fails, or when the log of the phone's task is not found.
+ * fails, or when the log of the phone's task is not found. The phone lost while its logs are pulled
+ * is a [RunLostException] naming the tasks the run had.
  */
 internal class ComputerModeRunner(
     private val computer: ComputerTasks,
@@ -80,17 +81,22 @@ internal class ComputerModeRunner(
         val pcDir = pcRoot.resolve(sessionId.value)
         val pcLogged = Files.isDirectory(pcDir, LinkOption.NOFOLLOW_LINKS)
         if (pcLogged) writer.session(dir, PC_SESSION, localFiles(pcDir))
+        val pcTask = log.taskId.takeIf { pcLogged }
         val phoneTask = (ran as? Ran.Done)?.result?.phoneTask
-        val session = phoneTask?.let { logs.session(it, before) }
-        session?.let { writer.session(dir, PHONE_SESSION, it) }
-        logs.audit()?.let { audit ->
-            val lines =
-                auditLines(audit).filter {
-                    it !in auditBefore &&
-                        auditTaskOf(it) in setOf(null, phoneTask?.value)
+        val session =
+            keepingTasks(phoneTask, pcTask) {
+                val pulled = phoneTask?.let { logs.session(it, before) }
+                pulled?.let { writer.session(dir, PHONE_SESSION, it) }
+                logs.audit()?.let { audit ->
+                    val lines =
+                        auditLines(audit).filter {
+                            it !in auditBefore &&
+                                auditTaskOf(it) in setOf(null, phoneTask?.value)
+                        }
+                    writer.audit(dir, lines.joinToString("") { "$it\n" }.encodeToByteArray())
                 }
-            writer.audit(dir, lines.joinToString("") { "$it\n" }.encodeToByteArray())
-        }
+                pulled
+            }
         val invalid =
             when {
                 ran is Ran.Failed -> {
@@ -114,7 +120,7 @@ internal class ComputerModeRunner(
                     null
                 }
             }
-        return RunOutcome(RunRecord(wallMs, invalid, phoneTask, log.taskId.takeIf { pcLogged }), invalid?.detail)
+        return RunOutcome(RunRecord(wallMs, invalid, phoneTask, pcTask), invalid?.detail)
     }
 
     /** Runs [task] as the computer's task of [log]; how it ended, or why it could not run. */

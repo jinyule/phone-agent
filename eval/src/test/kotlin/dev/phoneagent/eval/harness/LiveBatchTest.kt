@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.device.AdbException
 import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.BatchDevice
@@ -231,6 +232,21 @@ class LiveBatchTest {
             assertEquals(HarnessInvalid(HarnessError.DEVICE_LOST, end.stop.orEmpty()), record.harnessInvalid)
             writer.root.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun `a runner that loses the phone after it knew its tasks has them named in the record`() {
+        ready()
+        val (batch, writer) = batch()
+        val lost = RunLostException(TaskId("t-phone"), TaskId("t-pc"), AdbException("adb: device offline"))
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to ModeRunner { _, _ -> throw lost })) }
+        assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), "a lost the phone: adb: device offline"), end)
+        val dir = writer.root.resolve("a/b-1")
+        val lostRun = HarnessInvalid(HarnessError.DEVICE_LOST, "a lost the phone: adb: device offline")
+        assertEquals(
+            RunRecord(null, lostRun, TaskId("t-phone"), TaskId("t-pc")),
+            RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()),
+        )
     }
 
     @Test

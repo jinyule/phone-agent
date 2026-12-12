@@ -10,6 +10,7 @@ import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFormat
 import dev.phoneagent.core.session.SessionHeader
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.eval.device.AdbException
 import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.AppDir
 import dev.phoneagent.eval.device.AppFile
@@ -21,6 +22,7 @@ import dev.phoneagent.eval.device.line
 import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.log
+import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -47,13 +50,16 @@ class PhoneModeRunnerTest {
     private fun run(
         records: List<SessionRecord>?,
         vararg reports: TaskReport = arrayOf(done(4), done(4)),
+        listedAfter: AdbOutput? = null,
+        phone: (FakeTaskTools) -> Unit = {},
     ): Pair<RunOutcome, Path> {
         val adb = FakeAdb()
         // No log: no session is made in the meantime.
-        adb.answer(LS, out("old\n"), out(if (records == null) "old\n" else "old\nnew\n"))
+        adb.answer(LS, out("old\n"), listedAfter ?: out(if (records == null) "old\n" else "old\nnew\n"))
         if (records != null) adb.answer(TAR, AdbOutput(0, session(records), ""))
         tools = FakeTaskTools()
         reports.forEach(tools::next)
+        phone(tools)
         val writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", REDACTION)
         val dir = writer.runDir("t", RunMode.B, 1)
         val runner =
@@ -161,6 +167,35 @@ class PhoneModeRunnerTest {
         assertFalse(dir.resolve(PHONE_SESSION).exists())
     }
 
+    @Test
+    fun `the phone lost once its task started is a lost run naming the task, cancelled first`() {
+        val running = report(TaskReport.State.RUNNING, 0)
+        val lost =
+            assertThrows<RunLostException> {
+                run(log { start() }, running, report(TaskReport.State.STOPPED, 0)) { it.onAwait = DROPPED }
+            }
+        assertEquals(TaskId(TASK), lost.phoneTaskId)
+        assertNull(lost.pcTaskId)
+        assertEquals("the link dropped", lost.cause.message)
+        assertEquals(listOf("run 做点什么 false 25", "cancel $TASK"), tools.calls)
+        val unanswered =
+            assertThrows<RunLostException> {
+                run(log { start() }, running) {
+                    it.onAwait = DROPPED
+                    it.onCancel = { throw McpException("no answer") }
+                }
+            }
+        assertEquals(listOf("no answer"), unanswered.cause.suppressed.map { it.message })
+    }
+
+    @Test
+    fun `the phone lost while the task's log is pulled is a lost run naming the task`() {
+        val offline = out("", exit = 1, stderr = "error: device offline")
+        val lost = assertThrows<RunLostException> { run(log { start() }, listedAfter = offline) }
+        assertEquals(TaskId(TASK), lost.phoneTaskId)
+        assertTrue(lost.cause is AdbException, lost.cause.toString())
+    }
+
     private companion object {
         const val TASK = "phone-task-1"
         const val LIMIT = 10
@@ -169,6 +204,7 @@ class PhoneModeRunnerTest {
         val LS = line(RunAsLs(AppDir.SESSIONS))
         val TAR = line(RunAsTar(AppFile.Session(SessionId("new"))))
         val REDACTION = Redaction(listOf(Secret("never-written")))
+        val DROPPED: () -> Unit = { throw McpException("the link dropped") }
 
         fun report(
             state: TaskReport.State,

@@ -24,7 +24,8 @@ import kotlin.time.TimeSource
  * (the harness cancelled it), when it waited for the phone to be unlocked (cancelled too: the
  * device was not ready), when its log shows an attempt that failed on a rate limit or a spent
  * quota, or when the harness cannot find its log. A retry in the log stops the batch too, since
- * the phone must not retry in a batch; the run itself still counts.
+ * the phone must not retry in a batch; the run itself still counts. The phone lost once the task
+ * started is a [RunLostException] naming it.
  *
  * @param waitMs how long one `task_wait` waits.
  */
@@ -48,7 +49,7 @@ internal class PhoneModeRunner(
         val wallMs = started.elapsedNow().inWholeMilliseconds
         runs.budget.spend(result.report.requests)
         val id = result.taskId
-        val session = runs.logs.session(id, before)
+        val session = keepingTasks(id, null) { runs.logs.session(id, before) }
         if (session == null) {
             val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone's log of its task ${id.value} was not found")
             return RunOutcome(RunRecord(wallMs, lost, id, null), lost.detail)

@@ -12,6 +12,7 @@ internal class FakeTaskTools : TaskTools {
     private val reports = ArrayDeque<TaskReport>()
     val calls = mutableListOf<String>()
     var onAwait: () -> Unit = {}
+    var onCancel: () -> Unit = {}
 
     fun next(report: TaskReport) {
         reports.addLast(report)
@@ -38,5 +39,8 @@ internal class FakeTaskTools : TaskTools {
         return answer("await ${taskId.value} $timeoutMs")
     }
 
-    override suspend fun cancel(taskId: TaskId): TaskReport = answer("cancel ${taskId.value}")
+    override suspend fun cancel(taskId: TaskId): TaskReport {
+        onCancel()
+        return answer("cancel ${taskId.value}")
+    }
 }
