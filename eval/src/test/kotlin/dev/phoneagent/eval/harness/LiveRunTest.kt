@@ -16,10 +16,12 @@ import dev.phoneagent.eval.device.Install
 import dev.phoneagent.eval.device.Key
 import dev.phoneagent.eval.device.KeyEvent
 import dev.phoneagent.eval.device.ListPackages
+import dev.phoneagent.eval.device.OwnApkPath
 import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Reverse
 import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.Sha256Sum
 import dev.phoneagent.eval.device.StartComputerPage
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
@@ -30,7 +32,9 @@ import dev.phoneagent.eval.device.appsTask
 import dev.phoneagent.eval.device.line
 import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.Secret
+import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.TEST_DEVICE
@@ -75,9 +79,12 @@ class LiveRunTest {
         return LiveRun(phone, gateway, writer, web) { NONCE }
     }
 
+    private val builds = mutableListOf<String>()
+    private var build = BuildCheck { builds += "checked at ${adb.lines.size}" }
+
     private fun run(plan: List<PlannedRun>): LiveEnd =
         runBlocking {
-            live().run(APK, DIGEST, plan) { port ->
+            live().run(APK, APK_SHA256, DIGEST, plan) { port ->
                 runnersPort = port
                 val modes =
                     RunMode.entries.associateWith { mode ->
@@ -86,7 +93,7 @@ class LiveRunTest {
                             RunOutcome(record(mode, wallMs = 5), null)
                         }
                     }
-                BatchRunners(modes) {}
+                BatchRunners(modes, build) {}
             }
         }
 
@@ -115,6 +122,8 @@ class LiveRunTest {
         answer(line(DumpsysWindowFocus), "  mCurrentFocus=Window{1 u0 ${TEST_DEVICE.launcher}/.Launcher}\n")
         answer(RAW_QUERY, "No result found.\n")
         answer(line(Install(APK)), "Success\n")
+        answer(line(OwnApkPath), "package:$INSTALLED\n")
+        answer(line(Sha256Sum(INSTALLED)), "$APK_SHA256  $INSTALLED\n")
         answer(STATUS, status("off"), status("listening", serving = true))
         for (step in listOf(ENABLE, PAIR, UNPAIR, DISABLE)) answer(step, OK)
         answer(line(ContentReadStatus), """{"state":"passed","nonce":"$NONCE","retries":0}""")
@@ -137,10 +146,10 @@ class LiveRunTest {
                 line(Reverse(GATEWAY)),
                 line(Reverse(web.address.port)),
                 line(Forward(PORT)),
-                CONFIG_WRITE,
                 ENABLE,
                 PAIR,
                 line(Getprop("ro.build.fingerprint")),
+                CONFIG_WRITE,
                 UNPAIR,
                 DISABLE,
                 line(ForwardRemove(PORT)),
@@ -148,6 +157,8 @@ class LiveRunTest {
             )
         val at = order.map { adb.lines.indexOf(it) }
         assertTrue(at.none { it < 0 } && at == at.sorted(), "${order.zip(at)}")
+        assertEquals(listOf("checked at ${adb.lines.indexOf(CONFIG_WRITE)}"), builds)
+        assertTrue(adb.lines.indexOf(line(Sha256Sum(INSTALLED))) < adb.lines.indexOf(STATUS), adb.lines.toString())
         assertEquals(1, adb.stdins.size)
         assertEquals(TEST_AND_SAVE_REQUESTS, budget.spent)
     }
@@ -174,6 +185,49 @@ class LiveRunTest {
         val stop = "the batch could not be set up: the tool server did not listen in time; its state was paused"
         assertEquals(stop, end.batch.stop)
         assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test
+    fun `a batch of mode B runs only is checked to be this checkout's build too, before the phone's model is set`() {
+        ready(runs = 1)
+        val end = run(BOTH.drop(1))
+        assertEquals(listOf("t@B"), ran, end.toString())
+        assertEquals(listOf("checked at ${adb.lines.indexOf(CONFIG_WRITE)}"), builds)
+    }
+
+    @Test
+    fun `a phone of another build, or one that does not answer, stops the batch before the gateway is asked`() {
+        val failures =
+            listOf(
+                BuildMismatchException("the phone's tool task_run is not this checkout's"),
+                McpException("refused\nnow"),
+            )
+        val stops =
+            listOf(
+                "the phone is not this checkout's build: the phone's tool task_run is not this checkout's",
+                "the phone is not this checkout's build: the phone's tool server failed: refused now",
+            )
+        for ((failure, stop) in failures.zip(stops)) {
+            ready(runs = 0)
+            build = BuildCheck { throw failure }
+            val end = run(BOTH)
+            assertEquals(BatchEnd(emptyList(), BOTH, stop), end.batch)
+            assertEquals(emptyList<String>(), ran)
+            assertTrue(CONFIG_WRITE !in adb.lines && CLEAR in adb.lines, adb.lines.toString())
+            assertEquals(0, budget.spent)
+        }
+    }
+
+    @Test
+    fun `an installed APK other than the one given stops the batch before anything changes`() {
+        ready(runs = 0, line(Sha256Sum(INSTALLED)) to listOf("${"0".repeat(64)}  $INSTALLED\n"))
+        val end = run(BOTH)
+        val stop = "the device could not be checked: the installed APK's SHA-256 is ${"0".repeat(
+            64,
+        )}, not $APK_SHA256 as $APK's"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+        assertTrue(adb.lines.none { "'put'" in it }, adb.lines.toString())
+        assertEquals(emptyList<String>(), builds)
     }
 
     @Test
@@ -271,8 +325,8 @@ class LiveRunTest {
         val failing =
             assertThrows<IllegalStateException> {
                 runBlocking {
-                    live().run(APK, DIGEST, BOTH.take(1)) {
-                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> error("the runner broke") })) {}
+                    live().run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> error("the runner broke") }), {}) {}
                     }
                 }
             }
@@ -286,6 +340,8 @@ class LiveRunTest {
         const val NONCE = "eval-1"
         const val FINGERPRINT = "google/sdk_gphone64_arm64/emu64a:16/BP22/1:userdebug/dev-keys"
         val APK: Path = Path.of("/tmp/app-debug.apk")
+        val APK_SHA256 = "5e".repeat(32)
+        const val INSTALLED = "/data/app/~~a1b2==/dev.phoneagent-c3d4==/base.apk"
         val DIGEST = "ab".repeat(32)
         val A11Y = line(DumpsysAccessibility)
         val STATUS = line(ToolServerStatus)

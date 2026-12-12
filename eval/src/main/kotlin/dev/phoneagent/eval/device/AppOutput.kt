@@ -16,6 +16,25 @@ internal fun installedPackages(output: String): Set<String> =
         }
 
 /**
+ * The one APK `pm path` printed for this app, as a `package:<path>` line; none, more than one (a split
+ * install, which the harness never makes), or any other line is an [AdbException].
+ */
+internal fun installedApk(output: String): String {
+    val lines = withoutNewline(output).lines().filter { it.isNotEmpty() }
+    val line = lines.singleOrNull() ?: unreadable("pm path printed ${lines.size} lines for this app, not one")
+    if (!line.startsWith(PACKAGE_LINE)) unreadable("pm path printed a line that names no APK")
+    return line.removePrefix(PACKAGE_LINE)
+}
+
+/**
+ * The SHA-256 `sha256sum` printed, in lower-case hex: the first word of its line; anything else is an
+ * [AdbException].
+ */
+internal fun sha256Sum(output: String): String =
+    withoutNewline(output).substringBefore(' ').takeIf { SHA256.matches(it) }
+        ?: unreadable("sha256sum printed no SHA-256")
+
+/**
  * This app's accessibility service as `dumpsys accessibility` lists it, in the first user's
  * `Bound services:{…}` and `Crashed services:{…}` lines: by its label or its class name. Output
  * without both lines is an [AdbException].
@@ -91,6 +110,7 @@ private fun withoutNewline(output: String): String = output.removeSuffix("\n").r
 private fun unreadable(problem: String): Nothing = throw AdbException(problem)
 
 private const val PACKAGE_LINE = "package:"
+private val SHA256 = Regex("[0-9a-f]{64}")
 private const val NO_SUCH_FILE = "No such file or directory"
 private const val BOUND = "Bound services:{"
 private const val CRASHED_LIST = "Crashed services:{"

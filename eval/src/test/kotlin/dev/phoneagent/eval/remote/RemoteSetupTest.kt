@@ -35,6 +35,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -61,6 +63,7 @@ class RemoteSetupTest {
     private val built: List<Tool> = parts.registry.tools
     private val ours = phoneTools(built).map { McpTool.of(it).toJson() }
     private val discovery = Discovery(listOf("2026-07-28"), McpInstructions.text(INSTRUCTIONS))
+    private val tasks = TaskTools.listed(ClientConfig()).map { it.toJson() }
 
     @AfterEach
     fun stop() {
@@ -100,13 +103,14 @@ class RemoteSetupTest {
     }
 
     @Test
-    fun `a phone of this build passes the check`() {
+    fun `a phone of this build that lists no task-level tools fails the check, since the harness calls them`() {
         val listed = runBlocking { phone().client().tools() }
-        assertDoesNotThrow { checkSameBuild(built, discovery, listed) }
+        assertEquals(ours.map { it.toString() }, listed.map { it.toString() })
+        assertTrue("[] of the task-level tools" in mismatch(listed), mismatch(listed))
     }
 
     @Test
-    fun `a phone of this build that serves the task-level tools passes the check too`() {
+    fun `a phone of this build that serves the task-level tools passes the check`() {
         val listed = runBlocking { phone(JvmPhoneTasks()).client().tools() }
         assertEquals(
             TaskTools.names,
@@ -137,12 +141,68 @@ class RemoteSetupTest {
     }
 
     @Test
-    fun `the task-level tools the phone lists after its phone tools are left out of the check`() {
+    fun `each task-level tool the harness calls is checked on its own, with the phone's longest wait`() {
+        assertDoesNotThrow { checkSameBuild(built, discovery, ours + tasks) }
+        assertDoesNotThrow { checkSameBuild(built, discovery, tasks.reversed() + ours) }
+        val longer = TaskTools.listed(ClientConfig(maxWaitMs = 120_000)).map { it.toJson() }
+        assertDoesNotThrow { checkSameBuild(built, discovery, ours + longer) }
+        for ((n, name) in listOf("task_run", "task_status", "task_wait", "task_cancel").withIndex()) {
+            val changed = tasks.mapIndexed { at, tool -> if (at == n) tool.with("description", "别的") else tool }
+            val message = mismatch(ours + changed)
+            assertEquals("the phone's tool $name is not this checkout's", message)
+            assertTrue("别的" !in message, message)
+            val missing = mismatch(ours + tasks.filterIndexed { at, _ -> at != n })
+            assertTrue("3 in all" in missing && name in missing.substringAfter("this checkout"), missing)
+        }
+        assertTrue("5 in all" in mismatch(ours + tasks + tasks[0]))
         val task = { name: String -> buildJsonObject { put("name", name) } }
-        val taskTools = listOf("task_run", "task_status", "task_wait", "task_cancel").map(task)
-        assertDoesNotThrow { checkSameBuild(built, discovery, ours + taskTools) }
-        assertTrue("lists 12 tools" in mismatch(ours + task("task_other")))
-        assertTrue("phone_observe" in mismatch(taskTools + ours.drop(1)))
+        assertTrue("lists 12 tools" in mismatch(ours + tasks + task("task_other")))
+        assertTrue("phone_observe" in mismatch(tasks + ours.drop(1)))
+    }
+
+    @Test
+    fun `a task_wait whose longest wait no phone can be set to is another build`() {
+        val wait = tasks[2]
+        val schema = wait["inputSchema"] as JsonObject
+        val properties = schema["properties"] as JsonObject
+        val timeout = properties["timeoutMs"] as JsonObject
+        for (maximum in listOf(JsonPrimitive(999), JsonPrimitive("30000"), JsonPrimitive(Long.MAX_VALUE))) {
+            val bounded = JsonObject(properties + ("timeoutMs" to JsonObject(timeout + ("maximum" to maximum))))
+            val other = JsonObject(wait + ("inputSchema" to JsonObject(schema + ("properties" to bounded))))
+            assertEquals(WAIT_DIFFERS, mismatch(ours + tasks.take(2) + other + tasks[3]), "$maximum")
+        }
+        val unbound = JsonObject(wait + ("inputSchema" to JsonObject(emptyMap())))
+        assertEquals(WAIT_DIFFERS, mismatch(ours + tasks.take(2) + unbound + tasks[3]))
+    }
+
+    @Test
+    fun `a task_wait that shows no longest wait, at any level of its schema, is another build`() {
+        val wait = tasks[2]
+        val schema = wait["inputSchema"] as JsonObject
+        val properties = schema["properties"] as JsonObject
+        val timeout = properties["timeoutMs"] as JsonObject
+        val text = JsonPrimitive("x")
+
+        fun timeoutAs(value: JsonElement?): JsonObject {
+            val others = properties.filterKeys { it != "timeoutMs" }
+            val shown = if (value == null) others else others + ("timeoutMs" to value)
+            return JsonObject(schema + ("properties" to JsonObject(shown)))
+        }
+
+        val schemas =
+            listOf(
+                text,
+                JsonObject(schema + ("properties" to text)),
+                timeoutAs(null),
+                timeoutAs(text),
+                timeoutAs(JsonObject(timeout.filterKeys { it != "maximum" })),
+                timeoutAs(JsonObject(timeout + ("maximum" to JsonObject(emptyMap())))),
+                timeoutAs(JsonObject(timeout + ("maximum" to JsonPrimitive(true)))),
+            )
+        for (shown in schemas) {
+            val other = JsonObject(wait + ("inputSchema" to shown))
+            assertEquals(WAIT_DIFFERS, mismatch(ours + tasks.take(2) + other + tasks[3]), "$shown")
+        }
     }
 
     @Test
@@ -151,6 +211,9 @@ class RemoteSetupTest {
         val named = buildJsonObject { put("name", buildJsonObject { put("task_run", true) }) }
         assertTrue("lists 12 tools" in mismatch(ours + nameless))
         assertTrue("lists 12 tools" in mismatch(ours + named))
+        for (name in listOf(JsonPrimitive(5), JsonNull)) {
+            assertTrue("lists 12 tools" in mismatch(ours + tasks + JsonObject(mapOf("name" to name))), "$name")
+        }
     }
 
     @Test
@@ -251,3 +314,5 @@ class RemoteSetupTest {
         assertTrue(stops.isEmpty())
     }
 }
+
+private const val WAIT_DIFFERS = "the phone's tool task_wait is not this checkout's"

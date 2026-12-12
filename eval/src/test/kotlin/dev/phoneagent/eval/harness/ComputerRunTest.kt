@@ -20,7 +20,6 @@ import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.mcp.JvmPhone
-import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.remote.INSTRUCTIONS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,19 +105,6 @@ class ComputerRunTest {
         val result = run(model)
         assertEquals(ComputerEnd.Turn(TurnEndReason.END_NOT_DONE), result.end)
         assertEquals(listOf("pc-1"), stopped)
-    }
-
-    @Test
-    fun `a phone of another build stops the run before the computer's task starts`() {
-        val other = JvmPhone()
-        try {
-            val model = FakeChatModel(info = JvmPhone.NO_VISION).answers("不该发")
-            assertThrows<BuildMismatchException> { run(model, on = other) }
-            assertEquals(0, model.requests.size)
-            assertTrue(storage.files.isEmpty(), "no log for the computer's task")
-        } finally {
-            other.close()
-        }
     }
 
     @Test

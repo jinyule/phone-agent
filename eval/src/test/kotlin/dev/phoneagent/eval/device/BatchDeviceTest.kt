@@ -50,9 +50,41 @@ class BatchDeviceTest {
             out("Performing Streamed Install\nSuccess\n"),
             out("Failure [INSTALL_FAILED_X]\n"),
         )
-        device.install(apk)
-        assertEquals(listOf("install -r /tmp/app-debug.apk"), adb.lines)
-        assertThrows<AdbException> { device.install(apk) }
+        adb.answer(line(OwnApkPath), "package:$INSTALLED\n")
+        adb.answer(line(Sha256Sum(INSTALLED)), "$SHA256  $INSTALLED\n")
+        device.install(apk, SHA256)
+        assertEquals(listOf("install -r /tmp/app-debug.apk", line(OwnApkPath), line(Sha256Sum(INSTALLED))), adb.lines)
+        assertThrows<AdbException> { device.install(apk, SHA256) }
+    }
+
+    @Test
+    fun `an installed APK that is not the one given fails, and so does one the device does not show`() {
+        val apk = Path.of("/tmp/app-debug.apk")
+        adb.answer(line(Install(apk)), "Success\n")
+        adb.answer(line(OwnApkPath), "package:$INSTALLED\n")
+        adb.answer(line(Sha256Sum(INSTALLED)), "${"0".repeat(64)}  $INSTALLED\n")
+        val other = assertThrows<DeviceStateException> { device.install(apk, SHA256) }
+        assertEquals("the installed APK's SHA-256 is ${"0".repeat(64)}, not $SHA256 as $apk's", other.message)
+        val outputs =
+            listOf(
+                "" to "pm path printed 0 lines for this app, not one",
+                "package:$INSTALLED\npackage:/data/app/~~x==/dev.phoneagent-y==/split_a.apk\n" to
+                    "pm path printed 2 lines for this app, not one",
+                "$INSTALLED\n" to "pm path printed a line that names no APK",
+            )
+        for ((printed, problem) in outputs) {
+            val fake = FakeAdb()
+            fake.answer(line(Install(apk)), "Success\n")
+            fake.answer(line(OwnApkPath), printed)
+            val failure = assertThrows<AdbException> { BatchDevice(fake, TEST_DEVICE).install(apk, SHA256) }
+            assertEquals(problem, failure.message)
+        }
+        val unsummed = FakeAdb()
+        unsummed.answer(line(Install(apk)), "Success\n")
+        unsummed.answer(line(OwnApkPath), "package:$INSTALLED\n")
+        unsummed.answer(line(Sha256Sum(INSTALLED)), "sha256sum: $INSTALLED: Permission denied\n")
+        val failure = assertThrows<AdbException> { BatchDevice(unsummed, TEST_DEVICE).install(apk, SHA256) }
+        assertEquals("sha256sum printed no SHA-256", failure.message)
     }
 
     @Test
@@ -214,6 +246,8 @@ class BatchDeviceTest {
     }
 
     private companion object {
+        const val INSTALLED = "/data/app/~~a1b2==/dev.phoneagent-c3d4==/base.apk"
+        val SHA256 = "5e".repeat(32)
         val WINDOW = SettingKey(Namespace.GLOBAL, "window_animation_scale")
         val TRANSITION = SettingKey(Namespace.GLOBAL, "transition_animation_scale")
         val ANIMATOR = SettingKey(Namespace.GLOBAL, "animator_duration_scale")

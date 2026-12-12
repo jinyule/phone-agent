@@ -14,7 +14,6 @@ import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.device.oneLine
 import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
-import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -49,9 +48,9 @@ import kotlin.time.TimeSource
  * out) finds its phone's task by that name, stops it with [phone] and keeps its log.
  *
  * The run does not count, and the batch stops, on a rate limit or a spent quota (the run tells of
- * it), when the phone is not this checkout's build, when an exchange with the phone's tool server
- * fails, when the log of the phone's task is not found, or when the phone's task of an unanswered
- * call is not, or the phone opened one the run did not ask for. The phone lost while its logs are
+ * it), when an exchange with the phone's tool server fails, when the log of the phone's task is not
+ * found, or when the phone's task of an unanswered call is not, or the phone opened one the run did
+ * not ask for. The phone lost while its logs are
  * pulled is a [RunLostException] naming the tasks the run had.
  */
 internal class ComputerModeRunner(
@@ -232,9 +231,6 @@ internal class ComputerModeRunner(
                     }
                 },
             )
-        } catch (mismatch: BuildMismatchException) {
-            // The phone is not this checkout's build: no run of the batch can count.
-            Ran.Failed(HarnessInvalid(HarnessError.VERSIONS_DIFFER, oneLine(mismatch.message.orEmpty())))
         } catch (lost: IOException) {
             // The phone's tool server stopped answering: the batch cannot go on.
             val detail = oneLine("the phone's tool server failed: ${lost.message}")

@@ -93,6 +93,9 @@ class AdbCommandTest {
             KeyEvent(Key.HOME) to sh("input", "keyevent", "KEYCODE_HOME"),
             DismissKeyguard to sh("wm", "dismiss-keyguard"),
             ListPackages to sh("pm", "list", "packages"),
+            OwnApkPath to sh("pm", "path", "dev.phoneagent"),
+            Sha256Sum("/data/app/~~a1==/dev.phoneagent-b2==/base.apk") to
+                sh("sha256sum", "/data/app/~~a1==/dev.phoneagent-b2==/base.apk"),
         )
     }
 
@@ -255,6 +258,13 @@ class AdbCommandTest {
                 { Rm("/") },
                 { Install(Path.of("/tmp/app-debug.zip")) },
                 { Install(Path.of("/")) },
+                { Sha256Sum("/data/local/tmp/base.apk") },
+                { Sha256Sum("/data/app/../../system/base.apk") },
+                { Sha256Sum("/data/app//base.apk") },
+                { Sha256Sum("/data/app/x/./base.apk") },
+                { Sha256Sum("/data/app/x/base apk.apk") },
+                { Sha256Sum("/data/app/x/base.apk'; reboot; '.apk") },
+                { Sha256Sum("/data/app/x/base.apk\n") },
                 { ToolServerPair("AB".repeat(32)) },
                 { ToolServerPair("ab".repeat(31)) },
                 { ToolServerPair("ab".repeat(32) + " ") },

@@ -33,7 +33,6 @@ import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
-import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -306,12 +305,8 @@ class ComputerModeRunnerTest {
     }
 
     @Test
-    fun `a phone of another build or a tool server that fails stops the batch before any computer log`() {
-        val cases =
-            listOf(
-                BuildMismatchException("phone_tap differs") to HarnessError.VERSIONS_DIFFER,
-                McpException("connection refused\nby the phone") to HarnessError.DEVICE_LOST,
-            )
+    fun `a tool server that fails stops the batch before any computer log`() {
+        val cases = listOf(McpException("connection refused\nby the phone") to HarnessError.DEVICE_LOST)
         for ((failure, code) in cases) {
             val (outcome, dir) = run(computer = ComputerTasks { _, _, _ -> throw failure })
             assertEquals(code, outcome.record.harnessInvalid?.code, code.name)

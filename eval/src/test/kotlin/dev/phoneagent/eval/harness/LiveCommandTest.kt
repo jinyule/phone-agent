@@ -22,17 +22,20 @@ import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.Install
 import dev.phoneagent.eval.device.ListPackages
 import dev.phoneagent.eval.device.LogcatRecent
+import dev.phoneagent.eval.device.OwnApkPath
 import dev.phoneagent.eval.device.PidofApp
 import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Screencap
 import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.Sha256Sum
 import dev.phoneagent.eval.device.ToolServerPair
 import dev.phoneagent.eval.device.ToolServerStatus
 import dev.phoneagent.eval.device.ToolServerUnpair
 import dev.phoneagent.eval.device.line
 import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.mcp.JvmPhone
+import dev.phoneagent.eval.mcp.JvmPhoneTasks
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
@@ -53,7 +56,9 @@ import java.io.FileNotFoundException
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
@@ -74,6 +79,7 @@ class LiveCommandTest {
     private val phone =
         JvmPhone(
             instructions = McpInstructions.text(McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT)),
+            phoneTasks = JvmPhoneTasks(),
             token = token.secret,
         )
     private val adb = FakeAdb()
@@ -98,6 +104,9 @@ class LiveCommandTest {
         adb.answer(line(DumpsysWindowFocus), "  mCurrentFocus=Window{1 u0 $LAUNCHER/.Launcher}\n")
         adb.answer(RAW_QUERY, "No result found.\n")
         adb.answer(line(Install(apk)), "Success\n")
+        adb.answer(line(OwnApkPath), "package:$INSTALLED\n")
+        val sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(apk)))
+        adb.answer(line(Sha256Sum(INSTALLED)), "$sha256  $INSTALLED\n")
         val port = phone.endpoint.port
         adb.answer(line(ToolServerStatus), out(status("off", port)), out(status("listening", port, serving = true)))
         val ok = bundle("result=ok")
@@ -270,6 +279,13 @@ class LiveCommandTest {
             assertTrue("no blob" in "${missing.message}", missing.message)
         }
 
+    @Test
+    fun `the build check's model has no blob to read`() {
+        val ref = BlobRef("0".repeat(64))
+        val missing = assertThrows<FileNotFoundException> { runBlocking { NO_BLOBS.bytes(ref) } }
+        assertEquals("no blob $ref before any run", missing.message)
+    }
+
     private fun values() =
         mapOf(
             "eval.device" to "emulator-api36-play",
@@ -288,6 +304,7 @@ class LiveCommandTest {
         )
 
     private companion object {
+        const val INSTALLED = "/data/app/~~a1b2==/dev.phoneagent-c3d4==/base.apk"
         const val KEY = "fake-gateway-key-for-the-leak-test"
         const val RUN_ID = "20261123T000000Z-abc123"
         const val FINGERPRINT = "google/sdk_gphone64_arm64/emu64a:16/BP22/1:userdebug/dev-keys"

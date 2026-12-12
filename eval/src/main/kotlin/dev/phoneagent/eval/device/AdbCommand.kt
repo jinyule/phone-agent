@@ -467,6 +467,25 @@ internal data class Install(
     override val args: List<String> = listOf("install", "-r", apk.toString())
 }
 
+/** `pm path` of this app: a `package:<path>` line for each APK of it as installed ([installedApk]). */
+internal data object OwnApkPath : AdbCommand() {
+    override val args: List<String> = shell("pm", "path", OWN_PACKAGE)
+}
+
+/** `sha256sum` of the installed APK at [path], a path under `/data/app/` that `pm path` printed ([sha256Sum]). */
+internal data class Sha256Sum(
+    val path: String,
+) : AdbCommand() {
+    init {
+        val segments = path.split('/').drop(1)
+        require(INSTALLED_APK.matches(path) && segments.none { it.isEmpty() || it == "." || it == ".." }) {
+            "'$path' is not an installed APK"
+        }
+    }
+
+    override val args: List<String> = shell("sha256sum", path)
+}
+
 /** `pidof` of this app's helper process (`<package>:helper`): exit 0 with its pid while one runs, 1 when none does. */
 internal data object PidofHelper : AdbCommand() {
     override val args: List<String> = shell("pidof", "$OWN_PACKAGE:helper")
@@ -572,6 +591,9 @@ internal val HARNESS_SETTINGS: Set<SettingKey> =
         SettingKey(Namespace.GLOBAL, "animator_duration_scale"),
         SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in"),
     )
+
+/** A path of an installed APK as `pm path` prints it: under `/data/app/`, no blank, no quote. */
+private val INSTALLED_APK = Regex("/data/app/[A-Za-z0-9._~=+/-]+\\.apk")
 
 private fun shell(vararg words: String): List<String> = shell(words.asList())
 

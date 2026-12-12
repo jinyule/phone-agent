@@ -25,7 +25,6 @@ import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.TaskTools
 import dev.phoneagent.eval.mcp.ended
 import dev.phoneagent.eval.remote.RemoteRun
-import dev.phoneagent.eval.remote.checkSameBuild
 import dev.phoneagent.eval.remote.remoteSetup
 import dev.phoneagent.eval.remote.remoteTools
 import kotlinx.coroutines.CoroutineScope
@@ -86,12 +85,12 @@ internal fun TaskTools.stopper(): PhoneTaskStop =
  * Mode A: the computer runs core's loop with [model], and the phone tools are `tools/call`s to the
  * phone over [client]. One [run] is one task:
  *
- * 1. the phone must be this checkout's build ([checkSameBuild]), or [run] throws before anything
- *    else;
- * 2. the computer's task starts with the task's prompt, and [run] waits for its turn to end, for an
+ * 1. the computer's task starts with the task's prompt, and [run] waits for its turn to end, for an
  *    exchange with the phone to fail, or for the task's time to run out, whichever comes first;
- * 3. the computer's task is stopped either way, which closes any call still waiting on the phone;
- * 4. the phone's task, if a call made one, is stopped with [phone].
+ * 2. the computer's task is stopped either way, which closes any call still waiting on the phone;
+ * 3. the phone's task, if a call made one, is stopped with [phone].
+ *
+ * That the phone is this checkout's build is checked once for the batch, before its first run.
  *
  * How the turn ended is read from the computer's log ([SessionStore]); the phone's log has a turn
  * of its own for each call and says nothing about this one. A rate limit or a quota is told to
@@ -112,7 +111,6 @@ internal class ComputerRun(
         scope: CoroutineScope,
     ): ComputerRunResult {
         val built = parts.registry.tools
-        checkSameBuild(built, client.discover(), client.tools())
         val remote = RemoteRun()
         val tools = remoteTools(built, client, remote, waitForUserMs)
         val setup = remoteSetup(log.taskId, log.files, model, parts, tools, task.steps, onLimit)

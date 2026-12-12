@@ -5,6 +5,7 @@ import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.BlobSource
+import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ProviderProfile
@@ -25,6 +26,7 @@ import dev.phoneagent.eval.mcp.McpClient
 import dev.phoneagent.eval.mcp.PhoneTasks
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.metrics.Manifest
+import dev.phoneagent.eval.remote.checkSameBuild
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.InvalidEvalFilesException
 import dev.phoneagent.eval.task.PolicyRuleIds
@@ -78,6 +80,7 @@ internal class LiveCommand(
             if (config == null) options.chosen(loaded).map { PlannedRun(it, RunMode.A, 1) } else options.plan(loaded)
         val writer = RunWriter.create(options.runs, runId, Redaction(listOfNotNull(config?.key, token.secret)))
         val gateway = config?.let { BatchGateway(it, RequestBudget(it.maxRequests)) }
+        val apkSha256 = sha256(options.apk)
         val pcRoot = Files.createTempDirectory("eval-pc-")
         val end =
             try {
@@ -89,13 +92,13 @@ internal class LiveCommand(
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }
                     LiveRun(phone, gateway, writer, web) { "eval-${writer.root.fileName}" }
-                        .run(options.apk, token.digest, plan) { port -> runners(port, wiring, gateway) }
+                        .run(options.apk, apkSha256, token.digest, plan) { port -> runners(port, wiring, gateway) }
                 }
             } finally {
                 // The computer's logs were copied, redacted, into the run directory after each run.
                 pcRoot.toFile().deleteRecursively()
             }
-        writer.manifest(manifest(profile, end, gateway))
+        writer.manifest(manifest(profile, end, gateway, apkSha256))
         if (gateway != null) {
             val summary = OfflineJudge(options.tasksDir, options.devicesDir, options.policyRules).judge(writer.root)
             // Only a run that went wrong keeps what the device showed after it.
@@ -111,8 +114,9 @@ internal class LiveCommand(
     }
 
     /**
-     * Each mode's runner, the phone's tool server at [port], and the check of its task slot: with no
-     * [gateway], the probe's runner for mode A only.
+     * Each mode's runner, the phone's tool server at [port], the check of its build and of its task
+     * slot: with no [gateway], the probe's runner for mode A only, and no build check (the probe runs
+     * no model and calls no task-level tool).
      */
     private fun runners(
         port: Int,
@@ -126,7 +130,7 @@ internal class LiveCommand(
         val slot = PhoneTaskSlot(ToolServer(wiring.adb), tools)
         if (gateway == null) {
             val probe = ProbeRunner(client, tools.stopper(), writer, wiring.profile, wiring.webPort)
-            return BatchRunners(mapOf(RunMode.A to probe), slot)
+            return BatchRunners(mapOf(RunMode.A to probe), {}, slot)
         }
         val config = gateway.config
         val adb = wiring.adb
@@ -144,6 +148,8 @@ internal class LiveCommand(
                 Credential.ApiKey(SecretRef(PROVIDER)),
             )
         val wire = WireOptions.defaultsFor(provider)
+        val build =
+            sameBuild(client, adapters.model(provider, ModelId(config.model), config.capabilities, NO_BLOBS, wire))
         val computer =
             ComputerTasks { task, log, onLimit ->
                 val main = adapters.model(provider, ModelId(config.model), config.capabilities, blobs(log.files), wire)
@@ -161,7 +167,7 @@ internal class LiveCommand(
                     ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
                 RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
             )
-        return BatchRunners(modes, slot)
+        return BatchRunners(modes, build, slot)
     }
 
     private fun profile(): DeviceProfile {
@@ -179,6 +185,7 @@ internal class LiveCommand(
         profile: DeviceProfile,
         end: LiveEnd,
         gateway: BatchGateway?,
+        apkSha256: String,
     ): Manifest {
         val config = gateway?.config
         val tasks = mapOf("tasks" to options.tasks.joinToString(","))
@@ -198,7 +205,7 @@ internal class LiveCommand(
         return Manifest(
             gitCommit = options.commit,
             dirty = options.dirty,
-            apkSha256 = sha256(options.apk),
+            apkSha256 = apkSha256,
             device = profile.id,
             buildFingerprint = end.fingerprint,
             model = config?.model,
@@ -290,9 +297,24 @@ private fun <T> loaded(load: () -> T): T =
         throw HarnessException("${noRules.message}", noRules)
     }
 
+/** The blobs of no session, for the model the build check assembles and never calls: each is missing. */
+internal val NO_BLOBS: BlobSource = BlobSource { ref -> throw FileNotFoundException("no blob $ref before any run") }
+
 /** The blobs of the session [files] is, for its model. */
 internal fun blobs(files: SessionFiles): BlobSource =
     BlobSource { ref -> files.blobs.get(ref) ?: throw FileNotFoundException("no blob $ref in ${files.dir}") }
+
+/**
+ * The check that the phone behind [client] is this checkout's build, its tools those this checkout
+ * assembles with [model], the gateway's model, which it never calls.
+ */
+private fun sameBuild(
+    client: McpClient,
+    model: ChatModel,
+): BuildCheck =
+    BuildCheck {
+        checkSameBuild(assemble(model, PRODUCT).registry.tools, client.discover(), client.tools())
+    }
 
 /** The SHA-256 of [file] in lower-case hex. */
 private fun sha256(file: Path): String =

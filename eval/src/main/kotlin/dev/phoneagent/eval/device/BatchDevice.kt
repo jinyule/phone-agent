@@ -33,11 +33,19 @@ internal class BatchDevice(
         if (accessibility(adb).crashed) refuse(CRASHED)
     }
 
-    /** Installs [apk], replacing the app's build; once a batch, before the service is turned on. */
-    fun install(apk: Path) {
+    /**
+     * Installs [apk], replacing the app's build, and checks the device holds it: the APK installed
+     * has [sha256], the SHA-256 of [apk]. Once a batch, before the service is turned on.
+     */
+    fun install(
+        apk: Path,
+        sha256: String,
+    ) {
         val output = adb.text(Install(apk))
         val installed = output.lineSequence().any { it.trim() == INSTALLED }
         if (!installed) throw AdbException("adb install printed no $INSTALLED")
+        val held = sha256Sum(adb.text(Sha256Sum(installedApk(adb.text(OwnApkPath)))))
+        if (held != sha256) refuse("the installed APK's SHA-256 is $held, not $sha256 as $apk's")
     }
 
     /**
