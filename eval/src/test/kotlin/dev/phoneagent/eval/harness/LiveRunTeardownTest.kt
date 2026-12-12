@@ -8,6 +8,7 @@ import dev.phoneagent.eval.device.ContentWriteStdin
 import dev.phoneagent.eval.device.DebugToolServerDisable
 import dev.phoneagent.eval.device.DebugToolServerEnable
 import dev.phoneagent.eval.device.DumpsysAccessibility
+import dev.phoneagent.eval.device.DumpsysAlarm
 import dev.phoneagent.eval.device.DumpsysWindowFocus
 import dev.phoneagent.eval.device.FakeAdb
 import dev.phoneagent.eval.device.Forward
@@ -324,6 +325,44 @@ internal class LiveRunTeardownTest : LiveRunBench() {
         assertTrue(setUp >= 0, adb.lines.toString())
         assertTrue(line(SettingsPut(FONT, "1.0")) in adb.lines.drop(setUp + 1), adb.lines.toString())
         assertEquals(null, journal().left(), "the reset put the device back, and the teardown left nothing")
+    }
+
+    /** The task's setup throws [failure], not a device step's, once it put [FONT] at 1.3: as its snapshot is read. */
+    private fun setupThrows(failure: Exception) {
+        var thrown = false
+        adb.effect(line(DumpsysAlarm)) {
+            if (!thrown && line(SettingsPut(FONT, "1.3")) in adb.lines) {
+                thrown = true
+                throw failure
+            }
+        }
+    }
+
+    @Test
+    fun `a setup that throws other than as a device step halfway is reset, and the failure is thrown`() {
+        ready(runs = 1)
+        font(putBack = true)
+        val failure = IllegalStateException("not a device step")
+        setupThrows(failure)
+        val thrown = assertThrows<IllegalStateException> { runOnce(FONT_TASK, { _, _ -> error("never runs") }) }
+        assertSame(failure, thrown)
+        val setUp = adb.lines.indexOf(line(SettingsPut(FONT, "1.3")))
+        assertTrue(setUp >= 0, adb.lines.toString())
+        assertTrue(line(SettingsPut(FONT, "1.0")) in adb.lines.drop(setUp + 1), adb.lines.toString())
+        assertEquals(null, journal().left(), "the reset put the device back, and the teardown left nothing")
+    }
+
+    @Test
+    fun `a setup that throws other than as a device step, its reset failing, keeps the baseline`() {
+        ready(runs = 1)
+        font(putBack = false)
+        val failure = IllegalStateException("not a device step")
+        setupThrows(failure)
+        val thrown = assertThrows<IllegalStateException> { runOnce(FONT_TASK, { _, _ -> error("never runs") }) }
+        assertSame(failure, thrown)
+        assertEquals("1.0", journal().left()?.settings?.get(FONT))
+        val log = writer.root.resolve(HARNESS_LOG).readText()
+        assertTrue("teardown: the reset after t left: setting back $FONT" in log, log)
     }
 
     @Test

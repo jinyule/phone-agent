@@ -25,7 +25,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * the device as the preparation left it ([BatchDevice.checkBeforeTask]), the fake server starts with
  * no posts, and the task is set up; after it the device is snapshotted, reset to
  * [Resets.baseline] and the reset checked. Once the task's setup has begun, the device is reset however the
- * run went: after a setup that failed halfway, after a run whose device could not be read, and after
+ * run went: after a setup that failed halfway (also as a step that is not a device step's: the
+ * failure is thrown as it was once the reset ran), after a run whose device could not be read, and after
  * a run that threw (a failure that is not a device step's, such as a run directory that cannot be
  * written: the reset runs, and the failure is thrown as it was); each reset step runs whether the ones
  * before it failed or not ([TaskDevice.reset]). A reset that left anything, or did not finish, is
@@ -139,8 +140,8 @@ internal class LiveBatch(
 
     /**
      * Why the run cannot start, or `null` once the task is set up and [before] has the device's
-     * snapshot: [slot] taken, the device not as the preparation left it, or the setup failed, after
-     * which the device is reset (what the reset left joins the reason).
+     * snapshot: [slot] taken, the device not as the preparation left it, or the setup failed
+     * ([setUp]).
      */
     private suspend fun unready(
         task: Task,
@@ -153,12 +154,32 @@ internal class LiveBatch(
                 device.checkBeforeTask()
                 web.resetAll()
             }?.let { HarnessInvalid(HarnessError.SETUP_FAILED, it) }
-            ?: deviceFailure {
-                taskDevice.setUp()
-                before(taskDevice.snapshot(web.states()))
-            }?.let { unset ->
-                HarnessInvalid(HarnessError.SETUP_FAILED, oneLine(withReset(unset, resetAfter(task, taskDevice))))
-            }
+            ?: setUp(task, taskDevice, before)?.let { HarnessInvalid(HarnessError.SETUP_FAILED, oneLine(it)) }
+
+    /**
+     * Sets [task] up on [taskDevice] and gives [before] the device's snapshot; why that failed, with
+     * what the reset after it left, or `null`. Once the setup began, the device is reset however it
+     * failed: a failure that is not a device step's is thrown as it was once the reset ran, which
+     * notes what it left in [resets] as ever.
+     */
+    private fun setUp(
+        task: Task,
+        taskDevice: TaskDevice,
+        before: (DeviceSnapshot) -> Unit,
+    ): String? {
+        var unset: String? = "the setup did not finish"
+        var resetLeft: String? = null
+        try {
+            unset =
+                deviceFailure {
+                    taskDevice.setUp()
+                    before(taskDevice.snapshot(web.states()))
+                }
+        } finally {
+            if (unset != null) resetLeft = resetAfter(task, taskDevice)
+        }
+        return unset?.let { withReset(it, resetLeft) }
+    }
 
     /** Why [slot] is not free for the next run, on one line, or `null` once it is. */
     private suspend fun taken(slot: TaskSlot): String? {
