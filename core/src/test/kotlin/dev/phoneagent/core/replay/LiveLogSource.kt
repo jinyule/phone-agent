@@ -12,8 +12,10 @@ import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.InboxEntryKind
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionLog
@@ -203,6 +205,13 @@ class LiveLogSource private constructor(
         private const val MODEL_SIDE = "the model side (ModelScript) cannot be given again"
         private const val DEVICE_SIDE = "the device side (DeviceScript) cannot be given again"
 
+        /**
+         * The reason a screen withheld from the model is refused ([refusals]): the phone logs it in
+         * full, and a fixture made from the log would keep its text.
+         */
+        private const val WITHHELD =
+            "the log keeps the full screen the model was not shown, and a live fixture would keep it too"
+
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -258,8 +267,10 @@ class LiveLogSource private constructor(
          *   as this build writes it (named by line or record, and whether a value or the layout);
          * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
          *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
-         *   ([refusals], a request the log cannot tell was sent among them), a field of
-         *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
+         *   or a fixture may not keep ([refusals]: a request the log cannot tell was sent, a screen
+         *   withheld from the model, refused before the session runs, so nothing is staged), a
+         *   field of [unclassified] (no class in `normalized-fields.txt`), and [name] of an
+         *   authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse, by the side and the class of
          *   the refusal ([LiveDiagnostics.script]);
          * - blobs that do not match their names, are missing or not referenced ([blobs]: counted,
@@ -287,14 +298,17 @@ class LiveLogSource private constructor(
         }
 
         /**
-         * Why [records] cannot be recorded again on the JVM, one line each, empty when nothing is
-         * in the way: a `phone_wait` that waited for a stable screen (`awaitChange` is never
-         * logged) or did not meet its condition (how many reads fit in the wait depends on the
-         * device's delays); a `side/request` or `side/response` (replay answers the main requests
-         * only); a `session/resumed` (a new runtime took the log over); a request the log cannot
-         * tell was sent ([unplaced]); no `request/header`, or headers of more than one model (a
-         * provider, model and protocol: the same provider and model over another protocol is
-         * another model), named by what differs and never by its values.
+         * Why [records] cannot be recorded again on the JVM, or kept as a fixture, one line each,
+         * empty when nothing is in the way: a `phone_wait` that waited for a stable screen
+         * (`awaitChange` is never logged) or did not meet its condition (how many reads fit in the
+         * wait depends on the device's delays); a screen withheld from the model (`screen/judged`
+         * WITHHELD, whatever its rule and purpose: the log keeps the full screen, the most sensitive
+         * ones there are, and a fixture would keep it too); a `side/request` or `side/response`
+         * (replay answers the main requests only); a `session/resumed` (a new runtime took the log
+         * over); a request the log cannot tell was sent ([unplaced]); no `request/header`, or
+         * headers of more than one model (a provider, model and protocol: the same provider and
+         * model over another protocol is another model), named by what differs and never by its
+         * values.
          */
         fun refusals(records: List<SessionRecord>): List<String> {
             val refused = mutableListOf<String>()
@@ -328,6 +342,7 @@ class LiveLogSource private constructor(
                     }
                 }
             }
+            refused += withheld(records)
             refused += unplaced(records)
             refused += unfinished(records)
             refused += stopsInSteer(records)
@@ -346,6 +361,12 @@ class LiveLogSource private constructor(
             }
             return refused
         }
+
+        /** The screens of [records] withheld from the model, each at the seq of its `screen/judged`. */
+        private fun withheld(records: List<SessionRecord>): List<String> =
+            records
+                .filter { (it.event as? ScreenJudged)?.outcome == JudgmentOutcome.WITHHELD }
+                .map { "seq ${it.seq}: screen/judged WITHHELD: $WITHHELD" }
 
         /**
          * The requests of [records] that got nothing back and of which the log cannot tell

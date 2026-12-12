@@ -197,7 +197,9 @@ class LiveLogSourceTest {
      * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
      * template, and its frames are images ([pulledFrame]): the recording keeps
      * the values and the frames, the rest is the fixture. A stable wait needs device facts the
-     * phone does not log, so a fixture using them is refused when imported as a phone log.
+     * phone does not log, so a fixture using them is refused when imported as a phone log; such a
+     * fixture may be refused for more than that (a screen withheld while it waited is refused as
+     * well), so the refusal is checked to hold the stable wait's reason, among others.
      */
     @TestFactory
     fun `each authored fixture pulled as a phone log records as itself or refuses a stable wait`(): List<DynamicTest> =
