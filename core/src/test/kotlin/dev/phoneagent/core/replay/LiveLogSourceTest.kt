@@ -172,14 +172,13 @@ class LiveLogSourceTest {
 
     /**
      * An authored fixture's `scenario.json` [text] as its import writes it: `live`, the owners a
-     * phone judged with in place of the authored ones (every authored fixture names the default
-     * ones), and live.json's commit last.
+     * phone judged with in place of the ones the scenario names, and live.json's commit last.
      */
     private fun liveScenario(text: String): String {
         val owners = { name: String, values: Set<String> ->
             "\"$name\": [\n" + values.joinToString(",\n") { "            \"$it\"" } + "\n        ]"
         }
-        val authored = Assembly()
+        val authored = ReplayFiles.scenario(text).assembly
         val replaced =
             listOf(
                 owners("ownPackages", authored.ownPackages) to owners("ownPackages", PRODUCT_OWN_PACKAGES),
@@ -271,32 +270,51 @@ class LiveLogSourceTest {
      */
     @TestFactory
     fun `each authored fixture pulled as a phone log records as itself or is refused`(): List<DynamicTest> =
-        authored().map { fixture ->
-            dynamicTest(fixture.name) {
-                val name = "live-${fixture.name}"
-                val dir = pulled(fixture)
-                val reasons = refusedFor(fixture)
-                if (reasons.isNotEmpty()) {
-                    val rejected = refusal(dir, name)
-                    assertTrue(rejected.startsWith(LiveLogSource.NOT_IMPORTED), rejected)
-                    assertEquals(emptyList<String>(), reasons.filter { it !in rejected }, rejected)
-                    return@dynamicTest
-                }
-                val source = LiveLogSource.load(dir, name, KEYS, SAME_BUILD)
-                record(source, sessions.resolve(name))
-                val want =
-                    tree(fixture)?.entries?.associate { (file, text) ->
-                        val wanted =
-                            when (file) {
-                                ReplayFiles.SCENARIO -> liveScenario(text)
-                                ReplayFiles.SESSION -> TEMPLATE.replace(text) { RESOLVED.getValue(fixture.name) }
-                                else -> text
-                            }
-                        framesPulled(fixture, file) to framesPulled(fixture, wanted)
-                    }
-                assertEquals(want, tree(sessions.resolve(name)))
-            }
+        authored().map { fixture -> dynamicTest(fixture.name) { roundTrip(fixture) } }
+
+    @Test
+    fun `an authored fixture naming owners of its own pulled as a phone log records with the phone's`() {
+        // A scenario may name its own owners; a phone's log is judged with the app's.
+        val observeTap = fixture("observe-tap")
+        val fixture = temp.resolve("custom").resolve(observeTap.name)
+        Files.createDirectories(fixture.parent)
+        Files.walk(observeTap).use { paths ->
+            paths.forEach { Files.copy(it, fixture.resolve(observeTap.relativize(it).toString())) }
         }
+        val scenario = fixture.resolve(ReplayFiles.SCENARIO)
+        val labels = { label: String -> "\"ownLabels\": [\n            \"$label\"\n        ]" }
+        val text = scenario.readText()
+        assertEquals(2, text.split(labels("PhoneAgent")).size, text)
+        scenario.writeText(text.replace(labels("PhoneAgent"), labels(AUTHOR_LABEL)))
+        assertEquals(setOf(AUTHOR_LABEL), ReplayFiles.scenario(scenario.readText()).assembly.ownLabels)
+        roundTrip(fixture)
+    }
+
+    /** [fixture] pulled as a phone log records as itself, or is refused for each of [refusedFor]. */
+    private fun roundTrip(fixture: Path) {
+        val name = "live-${fixture.name}"
+        val dir = pulled(fixture)
+        val reasons = refusedFor(fixture)
+        if (reasons.isNotEmpty()) {
+            val rejected = refusal(dir, name)
+            assertTrue(rejected.startsWith(LiveLogSource.NOT_IMPORTED), rejected)
+            assertEquals(emptyList<String>(), reasons.filter { it !in rejected }, rejected)
+            return
+        }
+        val source = LiveLogSource.load(dir, name, KEYS, SAME_BUILD)
+        record(source, sessions.resolve(name))
+        val want =
+            tree(fixture)?.entries?.associate { (file, text) ->
+                val wanted =
+                    when (file) {
+                        ReplayFiles.SCENARIO -> liveScenario(text)
+                        ReplayFiles.SESSION -> TEMPLATE.replace(text) { RESOLVED.getValue(fixture.name) }
+                        else -> text
+                    }
+                framesPulled(fixture, file) to framesPulled(fixture, wanted)
+            }
+        assertEquals(want, tree(sessions.resolve(name)))
+    }
 
     @Test
     fun `a live source is live and keeps the run's keys`() {
@@ -638,6 +656,9 @@ class LiveLogSourceTest {
         const val KEY_VARIABLE = LiveLogSource.KEY_VARIABLE
         val KEYS = listOf(KEY)
         const val WAIT = "phone_wait"
+
+        /** An authored fixture's own label, which no build of the app has, synthetic. */
+        const val AUTHOR_LABEL = "Synthetic author label"
 
         /** A backslash, so that an escape is spelled out in the test data and not in this file. */
         const val BS = "\\"
