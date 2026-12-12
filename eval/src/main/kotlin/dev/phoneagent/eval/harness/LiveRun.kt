@@ -51,11 +51,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    too), what it changed is undone: the tool server stopped once its start began, and the device
  *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
  *    is not a device step's is thrown as it was, once the teardown ran and logged its problems. A
- *    teardown with no problem drops what [journal] kept; one with problems leaves it for the next
- *    batch on the device to put back. From step 3 the teardown is also a shutdown hook ([hooks]):
- *    a JVM that exits before the batch ends (an interrupt) tears the device down with adb, within
- *    [SHUTDOWN_TEARDOWN], once ([OnceTeardown]); a teardown the batch began is waited for, and
- *    what [journal] kept stays for the next batch to check.
+ *    teardown with no problem, after runs each of whose resets put the device back ([Resets]),
+ *    drops what [journal] kept; otherwise it is left for the next batch on the device to put back,
+ *    and each reset that did not is a problem of the teardown too. The adb lines the harness log
+ *    could not take ([LivePhone.unlogged]) are a problem of the teardown, reported once it ran.
+ *    From step 3 the teardown is also a shutdown hook ([hooks]): a JVM that exits before the batch
+ *    ends (an interrupt) tears the device down with adb, within [SHUTDOWN_TEARDOWN], once
+ *    ([OnceTeardown]); a teardown the batch began is waited for, and what [journal] kept stays for
+ *    the next batch to check.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
@@ -109,6 +112,7 @@ internal class LiveRun(
         val hook = hooks.add { teardown.onShutdown(SHUTDOWN_TEARDOWN) }
         var started: Started? = null
         var left: List<String> = emptyList()
+        var resets: Resets? = null
         val end =
             try {
                 val unprepared =
@@ -119,22 +123,24 @@ internal class LiveRun(
                     }
                 started?.let {
                     journal.keep(it.baseline + originals.values)
-                    ready(plan, runners(forwarded), it.baseline)
+                    ready(plan, runners(forwarded), Resets(it.baseline).also { made -> resets = made })
                 }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
             } finally {
-                left = tornDown(teardown, hook)
+                left = tornDown(teardown, hook, resets?.left.orEmpty())
             }
         return writer.redacted(LiveEnd(end, left, started?.fingerprint))
     }
 
     /**
-     * Runs [teardown] unless the shutdown hook claimed it, then unregisters [hook]; logs the problems
-     * and returns them, and drops what [journal] kept when there are none.
+     * Runs [teardown] unless the shutdown hook claimed it, then unregisters [hook]; drops what
+     * [journal] kept when the teardown had no problem and no run's reset left anything ([unreset]);
+     * logs the problems, then the adb lines the log missed, and returns them all.
      */
     private fun tornDown(
         teardown: OnceTeardown,
         hook: AutoCloseable,
+        unreset: List<String>,
     ): List<String> {
         val ran =
             try {
@@ -142,10 +148,10 @@ internal class LiveRun(
             } finally {
                 hook.close()
             }
-        val left = ran ?: listOf(BY_THE_HOOK)
+        val left = (ran ?: listOf(BY_THE_HOOK)) + unreset
+        if (left.isEmpty()) journal.drop()
         left.forEach { writer.log("teardown: $it") }
-        if (ran?.isEmpty() == true) journal.drop()
-        return left
+        return left + listOfNotNull(phone.unlogged())
     }
 
     /**
@@ -199,12 +205,12 @@ internal class LiveRun(
 
     /**
      * Runs [plan] with [phoneSide] once the phone is this checkout's build and, for a mode B run, its
-     * model is set; the runs reset to [baseline].
+     * model is set; the runs reset as [resets] says.
      */
     private suspend fun ready(
         plan: List<PlannedRun>,
         phoneSide: BatchRunners,
-        baseline: Map<SettingKey, String?>,
+        resets: Resets,
     ): BatchEnd {
         val differs = differentBuild(phoneSide.build)
         val unset =
@@ -225,7 +231,7 @@ internal class LiveRun(
             }
 
             else -> {
-                LiveBatch(device, phone.taskDevice, writer, web, gateway?.budget, baseline)
+                LiveBatch(device, phone.taskDevice, writer, web, gateway?.budget, resets)
                     .run(plan, phoneSide.modes, phoneSide.slot)
             }
         }
@@ -302,13 +308,15 @@ internal class BatchGateway(
 
 /**
  * The phone as a live batch drives it over [adb]: the batch's side of the device ([device]), the
- * tool server, the model config of mode B, and the device side of each task ([taskDevice]).
+ * tool server, the model config of mode B, and the device side of each task ([taskDevice]); what the
+ * harness log missed of [adb]'s commands ([LoggedAdb.unlogged]), `null` when nothing.
  */
 internal class LivePhone(
     val adb: Adb,
     val device: BatchDevice,
     val server: ToolServer,
     val model: PhoneModelConfig,
+    val unlogged: () -> String? = { null },
     val taskDevice: (Task) -> TaskDevice,
 )
 

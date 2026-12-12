@@ -43,6 +43,8 @@ import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.SettingStep
+import dev.phoneagent.eval.task.StepChoice
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import dev.phoneagent.eval.task.Task
@@ -52,8 +54,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 
@@ -75,7 +79,10 @@ class LiveRunTest {
 
     private var withGateway = true
 
-    private fun live(transport: Adb = adb): LiveRun {
+    private fun live(
+        transport: Adb = adb,
+        unlogged: () -> String? = { null },
+    ): LiveRun {
         writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", Redaction(listOf(Secret("never-written"))))
         val config = LiveConfig.of(mapOf("PA_EVAL_API_KEY" to "k"), mapOf("eval.maxRequests" to "$LIMIT"))
         val phone =
@@ -84,6 +91,7 @@ class LiveRunTest {
                 BatchDevice(transport, TEST_DEVICE) {},
                 ToolServer(transport) {},
                 PhoneModelConfig(transport) {},
+                unlogged,
             ) { task -> TaskDevice(transport, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
         val gateway = if (withGateway) BatchGateway(config, budget) else null
         return LiveRun(phone, gateway, writer, web, BatchGuards(journal(), hooks)) { NONCE }
@@ -507,6 +515,102 @@ class LiveRunTest {
         assertEquals(1 to 1, hooksAdded.size to hooksClosed)
     }
 
+    /** A batch of one run of [task] in mode A by [runner]. */
+    private fun runOnce(
+        task: Task,
+        runner: ModeRunner,
+    ): LiveEnd =
+        runBlocking {
+            live().run(APK, APK_SHA256, DIGEST, listOf(PlannedRun(task, RunMode.A, 1))) {
+                BatchRunners(mapOf(RunMode.A to runner), {}) {}
+            }
+        }
+
+    /** [FONT] on the device, 1.0 until the task's setup puts 1.3, and back once 1.0 is put when [putBack]. */
+    private fun font(putBack: Boolean) {
+        var font = "1.0"
+        adb.state(line(SettingsGet(FONT))) { out("$font\n") }
+        adb.effect(line(SettingsPut(FONT, "1.3"))) { font = "1.3" }
+        if (putBack) {
+            adb.effect(line(SettingsPut(FONT, "1.0"))) { font = "1.0" }
+        } else {
+            adb.answer(line(SettingsPut(FONT, "1.0")), out("", exit = 1, stderr = "unavailable"))
+        }
+    }
+
+    @Test
+    fun `a run that throws other than as a device step after its setup is reset, and the failure is thrown`() {
+        ready(runs = 1)
+        font(putBack = true)
+        val failure = HarnessException("a blob of the run's log holds a secret")
+        val thrown = assertThrows<HarnessException> { runOnce(FONT_TASK, { _, _ -> throw failure }) }
+        assertEquals(failure, thrown)
+        val setUp = adb.lines.indexOf(line(SettingsPut(FONT, "1.3")))
+        assertTrue(setUp >= 0, adb.lines.toString())
+        assertTrue(line(SettingsPut(FONT, "1.0")) in adb.lines.drop(setUp + 1), adb.lines.toString())
+        assertEquals(null, journal().left(), "the reset put the device back, and the teardown left nothing")
+    }
+
+    @Test
+    fun `a run that throws and whose reset fails keeps the baseline for the next batch, and the failure is thrown`() {
+        ready(runs = 1)
+        font(putBack = false)
+        val failure = HarnessException("the run directory cannot be written")
+        val thrown = assertThrows<HarnessException> { runOnce(FONT_TASK, { _, _ -> throw failure }) }
+        assertEquals(failure, thrown)
+        assertEquals("1.0", journal().left()?.get(FONT))
+        val log = writer.root.resolve(HARNESS_LOG).readText()
+        assertTrue("teardown: the reset after t left: setting back $FONT" in log, log)
+    }
+
+    @Test
+    fun `a reset that fails keeps the baseline for the next batch, and is a problem of the teardown`() {
+        ready(runs = 1)
+        var font = "1.0"
+        adb.state(line(SettingsGet(FONT))) { out("$font\n") }
+        adb.answer(line(SettingsPut(FONT, "1.0")), out("", exit = 1, stderr = "unavailable"))
+        val end =
+            runOnce(task("t")) { _, _ ->
+                font = "1.3"
+                RunOutcome(record(RunMode.A, wallMs = 5), null)
+            }
+        assertTrue(
+            end.batch.stop
+                .orEmpty()
+                .contains("the reset left"),
+            end.toString(),
+        )
+        assertEquals("1.0", journal().left()?.get(FONT))
+        val problem = "the reset after t left: setting back $FONT"
+        assertEquals(1, end.teardown.count { it.startsWith(problem) }, end.toString())
+    }
+
+    @Test
+    fun `a harness log that fails while the server stops cuts no step of the teardown, and is told at its end`() {
+        ready(runs = 1)
+        lateinit var logged: LoggedAdb
+        adb.effect(DISABLE) {
+            val log = writer.root.resolve(HARNESS_LOG)
+            Files.delete(log)
+            Files.createDirectory(log)
+        }
+        val live = live(Adb { logged.run(it) }) { logged.unlogged }
+        logged = LoggedAdb(adb, writer)
+        val end =
+            assertDoesNotThrow<LiveEnd> {
+                runBlocking {
+                    live.run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        val runner = ModeRunner { _, _ -> RunOutcome(record(RunMode.A, wallMs = 5), null) }
+                        BatchRunners(mapOf(RunMode.A to runner), {}) {}
+                    }
+                }
+            }
+        val after = adb.lines.drop(adb.lines.indexOf(DISABLE))
+        assertTrue(line(ForwardRemove(PORT)) in after && CLEAR in after, adb.lines.toString())
+        assertTrue(end.teardown.single().startsWith("the harness log missed"), end.toString())
+        assertEquals(null, journal().left(), "the device was put back; only the log missed lines")
+    }
+
     @Test
     fun `a run that throws still tears the device down`() {
         ready(runs = 1)
@@ -555,6 +659,9 @@ class LiveRunTest {
         const val UNBOUND = "     Bound services:{}\n     Crashed services:{}\n"
 
         fun task(id: String): Task = appsTask("browser").copy(id = id)
+
+        /** A task whose setup sets [FONT] to 1.3. */
+        val FONT_TASK = task("t").copy(setup = listOf(StepChoice(setting = SettingStep(FONT.ns, FONT.key, "1.3"))))
 
         val BOTH = listOf(PlannedRun(task("t"), RunMode.A, 1), PlannedRun(task("t"), RunMode.B, 1))
 

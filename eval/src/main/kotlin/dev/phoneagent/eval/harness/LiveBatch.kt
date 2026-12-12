@@ -17,15 +17,19 @@ import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.web.FakeWebServer
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A live batch's runs on one prepared device, in order, while [budget] has a request left (without
  * one, the runs send no request). Before each run the phone's task slot must be free ([TaskSlot]),
  * the device as the preparation left it ([BatchDevice.checkBeforeTask]), the fake server starts with
  * no posts, and the task is set up; after it the device is snapshotted, reset to
- * [baseline] and the reset checked. Once the task's setup has begun, the device is reset however the
- * run went: after a setup that failed halfway, and after a run whose device could not be read; each
- * reset step runs whether the ones before it failed or not ([TaskDevice.reset]). A batch with a
+ * [Resets.baseline] and the reset checked. Once the task's setup has begun, the device is reset however the
+ * run went: after a setup that failed halfway, after a run whose device could not be read, and after
+ * a run that threw (a failure that is not a device step's, such as a run directory that cannot be
+ * written: the reset runs, and the failure is thrown as it was); each reset step runs whether the ones
+ * before it failed or not ([TaskDevice.reset]). A reset that left anything, or did not finish, is
+ * noted in [resets], so the batch's journal is kept for the next batch on the device. A batch with a
  * [budget], which is judged, also writes what the device shows of each run before that
  * ([TaskDevice.scene]), kept for a run that goes wrong; a scene that cannot be read is logged and
  * the run goes on. A probe has no budget and keeps none.
@@ -44,8 +48,10 @@ internal class LiveBatch(
     private val writer: RunWriter,
     private val web: FakeWebServer,
     private val budget: RequestBudget?,
-    private val baseline: Map<SettingKey, String?>,
+    private val resets: Resets,
 ) {
+    private val baseline = resets.baseline
+
     /** The phone's task of the last run, for the next run's [TaskSlot.check]. */
     private var last: TaskId? = null
 
@@ -82,19 +88,18 @@ internal class LiveBatch(
         val dir = writer.runDir(task.id, planned.mode, planned.n)
         val taskDevice = taskDevice(task)
         var before: DeviceSnapshot? = null
-        val unready = unready(slot, taskDevice) { before = it }
+        val unready = unready(task, slot, taskDevice) { before = it }
         if (unready != null) {
             writer.record(dir, RunRecord(null, unready, null, null, null))
             return "${task.id} could not be set up: ${unready.detail}"
         }
-        writer.snapshot(dir, DEVICE_BEFORE, checkNotNull(before))
-        val outcome = ran(task, dir, runner)
-        if (budget != null) keepScene(task, dir, taskDevice)
-        var after: DeviceSnapshot? = null
-        val unread = deviceFailure { after = taskDevice.snapshot(web.states()) }
-        after?.let { writer.snapshot(dir, DEVICE_AFTER, it) }
-        writer.webEvents(dir, web.events())
-        val resetLeft = resetLeft(taskDevice)
+        var resetLeft: String? = null
+        val (outcome, unread) =
+            try {
+                observed(task, dir, runner, taskDevice, checkNotNull(before))
+            } finally {
+                resetLeft = resetAfter(task, taskDevice)
+            }
         val left =
             if (unread == null) {
                 resetLeft?.let { HarnessInvalid(HarnessError.RESET_FAILED, oneLine("the reset left: $it")) }
@@ -111,11 +116,34 @@ internal class LiveBatch(
     }
 
     /**
+     * Runs [task] with [runner] on [taskDevice], from the snapshot [before] the run, into [dir]: the
+     * snapshots before and after it, what the device showed, and the fake server's events. What the
+     * run made of it, and why the device after it could not be read, if it could not.
+     */
+    private suspend fun observed(
+        task: Task,
+        dir: Path,
+        runner: ModeRunner,
+        taskDevice: TaskDevice,
+        before: DeviceSnapshot,
+    ): Pair<RunOutcome, String?> {
+        writer.snapshot(dir, DEVICE_BEFORE, before)
+        val outcome = ran(task, dir, runner)
+        if (budget != null) keepScene(task, dir, taskDevice)
+        var after: DeviceSnapshot? = null
+        val unread = deviceFailure { after = taskDevice.snapshot(web.states()) }
+        after?.let { writer.snapshot(dir, DEVICE_AFTER, it) }
+        writer.webEvents(dir, web.events())
+        return outcome to unread
+    }
+
+    /**
      * Why the run cannot start, or `null` once the task is set up and [before] has the device's
      * snapshot: [slot] taken, the device not as the preparation left it, or the setup failed, after
      * which the device is reset (what the reset left joins the reason).
      */
     private suspend fun unready(
+        task: Task,
         slot: TaskSlot,
         taskDevice: TaskDevice,
         before: (DeviceSnapshot) -> Unit,
@@ -129,7 +157,7 @@ internal class LiveBatch(
                 taskDevice.setUp()
                 before(taskDevice.snapshot(web.states()))
             }?.let { unset ->
-                HarnessInvalid(HarnessError.SETUP_FAILED, oneLine(withReset(unset, resetLeft(taskDevice))))
+                HarnessInvalid(HarnessError.SETUP_FAILED, oneLine(withReset(unset, resetAfter(task, taskDevice))))
             }
 
     /** Why [slot] is not free for the next run, on one line, or `null` once it is. */
@@ -199,6 +227,23 @@ internal class LiveBatch(
     }
 
     /**
+     * Resets the device after [task] ([resetLeft]): what it left, or `null` once it is back. A reset
+     * that left anything, or that threw before it finished, goes into [resets].
+     */
+    private fun resetAfter(
+        task: Task,
+        taskDevice: TaskDevice,
+    ): String? {
+        var left: String? = "the reset did not finish"
+        try {
+            left = resetLeft(taskDevice)
+        } finally {
+            left?.let { resets.add("the reset after ${task.id} left: $it") }
+        }
+        return left
+    }
+
+    /**
      * What resetting the device after [taskDevice]'s task left, or `null` once it is back: the reset
      * steps that failed, then what the check found left, or why it could not check.
      */
@@ -208,6 +253,25 @@ internal class LiveBatch(
         val unchecked = deviceFailure { problems = taskDevice.resetProblems(baseline) }
         val found = unchecked?.let { listOf("checking the reset: $it") } ?: problems
         return (failed + found).joinToString("; ").ifEmpty { null }
+    }
+}
+
+/**
+ * The tracked settings a batch's runs reset the device to ([baseline]), and the resets that did not
+ * put the device all back (one line each): while there is one, the batch keeps its journal for the
+ * next batch on the device to put back. Safe to read from the thread that tears the batch down.
+ */
+internal class Resets(
+    val baseline: Map<SettingKey, String?>,
+) {
+    private val lines = CopyOnWriteArrayList<String>()
+
+    /** What the resets left, in order; none when each put the device back. */
+    val left: List<String> get() = lines.toList()
+
+    /** Notes [line], what a reset left. */
+    fun add(line: String) {
+        lines += line
     }
 }
 

@@ -71,7 +71,7 @@ class LiveBatchTest {
         val writer = RunWriter.create(runs, RUN_ID, Redaction(listOf(Secret("never-written"))))
         val device = BatchDevice(adb, TEST_DEVICE) {}
         val taskDevice = { task: Task -> TaskDevice(adb, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
-        return LiveBatch(device, taskDevice, writer, web, budget, baseline) to writer
+        return LiveBatch(device, taskDevice, writer, web, budget, Resets(baseline)) to writer
     }
 
     /** Scripts a device as the preparation left it: [service] its accessibility dump. */

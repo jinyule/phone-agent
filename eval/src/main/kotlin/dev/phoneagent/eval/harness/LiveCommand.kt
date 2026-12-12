@@ -85,10 +85,16 @@ internal class LiveCommand(
         val end =
             try {
                 FakeWebServer.start(0).use { web ->
-                    val wiring = Wiring(LoggedAdb(links.adb, writer), writer, profile, web.address.port, pcRoot)
-                    val adb = wiring.adb
+                    val adb = LoggedAdb(links.adb, writer)
+                    val wiring = Wiring(adb, writer, profile, web.address.port, pcRoot)
                     val phone =
-                        LivePhone(adb, BatchDevice(adb, profile), ToolServer(adb), PhoneModelConfig(adb)) { task ->
+                        LivePhone(
+                            adb,
+                            BatchDevice(adb, profile),
+                            ToolServer(adb),
+                            PhoneModelConfig(adb),
+                            adb::unlogged,
+                        ) { task ->
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }
                     LiveRun(phone, gateway, writer, web, BatchGuards(BatchJournal(options.runs, options.serial))) {

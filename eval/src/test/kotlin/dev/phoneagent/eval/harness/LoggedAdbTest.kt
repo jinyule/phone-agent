@@ -10,9 +10,12 @@ import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.mcp.Secret
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.time.Duration.Companion.milliseconds
@@ -76,5 +79,23 @@ class LoggedAdbTest {
 
     private companion object {
         const val SECRET = "a-secret-of-the-batch"
+    }
+
+    @Test
+    fun `a line the log cannot take fails no command, and the lines it missed are told once asked`() {
+        val writer = writer()
+        val fake = FakeAdb()
+        val release = Getprop("ro.build.version.release")
+        fake.answer(line(release), out("16\n"))
+        val adb = LoggedAdb(fake, writer, time)
+        assertEquals(null, adb.unlogged)
+        adb.run(release)
+        val log = writer.root.resolve(HARNESS_LOG)
+        Files.delete(log)
+        Files.createDirectory(log)
+        assertEquals("16\n", assertDoesNotThrow { adb.run(release) }.text)
+        assertDoesNotThrow { adb.run(release) }
+        val unlogged = adb.unlogged.orEmpty()
+        assertTrue(unlogged.startsWith("the harness log missed 2 adb lines, the first as cannot append to"), unlogged)
     }
 }
