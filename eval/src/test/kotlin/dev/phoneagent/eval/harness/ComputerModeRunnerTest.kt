@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFormat
@@ -287,6 +288,76 @@ class ComputerModeRunnerTest {
     }
 
     @Test
+    fun `a task opened for a client whose name only holds the run's is not the run's, and is not stopped`() {
+        val names =
+            mapOf(
+                "suffix" to { client: String -> "$client-other" },
+                "prefix" to { client: String -> "x $client" },
+            )
+        val outcomes =
+            names.mapValues { (_, named) ->
+                stopped.clear()
+                val phone = FakeAdb()
+                phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)
+                phone.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\n"))
+                val owned = mutableListOf<Boolean>()
+                val computer =
+                    ComputerTasks { _, log, _ ->
+                        val opened = phoneSession(openedFor(named(runClient(log.taskId).name)))
+                        phone.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, opened, ""))
+                        withTimeout(WAIT_MS) { while (owned.size < 2) delay(POLL_MS) }
+                        writeLog(pc.resolve(log.session.value), log.taskId, log { start() }.withPhoneCall())
+                        ComputerRunResult(ComputerEnd.TimedOut, null, null)
+                    }
+                val standIn = { _: Task -> PromptAnswerer { _, ours -> owned += ours.owns(TaskId(PHONE_TASK)) } }
+                val writer = RunWriter.create(runs, "20261122T010203Z-named${runId++}", REDACTION)
+                val task = appsTask("browser")
+                val outcome =
+                    runBlocking {
+                        runner(
+                            computer,
+                            phone,
+                            writer,
+                            standIn,
+                        ).run(task, writer.runDir(task.id, RunMode.A, 1))
+                    }
+                listOf(outcome.record.harnessInvalid?.detail, stopped.toList(), owned.toSet())
+            }
+        val notFound = "the phone's task of the computer's unanswered call was not found"
+        assertEquals(names.mapValues { listOf(notFound, emptyList<TaskId>(), setOf(false)) }, outcomes)
+    }
+
+    @Test
+    fun `two tasks opened for the run's client are neither answered nor stopped, and stop the batch`() {
+        val phone = FakeAdb()
+        phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)
+        phone.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\nnew2\n"))
+        val owned = mutableListOf<Boolean>()
+        val computer =
+            ComputerTasks { _, log, _ ->
+                val records = openedFor(runClient(log.taskId).name)
+                phone.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, phoneSession(records), ""))
+                val second = phoneSession(records, session = "new2", task = "phone-task-2")
+                phone.answer(line(RunAsTar(AppFile.Session(SessionId("new2")))), AdbOutput(0, second, ""))
+                withTimeout(WAIT_MS) { while (owned.size < 2) delay(POLL_MS) }
+                writeLog(pc.resolve(log.session.value), log.taskId, log { start() }.withPhoneCall())
+                ComputerRunResult(ComputerEnd.TimedOut, null, null)
+            }
+        val standIn = { _: Task ->
+            PromptAnswerer { _, ours -> owned += ours.owns(TaskId(PHONE_TASK)) || ours.owns(TaskId("phone-task-2")) }
+        }
+        val writer = RunWriter.create(runs, "20261122T010203Z-twice${runId++}", REDACTION)
+        val task = appsTask("browser")
+        val outcome =
+            runBlocking { runner(computer, phone, writer, standIn).run(task, writer.runDir(task.id, RunMode.A, 1)) }
+        val why = "the phone opened 2 tasks for this run's client, so none is stopped"
+        assertEquals(HarnessInvalid(HarnessError.DEVICE_LOST, why), outcome.record.harnessInvalid)
+        assertEquals(why, outcome.stop)
+        assertEquals(emptyList<TaskId>(), stopped)
+        assertEquals(setOf(false), owned.toSet())
+    }
+
+    @Test
     fun `the run's user answers no prompt before the phone's logs show the run's task, then only that task's`() {
         val phone = FakeAdb()
         phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)
@@ -383,24 +454,28 @@ class ComputerModeRunnerTest {
 
         fun audit(text: String): ByteArray = tar(entry("mcp/audit.jsonl", data = text.toByteArray()))
 
-        fun phoneSession(records: List<SessionRecord> = emptyList()): ByteArray {
+        fun phoneSession(
+            records: List<SessionRecord> = emptyList(),
+            session: String = "new",
+            task: String = PHONE_TASK,
+        ): ByteArray {
             val codec = SessionCodec()
             val header =
                 SessionHeader(
                     version = SessionFormat.CURRENT_VERSION,
-                    sessionId = SessionId("new"),
-                    taskId = TaskId(PHONE_TASK),
+                    sessionId = SessionId(session),
+                    taskId = TaskId(task),
                     createdAt = 0,
                 )
             val text = (listOf(codec.encodeHeader(header)) + records.map(codec::encode)).joinToString("") { "$it\n" }
-            return tar(entry("sessions/new/session.jsonl", data = text.toByteArray()))
+            return tar(entry("sessions/$session/session.jsonl", data = text.toByteArray()))
         }
 
         /** A phone's log as the phone opens a computer's task for [client]. */
         fun openedFor(client: String): List<SessionRecord> =
             log {
                 start()
-                add(UserMessage(UserMessageKind.USER, listOf(Part.Text("电脑 $client 要用手机。"))))
+                add(UserMessage(UserMessageKind.USER, listOf(Part.Text(ClientTexts().openedFor(client)))))
             }
 
         /** These records with a call of `phone_tap` by the computer, which the phone never answered. */

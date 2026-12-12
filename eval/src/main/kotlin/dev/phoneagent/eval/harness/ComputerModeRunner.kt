@@ -83,8 +83,9 @@ internal class ComputerModeRunner(
         val files = SessionFiles(pcStorage, StoragePath(sessionId.value))
         val log = RunLog(TaskId(UUID.randomUUID().toString()), sessionId, files)
         var limit: ModelError? = null
+        val opened = OpenedTask(logs, runClient(log.taskId).name, before)
         val started = time.markNow()
-        val ran = ran(task, log, before) { limit = it }
+        val ran = ran(task, log, opened) { limit = it }
         val wallMs = started.elapsedNow().inWholeMilliseconds
         val pcFiles = pcLog(dir, sessionId)
         val pcTask = log.taskId.takeIf { pcFiles != null }
@@ -94,7 +95,7 @@ internal class ComputerModeRunner(
                 if (done == null || done.phoneTask != null) {
                     Traced(done?.phoneTask, null)
                 } else {
-                    traced(runClient(log.taskId).name, before, pcFiles?.get(SessionFiles.LOG_FILE))
+                    traced(opened, before, pcFiles?.get(SessionFiles.LOG_FILE))
                 }
             }
         val phoneTask = traced.task ?: (ran as? Ran.Done)?.result?.phoneTask
@@ -173,23 +174,26 @@ internal class ComputerModeRunner(
         }
 
     /**
-     * The phone's task of a run no call of which was answered: the one the phone opened since
-     * [before] for [client], the name the run's calls gave (the phone opens a computer's task naming
-     * it), stopped with [phone]. Without it, why the run cannot count when [pcLog] holds a call of a
-     * phone tool, which the phone may still run, or when the phone opened a task for another.
+     * The phone's task of a run no call of which was answered: the one task [opened] finds, the one
+     * the phone opened for the run's calls, stopped with [phone]. Without it, why the run cannot
+     * count when [pcLog] holds a call of a phone tool, which the phone may still run, when the phone
+     * opened more than one task for the run's client (which is the run's cannot be told), or when it
+     * opened a task since [before] for another.
      */
     private suspend fun traced(
-        client: String,
+        opened: OpenedTask,
         before: Set<SessionId>,
         pcLog: ByteArray?,
     ): Traced {
-        val opened = runs.logs.openedFor(client, before)
-        if (opened != null) {
-            phone.stop(opened)
-            return Traced(opened, null)
+        val found = opened.found()
+        if (found.size == 1) {
+            phone.stop(found.single())
+            return Traced(found.single(), null)
         }
         val untraced =
             when {
+                found.size > 1 -> "the phone opened ${found.size} tasks for this run's client, so none is stopped"
+
                 pcLog != null &&
                     calledPhone(
                         pcLog,
@@ -214,22 +218,22 @@ internal class ComputerModeRunner(
 
     /**
      * Runs [task] as the computer's task of [log], its user answering only prompts of the phone's task
-     * opened for it since [before]; how it ended, or why it could not run.
+     * [opened] finds; how it ended, or why it could not run.
      */
     private suspend fun ran(
         task: Task,
         log: RunLog,
-        before: Set<SessionId>,
+        opened: OpenedTask,
         onLimit: (ModelError) -> Unit,
     ): Ran {
         val limits = task.limits
         val computerTask =
             ComputerTask(task.withWeb(runs.webPort), task.level, task.unattended, limits.steps, limits.timeoutS.seconds)
+        val ours = TaskOwner { opened.owns(it) }
         return try {
             Ran.Done(
                 coroutineScope {
-                    val answering =
-                        if (task.unattended) null else launch { answer(runs.standIn(task), owner(log, before)) }
+                    val answering = if (task.unattended) null else launch { answer(runs.standIn(task), ours) }
                     try {
                         computer.run(computerTask, log, onLimit)
                     } finally {
@@ -256,24 +260,6 @@ internal class ComputerModeRunner(
         }
     }
 
-    /**
-     * The phone's task of the run of [log], as the phone's logs show it: the one opened since [before]
-     * for the run's client ([runClient]), which the phone names in the task it opens. Until the logs
-     * show it, no task is the run's, so a prompt is only read, not answered: a prompt id alone could
-     * be another task's.
-     */
-    private fun owner(
-        log: RunLog,
-        before: Set<SessionId>,
-    ): TaskOwner {
-        val client = runClient(log.taskId).name
-        var mine: TaskId? = null
-        return TaskOwner { task ->
-            if (mine == null) mine = runs.logs.openedFor(client, before)
-            task == mine
-        }
-    }
-
     /** How a computer task ran: to its end, or not at all for [Failed.reason]. */
     private sealed interface Ran {
         data class Done(
@@ -284,6 +270,31 @@ internal class ComputerModeRunner(
             val reason: HarnessInvalid,
         ) : Ran
     }
+}
+
+/**
+ * The phone's task opened since [before] for [client], the name the run's calls give ([runClient]),
+ * as the phone's [logs] show it ([PhoneLogs.openedFor]): found once and then kept, so the run's user
+ * answers the prompts of, and the run stops, the same task. Until the logs show one, no task is the
+ * run's, so a prompt is only read, not answered: a prompt id alone could be another task's. When
+ * they show more than one, none is the run's.
+ */
+private class OpenedTask(
+    private val logs: PhoneLogs,
+    private val client: String,
+    private val before: Set<SessionId>,
+) {
+    @Volatile
+    private var kept: List<TaskId> = emptyList()
+
+    /** The tasks the phone opened for the client; none while its logs show none. */
+    fun found(): List<TaskId> {
+        if (kept.isEmpty()) kept = logs.openedFor(client, before)
+        return kept
+    }
+
+    /** Whether [task] is the one task the phone opened for the client. */
+    fun owns(task: TaskId): Boolean = found().singleOrNull() == task
 }
 
 /** The phone's [task] a run traced, or why it could not ([untraced]); neither when it made none. */

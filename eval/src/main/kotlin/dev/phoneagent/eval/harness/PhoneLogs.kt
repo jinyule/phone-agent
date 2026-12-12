@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLogException
@@ -44,16 +45,16 @@ internal class PhoneLogs(
         }
 
     /**
-     * The task of the session made since [before] whose first user message names [client], as the
-     * phone opens a computer's task for the client its first call names (`ClientTexts.openedFor`);
-     * `null` when none does. A session whose log core cannot read, or that has no user message yet,
-     * is not it.
+     * The tasks of the sessions made since [before] that the phone opened for the client named
+     * [client]: their first user message is the one the phone writes for that name
+     * ([ClientTexts.openedFor]), whole, so a client whose name only holds [client] is another. None
+     * when no session is; a session whose log core cannot read, or that has no user message yet, is not.
      */
     fun openedFor(
         client: String,
         before: Set<SessionId>,
-    ): TaskId? =
-        (sessions() - before).sortedBy { it.value }.firstNotNullOfOrNull { id ->
+    ): List<TaskId> =
+        (sessions() - before).sortedBy { it.value }.mapNotNull { id ->
             val top = AppFile.Session(id).path
             val log =
                 tarFiles(
@@ -86,7 +87,7 @@ internal class PhoneLogs(
                 null
             }
         val first = read?.records?.firstNotNullOfOrNull { it.event as? UserMessage }
-        val named = first?.parts.orEmpty().any { part -> part is Part.Text && client in part.text }
+        val named = first?.parts == listOf(Part.Text(CLIENT_TEXTS.openedFor(client)))
         return read?.header?.taskId?.takeIf { named }
     }
 
@@ -100,6 +101,9 @@ internal class PhoneLogs(
         }
     }
 }
+
+/** The texts the phone writes in a computer's task: the defaults, which the app does not change. */
+private val CLIENT_TEXTS = ClientTexts()
 
 private const val MCP_DIR = "mcp"
 private const val AUDIT_LOG = "audit.jsonl"
