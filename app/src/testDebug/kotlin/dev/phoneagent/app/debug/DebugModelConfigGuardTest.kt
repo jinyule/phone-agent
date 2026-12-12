@@ -40,7 +40,8 @@ class DebugModelConfigGuardTest {
     private val files by lazy { temp.newFolder("files") }
     private val noBackup by lazy { temp.newFolder("no_backup") }
     private val services by lazy { ModelServices(files, noBackup, cipher) }
-    private val config by lazy { DebugModelConfig(services, DebugRetries(File(temp.newFolder("debug"), "retries"))) }
+    private val retries by lazy { DebugRetries(File(temp.newFolder("debug"), "retries")) }
+    private val config by lazy { DebugModelConfig(services, retries) }
     private val settingsFile get() = File(files, ModelSettingsFile.NAME)
     private val keyDir get() = File(noBackup, "credentials")
 
@@ -57,12 +58,17 @@ class DebugModelConfigGuardTest {
     ) = """{"baseUrl":"${provider.baseUrl}","auth":"$auth","apiKey":"$KEY","models":{"main":"$main"$models}$extra}"""
 
     /** Submits [text], waits for its run, and returns the status. */
-    private fun submit(text: String): JsonObject {
-        runBlocking { config.submit(text.toByteArray())?.join() }
-        return statusNow()
+    private fun submit(text: String): JsonObject = runBlocking { submit(text, config) }
+
+    private suspend fun submit(
+        text: String,
+        config: DebugModelConfig,
+    ): JsonObject {
+        config.submit(text.toByteArray())?.join()
+        return statusNow(config)
     }
 
-    private fun statusNow(): JsonObject {
+    private fun statusNow(config: DebugModelConfig): JsonObject {
         val status = config.status()
         assertFalse(status, status.contains(KEY))
         return Json.parseToJsonElement(status).jsonObject
@@ -125,58 +131,62 @@ class DebugModelConfigGuardTest {
     }
 
     @Test
-    fun aRequestWhileOneRunsIsRefusedAsBusy() {
-        val hold = provider.holdTrials()
-        val first = config.submit(request().toByteArray())
-        var second: Job? = null
-        try {
-            assertTrue(hold.arrived())
-            second = config.submit(request(main = "model-b").toByteArray())
-            assertEquals(mapOf("state" to "busy"), statusNow().fields())
-            assertNull(second)
-        } finally {
-            hold.release()
-            runBlocking { listOfNotNull(first, second).joinAll() }
+    fun aRequestWhileOneRunsIsRefusedAsBusy() =
+        runBlocking {
+            val config = DebugModelConfig(services, retries, this)
+            val hold = provider.holdTrials()
+            val first = checkNotNull(config.submit(request().toByteArray()))
+            var second: Job? = null
+            try {
+                assertEquals("main-model", hold.nextTrial(first))
+                second = config.submit(request(main = "model-b").toByteArray())
+                assertEquals(mapOf("state" to "busy"), statusNow(config).fields())
+                assertNull(second)
+            } finally {
+                hold.release()
+                listOfNotNull(first, second).joinAll()
+            }
+            assertEquals("passed", statusNow(config).str("state"))
+            assertEquals(listOf("main-model"), provider.requests.mapNotNull { it.model })
         }
-        assertEquals("passed", statusNow().str("state"))
-        assertEquals(listOf("main-model"), provider.requests.mapNotNull { it.model })
-    }
 
     @Test
-    fun aRequestNonceIsRepeatedInItsStatus() {
-        val hold = provider.holdTrials()
-        val first = config.submit(request(extra = ""","nonce":"eval-a"""").toByteArray())
-        var second: Job? = null
-        try {
-            assertTrue(config.status(), first != null && hold.arrived())
+    fun aRequestNonceIsRepeatedInItsStatus() =
+        runBlocking {
+            val config = DebugModelConfig(services, retries, this)
+            val hold = provider.holdTrials()
+            val first = checkNotNull(config.submit(request(extra = ""","nonce":"eval-a"""").toByteArray()))
+            var second: Job? = null
+            try {
+                assertEquals("main-model", hold.nextTrial(first))
+                assertEquals(
+                    mapOf("state" to "running", "model" to "main-model", "nonce" to "eval-a"),
+                    statusNow(config).fields(),
+                )
+                second = config.submit(request(main = "model-b", extra = ""","nonce":"eval-b"""").toByteArray())
+                assertEquals(mapOf("state" to "busy", "nonce" to "eval-b"), statusNow(config).fields())
+            } finally {
+                hold.release()
+                listOfNotNull(first, second).joinAll()
+            }
+            val done = statusNow(config)
+            assertEquals("passed", done.str("state"))
+            assertEquals("eval-a", done.str("nonce"))
             assertEquals(
-                mapOf("state" to "running", "model" to "main-model", "nonce" to "eval-a"),
-                statusNow().fields(),
+                "main-model",
+                done
+                    .array("models")
+                    .single()
+                    .jsonObject
+                    .str("model"),
             )
-            second = config.submit(request(main = "model-b", extra = ""","nonce":"eval-b"""").toByteArray())
-            assertEquals(mapOf("state" to "busy", "nonce" to "eval-b"), statusNow().fields())
-        } finally {
-            hold.release()
-            runBlocking { listOfNotNull(first, second).joinAll() }
+            // Only a token-shaped nonce is accepted, so nothing else of the request can be echoed.
+            val longest = "n".repeat(NONCE_MAX)
+            assertEquals(longest, submit(request(extra = ""","nonce":"$longest""""), config).str("nonce"))
+            assertEquals("broken", submit(request(extra = ""","nonce":"has space""""), config).str("state"))
+            assertEquals("broken", submit(request(extra = ""","nonce":"${longest}n""""), config).str("state"))
+            assertEquals("broken", submit(request(extra = ""","nonce":"""""), config).str("state"))
         }
-        val done = statusNow()
-        assertEquals("passed", done.str("state"))
-        assertEquals("eval-a", done.str("nonce"))
-        assertEquals(
-            "main-model",
-            done
-                .array("models")
-                .single()
-                .jsonObject
-                .str("model"),
-        )
-        // Only a token-shaped nonce is accepted, so nothing else of the request can be echoed.
-        val longest = "n".repeat(NONCE_MAX)
-        assertEquals(longest, submit(request(extra = ""","nonce":"$longest"""")).str("nonce"))
-        assertEquals("broken", submit(request(extra = ""","nonce":"has space"""")).str("state"))
-        assertEquals("broken", submit(request(extra = ""","nonce":"${longest}n"""")).str("state"))
-        assertEquals("broken", submit(request(extra = ""","nonce":""""")).str("state"))
-    }
 
     /**
      * The running request's progress (the next model it checks) does not hide what a newer request
@@ -184,36 +194,41 @@ class DebugModelConfigGuardTest {
      * status is read while the running request waits at a known model.
      */
     @Test
-    fun theRunningRequestsProgressHidesNoNewerStatus() {
-        val hold = provider.holdTrials()
-        val three = ""","light":"small","vision":"seeing""""
-        val first =
-            config.submit(
-                request(models = three, extra = ""","visionImages":true,"nonce":"eval-a"""").toByteArray(),
-            )
-        var second: Job? = null
-        val seen = mutableListOf<Map<String, String>>()
-        try {
-            assertTrue(config.status(), first != null && hold.arrived())
-            config.receiving()
-            hold.release(1)
-            // The main model passed and the light one waits: its progress came after `receiving`.
-            assertTrue(hold.arrived())
-            seen += statusNow().fields()
-            second = config.submit(request(main = "model-b", extra = ""","nonce":"eval-b"""").toByteArray())
-            hold.release(1)
-            // The vision model waits: its progress came after `busy`.
-            assertTrue(hold.arrived())
-            seen += statusNow().fields()
-        } finally {
-            hold.release()
-            runBlocking { listOfNotNull(first, second).joinAll() }
+    fun theRunningRequestsProgressHidesNoNewerStatus() =
+        runBlocking {
+            val config = DebugModelConfig(services, retries, this)
+            val hold = provider.holdTrials()
+            val three = ""","light":"small","vision":"seeing""""
+            val first =
+                checkNotNull(
+                    config.submit(
+                        request(models = three, extra = ""","visionImages":true,"nonce":"eval-a"""").toByteArray(),
+                    ),
+                )
+            var second: Job? = null
+            val seen = mutableListOf<Map<String, String>>()
+            try {
+                assertEquals("main-model", hold.nextTrial(first))
+                config.receiving()
+                hold.release(1)
+                // The main model passed and the light one waits: its progress came after `receiving`.
+                assertEquals("small", hold.nextTrial(first))
+                seen += statusNow(config).fields()
+                second = config.submit(request(main = "model-b", extra = ""","nonce":"eval-b"""").toByteArray())
+                hold.release(1)
+                // The vision model waits: its progress came after `busy`.
+                assertEquals("seeing", hold.nextTrial(first))
+                seen += statusNow(config).fields()
+            } finally {
+                hold.release()
+                listOfNotNull(first, second).joinAll()
+            }
+            assertEquals(listOf(mapOf("state" to "receiving"), mapOf("state" to "busy", "nonce" to "eval-b")), seen)
+            val done = statusNow(config)
+            assertEquals(mapOf("passed" to "eval-a"), mapOf(done.str("state") to done.str("nonce")))
+            val checked = done.array("models").map { it.jsonObject.str("model") }
+            assertEquals(listOf("main-model", "small", "seeing"), checked)
         }
-        assertEquals(listOf(mapOf("state" to "receiving"), mapOf("state" to "busy", "nonce" to "eval-b")), seen)
-        val done = statusNow()
-        assertEquals(mapOf("passed" to "eval-a"), mapOf(done.str("state") to done.str("nonce")))
-        assertEquals(listOf("main-model", "small", "seeing"), done.array("models").map { it.jsonObject.str("model") })
-    }
 
     private companion object {
         const val KEY = "sk-test-not-a-real-key"

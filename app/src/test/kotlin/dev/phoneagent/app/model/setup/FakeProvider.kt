@@ -2,6 +2,9 @@ package dev.phoneagent.app.model.setup
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +21,6 @@ import mockwebserver3.RecordedRequest
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
-import java.util.concurrent.TimeUnit
 
 /**
  * An OpenAI-compatible Chat Completions server on loopback for "test and save": a model listing,
@@ -55,34 +57,34 @@ internal class FakeProvider : AutoCloseable {
     fun holdTrials(): Hold = Hold().also { hold = it }
 
     /**
-     * Held trials: each one that starts waiting is reported once to [arrived]; the first one
+     * Held trials: each one that starts waiting is reported once to [nextTrial]; the first one
      * also completes [arrival].
      */
     class Hold {
-        private val arrivals = Semaphore(0)
+        private val arrivals = Channel<String?>(Channel.UNLIMITED)
         private val passes = Semaphore(0)
         private val first = CompletableDeferred<Unit>()
 
         /** Completes when the first trial starts waiting. */
         val arrival: Deferred<Unit> get() = first
 
-        /**
-         * Waits until one more trial waits, and returns as soon as one does; `false` when none does
-         * within [seconds], a limit that only ends a run that hangs.
-         */
-        fun arrived(seconds: Long = HANG_SECONDS): Boolean = arrivals.tryAcquire(seconds, TimeUnit.SECONDS)
+        /** The next waiting trial's model, or null if [request] ends before that trial. */
+        suspend fun nextTrial(request: Job): String? =
+            select {
+                arrivals.onReceive { it }
+                request.onJoin { null }
+            }
 
         /** Lets [count] trials answer, waiting ones first; by default every one from now on. */
         fun release(count: Int = ALL) = passes.release(count)
 
-        internal fun await() {
-            arrivals.release()
+        internal fun await(model: String?) {
+            check(arrivals.trySend(model).isSuccess)
             first.complete(Unit)
             passes.acquire()
         }
 
         private companion object {
-            const val HANG_SECONDS = 120L
             const val ALL = 1_000
         }
     }
@@ -111,13 +113,14 @@ internal class FakeProvider : AutoCloseable {
     private fun answer(request: RecordedRequest): MockResponse {
         val body = request.body?.utf8()
         val sent = body?.let { Json.parseToJsonElement(it).jsonObject }
-        requests +=
+        val seen =
             Seen(
                 request.method,
                 request.url.encodedPath,
                 request.headers["Authorization"],
                 sent?.get("model")?.jsonPrimitive?.content,
             )
+        requests += seen
         return when {
             request.url.encodedPath.endsWith("/models") -> {
                 if (listingStatus ==
@@ -134,7 +137,7 @@ internal class FakeProvider : AutoCloseable {
             }
 
             else -> {
-                hold?.await()
+                hold?.await(seen.model)
                 trial(sent!!, responses = request.url.encodedPath.endsWith("/responses"))
             }
         }
