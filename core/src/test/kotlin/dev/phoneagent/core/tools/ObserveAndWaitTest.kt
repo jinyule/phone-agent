@@ -674,6 +674,30 @@ class ObserveAndWaitTest {
             }
 
         @Test
+        fun `stable withheld early says the shown screen kept changing when it had the time to settle`() =
+            runTest {
+                // Withheld and quiet until 1000 ms (read at 800 ms); from then on shown, changing every 100 ms.
+                val screen =
+                    FakeScreen().apply {
+                        onSnapshot = { if (currentTime < 1_000) withheld(loading) else loaded }
+                        onAwaitChange = { timeout ->
+                            val hidden = currentTime < 1_000
+                            delay(if (hidden) timeout else 100)
+                            !hidden
+                        }
+                    }
+
+                val result = wait("""{"condition":"stable","timeoutMs":10000}""", screen)
+
+                assertEquals(ToolStatus.ERROR, result.status)
+                assertEquals(
+                    "等了 10 秒，画面一直在变。\n" + formatter.page(loaded, SnapshotDetail.BRIEF),
+                    result.text(),
+                )
+                assertEquals(10_000, currentTime)
+            }
+
+        @Test
         fun `stable gives up while the screen keeps changing`() =
             runTest {
                 val screen =

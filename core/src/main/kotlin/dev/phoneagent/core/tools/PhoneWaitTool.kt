@@ -14,6 +14,8 @@ import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tool.putScreenPart
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -50,7 +52,11 @@ import kotlinx.serialization.json.put
  * there to check, which is neither "appeared" nor "gone", and it does not show that the screen
  * settled. The wait goes on past it, whatever the condition; when the last screen is withheld,
  * the result says the condition could not be checked, as an error. If the final page is visible
- * but stable timed out after a withheld read, the result names that interruption.
+ * but stable timed out before a quiet period and a read interval (in which a quiet screen would
+ * have settled) had passed since the screen was last known withheld (its latest withheld read, or
+ * the first change after that read), the result names that interruption; once that time had
+ * passed, the screen had the time to settle and did not, and the result says it kept changing, as
+ * for a wait that met no withheld screen.
  *
  * A display with no window to read ([ScreenFlag.NO_WINDOW]) shows no text, which is not "gone":
  * disappear waits past it. When the last screen has no window and the condition is not met,
@@ -119,18 +125,18 @@ internal class PhoneWaitTool(
         screen: ScreenPort,
         wait: Wait,
     ): WaitResult {
-        var wasWithheld = false
+        val room = Room()
         val matched =
             withTimeoutOrNull(wait.timeoutMs) {
                 if (wait.condition == Condition.STABLE) {
-                    settled(screen) { wasWithheld = true }
+                    settled(screen, room).also { room.close() }
                 } else {
                     untilTextMatches(screen, wait)
                 }
             }
-        if (matched != null) return WaitResult(matched, met = true, wasWithheld = wasWithheld)
+        if (matched != null) return WaitResult(matched, met = true, cutShort = false)
         val last = screen.snapshot()
-        return WaitResult(last, wait.condition != Condition.STABLE && matches(last, wait), wasWithheld)
+        return WaitResult(last, wait.condition != Condition.STABLE && matches(last, wait), room.ranOut)
     }
 
     private suspend fun untilTextMatches(
@@ -145,24 +151,64 @@ internal class PhoneWaitTool(
         return snapshot
     }
 
-    /** The first screen read after a quiet period that is not withheld (see the class comment). */
-    private suspend fun settled(
+    /**
+     * The first screen read after a quiet period that is not withheld (see the class comment);
+     * [room] is told of each withheld read and of each change.
+     */
+    private suspend fun CoroutineScope.settled(
         screen: ScreenPort,
-        onWithheld: () -> Unit,
+        room: Room,
     ): ScreenSnapshot {
         var snapshot: ScreenSnapshot
         do {
             do {
                 val changed = changedWithin(screen)
+                if (changed) room.changed(this)
             } while (changed)
             snapshot = screen.snapshot()
             val hidden = withheld(snapshot)
             if (hidden) {
-                onWithheld()
+                room.withheld(this)
                 delay(readIntervalMs)
             }
         } while (hidden)
         return snapshot
+    }
+
+    /**
+     * Whether a stable wait had the time to settle since the screen was last known withheld: a
+     * quiet period and a read interval, in which a quiet screen would have been read. Counted in
+     * coroutine time from the latest withheld read, and anew from the first change after it (the
+     * earliest the screen can have come back; nothing is read until a quiet period, so a change
+     * of the withheld screen itself counts the same).
+     */
+    private inner class Room {
+        private var timer: Job? = null
+        private var hidden = false
+
+        /** Whether the wait was cancelled (its deadline) before that time had passed; `false` with no withheld read. */
+        val ranOut: Boolean get() = timer?.isCancelled == true
+
+        fun withheld(scope: CoroutineScope) {
+            hidden = true
+            restart(scope)
+        }
+
+        fun changed(scope: CoroutineScope) {
+            if (!hidden) return
+            hidden = false
+            restart(scope)
+        }
+
+        /** The wait settled: nothing is counted any more, so its scope does not wait for it. */
+        fun close() {
+            timer?.cancel()
+        }
+
+        private fun restart(scope: CoroutineScope) {
+            timer?.cancel()
+            timer = scope.launch { delay(stableQuietMs + readIntervalMs) }
+        }
     }
 
     /** Whether the screen changed within [stableQuietMs]; after a change, returns no sooner than [readIntervalMs]. */
@@ -192,14 +238,14 @@ internal class PhoneWaitTool(
         wait: Wait,
         result: WaitResult,
     ): ToolResult {
-        val (snapshot, met, wasWithheld) = result
+        val (snapshot, met, cutShort) = result
         val line =
             when {
                 withheld(snapshot) -> UNCHECKED
-                !noWindow(snapshot) -> conditionLine(wait, met, wasWithheld)
+                !noWindow(snapshot) -> conditionLine(wait, met, cutShort)
                 !met -> "等了 ${seconds(wait.timeoutMs)} 秒，$NO_WINDOW_UNCHECKED"
                 wait.condition == Condition.STABLE -> STABLE_NO_WINDOW
-                else -> conditionLine(wait, met, wasWithheld)
+                else -> conditionLine(wait, met, cutShort)
             }
         val details =
             buildJsonObject {
@@ -214,7 +260,7 @@ internal class PhoneWaitTool(
     private fun conditionLine(
         wait: Wait,
         met: Boolean,
-        wasWithheld: Boolean,
+        cutShort: Boolean,
     ): String {
         val shown = wait.text?.let { "「${presenter.mask(it)}」" }.orEmpty()
         val seconds = seconds(wait.timeoutMs)
@@ -230,7 +276,7 @@ internal class PhoneWaitTool(
             Condition.STABLE -> {
                 when {
                     met -> "画面已经稳定。"
-                    wasWithheld -> "等了 $seconds 秒，期间有画面不能显示，恢复显示后没来得及确认画面稳定。"
+                    cutShort -> "等了 $seconds 秒，期间有画面不能显示，恢复显示后没来得及确认画面稳定。"
                     else -> "等了 $seconds 秒，画面一直在变。"
                 }
             }
@@ -269,10 +315,11 @@ internal class PhoneWaitTool(
         val timeoutMs: Long,
     )
 
+    /** How a wait ended. [cutShort]: a stable wait's deadline came too soon after a withheld screen ([Room.ranOut]). */
     private data class WaitResult(
         val snapshot: ScreenSnapshot,
         val met: Boolean,
-        val wasWithheld: Boolean,
+        val cutShort: Boolean,
     )
 
     companion object {
