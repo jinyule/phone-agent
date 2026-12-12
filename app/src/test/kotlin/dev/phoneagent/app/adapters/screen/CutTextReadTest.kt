@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.CutText
+import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
@@ -19,6 +20,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /**
  * A snapshot gives a digest of the whole text of each name and value the port cut
@@ -137,6 +140,27 @@ class CutTextReadTest {
             val named = shot.refOf { it.name == shown(long("名字")) }
             assertTrue(shot.elements.any { it.name.orEmpty().endsWith("…") && it.name != shown(long("名字")) })
             assertEquals(mapOf(named to CutText(name = key.of(long("名字")))), shot.cut)
+        }
+
+    @Test
+    @Config(shadows = [NameQueryShadow::class]) // the label API 36 reads (labeledByList)
+    fun aFieldNamedByALabelNodeHasTheDigestOfTheLabelsWholeText() =
+        runTest {
+            val port = keyed()
+
+            suspend fun labelled(tail: String): ScreenSnapshot {
+                val name = label(long(tail), top = 700)
+                val input = field("同一份测试草稿")
+                shadowOf(input).setLabeledBy(name)
+                host.show(name, input)
+                return port.snapshot()
+            }
+            val names =
+                listOf("甲", "乙").map { tail ->
+                    val shot = labelled(tail)
+                    shot.cut[shot.refOf { it.role == ElementRole.INPUT }]?.name
+                }
+            assertEquals(listOf(key.of(long("甲")), key.of(long("乙"))), names)
         }
 
     @Test
