@@ -35,7 +35,7 @@ internal class SetupViewModel(
     /** The setup now, or `null` before the first read. */
     val state: StateFlow<SetupState?> = monitor.state
 
-    /** Reads again, for the permission, which has no callback: when a screen comes back. */
+    /** Reads the facts again, including permissions and settings whose changes may go unreported. */
     fun refresh() {
         monitor.refresh()
     }
@@ -67,6 +67,7 @@ internal class SetupViewModel(
             }
 
             action == SetupAction.REPROBE -> {
+                refresh()
                 autoSetup().reprobe()
                 true
             }

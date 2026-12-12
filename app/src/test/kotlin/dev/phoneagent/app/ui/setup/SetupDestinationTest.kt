@@ -10,7 +10,9 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,6 +25,7 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.NotPairedReason
 import dev.phoneagent.app.setup.AutoSetupActions
+import dev.phoneagent.app.setup.DeveloperOptionsRead
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
@@ -552,6 +555,28 @@ class SetupDestinationTest {
         assertEquals(listOf("touch"), pairing.asked)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(0, launches)
+    }
+
+    @Test
+    fun `probe again rereads developer options without a settings callback`() {
+        source.facts = NO_HELPER.copy(developerOptions = DeveloperOptionsRead.OFF)
+        show()
+        val developerOptions = SetupTags.step(SetupStep.DEVELOPER_OPTIONS)
+        val issue = compose.onNodeWithText(app.getString(R.string.setup_issue_developer_options_off))
+        scrollTo(developerOptions)
+        issue.assertExists()
+
+        source.facts = source.facts.copy(developerOptions = DeveloperOptionsRead.ON)
+        val reprobe = SetupTags.page(SetupAction.REPROBE)
+        scrollTo(reprobe)
+        compose.onNodeWithTag(reprobe).performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("reprobe"), autoSetup.asked)
+        scrollTo(developerOptions)
+        val card = hasAnyAncestor(hasTestTag(developerOptions))
+        compose.onNode(hasText(app.getString(R.string.setup_status_done)) and card).assertExists()
+        issue.assertDoesNotExist()
     }
 
     @Test
