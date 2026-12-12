@@ -358,6 +358,37 @@ class ComputerModeRunnerTest {
     }
 
     @Test
+    fun `a second task opened for the run's client after its user found the first stops neither, and the batch`() {
+        val phone = FakeAdb()
+        phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)
+        var listed = "old\n"
+        phone.state(line(RunAsLs(AppDir.SESSIONS))) { out(listed) }
+        val owned = mutableListOf<Boolean>()
+        val computer =
+            ComputerTasks { _, log, _ ->
+                val records = openedFor(runClient(log.taskId).name)
+                phone.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, phoneSession(records), ""))
+                val second = phoneSession(records, session = "new2", task = "phone-task-2")
+                phone.answer(line(RunAsTar(AppFile.Session(SessionId("new2")))), AdbOutput(0, second, ""))
+                listed = "old\nnew\n"
+                withTimeout(WAIT_MS) { while (owned.none { it }) delay(POLL_MS) }
+                listed = "old\nnew\nnew2\n"
+                writeLog(pc.resolve(log.session.value), log.taskId, log { start() }.withPhoneCall())
+                ComputerRunResult(ComputerEnd.TimedOut, null, null)
+            }
+        val standIn = { _: Task -> PromptAnswerer { _, ours -> owned += ours.owns(TaskId(PHONE_TASK)) } }
+        val writer = RunWriter.create(runs, "20261122T010203Z-later${runId++}", REDACTION)
+        val task = appsTask("browser")
+        val outcome =
+            runBlocking { runner(computer, phone, writer, standIn).run(task, writer.runDir(task.id, RunMode.A, 1)) }
+        val why = "the phone opened 2 tasks for this run's client, so none is stopped"
+        assertTrue(owned.any { it }, "the run's user found the first task while it was the only one")
+        assertEquals(HarnessInvalid(HarnessError.DEVICE_LOST, why), outcome.record.harnessInvalid)
+        assertEquals(why, outcome.stop)
+        assertEquals(emptyList<TaskId>(), stopped)
+    }
+
+    @Test
     fun `the run's user answers no prompt before the phone's logs show the run's task, then only that task's`() {
         val phone = FakeAdb()
         phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)

@@ -174,7 +174,8 @@ internal class ComputerModeRunner(
         }
 
     /**
-     * The phone's task of a run no call of which was answered: the one task [opened] finds, the one
+     * The phone's task of a run no call of which was answered: the one task [opened] finds once the
+     * run ended ([OpenedTask.last], also one opened after the run's user found the first), the one
      * the phone opened for the run's calls, stopped with [phone]. Without it, why the run cannot
      * count when [pcLog] holds a call of a phone tool, which the phone may still run, when the phone
      * opened more than one task for the run's client (which is the run's cannot be told), or when it
@@ -185,7 +186,7 @@ internal class ComputerModeRunner(
         before: Set<SessionId>,
         pcLog: ByteArray?,
     ): Traced {
-        val found = opened.found()
+        val found = opened.last()
         if (found.size == 1) {
             phone.stop(found.single())
             return Traced(found.single(), null)
@@ -274,10 +275,11 @@ internal class ComputerModeRunner(
 
 /**
  * The phone's task opened since [before] for [client], the name the run's calls give ([runClient]),
- * as the phone's [logs] show it ([PhoneLogs.openedFor]): found once and then kept, so the run's user
- * answers the prompts of, and the run stops, the same task. Until the logs show one, no task is the
+ * as the phone's [logs] show it ([PhoneLogs.openedFor]): found once and then kept while the run's
+ * user answers, so it answers the prompts of the same task. Until the logs show one, no task is the
  * run's, so a prompt is only read, not answered: a prompt id alone could be another task's. When
- * they show more than one, none is the run's.
+ * they show more than one, none is the run's. Once the run ended the logs are read again ([last]):
+ * a task opened for the client after the first was found makes none the run's from then on.
  */
 private class OpenedTask(
     private val logs: PhoneLogs,
@@ -292,6 +294,12 @@ private class OpenedTask(
         if (kept.isEmpty()) kept = logs.openedFor(client, before)
         return kept
     }
+
+    /**
+     * The tasks the phone opened for the client as its logs show them now, with those found before
+     * (a task once found stays one); kept, so [owns] goes by them from then on.
+     */
+    fun last(): List<TaskId> = (kept + logs.openedFor(client, before)).distinct().also { kept = it }
 
     /** Whether [task] is the one task the phone opened for the client. */
     fun owns(task: TaskId): Boolean = found().singleOrNull() == task
