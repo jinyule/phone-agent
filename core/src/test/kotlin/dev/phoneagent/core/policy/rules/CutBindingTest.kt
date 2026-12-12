@@ -18,6 +18,7 @@ import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,9 +27,10 @@ import org.junit.jupiter.api.Test
 
 /**
  * What the screen port cut binds a send by the digests it gave ([ScreenSnapshot.cut]), and a send
- * whose window it read in part ([ScreenSnapshot.partialWindows]; any window, when no draft field
- * is found) cannot be bound (policy-rules.md §6.5). On each path: at execution without an approval
- * (A), at execution with one (B), and on the re-check after approval (C).
+ * whose window it read in part ([ScreenSnapshot.partialWindows]; any window, when no sure draft
+ * field is found: none, or only one taken for being the only field read) cannot be bound
+ * (policy-rules.md §6.5). On each path: at execution without an approval (A), at execution with
+ * one (B), and on the re-check after approval (C).
  */
 class CutBindingTest {
     private val send = tap("e1")
@@ -105,17 +107,21 @@ class CutBindingTest {
 
     /**
      * [Sends.chat] with the send button e1 and the title in window 1 and the draft field e2 in
-     * window 2 (no draft field, without [field]), the windows [partial] read in part.
+     * window 2 (no draft field, without [field]; not focused, without [focused]), the windows
+     * [partial] read in part.
      */
     private fun apart(
         partial: Set<Int>,
         field: Boolean = true,
+        focused: Boolean = true,
     ): ScreenSnapshot {
         val page = chat("明天见")
+        val e2 = ElementRef("e2")
         val elements =
             page.elements
-                .filter { field || it.ref != ElementRef("e2") }
-                .map { it.copy(window = if (it.ref == ElementRef("e2")) 2 else 1) }
+                .filter { field || it.ref != e2 }
+                .map { it.copy(window = if (it.ref == e2) 2 else 1) }
+                .map { if (focused || it.ref != e2) it else it.copy(states = it.states - ElementState.FOCUSED) }
         return page.copy(elements = elements, partialWindows = partial)
     }
 
@@ -202,6 +208,20 @@ class CutBindingTest {
         assertEquals(Verdict.Allow, unasked(apart(emptySet(), field = false)))
         // With the draft field found, only the send's window counts.
         assertEquals(Verdict.Allow, unasked(apart(setOf(3))))
+    }
+
+    @Test
+    fun `a field taken for being the only one read is no draft field found`() {
+        // An unfocused field read in part of a page may stand before the draft field the port did not read.
+        assertEquals(true, card(unasked(apart(setOf(2), focused = false))).unverifiable)
+        assertEquals(true, card(unasked(apart(setOf(3), focused = false))).unverifiable)
+        assertEquals(Verdict.Allow, unasked(apart(emptySet(), focused = false)))
+        // A focused field is the draft field: only the send's window counts.
+        assertEquals(Verdict.Allow, unasked(apart(setOf(2))))
+        // So is the field typed into, focused or not: only its window counts.
+        val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        assertEquals(Verdict.Allow, unasked(apart(setOf(1), focused = false), typing))
+        assertEquals(true, card(unasked(apart(setOf(2), focused = false), typing)).unverifiable)
     }
 
     @Test

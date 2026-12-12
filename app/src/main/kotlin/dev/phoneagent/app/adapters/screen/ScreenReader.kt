@@ -120,8 +120,8 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
  *   that could not be read; and of the application windows (an app's own, its dialogs and pop-ups)
  *   whose root could not be read. Those hold no element, so for the policy they count only where
- *   no element places a send in a window (the snapshot's `partialWindows`: no draft field found,
- *   or the anchor's window not known): one of them may hold the draft. The other content windows
+ *   no element places a send in a window (the snapshot's `partialWindows`: no sure draft field
+ *   found, or the anchor's window not known): one of them may hold the draft. The other content windows
  *   whose root could not be read are left out, the system's (the notification shade, a heads-up
  *   notification, the volume panel, a system dialog): they come and go on their own and hold no
  *   draft an app sends; a touch on one is refused all the same ([TouchWindow.tree]). Kept apart

@@ -89,8 +89,10 @@ internal fun sameSend(
  * [Binding.Unknown] on a screen beyond the policy's limits ([Reading.readable]); on one that is not
  * read well ([TreeQuality] other than GOOD) where no draft field is found: what is sent may then
  * be drawn where the tree does not reach; and on one whose anchor's window the port read in part
- * ([ScreenSnapshot.partialWindows]; any window, when the anchor's is not known or no draft field
- * is found): the draft, or what says to whom, may be in what it did not read.
+ * ([ScreenSnapshot.partialWindows]; any window, when the anchor's is not known or no sure draft
+ * field is found, the field typed into or a focused one: a field taken for being the only one
+ * read may stand before the draft field in what was not read): the draft, or what says to whom,
+ * may be in what it did not read.
  */
 internal class SendBindings(
     private val reading: Reading,
@@ -104,9 +106,12 @@ internal class SendBindings(
         val typed = step as? Step.Type
         val draft = if (typed != null) intent.target else reading.fields.typingTarget(screen)
         val window = (intent.target ?: draft)?.window
-        // Without a draft field found, the draft may be in what the port did not read of any window.
+        // Only the field typed into or a focused one is the draft field for sure. Without one, or with
+        // one taken for being the only field read, the draft may be in what the port did not read of
+        // any window.
+        val sure = draft != null && (typed != null || ElementState.FOCUSED in draft.states)
         val partial =
-            screen.partialWindows.let { if (window == null || draft == null) it.isNotEmpty() else window in it }
+            screen.partialWindows.let { if (window == null || !sure) it.isNotEmpty() else window in it }
         return if (partial || (draft == null && screen.quality != TreeQuality.GOOD)) {
             Binding.Unknown
         } else {

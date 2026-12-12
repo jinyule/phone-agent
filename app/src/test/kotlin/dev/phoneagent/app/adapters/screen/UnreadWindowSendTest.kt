@@ -11,6 +11,7 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
@@ -24,10 +25,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A send in a dialog the port read whole, over the app's window holding the draft field: when the
- * port did not read all of that window (the node budget ran out in it before the field), or could
- * not read its root, no draft field is found and the draft may be in what it did not read, so the
- * send cannot be bound and asks at every level, its card marked unverifiable (policy-rules.md
- * §6.5). On the real port and the production rules.
+ * port did not read all of that window (the node budget ran out in it before the field, with or
+ * without an unfocused field read before it), or could not read its root, no sure draft field is
+ * found and the draft may be in what it did not read, so the send cannot be bound and asks at every
+ * level, its card marked unverifiable (policy-rules.md §6.5). On the real port and the production
+ * rules.
  */
 @RunWith(AndroidJUnit4::class)
 class UnreadWindowSendTest {
@@ -41,9 +43,20 @@ class UnreadWindowSendTest {
             button("发送", Rect(500, 1100, 850, 1250), viewId = "send"),
         )
 
-    /** The app's page: [filler] lines, then the draft field. */
-    private fun page(filler: Int): AccessibilityNodeInfo {
+    /** The app's page: an unfocused search field at its top with [search], [filler] lines, then the draft field. */
+    private fun page(
+        filler: Int,
+        search: Boolean = false,
+    ): AccessibilityNodeInfo {
         val main = node("android.widget.FrameLayout", GEOMETRY.pixels)
+        if (search) {
+            main.with(
+                node("android.widget.EditText", Rect(50, 20, 950, 90)) {
+                    hintText = "搜索"
+                    isEditable = true
+                },
+            )
+        }
         repeat(filler) { main.with(node("android.widget.TextView", Rect(0, 0, 500, 100)) { text = "Item" }) }
         return main.with(
             node("android.widget.EditText", Rect(50, 1850, 800, 1950)) {
@@ -92,6 +105,21 @@ class UnreadWindowSendTest {
             assertEquals(setOf(1), read.partialWindows)
             assertEquals(unbound, planned(read))
             host.windows = mapOf(0 to listOf(window(dialog(), id = 2, layer = 2), window(page(3), id = 1, layer = 1)))
+            assertEquals(bound, planned(mainPort(host).snapshot()))
+        }
+
+    @Test
+    fun aSendInADialogOverAWindowReadUpToAnUnfocusedSearchFieldOnlyIsAskedAtEveryLevel() =
+        runTest(timeout = 90.seconds) {
+            val host = FakeHost()
+            val over = page(ScreenReader.MAX_NODES + 10, search = true)
+            host.windows = mapOf(0 to listOf(window(dialog(), id = 2, layer = 2), window(over, id = 1, layer = 1)))
+            val read = mainPort(host).snapshot()
+            assertEquals(setOf(1), read.partialWindows)
+            assertEquals(listOf("搜索"), read.elements.filter { it.role == ElementRole.INPUT }.map { it.hint })
+            assertEquals(unbound, planned(read))
+            val whole = page(3, search = true)
+            host.windows = mapOf(0 to listOf(window(dialog(), id = 2, layer = 2), window(whole, id = 1, layer = 1)))
             assertEquals(bound, planned(mainPort(host).snapshot()))
         }
 
