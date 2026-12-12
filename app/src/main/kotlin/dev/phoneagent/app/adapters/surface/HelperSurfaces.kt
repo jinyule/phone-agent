@@ -185,6 +185,9 @@ internal class HelperSurfaces(
     @Volatile
     private var moving: HeldDisplay? = null
 
+    /** The task [moving] was reserved for, also once that task holds another display. Guarded by [mutex]. */
+    private var movingTask: TaskId? = null
+
     /** Lost mutes to read once that display's in-flight move or deferred release finishes. */
     private val lostMutesPending = mutableSetOf<HeldDisplay>()
 
@@ -384,6 +387,7 @@ internal class HelperSurfaces(
                 throw ScreenUnavailableException("another app is with the user; one handoff at a time")
             }
             moving = display
+            movingTask = task
             display
         }
 
@@ -393,7 +397,8 @@ internal class HelperSurfaces(
      * Once a move has been sent, its answer and audio cleanup settle even if the caller stops
      * waiting for the run. Returns only while the original helper and display are still current.
      * A ticket whose take-back is in flight leaves the place unknown (a plain [IOException]), also
-     * once its task was closed or its display went with its helper meanwhile.
+     * once its task was closed, its display went with its helper or its task was given another
+     * display meanwhile; another task's ticket naming the same display and Android task is not open.
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
@@ -415,13 +420,15 @@ internal class HelperSurfaces(
         lease: TaskLeases.Lease,
     ): Pair<HeldDisplay, Int> =
         mutex.withLock {
+            // The ticket of the take-back in flight: the task it was reserved for and that display's handoff.
             val inFlight = moving
-            if (inFlight != null && inFlight === held[ticket.task] && inFlight.tokenOf(ticket) != null) {
+            if (inFlight != null && movingTask == ticket.task && inFlight.tokenOf(ticket) != null) {
                 throw alreadyMoving()
             }
             val (display, token) = openHandoff(ticket)
             if (moving != null) throw alreadyMoving()
             moving = display
+            movingTask = ticket.task
             if (!lease.take { closeWhenFree(ticket.task, display, token, lease) }) {
                 throw ScreenUnavailableException("the task's screen is in use by another call")
             }
@@ -499,6 +506,7 @@ internal class HelperSurfaces(
             mutex.withLock {
                 if (closeHandoff) display.handed = null
                 moving = null
+                movingTask = null
                 display.releasing
             }
         // Mutes the release published as left by it are not reported as lost too; unpublished ones stay the loss's.
