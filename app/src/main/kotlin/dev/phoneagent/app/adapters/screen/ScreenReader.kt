@@ -16,6 +16,7 @@ import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.UiElement
 
@@ -256,6 +257,33 @@ internal class TreeRead(
             .mapNotNull { i ->
                 elements[i].whole?.let { refs[i] to CutText(it.name?.let(digest), it.value?.let(digest)) }
             }.toMap()
+    }
+
+    /**
+     * For each element [detail] shows that is in a list, by its ref of [refs] (as [project] gives
+     * them), the lists it is in, outermost first, each with its row ([ListRow]): walked nodes whose
+     * role is [ElementRole.LIST], shown or not, and their children it is in, numbered by their
+     * index in [nodes].
+     */
+    fun lists(
+        refs: List<ElementRef>,
+        detail: SnapshotDetail,
+    ): Map<ElementRef, List<ListRow>> {
+        val shown = shown(detail)
+        val lists = HashMap<ElementRef, List<ListRow>>()
+        nodes.forEachIndexed { at, node ->
+            val element = node.element?.takeIf { shown[it] } ?: return@forEachIndexed
+            val rows = ArrayList<ListRow>()
+            var below = at
+            var above = node.parent
+            while (above != null) {
+                if (nodes[above].identity.role == ElementRole.LIST) rows += ListRow(above, below)
+                below = above
+                above = nodes[above].parent
+            }
+            if (rows.isNotEmpty()) lists[refs[element]] = rows.asReversed()
+        }
+        return lists
     }
 
     /** Whether [detail] shows each element. */

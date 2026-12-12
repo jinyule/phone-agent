@@ -48,6 +48,7 @@ import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.OcrLine
 import dev.phoneagent.core.ports.Question
@@ -338,6 +339,7 @@ object SessionSamples {
                     packageActivity = "com.example.chat.ProfileActivity",
                     cut = mapOf(element.ref to CutText(name = "0f1e2d3c4b5a69788796a5b4c3d2e1f0")),
                     partialWindows = setOf(7),
+                    lists = mapOf(element.ref to listOf(ListRow(2, 5), ListRow(5, 9))),
                 ),
                 TouchMatch.DIGITS_ONLY,
                 ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),

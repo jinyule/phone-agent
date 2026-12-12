@@ -2,9 +2,9 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.ports.CutText
-import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiElement
@@ -79,7 +79,9 @@ internal fun sameSend(
  *   all its rows) or the anchor (only the anchor's row, the list's child it is in). Elements
  *   outside lists that are not editable are left out: a status under the title, a count on a back
  *   button, a clock change on their own, and the screen port pairs them for every action already.
- *   Lists that hold neither, a conversation's messages, a feed, are left out too.
+ *   Lists that hold neither, a conversation's messages, a feed, are left out too. Which lists
+ *   and rows an element is in is what the port gave ([ScreenSnapshot.lists]), whatever the detail
+ *   shows; on a screen without it, what the elements' parents say.
  *
  * Texts the port cut are bound by the digests it gave of them ([ScreenSnapshot.cut]): a draft typed
  * over replaces its old value, digest and all; one typed after it keeps it.
@@ -120,11 +122,12 @@ internal class SendBindings(
         val index = ScreenIndex.of(screen)
         val anchor = intent.target ?: draft
         val window = anchor?.window
-        val forms = index.editables.flatMapTo(HashSet()) { lists(it, index) }
-        val rows = anchor?.let { rowsOf(it, index) }.orEmpty()
+        val placesOf = places(screen, index)
+        val forms = index.editables.flatMapTo(HashSet()) { placesOf(it).map(ListRow::list) }
+        val rows = anchor?.let(placesOf).orEmpty().associate { it.list to it.row }
         val scope =
             screen.elements.filter { element ->
-                (window == null || element.window == window) && inScope(element, index, forms, rows)
+                (window == null || element.window == window) && inScope(element, placesOf(element), forms, rows)
             }
         val held = if (typed == null || draft == null) draft else draft.copy(value = typedValue(typed, draft))
         // Typed over, the field's old value and its digest are gone; typed after, they are part of it.
@@ -148,52 +151,42 @@ internal class SendBindings(
     ): String = if (typed.append) field.value.orEmpty() + typed.text else typed.text
 
     /**
-     * Editable, or in lists only, each holding an editable element ([forms]) or the anchor with
-     * [element] in the anchor's row ([rows]: for each list above the anchor, its child the anchor
-     * is in).
+     * Editable, or in lists only ([places]: the lists it is in, each with its row), each holding an
+     * editable element ([forms]) or the anchor with [element] in the anchor's row ([rows]: for each
+     * list the anchor is in, its row).
      */
     private fun inScope(
         element: UiElement,
+        places: List<ListRow>,
+        forms: Set<Int>,
+        rows: Map<Int, Int>,
+    ): Boolean =
+        Elements.editable(element) ||
+            (places.isNotEmpty() && places.all { it.list in forms || rows[it.list] == it.row })
+
+    /**
+     * The lists each element of [screen] is in, each with the row of it the element is in: as the
+     * port gave them ([ScreenSnapshot.lists]), else from the elements' parents, the lists and rows
+     * numbered by their positions on [screen].
+     */
+    private fun places(
+        screen: ScreenSnapshot,
         index: ScreenIndex,
-        forms: Set<ElementRef>,
-        rows: Map<ElementRef, ElementRef>,
-    ): Boolean {
-        var lists = 0
-        var held = 0
-        var below = element
-        for (above in index.ancestors(element)) {
-            if (above.role == ElementRole.LIST) {
-                lists++
-                if (above.ref in forms || rows[above.ref] == below.ref) held++
+    ): (UiElement) -> List<ListRow> {
+        val given = screen.lists
+        if (given != null) return { given[it.ref].orEmpty() }
+        val positions = screen.elements.withIndex().associate { (i, e) -> e.ref to i }
+        return { element ->
+            val places = ArrayList<ListRow>()
+            var below = element
+            for (above in index.ancestors(element)) {
+                if (above.role == ElementRole.LIST) {
+                    places += ListRow(positions.getValue(above.ref), positions.getValue(below.ref))
+                }
+                below = above
             }
-            below = above
+            places
         }
-        return Elements.editable(element) || (lists > 0 && held == lists)
-    }
-
-    /** The refs of the lists above [element]. */
-    private fun lists(
-        element: UiElement,
-        index: ScreenIndex,
-    ): List<ElementRef> =
-        index
-            .ancestors(element)
-            .filter { it.role == ElementRole.LIST }
-            .map { it.ref }
-            .toList()
-
-    /** For each list above [anchor], the ref of its child [anchor] is in. */
-    private fun rowsOf(
-        anchor: UiElement,
-        index: ScreenIndex,
-    ): Map<ElementRef, ElementRef> {
-        val rows = HashMap<ElementRef, ElementRef>()
-        var below = anchor
-        for (above in index.ancestors(anchor)) {
-            if (above.role == ElementRole.LIST) rows[above.ref] = below.ref
-            below = above
-        }
-        return rows
     }
 
     private fun bound(

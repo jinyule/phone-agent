@@ -7,6 +7,7 @@ import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -25,8 +26,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 /**
- * The digests of cut texts ([ScreenSnapshot.cut]) and the windows read in part
- * ([ScreenSnapshot.partialWindows]) are for the policy alone: nothing the model reads shows them.
+ * The digests of cut texts ([ScreenSnapshot.cut]), the windows read in part
+ * ([ScreenSnapshot.partialWindows]) and the lists and rows elements are in ([ScreenSnapshot.lists])
+ * are for the policy alone: nothing the model reads shows them.
  */
 class PolicyOnlyFieldsTest {
     private val formatter = ScreenFormatter(lexicon = Screens.LEXICON)
@@ -41,7 +43,9 @@ class PolicyOnlyFieldsTest {
             before.elements + el("e2", ElementRole.TEXT, "确定要退出吗？", box(100, 400, 900, 450)),
         )
 
-    private fun ScreenSnapshot.marked() = copy(cut = digests, partialWindows = setOf(3))
+    private val rows = mapOf(ElementRef("e2") to listOf(ListRow(4, 5)))
+
+    private fun ScreenSnapshot.marked() = copy(cut = digests, partialWindows = setOf(3), lists = rows)
 
     @Test
     fun `a page reads the same with and without them, at every detail and withheld`() {
@@ -76,7 +80,7 @@ class PolicyOnlyFieldsTest {
     fun `they are written only when there are some, and read back`() {
         val json = Json { encodeDefaults = true }
         val plain = json.encodeToJsonElement(serializer<ScreenSnapshot>(), after).jsonObject
-        assertFalse("cut" in plain || "partialWindows" in plain)
+        assertFalse("cut" in plain || "partialWindows" in plain || "lists" in plain)
         val marked = json.encodeToJsonElement(serializer<ScreenSnapshot>(), after.marked()).jsonObject
         val cut =
             JsonObject(
@@ -91,7 +95,10 @@ class PolicyOnlyFieldsTest {
                 ),
             )
         assertEquals(
-            JsonObject(plain + ("cut" to cut) + ("partialWindows" to JsonArray(listOf(JsonPrimitive(3))))),
+            JsonObject(
+                plain + ("cut" to cut) + ("partialWindows" to JsonArray(listOf(JsonPrimitive(3)))) +
+                    ("lists" to Json.parseToJsonElement("""{"e2":[{"list":4,"row":5}]}""")),
+            ),
             marked,
         )
         assertEquals(after.marked(), json.decodeFromJsonElement(serializer<ScreenSnapshot>(), marked))

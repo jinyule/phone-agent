@@ -133,6 +133,8 @@ policy/rejudged           snapshot.touch.touchSlopPx                            
 policy/rejudged           snapshot.touch.longPressTimeoutMs                         Int        value
 policy/rejudged           snapshot.touch.gestureSampleMs                            Int        value
 policy/rejudged           snapshot.partialWindows[]                                 Int        value
+policy/rejudged           snapshot.lists.*[].list                                   Int        value
+policy/rejudged           snapshot.lists.*[].row                                    Int        value
 policy/rejudged           intent.target.ref                                         ElementRef kept
 policy/rejudged           intent.target.bounds.left                                 Int        value
 policy/rejudged           intent.target.bounds.top                                  Int        value
@@ -218,6 +220,8 @@ screen/action             outcome.after.touch.touchSlopPx                       
 screen/action             outcome.after.touch.longPressTimeoutMs                    Int        value
 screen/action             outcome.after.touch.gestureSampleMs                       Int        value
 screen/action             outcome.after.partialWindows[]                            Int        value
+screen/action             outcome.after.lists.*[].list                              Int        value
+screen/action             outcome.after.lists.*[].row                               Int        value
 screen/action             outcome.diff.base                                         SnapshotId kept
 screen/action             outcome.diff.added[].ref                                  ElementRef kept
 screen/action             outcome.diff.added[].bounds.left                          Int        value
@@ -275,6 +279,8 @@ screen/launch             outcome.after.touch.touchSlopPx                       
 screen/launch             outcome.after.touch.longPressTimeoutMs                    Int        value
 screen/launch             outcome.after.touch.gestureSampleMs                       Int        value
 screen/launch             outcome.after.partialWindows[]                            Int        value
+screen/launch             outcome.after.lists.*[].list                              Int        value
+screen/launch             outcome.after.lists.*[].row                               Int        value
 screen/launch             outcome.diff.base                                         SnapshotId kept
 screen/launch             outcome.diff.added[].ref                                  ElementRef kept
 screen/launch             outcome.diff.added[].bounds.left                          Int        value
@@ -323,6 +329,8 @@ screen/snapshot           snapshot.touch.touchSlopPx                            
 screen/snapshot           snapshot.touch.longPressTimeoutMs                         Int        value
 screen/snapshot           snapshot.touch.gestureSampleMs                            Int        value
 screen/snapshot           snapshot.partialWindows[]                                 Int        value
+screen/snapshot           snapshot.lists.*[].list                                   Int        value
+screen/snapshot           snapshot.lists.*[].row                                    Int        value
 
 session/resumed           droppedTailBytes                                          Int        value
 

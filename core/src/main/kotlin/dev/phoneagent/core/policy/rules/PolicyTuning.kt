@@ -205,7 +205,10 @@ public data class PolicyTuning(
          * ([cut][dev.phoneagent.core.ports.ScreenSnapshot.cut]), so a draft or a recipient that
          * differs only past the cut is another one, and the windows it read in part
          * ([partialWindows][dev.phoneagent.core.ports.ScreenSnapshot.partialWindows]): a send
-         * whose anchor's window is one of them cannot be bound (policy-rules.md §6.5).
+         * whose anchor's window is one of them cannot be bound (policy-rules.md §6.5); and the
+         * lists and rows its elements are in as the port gave them
+         * ([lists][dev.phoneagent.core.ports.ScreenSnapshot.lists]), a list or a row a brief
+         * read leaves out included, not as the parents of a snapshot say.
          */
         public const val RULES_VERSION: Int = 14
 

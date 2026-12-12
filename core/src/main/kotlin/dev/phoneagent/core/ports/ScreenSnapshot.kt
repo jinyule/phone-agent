@@ -74,11 +74,18 @@ public enum class SurfaceKind {
  *   of theirs was not walked (deeper than it reads, past its node budget, or a child it could not
  *   read), so what they hold may lack an element, the draft of a send among them. Filled in by the
  *   port.
+ * @property lists for each element shown that is in a list, by its ref, the lists it is in,
+ *   outermost first, each with the row of it the element is in ([ListRow]), whatever [detail]
+ *   shows: a list or a row the snapshot leaves out still counts. A list is a node the port takes
+ *   for one ([ElementRole.LIST]); its row is its child the element is in, or is. Filled in by the
+ *   port for every snapshot it reads, empty when no element is in a list; `null` on a screen not
+ *   read by it, and then the policy goes by [UiElement.parent].
  *
- * [cut] and [partialWindows] are for the policy alone, as [packageActivity] is: the screen format
- * does not print them, the fingerprint does not digest them, they are not in a model request, and
- * a withheld copy clears them. Each is left out of the encoding when empty, so a log without it
- * reads as empty.
+ * [cut], [partialWindows] and [lists] are for the policy alone, as [packageActivity] is: the screen
+ * format does not print them, the fingerprint does not digest them, they are not in a model
+ * request, and a withheld copy clears them. [cut] and [partialWindows] are left out of the
+ * encoding when empty, so a log without them reads as empty; [lists] when `null`, so a log
+ * without it reads as `null`.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -97,6 +104,7 @@ public data class ScreenSnapshot(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val packageActivity: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val cut: Map<ElementRef, CutText> = emptyMap(),
     @EncodeDefault(EncodeDefault.Mode.NEVER) val partialWindows: Set<Int> = emptySet(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val lists: Map<ElementRef, List<ListRow>>? = null,
 ) {
     init {
         val duplicate =
@@ -122,6 +130,20 @@ public data class ScreenSnapshot(
 public data class CutText(
     val name: String? = null,
     val value: String? = null,
+)
+
+/**
+ * A list an element is in and the row of it the element is in ([ScreenSnapshot.lists]), each by
+ * the number of its node in the walk the port made for that snapshot: they tell lists and rows
+ * apart within it and mean nothing in another one.
+ *
+ * @property list the list's node.
+ * @property row the list's child the element is in, or the element itself.
+ */
+@Serializable
+public data class ListRow(
+    val list: Int,
+    val row: Int,
 )
 
 /**

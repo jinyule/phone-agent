@@ -177,6 +177,7 @@ internal class ScreenObserver(
                 packageActivity = capture.packageActivity,
                 cut = read.cut(carried.refs, detail, digests::of),
                 partialWindows = read.partial,
+                lists = read.lists(carried.refs, detail),
             )
         history.put(Observed(snapshot, detail, carried.tree, read.touchWindows, read.topWindow))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
