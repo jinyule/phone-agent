@@ -129,19 +129,19 @@ internal class SendBindings(
             screen.elements.filter { element ->
                 (window == null || element.window == window) && inScope(element, placesOf(element), forms, rows)
             }
-        val held = if (typed == null || draft == null) draft else draft.copy(value = typedValue(typed, draft))
+        // A masked field's text is never read: it is bound by being masked, its hint and its name,
+        // whatever is typed into it.
+        val typedText = if (typed == null || draft == null || draft.secret) null else typedValue(typed, draft)
         // Typed over, the field's old value and its digest are gone; typed after, they are part of it.
         val replaced = typed != null && !typed.append
 
         fun boundOf(element: UiElement): BoundElement {
             val cut = screen.cut[element.ref]
-            return if (held != null && element.ref == held.ref) {
-                bound(held, if (replaced) cut?.copy(value = null) else cut)
-            } else {
-                bound(element, cut)
-            }
+            if (typed == null || element.ref != draft?.ref) return bound(element, cut)
+            val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
+            return if (typedText == null) held else held.copy(value = typedText)
         }
-        return Binding.Bound(held?.let(::boundOf), scope.map(::boundOf))
+        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf))
     }
 
     /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */

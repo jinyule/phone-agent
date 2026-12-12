@@ -17,6 +17,7 @@ import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 
 /** What [Cards.binding] binds a send to on one screen, for intents the resolver rarely gives. */
 class SendBindingsTest {
@@ -60,6 +61,27 @@ class SendBindingsTest {
         assertEquals(of(held, "明天见"), bound(appending, input(held), text("t1", "张三"), held).draft)
         assertEquals(listOf(of(held, "明天见")), bound(appending, input(held), text("t1", "张三"), held).scope)
         assertEquals(Binding.Bound(null, listOf(of(held))), bound(appending, input(null), text("t1", "张三"), held))
+    }
+
+    @Test
+    fun `typing into a masked field binds it as masked, without the text typed`() {
+        val masked = field("e2", hint = "银行卡号", secret = true, focused = true)
+        val intent = ActionIntent(IntentKind.OUTWARD, APP, masked)
+        for (append in listOf(false, true)) {
+            val typing =
+                call(
+                    "phone_type",
+                    "screen" to "s1",
+                    "ref" to "e2",
+                    "text" to "6222",
+                    "submit" to true,
+                    "append" to append,
+                )
+
+            val binding = assertDoesNotThrow<Binding.Bound> { bound(typing, intent, text("t1", "绑定银行卡"), masked) }
+
+            assertEquals(Binding.Bound(of(masked), listOf(of(masked))), binding, "append $append")
+        }
     }
 
     @Test
