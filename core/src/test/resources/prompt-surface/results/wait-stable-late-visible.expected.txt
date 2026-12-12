@@ -1,0 +1,8 @@
+--- part 1: text ---
+等了 3 秒，期间有画面不能显示，恢复显示后没来得及确认画面稳定。
+--- part 2: screen (page) ---
+screen s21 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+[中部]
+@e1 "订单 已 完成"
+[屏上文字 · OCR，树里没有]
+"广告" (4,4)

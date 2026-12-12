@@ -1,0 +1,35 @@
+{
+    "format": 1,
+    "device": [
+        {
+            "call": "{{call:1}}",
+            "op": 1,
+            "port": "AWAIT_CHANGE",
+            "changed": false,
+            "noFrame": false,
+            "throws": null,
+            "hangs": false,
+            "delayMs": 800
+        },
+        {
+            "call": "{{call:1}}",
+            "op": 3,
+            "port": "AWAIT_CHANGE",
+            "changed": true,
+            "noFrame": false,
+            "throws": null,
+            "hangs": false,
+            "delayMs": 700
+        },
+        {
+            "call": "{{call:1}}",
+            "op": 4,
+            "port": "AWAIT_CHANGE",
+            "changed": null,
+            "noFrame": false,
+            "throws": null,
+            "hangs": true,
+            "delayMs": 250
+        }
+    ]
+}

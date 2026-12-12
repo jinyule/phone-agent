@@ -16,6 +16,7 @@ import dev.phoneagent.core.screen.ScreenComponents
 import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.testing.FakeContext
 import dev.phoneagent.core.testing.FakeScreen
+import dev.phoneagent.core.testing.Golden
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
@@ -655,6 +656,24 @@ class ObserveAndWaitTest {
             }
 
         @Test
+        fun `stable reports a withheld screen that became visible too late to settle`() =
+            runTest {
+                val screen = timeline({ currentTime }, 0L to withheld(loading), 2_750L to loaded)
+                val result = wait("""{"condition":"stable","timeoutMs":3000}""", screen)
+
+                assertEquals(ToolStatus.ERROR, result.status)
+                assertEquals("false", result.detail("met"))
+                assertEquals("s21", result.detail("screen"))
+                assertEquals(
+                    "等了 3 秒，期间有画面不能显示，恢复显示后没来得及确认画面稳定。\n" +
+                        formatter.page(loaded, SnapshotDetail.BRIEF),
+                    result.text(),
+                )
+                assertEquals(3_000, currentTime)
+                Golden.assertMatches("results/wait-stable-late-visible.expected.txt", result.surface())
+            }
+
+        @Test
         fun `stable gives up while the screen keeps changing`() =
             runTest {
                 val screen =
@@ -666,7 +685,8 @@ class ObserveAndWaitTest {
                     }
                 val result = wait("""{"condition":"stable","timeoutMs":500}""", screen)
                 assertEquals(ToolStatus.ERROR, result.status)
-                assertTrue(result.text().startsWith("等了 0.5 秒，画面一直在变。"), result.text())
+                assertEquals("false", result.detail("met"))
+                assertEquals("等了 0.5 秒，画面一直在变。", result.text().lineSequence().first())
             }
 
         @Test

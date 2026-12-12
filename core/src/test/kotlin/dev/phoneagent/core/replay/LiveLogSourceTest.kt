@@ -178,14 +178,21 @@ class LiveLogSourceTest {
     /**
      * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
      * template, and its frames are images ([pulledFrame]): the recording keeps
-     * the values and the frames, the rest is the fixture.
+     * the values and the frames, the rest is the fixture. A stable wait needs device facts the
+     * phone does not log, so a fixture using them is refused when imported as a phone log.
      */
     @TestFactory
-    fun `each authored fixture pulled as a phone log records as itself`(): List<DynamicTest> =
+    fun `each authored fixture pulled as a phone log records as itself or refuses a stable wait`(): List<DynamicTest> =
         authored().map { fixture ->
             dynamicTest(fixture.name) {
                 val name = "live-${fixture.name}"
-                val source = LiveLogSource.load(pulled(fixture), name, KEYS, SAME_BUILD)
+                val dir = pulled(fixture)
+                if (fixture.name == WaitScenario.STABLE_AFTER_WITHHOLDING.name) {
+                    val rejected = refusal(dir, name)
+                    assertTrue("phone_wait condition=stable: awaitChange is never logged" in rejected, rejected)
+                    return@dynamicTest
+                }
+                val source = LiveLogSource.load(dir, name, KEYS, SAME_BUILD)
                 record(source, sessions.resolve(name))
                 val want =
                     tree(fixture)?.entries?.associate { (file, text) ->

@@ -49,7 +49,8 @@ import kotlinx.serialization.json.put
  * A withheld screen ([ScreenFlag.WITHHELD], policy-rules §6.4) meets no condition: its text is not
  * there to check, which is neither "appeared" nor "gone", and it does not show that the screen
  * settled. The wait goes on past it, whatever the condition; when the last screen is withheld,
- * the result says the condition could not be checked, as an error.
+ * the result says the condition could not be checked, as an error. If the final page is visible
+ * but stable timed out after a withheld read, the result names that interruption.
  *
  * A display with no window to read ([ScreenFlag.NO_WINDOW]) shows no text, which is not "gone":
  * disappear waits past it. When the last screen has no window and the condition is not met,
@@ -117,18 +118,25 @@ internal class PhoneWaitTool(
     private suspend fun waitFor(
         screen: ScreenPort,
         wait: Wait,
-    ): Pair<Boolean, ScreenSnapshot> {
-        val met = withTimeoutOrNull(wait.timeoutMs) { untilMet(screen, wait) }
-        if (met != null) return true to met
+    ): WaitResult {
+        var wasWithheld = false
+        val matched =
+            withTimeoutOrNull(wait.timeoutMs) {
+                if (wait.condition == Condition.STABLE) {
+                    settled(screen) { wasWithheld = true }
+                } else {
+                    untilTextMatches(screen, wait)
+                }
+            }
+        if (matched != null) return WaitResult(matched, met = true, wasWithheld = wasWithheld)
         val last = screen.snapshot()
-        return (wait.condition != Condition.STABLE && matches(last, wait)) to last
+        return WaitResult(last, wait.condition != Condition.STABLE && matches(last, wait), wasWithheld)
     }
 
-    private suspend fun untilMet(
+    private suspend fun untilTextMatches(
         screen: ScreenPort,
         wait: Wait,
     ): ScreenSnapshot {
-        if (wait.condition == Condition.STABLE) return settled(screen)
         var snapshot = screen.snapshot()
         while (!matches(snapshot, wait)) {
             delay(readIntervalMs)
@@ -138,16 +146,22 @@ internal class PhoneWaitTool(
     }
 
     /** The first screen read after a quiet period that is not withheld (see the class comment). */
-    private suspend fun settled(screen: ScreenPort): ScreenSnapshot {
+    private suspend fun settled(
+        screen: ScreenPort,
+        onWithheld: () -> Unit,
+    ): ScreenSnapshot {
         var snapshot: ScreenSnapshot
         do {
             do {
                 val changed = changedWithin(screen)
             } while (changed)
             snapshot = screen.snapshot()
-            val passed = withheld(snapshot)
-            if (passed) delay(readIntervalMs)
-        } while (passed)
+            val hidden = withheld(snapshot)
+            if (hidden) {
+                onWithheld()
+                delay(readIntervalMs)
+            }
+        } while (hidden)
         return snapshot
     }
 
@@ -176,18 +190,16 @@ internal class PhoneWaitTool(
 
     private fun report(
         wait: Wait,
-        result: Pair<Boolean, ScreenSnapshot>,
+        result: WaitResult,
     ): ToolResult {
-        val (waited, snapshot) = result
-        // A withheld last screen says nothing about the condition, not even that it is stable.
-        val met = waited && !withheld(snapshot)
+        val (snapshot, met, wasWithheld) = result
         val line =
             when {
                 withheld(snapshot) -> UNCHECKED
-                !noWindow(snapshot) -> conditionLine(wait, met)
+                !noWindow(snapshot) -> conditionLine(wait, met, wasWithheld)
                 !met -> "等了 ${seconds(wait.timeoutMs)} 秒，$NO_WINDOW_UNCHECKED"
                 wait.condition == Condition.STABLE -> STABLE_NO_WINDOW
-                else -> conditionLine(wait, met)
+                else -> conditionLine(wait, met, wasWithheld)
             }
         val details =
             buildJsonObject {
@@ -202,13 +214,26 @@ internal class PhoneWaitTool(
     private fun conditionLine(
         wait: Wait,
         met: Boolean,
+        wasWithheld: Boolean,
     ): String {
         val shown = wait.text?.let { "「${presenter.mask(it)}」" }.orEmpty()
         val seconds = seconds(wait.timeoutMs)
         return when (wait.condition) {
-            Condition.APPEAR -> if (met) "等到了：${shown}出现了。" else "等了 $seconds 秒，${shown}还没有出现。"
-            Condition.DISAPPEAR -> if (met) "等到了：${shown}消失了。" else "等了 $seconds 秒，${shown}还在。"
-            Condition.STABLE -> if (met) "画面已经稳定。" else "等了 $seconds 秒，画面一直在变。"
+            Condition.APPEAR -> {
+                if (met) "等到了：${shown}出现了。" else "等了 $seconds 秒，${shown}还没有出现。"
+            }
+
+            Condition.DISAPPEAR -> {
+                if (met) "等到了：${shown}消失了。" else "等了 $seconds 秒，${shown}还在。"
+            }
+
+            Condition.STABLE -> {
+                when {
+                    met -> "画面已经稳定。"
+                    wasWithheld -> "等了 $seconds 秒，期间有画面不能显示，恢复显示后没来得及确认画面稳定。"
+                    else -> "等了 $seconds 秒，画面一直在变。"
+                }
+            }
         }
     }
 
@@ -242,6 +267,12 @@ internal class PhoneWaitTool(
         val needle: String?,
         val text: String?,
         val timeoutMs: Long,
+    )
+
+    private data class WaitResult(
+        val snapshot: ScreenSnapshot,
+        val met: Boolean,
+        val wasWithheld: Boolean,
     )
 
     companion object {
