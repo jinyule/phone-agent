@@ -205,6 +205,8 @@ class CutBindingTest {
         // A send in a dialog read whole over a page read in part: the draft may be in what was not read.
         assertEquals(true, card(unasked(apart(setOf(2), field = false))).unverifiable)
         assertEquals(true, card(unasked(apart(setOf(3), field = false))).unverifiable)
+        // The send's own window counts too: the draft may be past the budget in it.
+        assertEquals(true, card(unasked(apart(setOf(1), field = false))).unverifiable)
         assertEquals(Verdict.Allow, unasked(apart(emptySet(), field = false)))
         // With the draft field found, only the send's window counts.
         assertEquals(Verdict.Allow, unasked(apart(setOf(3))))
