@@ -151,9 +151,10 @@ data class LiveImport(
  * or up to date: it writes `src/test/resources/sessions`, and a cache hit would skip the writes.
  *
  * With a live import, git compares the commit its `live.json` names with this checkout's
- * `src/main` ([LiveBuildSource]) when the test task starts, not at configuration, and the result
- * goes to the test JVM as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges`, nothing when
- * there is none. The test JVM judges it with the import's other checks; it runs no git itself.
+ * `src/main` and the files the app's owners come from ([LiveBuildSource]) when the test task
+ * starts, not at configuration, and the result goes to the test JVM as `phoneagent.liveCommit`,
+ * `phoneagent.liveCoreChanges` and `phoneagent.liveOwnersChanges`, nothing when there is none.
+ * The test JVM judges it with the import's other checks; it runs no git itself.
  */
 class SessionReplayConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -241,6 +242,7 @@ abstract class SessionReplayArguments : CommandLineArgumentProvider {
                 liveName.orNull?.let { "-Dphoneagent.liveName=$it" },
                 build?.let { "-Dphoneagent.liveCommit=${it[0]}" },
                 build?.let { "-Dphoneagent.liveCoreChanges=${it[1]}" },
+                build?.let { "-Dphoneagent.liveOwnersChanges=${it[2]}" },
             )
     }
 }

@@ -15,15 +15,18 @@ import javax.inject.Inject
 
 /**
  * What git says about the build a live import ran, for the test JVM to judge (`LiveBuild` in
- * `:core`'s tests): `<commit> <changes>`, where `<commit>` is the full commit `live.json` names and
- * `<changes>` how many files under `src/main` of [Parameters.project] differ between it and the
- * working tree (changed since, committed or not, or new and not ignored), or [UNKNOWN] when it is
- * not a commit of this clone: git resolves it to no commit, or to a commit that is not itself (a
- * tag of that name, or a tag object). `null`, and git is not run, when `live.json` is not a regular
- * file in a directory, either of them a link (nothing is read through one), cannot be read, or has
- * no line [COMMIT_LINE] matches exactly once: the import then refuses the link or the file it
- * cannot read, each by its place and never by its path, or refuses for want of a check, or for the
- * commit itself.
+ * `:core`'s tests): `<commit> <changes> <owners>`, where `<commit>` is the full commit `live.json`
+ * names, `<changes>` how many files under `src/main` of [Parameters.project] differ between it and
+ * the working tree (changed since, committed or not, or new and not ignored), and `<owners>` how
+ * many of the files the app's own packages and labels come from ([OWNERS]) differ the same way,
+ * or [UNKNOWN] when one of those names no file in the working tree (moved, say: what the phone
+ * judged with is then not compared); both [UNKNOWN] when it is not a commit of this clone: git
+ * resolves it to no commit, or to a commit that is not itself (a tag of that name, or a tag
+ * object). `null`, and git is not run,
+ * when `live.json` is not a regular file in a directory, either of them a link (nothing is read
+ * through one), cannot be read, or has no line [COMMIT_LINE] matches exactly once: the import then
+ * refuses the link or the file it cannot read, each by its place and never by its path, or refuses
+ * for want of a check, or for the commit itself.
  *
  * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
  * the whole file and refuses unless the commit it names is the one checked here. A value that is
@@ -65,16 +68,39 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
         val resolved = git(project, "rev-parse", "--verify", "--quiet", "$commit^{commit}")
         val id = resolved.text.trim()
         // Only the commit's own full ID passes; what is compared is the commit git resolved.
-        if (resolved.code != 0 || id != commit) return "$commit $UNKNOWN"
-        val changed = git(project, "diff", "--name-only", "--no-renames", "-z", id, "--", MAIN)
-        val untracked = git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", MAIN)
+        if (resolved.code != 0 || id != commit) return "$commit $UNKNOWN $UNKNOWN"
+        val owners = if (OWNERS.all { names(project, it) }) changes(project, id, OWNERS).toString() else UNKNOWN
+        return "$commit ${changes(project, id, listOf(MAIN))} $owners"
+    }
+
+    /** Whether [pathspec] names a file of the working tree of [project], tracked or not ignored. */
+    private fun names(
+        project: File,
+        pathspec: String,
+    ): Boolean {
+        val listed = git(project, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pathspec)
+        if (listed.code != 0) throw GradleException("git failed with exit code ${listed.code} listing the app's owners")
+        return listed.text.isNotEmpty()
+    }
+
+    /**
+     * How many files [pathspecs] match differ between [commit] and the working tree of [project]:
+     * changed since, committed or not, or new and not ignored.
+     */
+    private fun changes(
+        project: File,
+        commit: String,
+        pathspecs: List<String>,
+    ): Int {
+        val changed = git(project, "diff", "--name-only", "--no-renames", "-z", commit, "--", *pathspecs.toTypedArray())
+        val untracked =
+            git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", *pathspecs.toTypedArray())
         for (run in listOf(changed, untracked)) {
             // The commit is not quoted: it is whatever live.json gives, a key too.
             val failure = "git failed with exit code ${run.code} on the live import's commit"
             if (run.code != 0) throw GradleException(failure)
         }
-        val files = (changed.text.split(NUL) + untracked.text.split(NUL)).count { it.isNotEmpty() }
-        return "$commit $files"
+        return (changed.text.split(NUL) + untracked.text.split(NUL)).count { it.isNotEmpty() }
     }
 
     private class Run(
@@ -98,11 +124,28 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
     }
 
     companion object {
-        /** The changes when this clone does not have the commit. */
+        /** The changes and the owners' changes when this clone does not have the commit. */
         const val UNKNOWN: String = "unknown"
 
         /** The sources compared, relative to the project. */
         private const val MAIN = "src/main"
+
+        /**
+         * The files the phone's own packages and labels come from (`productConfig` in `:app`), from
+         * the top of the clone: the package (`applicationId`) and how the application plugin is
+         * applied, which a suffix would change; the resources of every source set's `values*`
+         * directories, where the app's names and their translations are; the code that picks the
+         * names and their languages; and the constants `:core`'s tests take for them, which the
+         * app's tests pin to that code. Whole files: a change to any text in them counts.
+         */
+        private val OWNERS: List<String> =
+            listOf(
+                ":(top,literal)app/build.gradle.kts",
+                ":(top,literal)build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic/AndroidConventions.kt",
+                ":(top,glob)app/src/*/res/values*/**",
+                ":(top,literal)app/src/main/kotlin/dev/phoneagent/app/task/AppTasks.kt",
+                ":(top,literal)core/src/testFixtures/kotlin/dev/phoneagent/core/testing/ProductOwners.kt",
+            )
 
         /** What `-z` ends each path with. */
         private val NUL = Char(0).toString()
