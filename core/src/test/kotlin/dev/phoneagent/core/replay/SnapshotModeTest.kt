@@ -114,6 +114,31 @@ class SnapshotModeTest {
     }
 
     @Test
+    fun `the current live import reads the JVM's system properties when given no reader`() {
+        val commit = "d".repeat(40)
+        val set =
+            mapOf(
+                SnapshotMode.PROPERTY to SnapshotMode.RECORD.wire,
+                SnapshotMode.LIVE_SESSION_PROPERTY to "/pulled/from-the-jvm",
+                SnapshotMode.LIVE_NAME_PROPERTY to "jvm-cart",
+                SnapshotMode.LIVE_COMMIT_PROPERTY to commit,
+                SnapshotMode.LIVE_CORE_CHANGES_PROPERTY to "4",
+                SnapshotMode.LIVE_OWNERS_CHANGES_PROPERTY to "6",
+            )
+        val before = set.keys.associateWith { System.getProperty(it) }
+        val got =
+            try {
+                set.forEach { (key, value) -> System.setProperty(key, value) }
+                SnapshotMode.currentLive()
+            } finally {
+                before.forEach { (key, value) ->
+                    if (value == null) System.clearProperty(key) else System.setProperty(key, value)
+                }
+            }
+        assertEquals(LiveImport(Path.of("/pulled/from-the-jvm"), "jvm-cart", LiveBuild(commit, 4, 6)), got)
+    }
+
+    @Test
     fun `the current live import reads each property the convention sets`() {
         val commit = "c".repeat(40)
         val set =

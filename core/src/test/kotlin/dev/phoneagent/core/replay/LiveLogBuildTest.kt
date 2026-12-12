@@ -49,6 +49,12 @@ class LiveLogBuildTest {
                         differ + "the requests derived from the log may not be the ones the phone sent: $ELSEWHERE" to
                             { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, 2, 0)) }
                     ),
+                "one file of core differs" to
+                    (
+                        "the phone's build and this checkout differ in core/src/main (changed files: 1): the " +
+                            "requests derived from the log may not be the ones the phone sent: $ELSEWHERE" to
+                            { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, 1, 0)) }
+                    ),
                 "a file the app's owners come from differs" to
                     (
                         "the app's own packages or labels may have changed since live.json's commit (changed " +
