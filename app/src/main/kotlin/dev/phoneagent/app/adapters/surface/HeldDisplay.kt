@@ -40,6 +40,12 @@ internal class HeldDisplay(
     @Volatile
     var gone: Boolean = false
 
+    /** A released display still occupied by a move; its release is finished by that move. */
+    @Volatile
+    var releasing: Boolean = false
+
+    val acceptsCalls: Boolean get() = !gone && !releasing
+
     @Volatile
     var handed: Int? = null
 
@@ -264,7 +270,7 @@ internal class DisplayMaker(
     private val device: SurfaceDevice,
     private val config: SurfaceConfig,
     /** Handed to each [HeldDisplay] made: what is recorded of a package's sound there. */
-    private val onSound: (packageName: String, state: MuteState) -> Unit = { _, _ -> },
+    private val onSound: (HelperCore, String, MuteState) -> Unit,
 ) {
     /** The agent display's shape on this device. */
     fun agentShape(): DisplayShape = DisplayShape.agentFor(device.mainDisplay(), config.maxWidthPx)
@@ -281,7 +287,9 @@ internal class DisplayMaker(
         val made = made(helper, frames, shape)
         if (made !is SurfaceAllocation.Ready) frames.close()
         val display =
-            (made as? SurfaceAllocation.Ready)?.let { HeldDisplay(helper, it.surface.displayId, frames, onSound) }
+            (made as? SurfaceAllocation.Ready)?.let {
+                HeldDisplay(helper, it.surface.displayId, frames) { pkg, state -> onSound(helper, pkg, state) }
+            }
         return made to display
     }
 

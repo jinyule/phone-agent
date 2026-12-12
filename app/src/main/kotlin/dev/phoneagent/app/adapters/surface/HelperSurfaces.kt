@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,10 +138,7 @@ internal class HelperSurfaces(
      */
     val muteUnavailable: StateFlow<Boolean> = mutesDropped.asStateFlow()
 
-    private val releaseLeft = MutableStateFlow<Set<String>>(emptySet())
-
-    /** Guarded by [mutex]: the helper whose displays left [releaseLeft]; `null` when none did. */
-    private var releasedBy: HelperCore? = null
+    private val releaseMutes = ReleasedMutes()
 
     /**
      * Packages that may still be muted after their display was released ([HeldDisplay.maybeMuted]
@@ -153,7 +149,7 @@ internal class HelperSurfaces(
      * them from its ledger. A display released while another helper is connected leaves none. For
      * the UI to tell the user, with [mutedOnLostDisplays].
      */
-    val mutedAfterRelease: StateFlow<Set<String>> = releaseLeft.asStateFlow()
+    val mutedAfterRelease: StateFlow<Set<String>> = releaseMutes.packages
 
     private val prober = SurfaceProber(device, config)
 
@@ -166,15 +162,25 @@ internal class HelperSurfaces(
      */
     val lastWindowCheck: String? get() = prober.lastWindowCheck
     private val maker =
-        DisplayMaker(device, config) { packageName, state ->
+        DisplayMaker(device, config) { helper, packageName, state ->
             if (state == MuteState.DROPPED) mutesDropped.value = true
-            if (state == MuteState.UNMUTED) releaseLeft.update { it - packageName }
+            if (state == MuteState.UNMUTED) releaseMutes.unmuted(helper, packageName)
         }
     private val moves = TaskMoves(io, config)
 
-    /** Structural changes and moves; [held] is also read without it. */
+    /** Display ownership and handoff reservations. Handoff IPC runs outside this lock. */
     private val mutex = Mutex()
     private val held = ConcurrentHashMap<TaskId, HeldDisplay>()
+
+    /** Set under [mutex] before a move starts, until its device work and handoff bookkeeping return. */
+    @Volatile
+    private var moving: HeldDisplay? = null
+
+    /** Lost mutes to read once that display's in-flight move or deferred release finishes. */
+    private val lostMutesPending = mutableSetOf<HeldDisplay>()
+
+    /** Most recent connected helper seen by [follow], also kept across a disconnect. */
+    private var lastHelper: HelperCore? = null
     private val changes = Channel<Unit>(Channel.CONFLATED)
     private val limitReached = "the limit of ${config.maxDisplays} agent display(s) at once is reached"
     private val stillProbing =
@@ -196,8 +202,7 @@ internal class HelperSurfaces(
             withTimeoutOrNull(config.capabilityWaitMs) { state.first { it != SurfaceCapability.Unknown } }
                 ?: return stillProbing
         return mutex.withLock {
-            val mine = held[task]
-            if (mine != null && !mine.gone) return@withLock SurfaceAllocation.Ready(mine.ref)
+            allocationOf(task)?.let { return@withLock it }
             held.remove(task)
             val helper = source.current()
             when {
@@ -227,12 +232,32 @@ internal class HelperSurfaces(
         shape: DisplayShape,
     ): SurfaceAllocation =
         mutex.withLock {
-            val mine = held[task]
-            if (mine != null && !mine.gone) return@withLock SurfaceAllocation.Ready(mine.ref)
+            allocationOf(task)?.let { return@withLock it }
             held.remove(task)
             val helper = source.current() ?: return@withLock NOT_READY
             madeFor(task, helper, shape)
         }
+
+    /** Under [mutex]: a display still held by [task], including one waiting for release. */
+    private fun allocationOf(task: TaskId): SurfaceAllocation? {
+        val display = held[task]?.takeIf { !it.gone } ?: return null
+        return when {
+            !display.releasing -> {
+                SurfaceAllocation.Ready(display.ref)
+            }
+
+            !connected(display) -> {
+                null
+            }
+
+            else -> {
+                SurfaceAllocation.Unavailable(
+                    SurfaceUnavailableReason.CREATE_FAILED,
+                    "the task's display is being released",
+                )
+            }
+        }
+    }
 
     /** Under [mutex]: a new display of [shape] on [helper], held for [task], unless the limit is reached. */
     private suspend fun madeFor(
@@ -240,7 +265,7 @@ internal class HelperSurfaces(
         helper: HelperCore,
         shape: DisplayShape,
     ): SurfaceAllocation {
-        if (held.values.count { !it.gone } >= config.maxDisplays) {
+        if (held.values.count { !it.gone && it.helper.isSameHelper(helper) } >= config.maxDisplays) {
             return SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, limitReached)
         }
         val (allocation, display) = withContext(NonCancellable) { maker.make(helper, shape) }
@@ -262,27 +287,48 @@ internal class HelperSurfaces(
         }
     }
 
-    override suspend fun release(task: TaskId) {
+    override suspend fun release(task: TaskId) = release(task, expected = null)
+
+    /** Gives back only [expected] when supplied. An in-flight move finishes its own display's release. */
+    suspend fun release(
+        task: TaskId,
+        expected: HeldDisplay?,
+    ) {
         mutex.withLock {
-            val display = held.remove(task) ?: return@withLock
-            val helper = source.current()
-            val live = !display.gone && display.helper.isSameHelper(helper)
-            if (live) released(display.helper, display.displayId)
-            display.frames.close()
-            if (live) display.unmuteAll()
-            // One gone is reported by the follow that marked it; another helper restores what is left.
-            if (!display.gone && (live || helper == null)) leftByRelease(display)
+            val display = held[task]?.takeIf { !it.releasing && (expected == null || expected === it) } ?: return
+            if (moving === display) {
+                display.releasing = true
+                return
+            }
+            held.remove(task)
+            leftByRelease(display, cleanDisplay(display))
         }
-        // A probe put off while this display was in use may be due now.
         changes.trySend(Unit)
     }
 
-    /** Under [mutex]: what [display], just released, leaves maybe muted, kept with its helper. */
-    private fun leftByRelease(display: HeldDisplay) {
-        val left = display.maybeMuted()
-        if (left.isEmpty()) return
-        releasedBy = display.helper
-        releaseLeft.update { it + left }
+    /** Physical release and audio cleanup. Uses only this display's original helper. */
+    private fun cleanDisplay(display: HeldDisplay): List<String> {
+        if (connected(display)) released(display.helper, display.displayId)
+        display.frames.close()
+        if (connected(display)) display.unmuteAll()
+        val helper = source.current()
+        // A display marked gone is accounted for by follow. A replacement restores the old mutes.
+        return if (!display.gone && (helper == null || display.helper.isSameHelper(helper))) {
+            display.maybeMuted()
+        } else {
+            emptyList()
+        }
+    }
+
+    /** Under [mutex]: a release can publish its mutes only for the current or last helper. */
+    private fun leftByRelease(
+        display: HeldDisplay,
+        left: List<String>,
+    ) {
+        val helper = source.current() ?: lastHelper
+        if (helper == null || display.helper.isSameHelper(helper)) {
+            releaseMutes.add(display.helper, left)
+        }
     }
 
     override suspend fun handToUser(
@@ -290,51 +336,108 @@ internal class HelperSurfaces(
         kind: HandoffKind,
     ): HandoffTicket {
         currentCoroutineContext().ensureActive()
-        return mutex.withLock {
-            val display = held.live(task, source)
-            if (held.values.any { it.handed != null }) {
-                throw ScreenUnavailableException("another app is with the user; one handoff at a time")
-            }
-            // What the user does on the main display from now on is not the last action's.
+        val display = reserveHandOut(task)
+        try {
+            // Main-display activity from the handoff onwards does not belong to the last action.
             display.spills.clear()
-            // The task moved and the packages that go with it are one answer of the helper, from
-            // one read of the task list; the windows are not read.
-            moves.handOut(display, task, kind)
+            val ticket =
+                moves.handOut(display, task, kind) {
+                    if (!connected(display) || display.releasing) {
+                        throw ScreenUnavailableException("the agent display went away before handoff")
+                    }
+                }
+            if (!connected(display) || display.releasing) {
+                throw IOException("the agent display went away while the app was handed out")
+            }
+            return ticket
+        } finally {
+            finishMove(task, display)
         }
     }
 
+    private suspend fun reserveHandOut(task: TaskId): HeldDisplay =
+        mutex.withLock {
+            val display = held.live(task, source)
+            if (moving != null || held.values.any { it.acceptsCalls && it.handed != null }) {
+                throw ScreenUnavailableException("another app is with the user; one handoff at a time")
+            }
+            moving = display
+            display
+        }
+
     /**
-     * Takes [ticket]'s app back ([TaskMoves.bringBack]); a caller already cancelled moves nothing
-     * and keeps its ticket (a take-back cut off by the runtime goes through its own non-cancellable
-     * call). One cancelled once it holds the lock, while the move back waits for io included, moves
-     * nothing either, and the handoff is closed: the app stays with the user, its packages
-     * forgotten ([TaskMoves]; the runtime does not try a take-back that began again). Returns only
-     * while the helper that made the display is still the connected one: one that changed meanwhile
-     * took the display, and the app on it, with it, so where the app is is unknown (a plain
-     * [IOException], not a [ScreenUnavailableException]), and that helper, being retired, is not
-     * asked to mute the app's packages again. `display.gone` cannot tell yet: [follow] sets it
-     * under the lock this holds.
+     * A caller cancelled before reserving the move keeps its ticket. Cancellation after the
+     * reservation and before the move leaves the app with the user and closes the handoff.
+     * Once a move has been sent, its answer and audio cleanup settle even if the caller stops
+     * waiting for the run. Returns only while the original helper and display are still current.
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
-        return mutex.withLock {
+        val (display, token) = reserveTakeBack(ticket)
+        try {
+            moves.bringBack(display, token) { connected(display) }
+            if (!connected(display) || display.releasing) throw takeBackLost()
+            return ticket.from
+        } catch (unmoved: ScreenUnavailableException) {
+            throw if (connected(display)) unmoved else takeBackLost(unmoved)
+        } finally {
+            finishMove(ticket.task, display, closeHandoff = true)
+        }
+    }
+
+    private suspend fun reserveTakeBack(ticket: HandoffTicket): Pair<HeldDisplay, Int> =
+        mutex.withLock {
             val display = held.live(ticket.task, source)
             val token = ticket.token.toIntOrNull()
             if (token == null || token != display.handed || ticket.from != display.ref) {
                 throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
             }
-            val connected = { display.helper.isSameHelper(source.current()) }
-            // Handed until the move back is over: an app of it that shows on the main display
-            // meanwhile is still the handoff's (shownOnMain), and is muted again with the rest.
-            try {
-                moves.bringBack(display, token, connected)
-            } finally {
-                display.handed = null
+            if (moving != null) throw IOException("the app is already being moved; its place is unknown")
+            moving = display
+            display to token
+        }
+
+    private fun connected(display: HeldDisplay): Boolean =
+        !display.gone && display.helper.isSameHelper(source.current())
+
+    private fun takeBackLost(cause: IOException? = null) =
+        IOException("the agent display went away while the app was taken back", cause)
+
+    /** Releases the reservation even after cancellation. A retiring display keeps its capacity until cleanup ends. */
+    private suspend fun finishMove(
+        task: TaskId,
+        display: HeldDisplay,
+        closeHandoff: Boolean = false,
+    ) = withContext(NonCancellable) {
+        finishReservedMove(task, display, closeHandoff)
+    }
+
+    private suspend fun finishReservedMove(
+        task: TaskId,
+        display: HeldDisplay,
+        closeHandoff: Boolean,
+    ) {
+        val release =
+            mutex.withLock {
+                if (closeHandoff) display.handed = null
+                moving = null
+                display.releasing
             }
-            if (!connected()) {
-                throw IOException("the helper changed while the app was taken back; the agent display went with it")
+        try {
+            if (release) {
+                val left = withContext(io) { cleanDisplay(display) }
+                mutex.withLock { leftByRelease(display, left) }
             }
-            ticket.from
+        } finally {
+            val pending = mutex.withLock { display in lostMutesPending }
+            val lostMutes = if (pending) withContext(io) { display.maybeMuted() } else emptyList()
+            mutex.withLock {
+                if (lostMutesPending.remove(display) && source.current() == null) {
+                    leftMuted.value = leftMuted.value + lostMutes
+                }
+                if (release) held.remove(task, display)
+            }
+            if (release) changes.trySend(Unit)
         }
     }
 
@@ -343,7 +446,7 @@ internal class HelperSurfaces(
         task: TaskId,
         packageName: String,
     ) {
-        held[task]?.takeIf { !it.gone }?.mute(packageName)
+        displayOf(task)?.mute(packageName)
     }
 
     /**
@@ -352,7 +455,9 @@ internal class HelperSurfaces(
      * mutes the task's packages again.
      */
     fun shownOnMain(packageName: String) {
-        held.values.filter { !it.gone && it.handed == null }.forEach { it.forget(packageName) }
+        held.values
+            .filter { it.acceptsCalls && it !== moving && it.handed == null }
+            .forEach { it.forget(packageName) }
     }
 
     /**
@@ -367,10 +472,10 @@ internal class HelperSurfaces(
     }
 
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
-    fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { !it.gone }
+    fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { it.acceptsCalls }
 
     /** The tasks holding a display not released and not gone; the debug self-checks keep off them. */
-    val holders: Set<TaskId> get() = held.filterValues { !it.gone }.keys
+    val holders: Set<TaskId> get() = held.filterValues { it.acceptsCalls }.keys
 
     /** Follows one change; a failure other than cancellation is PROBE_FAILED naming its class. */
     @Suppress("TooGenericExceptionCaught") // Helper, system and vendor code may throw anything; following goes on.
@@ -385,17 +490,20 @@ internal class HelperSurfaces(
     }
 
     private suspend fun follow() {
-        val helper = source.current()
-        val host = device.accessibility.value
         mutex.withLock {
+            val helper = source.current()
+            val host = device.accessibility.value
             val gone = held.goneUnless(helper, lostTasks)
-            // A helper that starts restores whatever an earlier one left muted. Asked only while
-            // none is connected: a mute in flight on another thread holds its display's lock until
-            // the old helper answers, and a new helper is not to wait for that.
-            leftMuted.value = if (helper == null) leftMuted.value + gone.flatMap { it.maybeMuted() } else emptySet()
-            if (helper != null && !helper.isSameHelper(releasedBy)) {
-                releasedBy = null
-                releaseLeft.value = emptySet()
+            if (helper == null) {
+                // The move owns this display's audio bookkeeping until its last helper call returns.
+                val (pending, settled) = gone.partition { it === moving || it.releasing }
+                lostMutesPending += pending
+                leftMuted.value = leftMuted.value + settled.flatMap { it.maybeMuted() }
+            } else {
+                lastHelper = helper
+                lostMutesPending.clear()
+                leftMuted.value = emptySet()
+                releaseMutes.clearUnless(helper)
             }
             if (probeAgain && held.values.none { !it.gone }) {
                 probeAgain = false
@@ -492,7 +600,7 @@ private fun Map<TaskId, HeldDisplay>.goneUnless(
         display.gone = true
         display.frames.close()
         marked += display
-        lost.tryEmit(task)
+        if (!display.releasing) lost.tryEmit(task)
     }
     return marked
 }
@@ -502,9 +610,49 @@ private fun Map<TaskId, HeldDisplay>.live(
     task: TaskId,
     source: HelperSource,
 ): HeldDisplay {
-    val display = this[task] ?: throw ScreenUnavailableException("the task has no agent display")
+    val display =
+        this[task]?.takeUnless { it.releasing }
+            ?: throw ScreenUnavailableException("the task has no agent display")
     if (display.gone || !display.helper.isSameHelper(source.current())) {
         throw ScreenUnavailableException("the helper that made the agent display is gone")
     }
     return display
+}
+
+/** Release records are keyed to the helper whose mutes they describe. No device work under this lock. */
+private class ReleasedMutes {
+    private val lock = Any()
+    private val state = MutableStateFlow<Set<String>>(emptySet())
+    private var owner: HelperCore? = null
+    val packages: StateFlow<Set<String>> = state.asStateFlow()
+
+    fun add(
+        helper: HelperCore,
+        left: List<String>,
+    ) {
+        if (left.isEmpty()) return
+        synchronized(lock) {
+            val previous = if (helper.isSameHelper(owner)) state.value else emptySet()
+            owner = helper
+            state.value = previous + left
+        }
+    }
+
+    fun unmuted(
+        helper: HelperCore,
+        packageName: String,
+    ) {
+        synchronized(lock) {
+            if (helper.isSameHelper(owner)) state.value = state.value - packageName
+        }
+    }
+
+    fun clearUnless(helper: HelperCore) {
+        synchronized(lock) {
+            if (!helper.isSameHelper(owner)) {
+                owner = null
+                state.value = emptySet()
+            }
+        }
+    }
 }

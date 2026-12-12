@@ -33,7 +33,10 @@ import kotlinx.coroutines.withContext
 
 /** Where a task runs (phase1 §2.2), chosen once as it starts, before its session exists. */
 internal sealed interface SurfacePlan {
-    /** Gives back what the task holds; returns once done, also when the caller is cancelled. */
+    /**
+     * Gives back what the task holds, also when the caller is cancelled. A display in a handoff
+     * move is closed to new calls now and physically released after the move returns.
+     */
     suspend fun release()
 
     /**
@@ -53,7 +56,7 @@ internal sealed interface SurfacePlan {
         private val io: CoroutineDispatcher = Dispatchers.IO,
     ) : SurfacePlan {
         override suspend fun release() {
-            withContext(NonCancellable + io) { surfaces.release(task) }
+            withContext(NonCancellable + io) { surfaces.release(task, held) }
         }
 
         // A collector that comes as the display goes may see it gone and hear the loss too: once.
