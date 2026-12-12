@@ -329,4 +329,16 @@ class ActivityBindingTest {
                 screen.activities() to (verdictOf(screen, "允许") as? Verdict.Refuse)?.reason,
             )
         }
+
+    @Test
+    fun aNewerChangeOfAnotherPackageIsNotTakenThoughItsClassIsAnActivityOfThisOne() =
+        runTest {
+            dialogOverPage()
+            // Another package's change, newest, names a class this app's activity lookup takes as
+            // one of its own (both share a namespace); its window is gone from the display.
+            val shared = state("$APP.SharedActivity", 3, "com.example.other")
+            host.windowStates = listOf(shared, state(MAIN, 1), state(SECOND, 2))
+
+            assertEquals(SECOND to MAIN, port().snapshot().activities())
+        }
 }
