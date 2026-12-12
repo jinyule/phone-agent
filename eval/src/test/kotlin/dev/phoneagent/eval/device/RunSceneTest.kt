@@ -11,27 +11,47 @@ class RunSceneTest {
     private val adb = FakeAdb()
 
     @Test
-    fun `the app's own lines and a few system tags are kept, in order, and nothing else`() {
+    fun `the app's own lines and the system tags' lines about the app are kept, in order, and nothing else`() {
         val kept = appLogLines(LOG, setOf(APP))
-        assertEquals(listOf(OWN, CRASH, AM, OWN_LATER), kept)
+        assertEquals(listOf(OWN, CRASH, AM, AM_PID, OWN_LATER), kept)
+    }
+
+    @Test
+    fun `a system tag's line about another app, or naming the app or a pid only as part of more, is not kept`() {
+        val others =
+            listOf(
+                "START u0 {act=android.intent.action.VIEW dat=https://mail.example/inbox?id=42 cmp=com.other/.Main}",
+                "START u0 {cmp=com.other.dev.phoneagent/.Main}",
+                "START u0 {cmp=dev.phoneagentx/.Main}",
+                "Process 42420 exited due to signal 9",
+                "Process 14242 exited due to signal 9",
+            ).map { line(SYSTEM, "ActivityTaskManager", it) }
+        assertEquals(emptyList<String>(), appLogLines(others.joinToString("\n"), setOf(APP)))
+        val own = line(SYSTEM, "ActivityTaskManager", "START u0 {cmp=dev.phoneagent/.MainActivity}")
+        assertEquals(listOf(own), appLogLines(own, setOf(APP)))
+        val byTid = line(SYSTEM, "ActivityManager", "focus changed").replace("  ${SYSTEM + 1} ", "  $APP ")
+        assertEquals(emptyList<String>(), appLogLines(byTid, setOf(APP)), "the pid is looked for in the message")
     }
 
     @Test
     fun `the adb pairing service's lines are never kept, whatever process logged them`() {
-        val pairing = line(APP, "AdbDebuggingManager", "Pairing code: 482913")
+        val pairing = line(APP, "AdbDebuggingManager", "pairing started on port 37123")
         assertEquals(emptyList<String>(), appLogLines(pairing, setOf(APP)))
-        val system = line(SYSTEM, "AdbDebuggingManager", "starting pairing")
+        val system = line(SYSTEM, "AdbDebuggingManager", "starting pairing for dev.phoneagent")
         assertEquals(emptyList<String>(), appLogLines(system, setOf(APP)))
     }
 
     @Test
-    fun `a kept line that tells a pairing code is dropped`() {
-        val told = line(APP, "PhoneAgent", "the PAIRING code is 482913")
-        assertEquals(listOf(OWN), appLogLines(listOf(OWN, told).joinToString("\n"), setOf(APP)))
+    fun `a kept line that tells a pairing code is dropped, however it is written`() {
+        val told =
+            listOf("the PAIRING code is 482913", "updateUIPairCode: 482913", "pair_code=482913", "pairing-code 1")
+                .map { line(APP, "PhoneAgent", it) }
+        assertEquals(listOf(OWN), appLogLines((listOf(OWN) + told).joinToString("\n"), setOf(APP)))
+        assertTrue(tellsOfPairingCode("Pair Code"))
     }
 
     @Test
-    fun `without the app's process only the system tags are kept`() {
+    fun `without the app's process only the system tags' lines naming its package are kept`() {
         adb.answer(line(PidofApp), out("", exit = 1))
         adb.answer(line(LogcatRecent), LOG)
         assertEquals(listOf(CRASH, AM).joinToString("\n", postfix = "\n"), runScene(adb).logcat)
@@ -44,7 +64,7 @@ class RunSceneTest {
         adb.answer(line(Getprop("ro.boot.qemu")), "1\n")
         adb.answer(line(Screencap), AdbOutput(0, PNG, ""))
         val scene = runScene(adb)
-        assertEquals(listOf(OWN, CRASH, AM, OWN_LATER).joinToString("\n", postfix = "\n"), scene.logcat)
+        assertEquals(listOf(OWN, CRASH, AM, AM_PID, OWN_LATER).joinToString("\n", postfix = "\n"), scene.logcat)
         assertArrayEquals(PNG, scene.screen)
     }
 
@@ -68,6 +88,7 @@ class RunSceneTest {
     private companion object {
         const val APP = 4242
         const val SYSTEM = 777
+        const val EARLIER = 4100
         val PNG = byteArrayOf(-119, 80, 78, 71)
 
         fun line(
@@ -78,12 +99,23 @@ class RunSceneTest {
         ) = "12-11 03:10:00.123  $pid  ${pid + 1} $level $tag: $message"
 
         val OWN = line(APP, "PhoneAgentServer", "status from the shell: listening")
-        val CRASH = line(SYSTEM, "AndroidRuntime", "FATAL EXCEPTION: main", level = 'E')
-        val AM = line(SYSTEM, "ActivityManager", "Killing 4242:dev.phoneagent")
+        val CRASH = line(EARLIER, "AndroidRuntime", "Process: dev.phoneagent, PID: $EARLIER", level = 'E')
+        val AM = line(SYSTEM, "ActivityManager", "Killing $EARLIER:dev.phoneagent/u0a201 (adj 0): crash")
+        val AM_PID = line(SYSTEM, "ActivityManager", "Process $APP exited due to signal 9")
         val OTHER = line(SYSTEM, "WindowManager", "focus changed")
+        val OTHER_START = line(SYSTEM, "ActivityTaskManager", "START u0 {cmp=com.other/.Main} from uid 10123")
         val OWN_LATER = line(APP, "PhoneAgentLoop", "turn 1 ended")
         val LOG =
-            listOf("--------- beginning of main", OWN, OTHER, CRASH, AM, "not a log line", OWN_LATER)
-                .joinToString("\n", postfix = "\n")
+            listOf(
+                "--------- beginning of main",
+                OWN,
+                OTHER,
+                CRASH,
+                OTHER_START,
+                AM,
+                AM_PID,
+                "not a log line",
+                OWN_LATER,
+            ).joinToString("\n", postfix = "\n")
     }
 }

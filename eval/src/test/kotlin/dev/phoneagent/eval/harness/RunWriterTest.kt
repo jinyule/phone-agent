@@ -99,6 +99,17 @@ class RunWriterTest {
     }
 
     @Test
+    fun `a scene whose log lines tell of a pairing code, as written, is deleted and stops the batch`() {
+        val writer = RunWriter.create(runs, RUN_ID, redaction)
+        val dir = writer.runDir("t", RunMode.A, 1)
+        val scene = RunScene("updateUIPairCode: 482913\n", byteArrayOf(1, 2))
+        val told = assertThrows<HarnessException> { writer.scene(dir, scene) }
+        assertEquals("$LOGCAT in $dir tells of a pairing code; deleted", told.message)
+        assertFalse(dir.resolve(LOGCAT).exists())
+        assertFalse(dir.resolve(FINAL_SCREEN).exists())
+    }
+
+    @Test
     fun `the harness log is appended to, redacted, and refuses a credential's shape`() {
         val writer = RunWriter.create(runs, RUN_ID, redaction)
         writer.log("adb shell content write (${KEY.length} chars)")

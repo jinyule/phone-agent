@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.harness
 
 import dev.phoneagent.eval.device.RunScene
+import dev.phoneagent.eval.device.tellsOfPairingCode
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
@@ -103,12 +104,23 @@ internal class RunWriter private constructor(
         lines: ByteArray,
     ): Unit = written.text(dir.resolve(MCP_AUDIT), lines.decodeToString())
 
-    /** Writes [scene] into [dir]: its log lines as [LOGCAT], and its screen, when it has one, as [FINAL_SCREEN]. */
+    /**
+     * Writes [scene] into [dir]: its log lines as [LOGCAT], and its screen, when it has one, as
+     * [FINAL_SCREEN]. The log lines as written are scanned for a pairing code once more; a file that
+     * tells of one is deleted and is a [HarnessException].
+     */
     fun scene(
         dir: Path,
         scene: RunScene,
     ) {
-        written.text(dir.resolve(LOGCAT), scene.logcat)
+        val logcat = dir.resolve(LOGCAT)
+        written.text(logcat, scene.logcat)
+        var onDisk = ""
+        io(logcat, "read") { onDisk = Files.readString(logcat) }
+        if (tellsOfPairingCode(onDisk)) {
+            io(logcat, "delete") { Files.delete(logcat) }
+            throw HarnessException("$LOGCAT in $dir tells of a pairing code; deleted")
+        }
         scene.screen?.let { written.bytes(dir.resolve(FINAL_SCREEN), it) }
     }
 
