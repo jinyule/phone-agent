@@ -93,13 +93,6 @@ internal class SealedFileKeyStore(
     /** Makes the [AtomicFile] of [file]; tests make it fail. */
     private val atomicFile: (File) -> AtomicFile = ::AtomicFile,
 ) : AsideKeyStore {
-    constructor(
-        file: File,
-        wrap: KeyWrap,
-        sync: (out: FileOutputStream) -> Unit = { it.fd.sync() },
-        atomicFile: (File) -> AtomicFile = ::AtomicFile,
-    ) : this(lazyOf(file), wrap, sync, atomicFile)
-
     private val file by file
 
     override fun read(): ByteArray? = readOrNull()?.let(::unseal)

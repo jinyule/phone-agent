@@ -61,7 +61,7 @@ class BuiltinAdbPairTest {
 
     private fun adb(): BuiltinAdb =
         BuiltinAdb(
-            store = SealedFileKeyStore(file, wrap),
+            store = SealedFileKeyStore(lazyOf(file), wrap),
             record = AdbPairingRecord(prefs),
             finder = AdbServiceFinder { _, _ -> emptyList() },
             identityName = "test",
