@@ -38,6 +38,9 @@ private const val READS_PER_NODE = 10
 /** The total comparison budget scales with the number of nodes in a read. */
 private const val COMPARISONS_PER_NODE = 8
 
+/** Hashed lookups hash each key a fixed number of times, so hashes scale with the nodes in a read too. */
+private const val HASHES_PER_NODE = 40
+
 /** The alike-node index compares unlabelled ancestors to a shared representative. */
 private const val COMPARISONS_PER_IDENTITY = 3 * ScreenReader.MAX_DEPTH
 
@@ -55,7 +58,10 @@ private class CountingList<T>(
     override fun get(index: Int): T = list[index].also { reads[index]++ }
 }
 
-/** Counts key comparisons, including ones made after copying the list that supplied the keys. */
+/**
+ * Counts key comparisons and key hashes, including ones made after copying the list that supplied
+ * the keys: a scan that tells keys apart by their hashes first compares few of them.
+ */
 @Implements(value = ElementIdentity::class, isInAndroidSdk = false)
 internal class CountingIdentityShadow {
     @Suppress("VarCouldBeVal") // Robolectric sets it.
@@ -75,14 +81,24 @@ internal class CountingIdentityShadow {
         )
     }
 
+    @Implementation(methodName = "hashCode")
+    fun hash(): Int {
+        hashes++
+        return Shadow.directlyOn(identity, ElementIdentity::class.java, "hashCode")
+    }
+
     companion object {
         private val byIdentity = IdentityHashMap<ElementIdentity, Int>()
 
         var comparisons: Int = 0
             private set
 
+        var hashes: Int = 0
+            private set
+
         fun reset() {
             comparisons = 0
+            hashes = 0
             byIdentity.clear()
         }
 
@@ -498,11 +514,13 @@ class LeftOutAncestorTest {
                 val reason = if (deepest in paired) null else StaleReasons.of(deepest, tree, fresh, paired)
                 assertEquals(top, expected, reason)
                 val comparisons = CountingIdentityShadow.comparisons
+                val hashes = CountingIdentityShadow.hashes
                 val mostCompared = CountingIdentityShadow.mostCompared()
                 assertTrue(
                     "$top identity comparisons: $comparisons",
                     comparisons in 1..planned.size * COMPARISONS_PER_NODE,
                 )
+                assertTrue("$top identity hashes: $hashes", hashes in 1..planned.size * HASHES_PER_NODE)
                 assertTrue(
                     "$top compared the most-checked node $mostCompared times",
                     mostCompared <= COMPARISONS_PER_IDENTITY,
