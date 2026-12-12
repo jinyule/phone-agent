@@ -22,6 +22,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+private const val WAIT_S = 20L
+
+/** The static field behind `BuiltinAdb.of`. */
+private const val CLIENT = "instance"
 
 /** Exercises cold app storage under the main thread policy before the process has started its helper. */
 @RunWith(RobolectricTestRunner::class)
@@ -39,8 +46,24 @@ class PhoneAgentStartupStrictModeTest {
             ClassParameter.from(Context::class.java, storage),
         )
 
-        val violation = diskViolation(reads = true, writes = true, action = starting::onCreate)
+        // An earlier test class in this sandbox may have made the process-wide client and loaded its
+        // preferences already: the start would then open no storage, on whichever thread it ran.
+        val earlier = ReflectionHelpers.getStaticField<BuiltinAdb?>(BuiltinAdb::class.java, CLIENT)
+        ReflectionHelpers.setStaticField(BuiltinAdb::class.java, CLIENT, null)
+        val violation: Throwable?
+        val started: Boolean
+        try {
+            violation = diskViolation(reads = true, writes = true, action = starting::onCreate)
+            started = storage.preferencesOpened.await(WAIT_S, TimeUnit.SECONDS)
+        } finally {
+            // The start has made its client by now, over this test's storage; later tests get back
+            // the one they had. The client's lock keeps a client still being made from following.
+            synchronized(BuiltinAdb.Companion) {
+                ReflectionHelpers.setStaticField(BuiltinAdb::class.java, CLIENT, earlier)
+            }
+        }
         assertNull("main-thread I/O in Application.onCreate", violation)
+        assertTrue("the start read the pairing record through this test's storage", started)
     }
 
     @Test
@@ -58,6 +81,18 @@ class PhoneAgentStartupStrictModeTest {
     fun thePolicyDetectsAFrameworkDirectoryWrite() {
         val control = File(app.cacheDir, "strictmode-control").path
         assertTrue(diskViolation(writes = true) { Os.mkdir(control, OsConstants.S_IRWXU) } is DiskWriteViolation)
+    }
+
+    @Test
+    fun thePolicyDetectsOpeningPreferencesThroughTheCheckedStorage() {
+        val read = diskViolation(reads = true) { storage.getSharedPreferences("control", Context.MODE_PRIVATE) }
+        assertTrue("$read", read is DiskReadViolation)
+    }
+
+    @Test
+    fun thePolicyDetectsTakingTheNoBackupDirectoryThroughTheCheckedStorage() {
+        val write = diskViolation(writes = true) { storage.noBackupFilesDir }
+        assertTrue("$write", write is DiskWriteViolation)
     }
 
     /** Starts with a cold client even when Robolectric reuses the app's loaded classes. */
@@ -95,6 +130,9 @@ class PhoneAgentStartupStrictModeTest {
     private class StorageChecks(
         base: Context,
     ) : ContextWrapper(base) {
+        /** Released once preferences were asked for, on any thread. */
+        val preferencesOpened = CountDownLatch(1)
+
         override fun getApplicationContext(): Context = this
 
         override fun getNoBackupFilesDir(): File {
@@ -106,6 +144,7 @@ class PhoneAgentStartupStrictModeTest {
             name: String,
             mode: Int,
         ): SharedPreferences {
+            preferencesOpened.countDown()
             ReflectionHelpers.callStaticMethod<Unit>(StrictMode::class.java, "noteDiskRead")
             return super.getSharedPreferences(name, mode)
         }
