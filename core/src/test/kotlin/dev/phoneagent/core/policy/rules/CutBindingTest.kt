@@ -272,6 +272,14 @@ class CutBindingTest {
     }
 
     @Test
+    fun `on a screen not read well, the field typed into by ref is the draft field, focused or not`() {
+        val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        val page = unfocused(emptySet()).copy(quality = TreeQuality.SPARSE)
+        assertEquals(Verdict.Allow, unasked(page, typing))
+        assertEquals(Verdict.Allow, atExecution(typing, autonomous(page), again(page, "s2")))
+    }
+
+    @Test
     fun `typing with a submit into a field of a window read in part cannot be bound`() {
         val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
         val page = { partial: Set<Int>, id: String -> windowed(chat("", id), partial) }
