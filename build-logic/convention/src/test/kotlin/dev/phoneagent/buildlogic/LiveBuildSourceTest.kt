@@ -104,7 +104,9 @@ class LiveBuildSourceTest {
     fun createClone() {
         repo.mkdirs()
         git("init", "-q")
-        write("settings.gradle", "rootProject.name = 'live-build'\ninclude 'core'\n")
+        write(SETTINGS, "rootProject.name = \"live-build\"\ninclude(\"core\")\n")
+        write(ROOT_BUILD, "// The root build script.\n")
+        write(VERSIONS, "[versions]\nkotlin = \"2.0.0\"\n")
         write(".gitignore", ".gradle/\nbuild/\ncore/build/\n*.ignored\n")
         write(
             "core/build.gradle",
@@ -127,6 +129,8 @@ class LiveBuildSourceTest {
         write("docs/design/d.md", "d\n")
         write(APP_GRADLE, "android { defaultConfig { applicationId = \"dev.phoneagent\" } }\n")
         write(CONVENTIONS, "class AndroidApplicationConventionPlugin\n")
+        write(QUALITY, "class QualityConventionPlugin\n")
+        write(LIBRARY_GRADLE, "plugins { id(\"phoneagent.android.library\") }\n")
         write(STRINGS, strings("PhoneAgent", "PhoneAgent screen control"))
         write(ZH_STRINGS, strings("PhoneAgent", "PhoneAgent 屏幕控制"))
         write(APP_TASKS, "private val NAME_LOCALES = listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)\n")
@@ -188,6 +192,12 @@ class LiveBuildSourceTest {
             listOf(
                 "the package" to { write(APP_GRADLE, "android { defaultConfig { applicationId = \"dev.x\" } }\n") },
                 "how the application plugin is applied" to { write(CONVENTIONS, "class Changed\n") },
+                "another convention plugin" to { write(QUALITY, "class Changed\n") },
+                "the root build script" to { write(ROOT_BUILD, "// Changed.\n") },
+                "the settings" to { write(SETTINGS, "rootProject.name = \"live-build\"\ninclude(\"core\")\n// x\n") },
+                "the dependencies' versions" to { write(VERSIONS, "[versions]\nkotlin = \"2.1.0\"\n") },
+                "a library's build file" to { write(LIBRARY_GRADLE, "plugins { id(\"changed\") }\n") },
+                "names a library gives" to { write(LIBRARY_STRINGS, strings("A", "B")) },
                 "the English names" to { write(STRINGS, strings("PhoneAgent", "Changed")) },
                 "the Chinese names" to { write(ZH_STRINGS, strings("改了", "PhoneAgent 屏幕控制")) },
                 "a language more" to { write("app/src/main/res/values-fr/strings.xml", strings("A", "B")) },
@@ -362,7 +372,14 @@ class LiveBuildSourceTest {
         val BUILD_ARGUMENTS = listOf("liveCommit", "liveCoreChanges", "liveOwnersChanges")
 
         const val APP_GRADLE = "app/build.gradle.kts"
-        const val CONVENTIONS = "build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic/AndroidConventions.kt"
+        const val PLUGINS = "build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic"
+        const val CONVENTIONS = "$PLUGINS/AndroidConventions.kt"
+        const val QUALITY = "$PLUGINS/QualityConventionPlugin.kt"
+        const val SETTINGS = "settings.gradle.kts"
+        const val ROOT_BUILD = "build.gradle.kts"
+        const val VERSIONS = "gradle/libs.versions.toml"
+        const val LIBRARY_GRADLE = "privileged/build.gradle.kts"
+        const val LIBRARY_STRINGS = "privileged/src/main/res/values-en/strings.xml"
         const val STRINGS = "app/src/main/res/values/strings.xml"
         const val ZH_STRINGS = "app/src/main/res/values-zh-rCN/strings.xml"
         const val APP_TASKS = "app/src/main/kotlin/dev/phoneagent/app/task/AppTasks.kt"

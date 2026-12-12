@@ -132,17 +132,29 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
 
         /**
          * The files the phone's own packages and labels come from (`productConfig` in `:app`), from
-         * the top of the clone: the package (`applicationId`) and how the application plugin is
-         * applied, which a suffix would change; the resources of every source set's `values*`
-         * directories, where the app's names and their translations are; the code that picks the
-         * names and their languages; and the constants `:core`'s tests take for them, which the
-         * app's tests pin to that code. Whole files: a change to any text in them counts.
+         * the top of the clone: the package (`applicationId`) and whatever else may set or suffix
+         * it: the app's build file, the root build and settings scripts, every convention plugin,
+         * and the build file of the Android library the app depends on (`:privileged`); the
+         * resources of every module's source sets' `values*` directories, where the app's names and
+         * their translations are and where a library's resources of the same name would win over
+         * them; the versions of the dependencies, whose resources merge into the app's too; the code
+         * that picks the names and their languages; and the constants `:core`'s tests take for
+         * them, which the app's tests pin to that code, in the debug and the release variant. Whole
+         * files: a change to any text in them counts.
+         *
+         * It holds for an APK built from a clean checkout of a commit the app's tests passed on.
+         * Not compared: what an APK built from a working tree with changes was built from, and what
+         * git is told not to see (assume-unchanged, skip-worktree, ignored files).
          */
         private val OWNERS: List<String> =
             listOf(
                 ":(top,literal)app/build.gradle.kts",
-                ":(top,literal)build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic/AndroidConventions.kt",
-                ":(top,glob)app/src/*/res/values*/**",
+                ":(top,literal)build.gradle.kts",
+                ":(top,literal)settings.gradle.kts",
+                ":(top,glob)build-logic/convention/src/main/**",
+                ":(top,literal)privileged/build.gradle.kts",
+                ":(top,glob)*/src/*/res/values*/**",
+                ":(top,literal)gradle/libs.versions.toml",
                 ":(top,literal)app/src/main/kotlin/dev/phoneagent/app/task/AppTasks.kt",
                 ":(top,literal)core/src/testFixtures/kotlin/dev/phoneagent/core/testing/ProductOwners.kt",
             )
