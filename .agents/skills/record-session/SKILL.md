@@ -68,7 +68,7 @@ prompt-surface 金样和 loop 金样用上面同一条 `cp -R` 接受，会话 f
 
 ## 4. 隐私审查（每次 record 之后，提交之前）
 
-- 打开 `core/build/session-record/<scenario>/privacy-checklist.md`，逐项确认截图和用户图片、屏幕文字、用户输入和回答、App 列表、App 版本和 ROM build、设备抛出的异常消息都来自测试账号。最前面一节是被扣下的屏（`screen/judged` WITHHELD，标着"没给模型看过"）：live 导入遇到它就拒了（第 2 节），所以只有 authored 场景会列出来，那是合成数据，模型没看到，但文字照样在 fixture 里，一样要看；标着"suspected number"的项（像卡号、手机号）要逐个看；看一遍 `blobs/` 里的每张图。
+- 打开 `core/build/session-record/<scenario>/privacy-checklist.md`，逐项确认截图和用户图片、屏幕文字、用户输入和回答、App 列表、App 版本和 ROM build、设备抛出的异常消息都来自测试账号。最前面一节是被扣下的屏（`screen/judged` WITHHELD，标着"没给模型看过"）：live 导入遇到它就拒了（第 2 节），所以只有 authored 场景会列出来，那是合成数据，模型没看到，但文字照样在 fixture 里，一样要看；第二节是没人判过的屏（日志里没有它的 `screen/judged`，标着"模型没看过"）：runtime 自己读的屏，比如批准后复核读的那一屏（常常是付款页）、转交或恢复以后读的屏、动作前端口读来重判的那一屏（`policy/rejudged`）、判定前被打断的读屏。live 导入照样收下这些屏，每一项带着保存它的那条记录的 seq、屏号和记录类型，要按 seq 回到暂存的 `session.jsonl` 里逐个看；标着"suspected number"的项（像卡号、手机号）要逐个看；看一遍 `blobs/` 里的每张图。
 - 录制先把 fixture 写到 `core/build/session-record/<scenario>/fixture/`，用 gitleaks 扫这份暂存，扫描干净才搬进 `src`。扫出东西录制就失败，信息里有规则、文件和行（密钥是 REDACTED），`src` 里的 fixture 不动，暂存那份留着看。gitleaks 自己出错（配置读不了、超时）时录制也失败、`src` 不动，信息写的是 "gitleaks failed"、fixture 没扫过，不是"有泄漏"。本机没装 gitleaks 时，只有 authored 且没有密钥的来源会搬进 `src`（测试输出里有警告，清单写"gitleaks 未扫描"：本机装上 gitleaks 再扫一次，或者在 PR 里写明）；live 来源或带 `secrets` 的来源直接失败。
 - 清单里 `{{credential:n}}` 有命中，说明 key 进了日志：先查清楚是怎么进去的。live 来源更严：key 在 `live.json` 或手机日志里就不导入，录出来的 fixture 里有命中、或者暂存 fixture 的任何文本文件里有 key（原样、转义一层、转义两层），也不装进 `src`。只认这三种写法，大小写不同或者拆成几段的 key 查不到。`blobs/` 里每个文件的字节也按这三种写法查（命中只报第几个附件）；图片的画面查不了，要按清单一张张看，导入时已经核对过每个附件都是日志声明的图片。
 - 任何模式装载 fixture 时，出现 `sk-`、JWT、`Bearer` 形状的文字都会失败。不要为了过检查去改写这类文字：它本来就不该在 fixture 里。
