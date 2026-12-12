@@ -328,6 +328,7 @@ class ListRowBindingTest {
                 val c = of("丙")
                 assertEquals("$detail", listOf(2, 2, 1, 1, 1), listOf(one, two, a, b, c).map { it.size })
                 assertEquals("$detail", emptyList<Any>(), of("标题"))
+                assertEquals("$detail", read.elements.map { it.ref }.filter { it in lists }, lists.keys.toList())
                 // One outer list; 子一, 子二 and 甲 in its first row, 乙 and 丙 in rows of their own.
                 assertEquals("$detail", setOf(a[0].list), setOf(one[0].list, two[0].list, b[0].list, c[0].list))
                 assertEquals("$detail", listOf(a[0].row, a[0].row), listOf(one[0].row, two[0].row))

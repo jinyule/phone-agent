@@ -268,16 +268,17 @@ internal class TreeRead(
 
     /**
      * For each element [detail] shows that is in a list, by its ref of [refs] (as [project] gives
-     * them), the lists it is in, outermost first, each with its row ([ListRow]): walked nodes whose
-     * role is [ElementRole.LIST], shown or not, and their children it is in, numbered by their
-     * index in [nodes].
+     * them), in reading order, the lists it is in, outermost first, each with its row ([ListRow]):
+     * walked nodes whose role is [ElementRole.LIST], shown or not, and their children it is in,
+     * numbered by their index in [nodes].
      */
     fun lists(
         refs: List<ElementRef>,
         detail: SnapshotDetail,
     ): Map<ElementRef, List<ListRow>> {
         val shown = shown(detail)
-        val lists = HashMap<ElementRef, List<ListRow>>()
+        // In reading order, as the elements are: a log reads, and two logs compare, as the screen.
+        val lists = LinkedHashMap<ElementRef, List<ListRow>>()
         nodes.forEachIndexed { at, node ->
             val element = node.element?.takeIf { shown[it] } ?: return@forEachIndexed
             val rows = ArrayList<ListRow>()
