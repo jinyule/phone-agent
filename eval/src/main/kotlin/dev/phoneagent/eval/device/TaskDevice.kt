@@ -62,18 +62,33 @@ internal class TaskDevice(
      * Puts the device back as the batch's preparation left it, whose tracked settings are
      * [baseline] (design §5.5): stops the task's apps, deletes the test contacts and the files in
      * [EVAL_FILES_DIR], sets back each tracked setting that differs, clears the clock and contacts
-     * apps, and goes home. [resetProblems] then checks it worked.
+     * apps, and goes home. Each step runs whether the ones before it failed or not, so a setup
+     * that failed halfway, or a device that could not be read after the run, is still put back as
+     * far as it goes; returns the steps that failed, one line each. [resetProblems] then checks it
+     * worked.
      */
-    fun reset(baseline: Map<SettingKey, String?>) {
-        for (pkg in apps.packages) adb.ok(ForceStop(pkg, apps))
-        contacts.deleteTests()
-        for (name in fileNames(adb.run(Ls))) adb.ok(Rm(name))
-        val now = trackedSettings(adb)
-        for ((key, value) in baseline) {
-            if (now[key] != value) adb.ok(if (value == null) SettingsDelete(key) else SettingsPut(key, value))
+    fun reset(baseline: Map<SettingKey, String?>): List<String> {
+        val failed = mutableListOf<String>()
+
+        fun attempt(
+            what: String,
+            step: () -> Unit,
+        ) {
+            deviceFailure(step)?.let { failed += "$what: $it" }
         }
-        for (pkg in apps.cleared) adb.ok(PmClear(pkg, apps))
-        home()
+        for (pkg in apps.packages) attempt("stopping $pkg") { adb.ok(ForceStop(pkg, apps)) }
+        attempt("deleting the test contacts") { contacts.deleteTests() }
+        attempt("deleting the files in $EVAL_FILES_DIR") { for (name in fileNames(adb.run(Ls))) adb.ok(Rm(name)) }
+        for ((key, value) in baseline) {
+            attempt("setting back $key") {
+                if (settingValue(adb.text(SettingsGet(key))) != value) {
+                    adb.ok(if (value == null) SettingsDelete(key) else SettingsPut(key, value))
+                }
+            }
+        }
+        for (pkg in apps.cleared) attempt("clearing $pkg") { adb.ok(PmClear(pkg, apps)) }
+        attempt("going home") { home() }
+        return failed
     }
 
     /**

@@ -9,11 +9,14 @@ import dev.phoneagent.eval.device.DumpsysAccessibility
 import dev.phoneagent.eval.device.DumpsysWindowFocus
 import dev.phoneagent.eval.device.FakeAdb
 import dev.phoneagent.eval.device.Getprop
+import dev.phoneagent.eval.device.Key
+import dev.phoneagent.eval.device.KeyEvent
 import dev.phoneagent.eval.device.LogcatRecent
 import dev.phoneagent.eval.device.PidofApp
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Screencap
 import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.SettingsPut
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.appsTask
 import dev.phoneagent.eval.device.line
@@ -25,6 +28,8 @@ import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.SettingStep
+import dev.phoneagent.eval.task.StepChoice
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import dev.phoneagent.eval.task.Task
@@ -215,6 +220,62 @@ class LiveBatchTest {
     }
 
     @Test
+    fun `a setup that changed the device and then failed is reset before the batch stops`() {
+        ready()
+        var font = ""
+        adb.state(line(SettingsGet(FONT))) { out("$font\n") }
+        adb.effect(line(SettingsPut(FONT, "1.3"))) { font = "1.3" }
+        adb.effect(line(SettingsPut(FONT, ""))) { font = "" }
+        val failing = SettingsPut(TIMEOUT, "60000")
+        adb.answer(line(failing), out("", exit = 1, stderr = "boom"))
+        val setup = listOf(SettingStep(FONT.ns, FONT.key, "1.3"), SettingStep(TIMEOUT.ns, TIMEOUT.key, "60000"))
+        val half = task("a").copy(setup = setup.map { StepChoice(setting = it) })
+        val (batch, writer) = batch()
+        val end = runBlocking { batch.run(listOf(PlannedRun(half, RunMode.B, 1)), mapOf(RunMode.B to runner()), FREE) }
+        assertEquals("a could not be set up: ${failing.line} exited 1: boom", end.stop)
+        val after = adb.lines.drop(adb.lines.indexOf(line(failing)) + 1)
+        assertTrue(line(SettingsPut(FONT, "")) in after, adb.lines.toString())
+        assertEquals("", font)
+        val dir = writer.root.resolve("a/b-1")
+        val record = RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText())
+        assertEquals(HarnessInvalid(HarnessError.SETUP_FAILED, "${failing.line} exited 1: boom"), record.harnessInvalid)
+        assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test
+    fun `a setup that failed says what the reset after it left`() {
+        ready()
+        val failing = SettingsPut(TIMEOUT, "60000")
+        adb.answer(line(failing), out("", exit = 1, stderr = "boom"))
+        adb.answer(line(SettingsPut(FONT, "1.0")), out("", exit = 1, stderr = "stuck"))
+        val half = task("a").copy(setup = listOf(StepChoice(setting = SettingStep(TIMEOUT.ns, TIMEOUT.key, "60000"))))
+        val (batch, _) = batch(BASELINE + (FONT to "1.0"))
+        val end = runBlocking { batch.run(listOf(PlannedRun(half, RunMode.B, 1)), mapOf(RunMode.B to runner()), FREE) }
+        val left = "setting back $FONT: ${SettingsPut(FONT, "1.0").line} exited 1: stuck; $FONT is , not 1.0"
+        assertEquals("a could not be set up: ${failing.line} exited 1: boom; the reset left: $left", end.stop)
+    }
+
+    @Test
+    fun `a device that cannot be read after the run is still reset, each step whatever the one before did`() {
+        ready()
+        adb.answer(RAW_QUERY, out("", exit = 1, stderr = "error: device offline"))
+        val (batch, writer) = batch()
+        val run = PlannedRun(appsTask("browser", "clock").copy(id = "a"), RunMode.B, 1)
+        val end = runBlocking { batch.run(listOf(run), mapOf(RunMode.B to runner()), FREE) }
+        val dir = writer.root.resolve("a/b-1")
+        val detail = RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()).harnessInvalid?.detail
+        val offline = "adb $RAW_QUERY exited 1: error: device offline"
+        val expected =
+            "the device after the run could not be read: $offline; the reset left: deleting the test contacts: " +
+                "$offline; checking the reset: $offline"
+        assertEquals(expected, detail)
+        assertEquals("after a, $expected", end.stop)
+        val clock = TEST_DEVICE.packageOf("clock")
+        assertTrue(adb.lines.any { "'pm' 'clear' '$clock'" in it }, adb.lines.toString())
+        assertTrue(line(KeyEvent(Key.HOME)) in adb.lines, adb.lines.toString())
+    }
+
+    @Test
     fun `a runner that loses the phone makes the run not count and stops the batch`() {
         val failures =
             listOf(
@@ -308,6 +369,7 @@ class LiveBatchTest {
         const val LIMIT = 10
         const val APP_LINE = "12-11 03:10:00.123  4242  4243 I PhoneAgent: turn 1 ended"
         val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
+        val TIMEOUT = SettingKey(Namespace.SYSTEM, "screen_off_timeout")
         val BASELINE: Map<SettingKey, String?> = TRACKED_SETTINGS.associateWith { "" }
         val ANIMATIONS =
             listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")

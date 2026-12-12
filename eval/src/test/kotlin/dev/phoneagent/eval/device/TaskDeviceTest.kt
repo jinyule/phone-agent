@@ -21,6 +21,7 @@ import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.task.WebPage
 import dev.phoneagent.eval.task.WebStep
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
@@ -114,18 +115,55 @@ class TaskDeviceTest {
         adb.answer(RAW_QUERY, "Row: 0 _id=14, display_name=测试-李四\n")
         adb.answer(line(Ls), "临时-1.txt\nsub dir\n")
         adb.answer(FOCUS, LAUNCHER_FOCUS)
-        device(task()).reset(baseline)
-        val gets = TRACKED_SETTINGS.map { line(SettingsGet(it)) }
+        assertEquals(emptyList<String>(), device(task()).reset(baseline))
+        val settings =
+            TRACKED_SETTINGS.flatMap { key ->
+                listOf(line(SettingsGet(key))) +
+                    when (key) {
+                        TIMEOUT -> listOf(sh("settings", "put", "system", "screen_off_timeout", "60000"))
+                        FONT -> listOf(sh("settings", "delete", "system", "font_scale"))
+                        else -> emptyList()
+                    }
+            }
         assertEquals(
             listOf(CLOCK_PKG, BROWSER_PKG, CONTACTS_PKG).map { sh("am", "force-stop", it) } +
                 listOf(RAW_QUERY, line(ContentDelete(ContentUri.RAW_CONTACTS, listOf(Equals(Column.ID, "14"))))) +
                 listOf(line(Ls), line(Rm("临时-1.txt")), line(Rm("sub dir"))) +
-                gets +
-                sh("settings", "put", "system", "screen_off_timeout", "60000") +
-                sh("settings", "delete", "system", "font_scale") +
+                settings +
                 listOf(sh("pm", "clear", CLOCK_PKG), sh("pm", "clear", CONTACTS_PKG), HOME, FOCUS),
             adb.lines,
         )
+    }
+
+    @Test
+    fun `a reset step that fails is named and the steps after it still run`() {
+        val baseline = ones() + (FONT to null)
+        adb.settings(baseline + (FONT to "1.3"))
+        adb.answer(sh("am", "force-stop", CLOCK_PKG), out("", exit = 1, stderr = "no"))
+        adb.answer(RAW_QUERY, out("", exit = 1, stderr = "offline"))
+        adb.answer(line(Ls), out("", exit = 1, stderr = "offline"))
+        adb.state(line(SettingsGet(TIMEOUT))) { out("", exit = 1, stderr = "offline") }
+        adb.answer(FOCUS, OTHER_FOCUS)
+        val failed = device(task()).reset(baseline)
+        assertEquals(
+            listOf(
+                "stopping $CLOCK_PKG: adb ${sh("am", "force-stop", CLOCK_PKG)} exited 1: no",
+                "deleting the test contacts: adb $RAW_QUERY exited 1: offline",
+                "deleting the files in /sdcard/Download/eval: ls /sdcard/Download/eval exited 1: offline",
+                "setting back $TIMEOUT: adb ${line(SettingsGet(TIMEOUT))} exited 1: offline",
+                "going home: the launcher ${TEST_DEVICE.launcher} did not get the focus after going home",
+            ),
+            failed,
+        )
+        val after =
+            listOf(
+                sh("am", "force-stop", BROWSER_PKG),
+                sh("settings", "delete", "system", "font_scale"),
+                sh("pm", "clear", CLOCK_PKG),
+                sh("pm", "clear", CONTACTS_PKG),
+                HOME,
+            )
+        assertTrue(after.all { it in adb.lines }, adb.lines.toString())
     }
 
     @Test
