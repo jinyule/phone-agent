@@ -56,7 +56,8 @@ import dev.phoneagent.core.ports.ConfirmCard
  * its model failures do not say to send a message to continue, also while the next message is on
  * its way: for a task the computer opened the composer's hint says that a command starts a new
  * task; once the task's agent display is lost the problem of the loss says so, and stays shown above
- * another problem shown after it ([shownProblems]) until the next message is sent.
+ * another problem shown after it ([shownProblems]) until a new task starts, but for while the next
+ * message is on its way.
  */
 @Composable
 internal fun ChatScreen(

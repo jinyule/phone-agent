@@ -98,10 +98,14 @@ internal fun problemText(problem: TaskProblem): Int =
 /**
  * The problems the chat shows of [view], oldest first: its problem, after the loss of the task's
  * agent display when another problem came since ([TaskView.displayLost]). The loss's says that the
- * next message starts a new task, which holds whatever problem comes after it.
+ * next message starts a new task, which holds whatever problem comes after it, until a new task is
+ * started. So it is shown with no problem too, unless a message is on its way ([TaskView.queued]:
+ * sending clears the problem, and that message starts the new task); a stop that drops the message
+ * brings it back.
  */
 internal fun shownProblems(view: TaskView): List<TaskProblem> {
-    val problem = view.problem ?: return emptyList()
+    val problem =
+        view.problem ?: return listOfNotNull(TaskProblem.DISPLAY_LOST.takeIf { view.displayLost && view.queued == 0 })
     return if (view.displayLost && problem != TaskProblem.DISPLAY_LOST) {
         listOf(TaskProblem.DISPLAY_LOST, problem)
     } else {
