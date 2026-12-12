@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -128,7 +129,7 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.RUNNING, steps = 1))
             tools.next(stopped(steps = 1))
             tools.next(stopped(steps = 1))
-            assertEquals(HarnessStop.WALL_CLOCK, runner.run(task).stop)
+            assertEquals(HarnessStop.WALL_CLOCK, waitedOnly().stop)
             assertEquals(
                 listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 1000", CANCEL, STATUS),
                 tools.calls,
@@ -144,7 +145,7 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.RUNNING, steps = 1))
             tools.next(report(TaskReport.State.DONE, steps = 1))
             tools.next(report(TaskReport.State.DONE, steps = 1))
-            assertEquals(null, runner.run(task).stop)
+            assertEquals(null, waitedOnly().stop)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 1000", STATUS), tools.calls)
         }
 
@@ -159,6 +160,18 @@ class PhoneRunTest {
     fun `a task needs a request left`() {
         assertThrows<IllegalArgumentException> { task.copy(requests = 0) }
     }
+
+    /**
+     * [runner]'s run of [task], the cell failing (not erroring) when the run asks the phone for a
+     * wait it refuses, as [FakeTaskTools.await] does.
+     */
+    private suspend fun waitedOnly() =
+        try {
+            runner.run(task)
+        } catch (refused: IllegalArgumentException) {
+            // A wait outside what the phone takes: the batch would have ended here, so the cell fails.
+            fail("the run asked the phone for a wait it refuses: ${refused.message}")
+        }
 
     private fun report(
         state: TaskReport.State,
