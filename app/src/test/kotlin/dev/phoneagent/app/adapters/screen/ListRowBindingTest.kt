@@ -33,6 +33,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
+/** A contact come in at the top of the list on a later read. */
+private const val HEAD = "联系人戊"
+
 /**
  * A send whose recipient is in a row of a list, on the real port and the production rules, at both
  * details: the list and the row containers a brief read leaves out still bind it. Allowed (in 自主)
@@ -41,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
  * stroke); approved, the re-check on a read made after the change asks again. A change in another
  * row of a list without a field does not bind it. Every read the port makes, at either detail, as
  * planned, as S' and as E, gives the lists ([ScreenSnapshot.lists]), by the refs the snapshot shows
- * (not the positions of this read) and for its elements only.
+ * (not the positions of this read) and for its elements only, in reading order.
  */
 @RunWith(AndroidJUnit4::class)
 class ListRowBindingTest {
@@ -103,34 +106,36 @@ class ListRowBindingTest {
 
     /**
      * A contact list whose rows, plain containers, each hold a name and a 发送 button ([first] in
-     * the first row, [second] in the other); the draft field is below the list. [above], a line
-     * come in at the top, if any.
+     * the first row, [second] in the other); the draft field is below the list. [head], a row with
+     * a name alone come in at the top of the list, if any, the rows below it moved down by one.
      */
     private fun FakeHost.contacts(
         first: String,
         second: String = "联系人丙",
-        above: String? = null,
+        head: String? = null,
     ) {
+        val heads = listOfNotNull(head?.let { row(300, 450, text(it, Rect(100, 320, 600, 430))) })
+        val y = if (head == null) 0 else 150
         val list =
             node("androidx.recyclerview.widget.RecyclerView", Rect(0, 300, 1000, 1500)) {
                 isScrollable = true
                 collectionInfo = AccessibilityNodeInfo.CollectionInfo(-1, 1, false)
             }.with(
+                *heads.toTypedArray(),
                 row(
-                    300,
-                    450,
-                    text(first, Rect(100, 320, 600, 430)),
-                    button("发送", Rect(700, 320, 950, 430), viewId = "send"),
+                    300 + y,
+                    450 + y,
+                    text(first, Rect(100, 320 + y, 600, 430 + y)),
+                    button("发送", Rect(700, 320 + y, 950, 430 + y), viewId = "send"),
                 ),
                 row(
-                    450,
-                    600,
-                    text(second, Rect(100, 470, 600, 580)),
-                    button("发送", Rect(700, 470, 950, 580), viewId = "send"),
+                    450 + y,
+                    600 + y,
+                    text(second, Rect(100, 470 + y, 600, 580 + y)),
+                    button("发送", Rect(700, 470 + y, 950, 580 + y), viewId = "send"),
                 ),
             )
-        val top = listOfNotNull(above?.let { text(it, Rect(100, 20, 900, 80)) })
-        show(*top.toTypedArray(), text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
+        show(text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
     }
 
     /**
@@ -384,8 +389,9 @@ class ListRowBindingTest {
         }
 
     /**
-     * The contact list read once, then with a line come in at the top: every element carried over
-     * has a ref other than its position (the read numbers the line first).
+     * The contact list read once, then with a row come in at the top of it: the elements carried
+     * over below it have refs other than their positions, and the row, read before them, has a ref
+     * after theirs (a new element gets a number above all handed out before).
      */
     private suspend fun TestScope.shifted(
         host: FakeHost,
@@ -394,7 +400,7 @@ class ListRowBindingTest {
         val port = mainPort(host)
         host.contacts("联系人甲")
         port.snapshot(SnapshotOptions(detail = detail))
-        host.contacts("联系人甲", above = "新来的一行")
+        host.contacts("联系人甲", head = HEAD)
         val read = port.snapshot(SnapshotOptions(detail = detail))
         assertNotEquals("$detail", read.elements.indices.map { "e${it + 1}" }, read.elements.map { it.ref.value })
         return port to read
@@ -408,9 +414,14 @@ class ListRowBindingTest {
                 val lists = checkNotNull(read.lists)
                 val names = read.elements.associate { it.ref to it.name }
                 assertTrue("$detail", read.elements.map { it.ref }.containsAll(lists.keys))
+                // In reading order, not by ref: the row come in at the top has the latest ref.
+                assertEquals("$detail", read.elements.map { it.ref }.filter { it in lists }, lists.keys.toList())
+                val byRef = lists.keys.sortedBy { it.value.drop(1).toInt() }
+                assertNotEquals("$detail", byRef, lists.keys.toList())
                 // The rows, plain containers without a name, are elements of a full read only.
                 val rows = if (detail == SnapshotDetail.FULL) setOf(null) else emptySet()
-                assertEquals("$detail", setOf("联系人甲", "发送", "联系人丙") + rows, lists.keys.map { names[it] }.toSet())
+                val shown = setOf(HEAD, "联系人甲", "发送", "联系人丙") + rows
+                assertEquals("$detail", shown, lists.keys.map { names[it] }.toSet())
                 assertEquals("$detail", 1, lists[read.elements.first { it.name == "联系人甲" }.ref]?.size)
             }
         }
@@ -425,7 +436,7 @@ class ListRowBindingTest {
                         val (port, planned) = shifted(host, detail)
                         val call = tap(planned)
                         val approved = approval(call, planned)
-                        host.contacts(if (changed) "联系人乙" else "联系人甲", above = "新来的一行")
+                        host.contacts(if (changed) "联系人乙" else "联系人甲", head = HEAD)
                         val verdict =
                             judged(call, approved.copy(screen = port.snapshot(SnapshotOptions(detail = detail))))
                         when {
