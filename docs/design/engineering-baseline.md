@@ -153,7 +153,7 @@ core/src/test/resources/sessions/<scenario>/
 
 **三种模式**（Gradle 属性 `-PsessionSnapshot=`，由约定插件 `phoneagent.session-replay` 解析并传给 `:core:test`）：
 - `replay`：默认，CI 只跑这个。取值非法，或 `CI=true` 时不是 `replay`，在配置阶段就失败。
-- `record`：跑录制来源并写出新 fixture。来源有两种：JVM 上的 authored 场景；从模拟器上用真模型跑的调优池日志导入的 live 会话（模式 B，`-PliveSession`、`-PliveName`，导入器 `LiveLogSource`，命令见 `.agents/skills/record-session/SKILL.md` §2；`live.json` 写明 APK 构建时的 git commit，约定插件用 git 比它和当前检出，`core/src/main` 有差异就不导入，录出来的 `scenario.json` 也记下这个 commit）。live 来源另有三条规则：手机日志里有被扣下的屏（`screen/judged` WITHHELD）就不导入，日志存的是这一屏的全文，fixture 会原样留下，只留屏头又回放不了（回放要在完整屏上重判）；JVM 上重跑出来的 `session.jsonl` 归一化以后，必须和手机日志归一化以后逐行相同；本次运行的 key 在日志里或 fixture 里有一处，就失败。跑完自动归一化，先写到 `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进 `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored 且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets` 的来源直接失败。同时生成一份**人工隐私审查清单** `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许来自测试账号）。
+- `record`：跑录制来源并写出新 fixture。来源有两种：JVM 上的 authored 场景；从模拟器上用真模型跑的调优池日志导入的 live 会话（模式 B，`-PliveSession`、`-PliveName`，导入器 `LiveLogSource`，命令见 `.agents/skills/record-session/SKILL.md` §2；`live.json` 写明 APK 构建时的 git commit，约定插件用 git 比它和当前检出，`core/src/main` 有差异就不导入，录出来的 `scenario.json` 也记下这个 commit）。live 来源另有三条规则：手机日志里有被扣下的屏（`screen/judged` WITHHELD），或者有没人判过、但按 runtime 判工具读屏的办法补判会被扣下的屏（批准后的复核屏、转交或恢复后的读屏、动作前重判的读屏、判定前被打断的读屏），就不导入，日志存的是这一屏的全文，fixture 会原样留下，只留屏头又回放不了（回放要在完整屏上重判）；JVM 上重跑出来的 `session.jsonl` 归一化以后，必须和手机日志归一化以后逐行相同；本次运行的 key 在日志里或 fixture 里有一处，就失败。跑完自动归一化，先写到 `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进 `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored 且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets` 的来源直接失败。同时生成一份**人工隐私审查清单** `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许来自测试账号）。
 - `refresh`：无 key。用 fixture 里的模型回复、设备事实和外部输入跑一遍，先要求"走了同一条路"（模型和设备的脚本、外部输入都恰好用完，铁律 1 严格检查通过），再就地重写日志、请求文件、边车和 policy pin；模型回复和设备事实永远不会被它改掉。它不碰 prompt-surface 金样和 loop 金样：三者共用比对和接受的写法，各自一个接受开关。
 - `record` 和 `refresh` 只跑回放测试，并且不进缓存、不算 up-to-date（它们写 `src/`）。
 
@@ -185,7 +185,7 @@ core/src/test/resources/sessions/<scenario>/
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
 - 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者 ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。
 - `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：还没有对应的回放 fixture。SurfaceManager 移屏失败的 hand-off 装载即失败。
-- 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。被扣下的屏只能写成 authored 场景，live 导入拒绝带它的日志。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
+- 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。被扣下的屏只能写成 authored 场景，live 导入拒绝带它的日志，没人判过但补判会被扣下的屏也一样。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
 - live 录制：导入器有了，往返测试把 authored fixture 当成手机日志导入，逐字节得到原样（只有 `recording` 不同），手机日志给不出的（等画面稳定的 `phone_wait`）和带被扣下的屏的除外，这些导入时被拒；还没有从调优池会话导入的 live fixture。
 - 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
