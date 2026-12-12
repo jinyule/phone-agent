@@ -21,7 +21,11 @@ import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -175,6 +179,20 @@ class LiveLogSourceTest {
         }
     }
 
+    /** Whether [fixture]'s session calls `phone_wait` with `condition=stable`. */
+    private fun waitsForStable(fixture: Path): Boolean =
+        fixture.resolve(ReplayFiles.SESSION).readText().lineSequence().filter { it.isNotBlank() }.any { line ->
+            val record = Json.parseToJsonElement(line).jsonObject
+            val call = record["data"]?.jsonObject?.get("call") as? JsonObject
+            record["type"]?.jsonPrimitive?.content == "tool/call" &&
+                call?.get("name")?.jsonPrimitive?.content == "phone_wait" &&
+                call["args"]
+                    ?.jsonObject
+                    ?.get("condition")
+                    ?.jsonPrimitive
+                    ?.content == "stable"
+        }
+
     /**
      * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
      * template, and its frames are images ([pulledFrame]): the recording keeps
@@ -187,7 +205,7 @@ class LiveLogSourceTest {
             dynamicTest(fixture.name) {
                 val name = "live-${fixture.name}"
                 val dir = pulled(fixture)
-                if (fixture.name == WaitScenario.STABLE_AFTER_WITHHOLDING.name) {
+                if (waitsForStable(fixture)) {
                     val rejected = refusal(dir, name)
                     assertTrue("phone_wait condition=stable: awaitChange is never logged" in rejected, rejected)
                     return@dynamicTest
