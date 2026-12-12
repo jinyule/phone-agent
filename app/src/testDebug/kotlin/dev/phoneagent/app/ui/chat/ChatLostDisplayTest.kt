@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.session.StopCause
@@ -97,5 +98,15 @@ class ChatLostDisplayTest {
 
         assertEquals(listOf(1, 0), told("dropped", "next"))
         assertEquals("the message after the stop started a new task", 2, tasks)
+    }
+
+    /** The loss comes first, above the problem that came after it. */
+    @Test
+    fun theLossIsShownAboveTheProblemThatCameAfterIt() {
+        val later = TaskProblem.entries - TaskProblem.DISPLAY_LOST
+
+        val shown = later.map { shownProblems(TaskView(problem = it, displayLost = true)) }
+
+        assertEquals(later.map { listOf(TaskProblem.DISPLAY_LOST, it) }, shown)
     }
 }
