@@ -11,6 +11,8 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -25,13 +27,51 @@ import java.nio.file.StandardOpenOption
  * before anything else ([left]). One file per device, named by its serial (a character a file name
  * cannot hold is `_`), which the file also holds. Each [keep] replaces the file whole, and its
  * contents and the rename reach the disk before it returns (on macOS, fsync reaches the drive, whose
- * own cache a power loss may still lose).
+ * own cache a power loss may still lose). A batch holds the device's [lock] while it reads, puts
+ * back, keeps and drops the file, so that two batches on one device never run at once, from one
+ * checkout or two.
  */
 internal class BatchJournal(
-    dir: Path,
+    private val dir: Path,
     val serial: String,
 ) {
-    private val file = dir.resolve("$PREFIX${serial.map { if (it in FILE_SAFE) it else '_' }.joinToString("")}.json")
+    private val name = "$PREFIX${serial.map { if (it in FILE_SAFE) it else '_' }.joinToString("")}"
+    private val file = dir.resolve("$name.json")
+
+    /** The file whose lock a batch on [serial] holds ([lock]); it stays when the lock is released. */
+    val lockFile: Path = dir.resolve("$name.lock")
+
+    /**
+     * Takes the lock of [lockFile], held until the result is closed; `null` when another batch holds
+     * it, in this JVM or another. The lock is the system's: a process that ends, killed or not,
+     * releases it, so what a killed batch left is still put back by the next.
+     */
+    fun lock(): AutoCloseable? {
+        val channel =
+            try {
+                Files.createDirectories(dir)
+                FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            } catch (failed: IOException) {
+                // Without the lock no batch may start: another may be running on the device.
+                throw HarnessException("cannot open $lockFile: ${failed.message}", failed)
+            }
+        val lock = locked(channel)
+        if (lock == null) channel.close()
+        return lock?.let { AutoCloseable { channel.close() } }
+    }
+
+    /** The lock of [channel], or `null` when another batch holds it. */
+    private fun locked(channel: FileChannel): FileLock? =
+        try {
+            channel.tryLock()
+        } catch (ignoredHeld: OverlappingFileLockException) {
+            // A batch in this JVM holds it.
+            null
+        } catch (failed: IOException) {
+            // Whether another batch holds it is not known.
+            channel.close()
+            throw HarnessException("cannot lock $lockFile: ${failed.message}", failed)
+        }
 
     /**
      * What the last batch on [serial] changed and did not put back, or `null` when it left nothing.

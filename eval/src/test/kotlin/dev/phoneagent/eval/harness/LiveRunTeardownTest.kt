@@ -124,6 +124,42 @@ internal class LiveRunTeardownTest : LiveRunBench() {
     }
 
     @Test
+    fun `a second batch on the device while the first runs reaches nothing on it, and leaves the first's journal`() {
+        ready(runs = 1)
+        var second: LiveEnd? = null
+        var secondLines: List<String>? = null
+        var keptDuringFirst: Boolean? = null
+        val first =
+            runOnce(task("t")) { _, _ ->
+                val from = adb.lines.size
+                second = run(BOTH.take(1))
+                secondLines = adb.lines.drop(from)
+                keptDuringFirst = journal().left() != null
+                RunOutcome(record(RunMode.A, wallMs = 5), null)
+            }
+        assertEquals(emptyList<String>(), secondLines, "the second batch reached the first's device")
+        val stop = second?.batch?.stop.orEmpty()
+        assertTrue(stop.startsWith("another batch is running on this device: it holds "), second.toString())
+        assertEquals(true, keptDuringFirst, "the second batch dropped the first's journal")
+        assertEquals(emptyList<String>(), first.teardown, first.toString())
+        assertEquals(null, first.batch.stop, first.toString())
+        assertEquals(null, journal().left(), "the first batch tore down as usual")
+    }
+
+    @Test
+    fun `a batch on a device whose lock is held reaches nothing on it and leaves what was kept`() {
+        journal().keep(leftBehind(FONT to "1.0"))
+        ready(runs = 1)
+        val held = checkNotNull(journal().lock()) { "the device's lock is taken" }
+        val end = held.use { run(BOTH) }
+        val stop = "another batch is running on this device: it holds ${journal().lockFile}"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+        assertEquals(emptyList<String>(), adb.lines)
+        assertEquals(leftBehind(FONT to "1.0"), journal().left()?.settings)
+        assertEquals(true, journal().lock()?.use { true }, "the lock is released once its batch ended")
+    }
+
+    @Test
     fun `a journal whose shape is not a stage of a batch stops the batch before any adb command`() {
         journal().keep(emptyMap())
         ready(runs = 0)

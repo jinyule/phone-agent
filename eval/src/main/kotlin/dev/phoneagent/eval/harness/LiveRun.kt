@@ -93,9 +93,31 @@ internal class LiveRun(
     /**
      * Runs [plan] after installing [apk], whose SHA-256 is [apkSha256], and pairing the tool server
      * with the token [digest], each run by its mode's runner of those [runners] makes for the tool
-     * server's port, with its slot check.
+     * server's port, with its slot check. The batch holds the device's lock ([BatchJournal.lock])
+     * from before it reads what the last batch left until its teardown dropped or left the journal;
+     * while another batch holds it, nothing reaches the device and no run runs.
      */
     suspend fun run(
+        apk: Path,
+        apkSha256: String,
+        digest: String,
+        plan: List<PlannedRun>,
+        runners: (Int) -> BatchRunners,
+    ): LiveEnd {
+        val lock =
+            journal.lock()
+                ?: return writer.redacted(
+                    LiveEnd(
+                        notRun(plan, "another batch is running on this device: it holds ${journal.lockFile}"),
+                        emptyList(),
+                        null,
+                    ),
+                )
+        return lock.use { locked(apk, apkSha256, digest, plan, runners) }
+    }
+
+    /** [run] with the device's lock held. */
+    private suspend fun locked(
         apk: Path,
         apkSha256: String,
         digest: String,
