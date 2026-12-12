@@ -58,6 +58,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -67,6 +68,7 @@ import kotlin.concurrent.thread
 import kotlin.io.path.readText
 
 /** What a live batch keeps for the next, and how it is put back however the batch ends. */
+@Timeout(120)
 internal class LiveRunTeardownTest : LiveRunBench() {
     @Test
     fun `what the batch changes is kept before it changes, with the baseline before the first run, then dropped`() {
@@ -208,13 +210,17 @@ internal class LiveRunTeardownTest : LiveRunBench() {
         var hook: Thread? = null
         var forwarded = false
         adb.state(line(ForwardList)) { out(if (forwarded) "$SERIAL tcp:$PORT tcp:$PORT\n" else "") }
+        var closedInFlight = false
         adb.effect(line(Forward(PORT))) {
             forwarded = true
             hook = thread { hooksAdded.single().invoke() }
-            while (!gate.isClosed) Thread.sleep(1)
+            val until = System.nanoTime() + CLOSE_WAIT_NANOS
+            while (!gate.isClosed && System.nanoTime() < until) Thread.sleep(1)
+            closedInFlight = gate.isClosed
         }
         val end = run(BOTH.take(1))
         hook?.join()
+        assertTrue(closedInFlight, "the hook did not close the adb while the forward ran")
         val after = adb.lines.drop(adb.lines.indexOf(line(Forward(PORT))) + 1)
         assertTrue(ENABLE !in adb.lines && line(KeyEvent(Key.WAKEUP)) !in after, adb.lines.toString())
         assertTrue(line(ForwardRemove(PORT)) in after && CLEAR in after, adb.lines.toString())
@@ -511,5 +517,10 @@ internal class LiveRunTeardownTest : LiveRunBench() {
             }
         assertEquals("the runner broke", failing.message)
         assertTrue(UNPAIR in adb.lines && CLEAR in adb.lines, adb.lines.toString())
+    }
+
+    private companion object {
+        /** How long a command in flight waits for the hook to close the adb before the cell gives up. */
+        const val CLOSE_WAIT_NANOS = 10_000_000_000L
     }
 }
