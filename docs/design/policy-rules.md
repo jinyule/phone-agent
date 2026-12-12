@@ -467,9 +467,12 @@ px 宽的屏上从"发送"左边一格点或滑，标准档放行）；
 10：执行前重新裁定（§6.5）：`ctx.execution` 不为 null 时跳过快照核对；没有批准、档位放行的
 OUTWARD、SPEND、DELETE、SETTINGS 在执行时 kind 变了、或者放行那一屏和执行那一屏上按 kind 建的卡不同，
 按 `call.changed_at_execution` 拒绝。没有 `execution` 的判定和 9 相同。
-现在是 11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
+11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
 kind 是 READ 或 NAVIGATE 时放行，否则按 `call.changed_digits` 拒绝；10 里这样的点击端口按 MOVED
 直接不做，不来问。别的判定和 10 相同。
+现在是 12：Activity 名片段同时看快照的 `packageActivity`（§2）：顶层窗口自己的 Activity 是普通页、
+这个包最近一次的 Activity 是敏感页（或应用信息页）的快照，11 放行，12 按那一页判。没有这个字段的快照
+（旧日志里的都没有）判定和 11 相同。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 

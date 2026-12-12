@@ -285,4 +285,21 @@ class ActivityBindingTest {
                 screen.activities() to (verdictOf(screen, "确定") as? Verdict.Refuse)?.reason,
             )
         }
+
+    @Test
+    fun aPageWhoseOwnActivityIsOrdinaryIsRefusedWhenThePackagesLatestOneIsSensitive() =
+        runTest {
+            // Two windows of the settings app, each with an activity of its own: the top one an
+            // ordinary page, the one under it the accessibility page, whose change came last.
+            val wifi = "$SETTINGS.Settings\$WifiSettingsActivity"
+            val accessibility = "$SETTINGS.Settings\$AccessibilitySettingsActivity"
+            settingsDialog("Settings\$WifiSettingsActivity", "DemoNet", "连接", "取消")
+            host.windowStates = listOf(state(accessibility, 1, SETTINGS), state(wifi, 2, SETTINGS))
+            val screen = port().snapshot()
+
+            assertEquals(
+                (wifi to accessibility) to "hard.sensitive_settings",
+                screen.activities() to (verdictOf(screen, "连接") as? Verdict.Refuse)?.reason,
+            )
+        }
 }
