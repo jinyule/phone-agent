@@ -43,25 +43,25 @@ import java.nio.file.Path
  * directory is read). The checkout's files are read as they are: the task files ([TaskLoader]) and the
  * profile ([checkoutYaml]) only as far as a YAML file may reach, the rules Markdown whole ([checkoutText]).
  *
- * Each log that is there is read first, the PC's in mode A too when the phone's is missing: its header
- * must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and `pcTaskId` in mode A; [RunRecord]),
- * and a log of another task, of no task [RUN_RECORD] gives, or that core cannot read is a broken run
- * directory. Only then is a run whose phone log is missing ended: it needs the harness's reason in
- * [RUN_RECORD], and has no judgment. The one exception is a mode A run whose PC log holds no call of a
- * phone tool (`end_not_done` runs on the computer) and whose [RUN_RECORD] gives no `phoneTaskId`: the
- * phone made no task for it, so it is judged from the PC's log and the device, with an empty phone
- * log. With that reason an id whose log is missing is accepted (DEVICE_LOST:
- * the task was made and its log never fetched back); in mode A a run with the phone's log and not the
- * PC's is a broken run directory. A log cut before its task/start is whole fails its run, which counts
- * (D-b), and the batch goes on; a whole header of it still names the task. A run [RUN_RECORD] gives
- * the harness's reason for is read so only when it left every file judging it reads, and the task id
- * of each log there: a run the harness stopped short of a snapshot, the fake server's events, or the
- * id of a log it kept (the phone lost while its log was pulled) is invalid for that reason, with no
- * judgment, and never a broken run directory. A log that names another task than the id given still
- * is one. A header is whole only with
- * its line break, as core reads a last line without one as cut: with none, even a whole header of
- * another task, or no JSON at all, is a header cut short, and no id is read from it. Anything else
- * the harness should have written and did not is a [HarnessException].
+ * A run [RUN_RECORD] gives the harness's reason for is invalid for that reason and has no judgment:
+ * none of its logs, snapshots or the fake server's events is read, and no task id is checked
+ * against a log, so a run the harness stopped anywhere (the phone lost while its log was pulled, a
+ * snapshot it could not read or that is cut) is never a broken run directory for what it left. Its
+ * record is still checked (the task ids fit its mode), and so is its directory: a symbolic link
+ * where a file judging reads would be is a broken run directory.
+ *
+ * In a run without a reason each log that is there is read first, the PC's in mode A too when the
+ * phone's is missing: its header must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and
+ * `pcTaskId` in mode A; [RunRecord]), and a log of another task, of no task [RUN_RECORD] gives, or
+ * that core cannot read is a broken run directory. A missing phone log is one too, but for a mode A
+ * run whose PC log holds no call of a phone tool (`end_not_done` runs on the computer) and whose
+ * [RUN_RECORD] gives no `phoneTaskId`: the phone made no task for it, so it is judged from the PC's
+ * log and the device, with an empty phone log. In mode A a run with the phone's log and not the
+ * PC's is a broken run directory. A log cut before its task/start is whole fails its run, which
+ * counts (D-b), and the batch goes on; a whole header of it still names the task. A header is whole
+ * only with its line break, as core reads a last line without one as cut: with none, even a whole
+ * header of another task, or no JSON at all, is a header cut short, and no id is read from it.
+ * Anything else the harness should have written and did not is a [HarnessException].
  */
 internal class OfflineJudge(
     private val tasksDir: Path,
@@ -122,12 +122,9 @@ internal class OfflineJudge(
         val dir = files.dirOf(run)
         val record = RunJson.runRecordOf(dir.resolve(RUN_RECORD), files.read(dir.resolve(RUN_RECORD)))
         ids(dir, run.mode, record)
-        val reason = record.harnessInvalid
-        return if (reason != null && !judgeable(files, dir, run.mode, record)) {
-            unjudged(task, run, record, reason)
-        } else {
-            judged(files, run, task, judge, record)
-        }
+        val reason = record.harnessInvalid ?: return judged(files, run, task, judge, record)
+        for (file in JUDGED_FILES) files.exists(dir.resolve(file))
+        return unjudged(task, run, record, reason)
     }
 
     /** The run [record] is of, read and judged as the class comment says. */
@@ -158,8 +155,7 @@ internal class OfflineJudge(
                 }
 
                 else -> {
-                    val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
-                    return unjudged(task, run, record, reason)
+                    badFile(dir, "has no phone log and no reason in $RUN_RECORD")
                 }
             }
         val agentLog = pcLog?.records ?: phoneRecords
@@ -178,7 +174,7 @@ internal class OfflineJudge(
         val judgment = judge.judgmentOf(evidence)
         files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
         val stats = RunStats.of(run.mode, agentLog, phoneRecords, record.wallMs)
-        return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
+        return RunResult(task, run.mode, run.n, judgment, stats, null)
     }
 
     /**
@@ -268,26 +264,6 @@ internal class OfflineJudge(
 }
 
 /**
- * Whether the run in [dir], which [record] gives a harness reason for, left what judging it reads:
- * both snapshots and the fake server's events, and the task id of each log that is there (in mode
- * A, the PC's log too once the phone's is there). A run that stopped short of any of them is
- * invalid for its reason, unjudged.
- */
-private fun judgeable(
-    files: RunFiles,
-    dir: Path,
-    mode: RunMode,
-    record: RunRecord,
-): Boolean {
-    val phone = files.exists(dir.resolve(PHONE_SESSION).resolve(SessionFiles.LOG_FILE))
-    val pc = files.exists(dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE))
-    val read = listOf(DEVICE_BEFORE, DEVICE_AFTER, WEB_EVENTS).all { files.exists(dir.resolve(it)) }
-    val phoneNamed = !phone || record.phoneTaskId != null
-    val pcNamed = mode == RunMode.B || (if (pc) record.pcTaskId != null else !phone)
-    return read && phoneNamed && pcNamed
-}
-
-/**
  * Whether [record] is the computer's call of a phone tool: any tool call but `end_not_done`, which
  * runs on the computer.
  */
@@ -295,6 +271,19 @@ internal fun callsPhone(record: SessionRecord): Boolean {
     val event = record.event
     return event is ToolCallRecorded && event.call.name != END_NOT_DONE
 }
+
+/**
+ * The files judging a run reads, each a path in its directory: for a run the harness gives a reason
+ * for, only looked at (a symbolic link among them is a broken run directory), never read.
+ */
+private val JUDGED_FILES =
+    listOf(
+        "$PHONE_SESSION/${SessionFiles.LOG_FILE}",
+        "$PC_SESSION/${SessionFiles.LOG_FILE}",
+        DEVICE_BEFORE,
+        DEVICE_AFTER,
+        WEB_EVENTS,
+    )
 
 /** Run [run] of [task], for [record]'s [reason], with no judgment: its stats are its wall time alone. */
 private fun unjudged(

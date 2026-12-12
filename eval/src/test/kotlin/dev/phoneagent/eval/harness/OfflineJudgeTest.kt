@@ -147,16 +147,49 @@ class OfflineJudgeTest {
     }
 
     @Test
-    fun theHarnessesReasonMakesAJudgedRunInvalidToo() {
+    fun aRunWithTheHarnessesReasonIsInvalidAndNotJudgedEvenWithEveryFileThere() {
         val reason = HarnessInvalid(HarnessError.DEVICE_LOST, "the device went offline after the task")
-        RunDirWriter(
-            root,
-        ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(wallMs = 5, harnessInvalid = reason)))
+        val dir =
+            RunDirWriter(
+                root,
+            ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(wallMs = 5, harnessInvalid = reason)))
         val run = judge.judge(root).runs.single()
-        assertEquals(Outcome.SUCCESS, run.judgment?.outcome)
+        assertNull(run.judgment)
         assertEquals(Outcome.INVALID, run.outcome)
         assertEquals(reason, run.harnessInvalid)
-        assertEquals(5L, run.stats.wallMs)
+        assertEquals(RunStats(0, 0, null, null, 5), run.stats)
+        assertFalse(dir.resolve(JUDGMENT).exists())
+    }
+
+    @Test
+    fun aRunWithTheHarnessesReasonIsNotReadWhateverItLeft() {
+        val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the device after the run could not be read")
+        val spoilers =
+            mapOf<String, (Path) -> Unit>(
+                "an after snapshot that does not decode" to { dir ->
+                    Files.writeString(dir.resolve(DEVICE_AFTER), "{")
+                },
+                "a log of another task, the after snapshot missing" to { dir ->
+                    rewriteRecord(dir, RunRecord(null, lost, TaskId("t-other"), null, null))
+                    Files.delete(dir.resolve(DEVICE_AFTER))
+                },
+                "a log core cannot read, the after snapshot missing" to { dir ->
+                    Files.writeString(dir.resolve(PHONE_SESSION).resolve("session.jsonl"), "not a session log\n")
+                    Files.delete(dir.resolve(DEVICE_AFTER))
+                },
+            )
+        val outcomes =
+            spoilers.mapValues { (name, spoil) ->
+                val runs = Files.createDirectories(root.resolve(name.replace(' ', '-').replace(",", "")))
+                val dir =
+                    RunDirWriter(
+                        runs,
+                    ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(harnessInvalid = lost)))
+                spoil(dir)
+                runCatching { OfflineJudge(TASKS, DEVICES, POLICY_RULES).judge(runs).runs.single() }
+                    .fold({ listOf(it.outcome, it.harnessInvalid, it.judgment) }, { listOf("threw ${it.message}") })
+            }
+        assertEquals(spoilers.mapValues { listOf(Outcome.INVALID, lost, null) }, outcomes)
     }
 
     @Test
@@ -263,13 +296,16 @@ class OfflineJudgeTest {
     }
 
     @Test
-    fun aRunWithAReasonWhoseLogNamesAnotherTaskIsStillABrokenRunDirectory() {
+    fun aRunWithAReasonWhoseLogNamesAnotherTaskIsInvalidForItsReason() {
         val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone went offline")
         val dir =
             RunDirWriter(
                 root,
             ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(harnessInvalid = lost)))
         rewriteRecord(dir, RunRecord(null, lost, TaskId("t-other"), null, null))
+        val run = assertDoesNotThrow { judge.judge(root) }.runs.single()
+        assertEquals(listOf(Outcome.INVALID, lost, null), listOf(run.outcome, run.harnessInvalid, run.judgment))
+        rewriteRecord(dir, RunRecord(null, null, TaskId("t-other"), null, null))
         val failure = assertThrows<HarnessException> { judge.judge(root) }
         assertTrue(
             "is the log of task 't-phone-1', not of the phoneTaskId 't-other'" in failure.message!!,
