@@ -208,13 +208,9 @@ class HandoffScreenLeaseTest {
 
             fixture.answer.countDown()
             withTimeout(CALL_MS) { reading.await() }
-            assertNotNull(
-                withTimeoutOrNull(CALL_MS) {
-                    // Closing rechecks the display's tasks before forgetting the packages left with the user.
-                    while (fixture.plan.held.handed != null) yield()
-                    true
-                },
-            )
+            // Closing rechecks the display's tasks before forgetting the packages left with the user.
+            assertEquals("the close gives the task lease back", true, closed(fixture))
+            assertEquals(null, fixture.plan.held.handed)
             assertEquals(ANDROID_TASK, fixture.helper.top[0])
             assertEquals("the app the user keeps is forgotten", emptyList<String>(), fixture.plan.held.mutes())
         }
@@ -236,12 +232,8 @@ class HandoffScreenLeaseTest {
             assertFalse("not released before the handoff is closed", displayId in fixture.helper.released)
             fixture.answer.countDown()
             withTimeout(CALL_MS) { reading.await() }
-            val released =
-                withTimeoutOrNull(CALL_MS) {
-                    while (displayId !in fixture.helper.released) yield()
-                    true
-                }
-            assertEquals(true, released)
+            assertEquals("the close gives the task lease back", true, closed(fixture))
+            assertTrue(displayId in fixture.helper.released)
             val asked = listOf("taskOnTop $displayId", "releaseDisplay $displayId")
             val calls = fixture.helper.calls.filter { it in asked }
             assertEquals(
@@ -249,6 +241,18 @@ class HandoffScreenLeaseTest {
                 listOf("taskOnTop $displayId", "taskOnTop $displayId", "releaseDisplay $displayId"),
                 calls,
             )
+        }
+
+    /**
+     * Whether the task lease could be taken (and was given back) within [CALL_MS]: the close of a
+     * refused take-back holds it from the screen call's return until its helper calls are done.
+     */
+    private suspend fun closed(fixture: Fixture): Boolean? =
+        withTimeoutOrNull(CALL_MS) {
+            val lease = fixture.plan.surfaces.taskLease(task)
+            while (!lease.take()) yield()
+            lease.give()
+            true
         }
 
     private suspend fun moveRefused(call: suspend () -> Unit): Boolean? =
