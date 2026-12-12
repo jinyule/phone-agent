@@ -150,6 +150,31 @@ class BlockedHandoffTest {
         }
 
     @Test(timeout = TEST_MS)
+    fun aTicketThatIsNotOpenIsRefusedWhileItsTaskHandsAnAppOut() =
+        duringMove(maxDisplays = 1, takingBack = false) { move ->
+            val stale = HandoffTicket(task, HandoffKind.LOGIN, move.plan.held.ref, "${ANDROID_TASK + 1}")
+            val refused = withTimeoutOrNull(CALL_MS) { outcome { move.surfaces.takeBack(stale) } }
+            assertEquals(
+                "this handoff is not open: taken back already, or not this task's",
+                (refused as? ScreenUnavailableException)?.message,
+            )
+        }
+
+    @Test(timeout = TEST_MS)
+    fun aRepeatedTakeBackOfATicketBeingMovedBackAfterItsTaskClosedLeavesThePlaceUnknown() =
+        duringMove(maxDisplays = 1, takingBack = true) { move ->
+            assertEquals("closing the task returns", Unit, withTimeoutOrNull(CALL_MS) { move.plan.release() })
+            val ticket = checkNotNull(move.ticket)
+            val again = withTimeoutOrNull(CALL_MS) { outcome { move.surfaces.takeBack(ticket) } }
+            assertTrue("the place is unknown: $again", again is IOException && again !is ScreenUnavailableException)
+            assertEquals("the app is already being moved; its place is unknown", (again as IOException).message)
+
+            move.answer.countDown()
+            withTimeout(CALL_MS) { outcome { move.finished.await() } }
+            assertEquals(1, move.helper.released.count { it == move.plan.held.displayId })
+        }
+
+    @Test(timeout = TEST_MS)
     fun aLateTakeBackCannotReleaseTheReplacementHelpersDisplay() =
         duringMove(maxDisplays = 1, takingBack = true) { move ->
             val closing = move.scope.async { move.plan.release() }

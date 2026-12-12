@@ -385,6 +385,8 @@ internal class HelperSurfaces(
      * reservation and before the move leaves the app with the user and closes the handoff.
      * Once a move has been sent, its answer and audio cleanup settle even if the caller stops
      * waiting for the run. Returns only while the original helper and display are still current.
+     * A ticket whose take-back is in flight leaves the place unknown (a plain [IOException]), also
+     * once its task was closed or its display went with its helper meanwhile.
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
@@ -406,8 +408,12 @@ internal class HelperSurfaces(
         lease: TaskLeases.Lease,
     ): Pair<HeldDisplay, Int> =
         mutex.withLock {
+            val inFlight = moving
+            if (inFlight != null && inFlight === held[ticket.task] && inFlight.tokenOf(ticket) != null) {
+                throw alreadyMoving()
+            }
             val (display, token) = openHandoff(ticket)
-            if (moving != null) throw IOException("the app is already being moved; its place is unknown")
+            if (moving != null) throw alreadyMoving()
             moving = display
             if (!lease.take { closeWhenFree(ticket.task, display, token, lease) }) {
                 throw ScreenUnavailableException("the task's screen is in use by another call")
@@ -418,12 +424,17 @@ internal class HelperSurfaces(
     /** Validates the open handoff under [mutex]. */
     private fun openHandoff(ticket: HandoffTicket): Pair<HeldDisplay, Int> {
         val display = held.live(ticket.task, source)
-        val token = ticket.token.toIntOrNull()
-        if (token == null || token != display.handed || ticket.from != display.ref) {
-            throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
-        }
+        val token =
+            display.tokenOf(ticket)
+                ?: throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
         return display to token
     }
+
+    /** [ticket]'s Android task id while it is this display's open handoff, else `null`. */
+    private fun HeldDisplay.tokenOf(ticket: HandoffTicket): Int? =
+        ticket.token.toIntOrNull()?.takeIf { it == handed && ticket.from == ref }
+
+    private fun alreadyMoving() = IOException("the app is already being moved; its place is unknown")
 
     /** A busy take-back leaves the app with the user. The runtime consumes the ticket even on refusal. */
     private fun closeWhenFree(
