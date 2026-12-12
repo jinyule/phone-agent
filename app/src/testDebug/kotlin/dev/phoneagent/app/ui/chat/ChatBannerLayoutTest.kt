@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -36,11 +35,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The chat's banners (a task on the main display, one that runs unattended) on a 360dp-wide phone,
- * with real text layout: whatever the height left (the keyboard open) and the font scale, the
- * composer and the stop button keep the size they have without banners, and the banners are still
- * there to read. Robolectric's fonts are not the device's, so sizes are compared with the same
- * screen without banners, not with numbers.
+ * The chat's banners on a 360dp-wide phone, with real text layout. A task the computer started
+ * runs on the main display, whose banner stays fixed above the conversation; when it runs
+ * unattended too, that banner is at the top of the conversation. Whatever the height left (the
+ * keyboard open) and the font scale, the unattended banner takes nothing from the composer and the
+ * stop button: they keep the size they have with the main display's banner alone, the composer
+ * whole on the screen and the stop button on it. Both banners are still there to read.
+ * Robolectric's fonts are not the device's, so sizes are compared between screens, not with numbers.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,7 +62,7 @@ class ChatBannerLayoutTest {
         entries: List<ChatEntry> = listOf(ChatEntry.UserText("check the weather")),
     ) = TaskView(
         chat = ChatState(entries = entries, phase = Phase.Running(1, 1), unattended = unattended),
-        mainDisplay = SurfacePlan.Main(null).takeIf { unattended },
+        mainDisplay = SurfacePlan.Main(null),
         origin = TaskOrigin.RUN,
     )
 
@@ -78,11 +79,9 @@ class ChatBannerLayoutTest {
         }
     }
 
-    private fun node(tag: String): SemanticsNode? = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
-
     /** The height [tag] is laid out in, and how much of it the screen shows; `null` when it is not there. */
     private fun size(tag: String): Pair<Float, Float>? =
-        node(tag)?.let {
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()?.let {
             it.layoutInfo.height.toFloat() to
                 it.boundsInRoot.height
         }
@@ -101,16 +100,16 @@ class ChatBannerLayoutTest {
                     height = tall
                     view = running(unattended = false)
                     compose.waitForIdle()
-                    val plain = listOf(size(ChatTags.INPUT), size(ChatTags.STOP))
+                    val mainOnly = listOf(size(ChatTags.INPUT), size(ChatTags.STOP))
                     view = running(unattended = true)
                     compose.waitForIdle()
                     val banners = listOf(size(ChatTags.INPUT), size(ChatTags.STOP))
                     // The stop button's touch target is taller than what it draws, so only the composer is whole.
-                    val (input, stop) = plain
+                    val (input, stop) = mainOnly
                     val whole =
                         input != null && input.first > 0 && input.first == input.second && (stop?.second ?: 0f) > 0
-                    "scale $fontScale height $tall: $plain with banners $banners".takeUnless {
-                        whole && banners == plain
+                    "scale $fontScale height $tall: $mainOnly with both banners $banners".takeUnless {
+                        whole && banners == mainOnly
                     }
                 }
             }
@@ -156,16 +155,37 @@ class ChatBannerLayoutTest {
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun theLatestEntryIsShownUnderBothBanners() {
-        val long = "check the weather in every city of the list and tell me which one is warmest ".repeat(REPEATS)
-        val entries =
-            (1..ENTRIES).map { ChatEntry.UserText("$it $long") } + ChatEntry.AssistantText("the latest answer")
-        view = running(unattended = true, entries = entries)
+        view = running(unattended = true, entries = LONG_CONVERSATION)
         show()
         compose.waitForIdle()
 
         val latest = compose.onAllNodesWithText("the latest answer").fetchSemanticsNodes().singleOrNull()
         val shown = latest?.boundsInRoot?.height ?: 0f
         assertTrue("the latest entry is on the screen: $shown", shown > 0f)
+    }
+
+    /**
+     * The main display's banner is not part of the conversation: once a long conversation scrolled
+     * to its latest entry, it is still on the screen, whole, while the unattended one scrolled away.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theMainDisplaysBannerStaysOnTheScreenOnceTheConversationScrolledToItsEnd() {
+        view = running(unattended = true, entries = LONG_CONVERSATION)
+        show()
+        compose.waitForIdle()
+
+        val shown = { text: Int ->
+            compose.onAllNodesWithText(context.getString(text)).fetchSemanticsNodes().singleOrNull()?.let {
+                it.layoutInfo.height.toFloat() to it.boundsInRoot.height
+            }
+        }
+        val main = shown(R.string.main_banner)
+        assertTrue(
+            "the main display's banner is whole on the screen: $main",
+            main != null && main.first > 0 && main.first == main.second,
+        )
+        assertEquals("the unattended banner scrolled away", 0f, shown(R.string.chat_unattended)?.second ?: 0f)
     }
 }
 
@@ -176,5 +196,11 @@ private const val LARGE = 1.3f
 /** Enough of the sentence for an entry taller than the screen. */
 private const val REPEATS = 16
 private const val ENTRIES = 6
+
+/** Entries each taller than the screen, then a short latest one. */
+private val LONG_CONVERSATION: List<ChatEntry> =
+    "check the weather in every city of the list and tell me which one is warmest ".repeat(REPEATS).let { long ->
+        (1..ENTRIES).map { ChatEntry.UserText("$it $long") } + ChatEntry.AssistantText("the latest answer")
+    }
 private val SCALES = listOf(1f, LARGE, 2f)
 private val HEIGHTS = listOf(TALLEST, 560, 480, 400, 340, 300, 260)
