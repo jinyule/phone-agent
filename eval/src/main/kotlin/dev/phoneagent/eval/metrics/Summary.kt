@@ -16,7 +16,9 @@ import dev.phoneagent.eval.judge.TurnEnd
  * @property model the model, `null` when no model ran (an offline judge).
  * @property protocol the model protocol, `null` with [model].
  * @property params the batch's parameters by name.
- * @property requests gateway requests actually sent.
+ * @property requests the gateway requests the batch counted against its budget, an upper bound of
+ *   those sent: mode A counts each one before it sends it, mode B the phone's model test and save
+ *   in full before the phone sends any of them, then what the phone reports it sent.
  */
 internal data class Manifest(
     val gitCommit: String,

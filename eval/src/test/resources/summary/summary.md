@@ -3,7 +3,7 @@
 - commit: `0123456789abcdef0123456789abcdef01234567`
 - device: `emulator-api36-play`
 - model: `gpt-6-luna` over openai-responses
-- gateway requests: 123
+- gateway requests: at most 123, each counted before it was sent
 - tokens: the main conversation's, from the agent's log, lower bounds; side requests in summary.json
 - runs with an incomplete log: 1
 

@@ -41,6 +41,26 @@ class LiveConfigTest {
     }
 
     @Test
+    fun `the gateway's host must be written as one of the three names, not only parse to one`() {
+        for (url in listOf("http://u:$KEY@127.0.0.1:3425/v1", "http://127.0.0.1\\@other/v1")) {
+            assertEquals("127.0.0.1", LiveConfig.of(env + ("PA_EVAL_BASE_URL" to url), props).baseUrl.host)
+        }
+        val written = "PA_EVAL_BASE_URL must write its host as one of [127.0.0.1, ::1, localhost]"
+        val lookalikes =
+            listOf(
+                "http://LOCALHOST/v1",
+                "http://local%68ost/v1",
+                "http://[0:0:0:0:0:0:0:1]/v1",
+                "http://u:$KEY@LocalHost:3425/v1",
+            )
+        val answers =
+            lookalikes.map { url ->
+                runCatching { LiveConfig.of(env + ("PA_EVAL_BASE_URL" to url), props) }.exceptionOrNull()?.message
+            }
+        assertEquals(lookalikes.map { written }, answers, "each is refused for how it writes its host")
+    }
+
+    @Test
     fun `another model needs to be allowed by name`() {
         val other = env + ("PA_EVAL_MODEL" to "gpt-other")
         assertThrows<LiveConfigException> { LiveConfig.of(other, props) }

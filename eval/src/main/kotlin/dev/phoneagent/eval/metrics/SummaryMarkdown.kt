@@ -39,7 +39,7 @@ internal object SummaryMarkdown {
         append("- commit: `${manifest.gitCommit}`${if (manifest.dirty) " (uncommitted changes)" else ""}\n")
         append("- device: `${manifest.device}`\n")
         append("- model: ${manifest.model?.let { "`$it` over ${manifest.protocol}" } ?: "none"}\n")
-        append("- gateway requests: ${manifest.requests}\n")
+        append("- gateway requests: at most ${manifest.requests}, each counted before it was sent\n")
         append("- tokens: the main conversation's, from the agent's log, lower bounds; side requests in summary.json\n")
     }
 

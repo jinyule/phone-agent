@@ -13,7 +13,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * and the message never holds the key.
  *
  * - `PA_EVAL_BASE_URL`: the gateway, [DEFAULT_BASE_URL] when unset; its host must be written as
- *   `127.0.0.1`, `::1` or `localhost` (no name is resolved), so requests stay on this computer.
+ *   `127.0.0.1`, `[::1]` or `localhost`, just so (no name is resolved), so requests stay on this
+ *   computer: the host as written is checked, and the host the URL is parsed to, which is where
+ *   the requests go.
  * - `PA_EVAL_MODEL`: [DEFAULT_MODEL] when unset; any other model also needs
  *   `-Peval.allowModel=<the same name>`.
  * - `PA_EVAL_API_KEY`: the key, required, held as a [Secret].
@@ -39,11 +41,7 @@ internal class LiveConfig private constructor(
             env: Map<String, String>,
             props: Map<String, String>,
         ): LiveConfig {
-            val url = env[BASE_URL] ?: DEFAULT_BASE_URL
-            // The URL is not quoted: it may hold a user and password.
-            val baseUrl = url.toHttpUrlOrNull() ?: fail("$BASE_URL is not an http(s) URL")
-            val host = baseUrl.host
-            if (host !in LOCAL_HOSTS) fail("$BASE_URL must be on this computer ($LOCAL_HOSTS), not $host")
+            val baseUrl = local(env[BASE_URL] ?: DEFAULT_BASE_URL)
             val model = env[MODEL] ?: DEFAULT_MODEL
             if (model != DEFAULT_MODEL && props[ALLOW_MODEL] != model) {
                 fail("$MODEL '$model' is not $DEFAULT_MODEL; run with -P$ALLOW_MODEL=$model to use it")
@@ -65,6 +63,16 @@ internal class LiveConfig private constructor(
                     contextTokens = window(props[CONTEXT_TOKENS]),
                 )
             return LiveConfig(baseUrl, model, Secret(key), maxRequests, protocol, capabilities)
+        }
+
+        /** [url] once it is on this computer, as written and as parsed. */
+        private fun local(url: String): HttpUrl {
+            // The URL is not quoted: it may hold a user and password.
+            val baseUrl = url.toHttpUrlOrNull() ?: fail("$BASE_URL is not an http(s) URL")
+            val host = baseUrl.host
+            if (host !in LOCAL_HOSTS) fail("$BASE_URL must be on this computer ($LOCAL_HOSTS), not $host")
+            if (writtenHost(url) !in LOCAL_HOSTS) fail("$BASE_URL must write its host as one of $LOCAL_HOSTS")
+            return baseUrl
         }
 
         private fun flag(
@@ -113,3 +121,14 @@ internal class LiveConfig private constructor(
 internal class LiveConfigException(
     message: String,
 ) : RuntimeException(message)
+
+/**
+ * The host of [url] as written: what its authority (from after `//` up to the first `/`, `\`, `?`
+ * or `#`) holds after the last `@` and before the port, an IPv6 literal without its brackets.
+ */
+private fun writtenHost(url: String): String {
+    val hostPort = url.substringAfter("//", "").takeWhile { it !in AUTHORITY_END }.substringAfterLast('@')
+    return if (hostPort.startsWith('[')) hostPort.substringBefore(']').drop(1) else hostPort.substringBefore(':')
+}
+
+private const val AUTHORITY_END = "/\\?#"
