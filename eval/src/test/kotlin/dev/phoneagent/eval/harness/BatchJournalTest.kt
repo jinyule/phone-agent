@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -57,6 +58,20 @@ class BatchJournalTest {
         val again = checkNotNull(BatchJournal(dir, SERIAL, opens).lock()) { "the lock is taken once released" }
         again.close()
         assertEquals(2, opened, "channels opened on the lock file")
+    }
+
+    @Test
+    fun `a device's lock whose file could not be opened is taken on the next try`() {
+        var tries = 0
+        val opens = { file: Path ->
+            if (tries++ == 0) throw IOException("the disk is busy")
+            FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        }
+        val failed = assertThrows<HarnessException> { BatchJournal(dir, SERIAL, opens).lock() }
+        assertTrue("the disk is busy" in failed.message.orEmpty(), failed.message)
+        val taken = BatchJournal(dir, SERIAL, opens).lock()
+        assertTrue(taken != null, "the lock is taken once its file opens")
+        taken?.close()
     }
 
     @Test
