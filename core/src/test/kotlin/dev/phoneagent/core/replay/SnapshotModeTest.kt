@@ -114,6 +114,41 @@ class SnapshotModeTest {
     }
 
     @Test
+    fun `the current live import reads each property the convention sets`() {
+        val commit = "c".repeat(40)
+        val set =
+            mapOf(
+                SnapshotMode.PROPERTY to SnapshotMode.RECORD.wire,
+                SnapshotMode.LIVE_SESSION_PROPERTY to "/pulled/run",
+                SnapshotMode.LIVE_NAME_PROPERTY to "web-cart",
+                SnapshotMode.LIVE_COMMIT_PROPERTY to commit,
+            )
+        val cells =
+            mapOf(
+                "three and seven" to (("3" to "7") to LiveBuild(commit, 3, 7)),
+                "none" to (("0" to "0") to LiveBuild(commit, 0, 0)),
+                "owners only" to (("0" to "2") to LiveBuild(commit, 0, 2)),
+                "owners unknown" to (("5" to "unknown") to LiveBuild(commit, 5, null)),
+                "both unknown" to (("unknown" to "unknown") to LiveBuild(commit, null, null)),
+            )
+        val got =
+            cells.mapValues { (_, cell) ->
+                val (counts, _) = cell
+                val properties =
+                    set +
+                        mapOf(
+                            SnapshotMode.LIVE_CORE_CHANGES_PROPERTY to counts.first,
+                            SnapshotMode.LIVE_OWNERS_CHANGES_PROPERTY to counts.second,
+                        )
+                SnapshotMode.currentLive(properties::get)
+            }
+        assertEquals(
+            cells.mapValues { (_, cell) -> LiveImport(Path.of("/pulled/run"), "web-cart", cell.second) },
+            got,
+        )
+    }
+
+    @Test
     fun `a live import carries what the convention found about its build`() {
         val record = SnapshotMode.RECORD
         val cells =

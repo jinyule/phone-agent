@@ -140,16 +140,19 @@ enum class SnapshotMode(
             return count
         }
 
-        /** The live import of this test JVM, if any ([live]). */
-        fun currentLive(): LiveImport? =
+        /**
+         * The live import of this test JVM, if any ([live]): the mode and each live property as
+         * [property] gives it, the JVM's system properties unless a test gives others.
+         */
+        fun currentLive(property: (String) -> String? = System::getProperty): LiveImport? =
             live(
-                current(),
-                System.getProperty(LIVE_SESSION_PROPERTY),
-                System.getProperty(LIVE_NAME_PROPERTY),
+                parse(property(PROPERTY)),
+                property(LIVE_SESSION_PROPERTY),
+                property(LIVE_NAME_PROPERTY),
                 BuildProperties(
-                    System.getProperty(LIVE_COMMIT_PROPERTY),
-                    System.getProperty(LIVE_CORE_CHANGES_PROPERTY),
-                    System.getProperty(LIVE_OWNERS_CHANGES_PROPERTY),
+                    property(LIVE_COMMIT_PROPERTY),
+                    property(LIVE_CORE_CHANGES_PROPERTY),
+                    property(LIVE_OWNERS_CHANGES_PROPERTY),
                 ),
             )
     }
