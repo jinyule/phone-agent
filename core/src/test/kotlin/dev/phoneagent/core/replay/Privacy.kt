@@ -106,7 +106,8 @@ object Gitleaks {
  * the re-check after an approval, the read after a hand-off or a resume, the port's read an action
  * was judged on again (`policy/rejudged`), a read cut off before its judgment
  * ([ScreenReads.unjudged]); a live import refuses those the runtime's screen judgment withholds
- * ([LiveLogSource.refusals]) and keeps the others, so a person goes through each; then every
+ * ([LiveLogSource.refusals]) and keeps the others, so a person goes through each (one with no text
+ * too, as [NO_TEXT]); then every
  * screenshot, every other text read from the device, the reasons the device gave for an action or
  * launch it failed or refused (`screen/action`, `screen/launch`), every input and answer of the
  * user, the app list, the app versions and the ROM build (`scenario.json`), and the messages of
@@ -124,9 +125,12 @@ object PrivacyChecklist {
 
     /** The heading of the screens nobody judged, the second section. */
     const val UNJUDGED: String =
-        "Screens nobody judged: 模型没看过 (read by the runtime itself, such as the re-check after an approval, " +
-            "the read after a hand-off and the port's read before an action; never shown to the model, but in the " +
-            "fixture)"
+        "Screens never judged: 模型没看过 (read by the runtime itself, such as the re-check after an approval, " +
+            "the read after a hand-off and the port's read before an action, or read by a tool and cut off before " +
+            "their judgment; never shown to the model, but in the fixture)"
+
+    /** The item of a screen nobody judged that has no text: the screen is in the fixture all the same. */
+    const val NO_TEXT: String = "no text"
 
     /** The heading of the reasons the device gave for an action or launch it failed or refused. */
     const val REASONS: String =
@@ -168,10 +172,15 @@ object PrivacyChecklist {
                     texts(read.screen).map { withheldItem(read.screen, withheld, it) }
                 },
             )
-            section(UNJUDGED, unjudged.flatMap { read -> texts(read.screen).map { unjudgedItem(read, it) } })
+            section(
+                UNJUDGED,
+                unjudged.flatMap { read ->
+                    texts(read.screen).ifEmpty { listOf(NO_TEXT) }.map { unjudgedItem(read, it) }
+                },
+            )
             section("Screenshots (blobs)", frames(log))
             section("Text read from the device", shown.flatMap { texts(it.screen) })
-            section(REASONS, reasons(log, withheld))
+            section(REASONS, reasons(log, withheld, judged))
             section("What the user typed and answered", userTexts(log))
             section("Installed apps (scenario.json)", scenario.device.apps.map { "${it.label} (${it.packageName})" })
             section(
@@ -204,16 +213,19 @@ object PrivacyChecklist {
     /**
      * The reason of each action and launch the device failed or refused, which may quote the screen
      * ([ActionOutcome.Status.Failed]): the model was given it only with a screen read back after it
-     * and judged shown, so an item says which screen that was, or that the model was not shown it.
+     * and judged shown, so an item says which screen that was, or that the model was not shown it
+     * (nothing read back, the screen withheld, or nobody judged it: [judged] are the screens a
+     * `screen/judged` names).
      */
     private fun reasons(
         log: SessionLog,
         withheld: Map<SnapshotId, String?>,
+        judged: Set<SnapshotId>,
     ): List<String> =
         log.records.mapNotNull { record ->
             when (val event = record.event) {
-                is ScreenActed -> reason(event.outcome, "screen/action of ${event.callId.value}", withheld)
-                is ScreenLaunched -> reason(event.outcome, "screen/launch of ${event.callId.value}", withheld)
+                is ScreenActed -> reason(event.outcome, "screen/action of ${event.callId.value}", withheld, judged)
+                is ScreenLaunched -> reason(event.outcome, "screen/launch of ${event.callId.value}", withheld, judged)
                 else -> null
             }
         }
@@ -222,6 +234,7 @@ object PrivacyChecklist {
         outcome: ActionOutcome,
         source: String,
         withheld: Map<SnapshotId, String?>,
+        judged: Set<SnapshotId>,
     ): String? {
         val (status, reason) =
             when (val status = outcome.status) {
@@ -237,6 +250,7 @@ object PrivacyChecklist {
             when {
                 after == null -> "nothing read back, $NOT_SHOWN"
                 after.id in withheld -> "screen ${after.id.value} withheld by ${withheld[after.id]}, $NOT_SHOWN"
+                after.id !in judged -> "screen ${after.id.value} not judged, $NOT_SHOWN"
                 else -> "with screen ${after.id.value}"
             }
         return "$reason ($status, $source; $seen)"

@@ -289,6 +289,7 @@ class PrivacyChecklistTest {
         val headings = text.lines().filter { it.startsWith("## ") }
         assertEquals(listOf(PrivacyChecklist.WITHHELD, PrivacyChecklist.UNJUDGED), headings.take(2).map { it.drop(3) })
         assertTrue("模型没看过" in PrivacyChecklist.UNJUDGED)
+        assertTrue("never judged" in PrivacyChecklist.UNJUDGED && "cut off before" in PrivacyChecklist.UNJUDGED)
         assertEquals(
             listOf(
                 "- [ ] seq 3: screen s5 of com.tencent.mm (screen/snapshot of call-1): 付款 88.00",
@@ -326,6 +327,48 @@ class PrivacyChecklistTest {
             section(PrivacyChecklist.UNJUDGED, text),
         )
         assertEquals(emptyList<String>(), section(TEXT_READ, text))
+    }
+
+    @Test
+    fun `the reason of a failed action is an item, also with the screen read back that nobody judged`() {
+        val text =
+            text(
+                ScreenActed(
+                    call,
+                    null,
+                    tap,
+                    outcome(ActionOutcome.Status.Failed("MARK-A4 付款 88.00"), screen("s5", "付款")),
+                ),
+            )
+        assertEquals(
+            listOf(
+                "- [ ] MARK-A4 付款 88.00 (failed, screen/action of call-1; " +
+                    "screen s5 not judged, not shown to the model)",
+            ),
+            section(PrivacyChecklist.REASONS, text),
+        )
+    }
+
+    @Test
+    fun `a screen nobody judged with no text is an item all the same`() {
+        val pay = Screens.snapshot("s8", emptyList()).copy(pkg = "com.icbc", activity = "com.icbc.PayActivity")
+        val text = text(ScreenObserved(call, pay))
+        assertEquals(
+            listOf("- [ ] seq 1: screen s8 of com.icbc (screen/snapshot of call-1): ${PrivacyChecklist.NO_TEXT}"),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+    }
+
+    @Test
+    fun `a screen nobody judged with a card number in it is flagged`() {
+        val text = text(ScreenObserved(call, screen("s5", "卡号 4111 1111 1111 1111")))
+        assertEquals(
+            listOf(
+                "- [ ] seq 1: screen s5 of com.tencent.mm (screen/snapshot of call-1): 卡号 4111 1111 1111 1111 " +
+                    "— suspected number",
+            ),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
     }
 
     @Test
