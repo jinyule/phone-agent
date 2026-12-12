@@ -293,7 +293,7 @@ class LiveLogSource private constructor(
          *   as this build writes it (named by line or record, and whether a value or the layout);
          * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main`, or
          *   files the app's own packages and labels come from, are not this checkout's, or that was
-         *   not checked ([LiveBuild.refusal]), an assembly that is not the run's
+         *   not checked ([LiveBuild.refusals]), an assembly that is not the run's
          *   ([LiveAssembly.unbound]: owners that are not the app's, a tuning that is not the log's
          *   `policy/rules`), what replay cannot give again or a fixture may not keep ([refusals]: a
          *   request the log cannot tell was sent, a screen withheld from the model or nobody judged
@@ -417,10 +417,12 @@ class LiveLogSource private constructor(
          * screen to judge and [assembly] makes no policy; none for a log that does not start with
          * `task/start` ([read] refuses it). [read] refuses, with these, an [assembly] that is not
          * the run's ([LiveAssembly.unbound]) and a build whose owners may not be this checkout's
-         * ([LiveBuild]), so a judgment with owners or a tuning other than the phone's never lets a
-         * session through. Under the current rules a read's judgment depends on the screen and
-         * the assembly only: the level, the task, the call and the approvals in the log do not
-         * change it. Once the judgment of a read takes one of them, this needs cases that set it.
+         * ([LiveBuild]), so a judgment with a tuning other than the phone's never lets a session
+         * through, nor one with other owners while the APK was built from a clean checkout of the
+         * commit `live.json` names and the app's tests passed on it ([LiveAssembly]). Under the
+         * current rules a read's judgment depends on the screen and the assembly only: the level,
+         * the task, the call and the approvals in the log do not change it. Once the judgment of a
+         * read takes one of them, this needs cases that set it.
          */
         private fun gated(
             records: List<SessionRecord>,
@@ -741,7 +743,7 @@ class LiveLogSource private constructor(
             val authored = AuthoredScenarios.ALL.map { it.name }
             val refused =
                 manifestRefusals(manifest, records) +
-                    listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
+                    LiveBuild.refusals(manifest.commit, build) +
                     refusals(records, manifest.assembly, log.header.taskId, log.header.sessionId) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
                     listOfNotNull("the name is an authored fixture's name".takeIf { name in authored })

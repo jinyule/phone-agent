@@ -46,15 +46,24 @@ class LiveLogBuildTest {
                 "the same core" to ("loaded" to { refusal(pulledFixture(temp, observeTap), SAME_BUILD) }),
                 "two files of core differ" to
                     (
-                        differ + "the requests derived from the log may not be the ones the phone sent" to
+                        differ + "the requests derived from the log may not be the ones the phone sent: $ELSEWHERE" to
                             { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, 2, 0)) }
                     ),
                 "a file the app's owners come from differs" to
                     (
                         "the app's own packages or labels may have changed since live.json's commit (changed " +
                             "files they come from: 1): the screens nobody judged would be judged with this " +
-                            "checkout's, not the phone's" to
+                            "checkout's, not the phone's: $ELSEWHERE" to
                             { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, 0, 1)) }
+                    ),
+                "core and the owners both differ" to
+                    (
+                        "the phone's build and this checkout differ in core/src/main (changed files: 3): the " +
+                            "requests derived from the log may not be the ones the phone sent: $ELSEWHERE; the " +
+                            "app's own packages or labels may have changed since live.json's commit (changed files " +
+                            "they come from: 2): the screens nobody judged would be judged with this checkout's, " +
+                            "not the phone's: $ELSEWHERE" to
+                            { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, 3, 2)) }
                     ),
                 "a file the app's owners come from not in the checkout" to
                     (
@@ -140,5 +149,8 @@ class LiveLogBuildTest {
         const val NAME = "web-cart"
         val KEYS = listOf("not-a-real-key")
         const val OTHER = "fedcba9876543210fedcba9876543210fedcba98"
+
+        /** What the refusals of a build that differs from this checkout end with, a fixed text. */
+        const val ELSEWHERE = "import in a checkout of live.json's commit"
     }
 }

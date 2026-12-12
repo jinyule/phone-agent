@@ -11,10 +11,12 @@ import kotlinx.serialization.json.JsonPrimitive
  * Whether a live import's assembly (`live.json`'s) is the one the phone ran with. The import
  * judges the screens nobody judged with it ([LiveLogSource.refusals]), and the phone's log says
  * only part of it: its tuning, in each `policy/rules`. The owners it does not say are the app's,
- * which the phone's product always judges with: this checkout's ([PRODUCT_OWN_PACKAGES],
- * [PRODUCT_OWN_LABELS], which an app test pins `productConfig` to) are the phone's build's only
- * because the import also refuses a build whose files they come from are not this checkout's
- * ([LiveBuild.ownersChanges]).
+ * which the phone's product always judges with; this checkout's ([PRODUCT_OWN_PACKAGES],
+ * [PRODUCT_OWN_LABELS], which app tests pin `productConfig` to in the debug and the release
+ * variant) are taken for the phone's build's. That holds when the APK was built from a clean
+ * checkout of a commit the app's tests passed on, the one `live.json` names, and the import refuses
+ * a build whose files they may come from are not this checkout's ([LiveBuild.ownersChanges]). An
+ * APK built from a working tree with changes, and files git is told not to see, are not compared.
  */
 object LiveAssembly {
     /** The reason a `live.json` naming own packages that are not the app's is refused. */

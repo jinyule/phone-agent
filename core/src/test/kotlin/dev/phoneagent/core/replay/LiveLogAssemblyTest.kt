@@ -158,7 +158,8 @@ class LiveLogAssemblyTest {
         val drifted = authored(recheckOn("recheck-drifted", DRIFTED))
         val reason = { changed: Int ->
             "the app's own packages or labels may have changed since live.json's commit (changed files they " +
-                "come from: $changed): the screens nobody judged would be judged with this checkout's, not the phone's"
+                "come from: $changed): the screens nobody judged would be judged with this checkout's, not the " +
+                "phone's: import in a checkout of live.json's commit"
         }
         val phonesLabels = { live: LiveManifest ->
             live.copy(assembly = live.assembly.copy(ownLabels = PRODUCT_OWN_LABELS - ZH_LABEL + PHONE_LABEL))
