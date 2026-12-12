@@ -5,6 +5,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.Fx.APP
 import dev.phoneagent.core.policy.rules.Fx.call
 import dev.phoneagent.core.policy.rules.Fx.ctx
+import dev.phoneagent.core.policy.rules.Fx.el
 import dev.phoneagent.core.policy.rules.Fx.tap
 import dev.phoneagent.core.policy.rules.Sends.again
 import dev.phoneagent.core.policy.rules.Sends.approvedIn
@@ -125,6 +126,9 @@ class CutBindingTest {
         return page.copy(elements = elements, partialWindows = partial)
     }
 
+    /** [Sends.chat] all in window 1, its only field not focused, the windows [partial] read in part. */
+    private fun unfocused(partial: Set<Int>): ScreenSnapshot = windowed(apart(emptySet(), focused = false), partial)
+
     @Test
     fun `a draft that differs only past the cut is another draft, and one with the same digest the same`() {
         assertBound(cutChat("d1"), cutChat("d2", "s9"))
@@ -236,6 +240,23 @@ class CutBindingTest {
         // A focused target is the draft field: only its window counts.
         assertEquals(Verdict.Allow, unasked(apart(setOf(3)), typing))
         assertEquals(Verdict.Allow, unasked(apart(setOf(1)), typing))
+    }
+
+    @Test
+    fun `the only field read in the send's own window is no sure draft field either`() {
+        assertEquals(true, card(unasked(unfocused(setOf(2)))).unverifiable)
+        assertEquals(Verdict.Allow, unasked(unfocused(emptySet())))
+        // Focus on what is no field makes no field the draft field.
+        val page = unfocused(setOf(2))
+        val more = el("e9", "更多").let { it.copy(states = it.states + ElementState.FOCUSED, window = 1) }
+        assertEquals(true, card(unasked(page.copy(elements = page.elements + more))).unverifiable)
+    }
+
+    @Test
+    fun `typing into a field whose window is not known leaves the send unbound by any window read in part`() {
+        val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        assertEquals(true, card(unasked(windowed(chat("", "s1"), setOf(2), window = null), typing)).unverifiable)
+        assertEquals(Verdict.Allow, unasked(windowed(chat("", "s1"), emptySet(), window = null), typing))
     }
 
     @Test
