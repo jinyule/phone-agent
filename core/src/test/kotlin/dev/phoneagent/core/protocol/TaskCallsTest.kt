@@ -169,12 +169,12 @@ class TaskCallsTest {
         runTest {
             phone.outcome = TaskRunOutcome.Started(phone.task("t1", Phase.Running(1, 1)))
             val calls = calls()
-            client.pauses.ask() // asked for, waiting for the tasks' lock
+            val request = client.pauses.ask() // asked for, waiting for the tasks' lock
             assertFalse(client.paused.value)
             assertRefused(clientTexts.paused, answeredNow(calls, run("""{"prompt":"a"}""", id = 2)))
             assertEquals(emptyList<TaskRunRequest>(), phone.runs)
             assertEquals(listOf(line(2, "task_run", "paused", null)), auditLines())
-            client.pauses.done() // cancelled before it had the lock
+            client.pauses.done(request) // cancelled before it had the lock
             assertFalse(answeredNow(calls, run("""{"prompt":"a"}""")).result().isError)
         }
 

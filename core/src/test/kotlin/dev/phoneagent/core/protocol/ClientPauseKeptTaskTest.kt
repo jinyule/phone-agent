@@ -73,6 +73,15 @@ class ClientPauseKeptTaskTest {
         return Kept(rig, run, queued)
     }
 
+    private suspend fun TestScope.keptWithAPausePending(
+        config: ClientConfig = ClientConfig(),
+        filled: Boolean = false,
+    ): Pair<Kept, Long> {
+        var request = 0L
+        val kept = keptWithACallQueued(config, filled) { request = it.tasks.pauses.ask() }
+        return kept to request
+    }
+
     private suspend fun ClientRig.resumes(): Int = events().count { it is SessionResumed }
 
     private suspend fun TestScope.answeredNow(call: ClientCall): ClientAnswer {
@@ -106,13 +115,13 @@ class ClientPauseKeptTaskTest {
         runTest(timeout = TIMEOUT) {
             try {
                 // A pause asked for while the watcher waits for the lock ahead of it.
-                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending()
                 val rig = kept.rig
 
                 assertEquals(0, rig.resumes(), "not resumed once the pause was asked for")
                 assertSame(kept.run, rig.tasks.latest.value, "no new run")
                 rig.tasks.pause() // the pause, as it gets the lock
-                rig.tasks.pauses.done()
+                rig.tasks.pauses.done(request)
                 runCurrent()
                 assertEquals(texts.paused, answeredNow(kept.queued).text())
                 assertTrue(tap.calls.isEmpty(), "never ran")
@@ -144,9 +153,9 @@ class ClientPauseKeptTaskTest {
     fun `a pause cancelled after the watcher held off leaves the queued call for the next call`() =
         runTest(timeout = TIMEOUT) {
             try {
-                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending()
                 val rig = kept.rig
-                rig.tasks.pauses.done() // cancelled before it had the lock
+                rig.tasks.pauses.done(request) // cancelled before it had the lock
                 runCurrent()
                 val waiting = async { kept.queued.answer() }
                 runCurrent()
@@ -169,7 +178,7 @@ class ClientPauseKeptTaskTest {
         runTest(timeout = TIMEOUT) {
             try {
                 // The pause waits for the lock behind the watcher and the computer's end.
-                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending()
                 val rig = kept.rig
                 val id = checkNotNull(rig.tasks.openTask)
                 assertEquals(0, rig.resumes(), "not resumed once the pause was asked for")
@@ -181,7 +190,7 @@ class ClientPauseKeptTaskTest {
                 assertEquals(false, workingAtReturn, "no work left as it returned")
                 assertEquals(texts.notRun, answeredNow(kept.queued).text())
                 rig.tasks.pause() // the pause, as it gets the lock
-                rig.tasks.pauses.done()
+                rig.tasks.pauses.done(request)
                 runCurrent()
                 assertTrue(rig.tasks.paused.value)
                 assertFalse(rig.tasks.working.value)
@@ -197,9 +206,9 @@ class ClientPauseKeptTaskTest {
     fun `the computer ending the kept task after a pause was cancelled answers its queued call not run`() =
         runTest(timeout = TIMEOUT) {
             try {
-                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending()
                 val rig = kept.rig
-                rig.tasks.pauses.done() // cancelled before it had the lock
+                rig.tasks.pauses.done(request) // cancelled before it had the lock
                 runCurrent()
                 val waiting = async { kept.queued.answer() }
                 runCurrent()
@@ -223,9 +232,9 @@ class ClientPauseKeptTaskTest {
     fun `a call refused for a full queue resumes the kept task for the calls queued already`() =
         runTest(timeout = TIMEOUT) {
             try {
-                val kept = keptWithACallQueued(ClientConfig(queueLimit = 1)) { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending(ClientConfig(queueLimit = 1))
                 val rig = kept.rig
-                rig.tasks.pauses.done() // cancelled before it had the lock
+                rig.tasks.pauses.done(request) // cancelled before it had the lock
                 runCurrent()
                 val waiting = async { kept.queued.answer() }
 
@@ -243,9 +252,9 @@ class ClientPauseKeptTaskTest {
     fun `a full default queue in the kept task is resumed by the next call too`() =
         runTest(timeout = TIMEOUT) {
             try {
-                val kept = keptWithACallQueued(filled = true) { it.tasks.pauses.ask() }
+                val (kept, request) = keptWithAPausePending(filled = true)
                 val rig = kept.rig
-                rig.tasks.pauses.done()
+                rig.tasks.pauses.done(request)
                 runCurrent()
 
                 val next = rig.tasks.submit(call("phone_tap", 3))

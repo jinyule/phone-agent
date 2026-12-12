@@ -161,9 +161,10 @@ public interface ClientCall {
  *   it): a call that gets the lock after that is answered [ClientTexts.paused], also one that was
  *   waiting for the lock before the pause was asked for. Nor is a call queued in the task handed
  *   to its loop from then on: the queue waits for the pause, which answers its calls
- *   [ClientTexts.paused]; the call running as the pause is asked for goes on until the pause stops
- *   its run. Nor is a task kept for a call given up resumed from then on, also by its run's
- *   watcher that waited for the lock before the pause was asked for; a pause cancelled before it
+ *   [ClientTexts.paused]; [allow] withdraws pauses still waiting for the lock. The call running
+ *   as the pause is asked for goes on until the pause stops its run. Nor is a task kept for a
+ *   call given up resumed from then on, also by its run's watcher that waited for the lock
+ *   before the pause was asked for; a pause cancelled before it
  *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call,
  *   which resumes it also when it is refused for a full queue. The computer ending such a task
  *   ([end]) answers them [ClientTexts.notRun].
@@ -204,9 +205,8 @@ public class ClientTasks(
     public val texts: ClientTexts = ClientTexts(),
 ) {
     private val mutex = Mutex()
-    private val pausedFlow = MutableStateFlow(false)
 
-    /** The pauses asked for that do not have the lock yet ([pause]), nor were cancelled. */
+    /** The user's pause requests and whether the computer's calls are paused. */
     internal val pauses = PauseRequests()
     private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
@@ -226,7 +226,7 @@ public class ClientTasks(
     internal val queueLimit: Int get() = config.queueLimit
 
     /** Whether the user on the phone paused the computer's calls. */
-    public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+    public val paused: StateFlow<Boolean> = pauses.paused
 
     /**
      * How many pauses the user on the phone asked for ([pause]) so far: one counts as it is asked
@@ -237,7 +237,7 @@ public class ClientTasks(
 
     /**
      * Whether a pause asked for ([pause]) is pending: from before it waits for the lock until it
-     * went through ([paused] then) or was cancelled. Read on any thread.
+     * went through ([paused] then), was withdrawn by [allow], or was cancelled. Read on any thread.
      */
     public val pausePending: Boolean get() = pauses.pending
 
@@ -270,7 +270,7 @@ public class ClientTasks(
             val task = live
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
-                pausedFlow.value || pauses.pending -> Refusal(this, call, RefusalText.PAUSED, task)
+                paused.value || pauses.pending -> Refusal(this, call, RefusalText.PAUSED, task)
                 task?.pausedByPhone == true -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 task == null -> open(call)
                 else -> offer(task, call)
@@ -301,21 +301,21 @@ public class ClientTasks(
      * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
      * the computer's task, also while a client gives a call up. Counts before it first suspends
      * (it waits for the lock): calls that get the lock from then on are refused, and the calls
-     * queued in the task are not handed out, as described above; cancelled before it has the lock,
-     * it no longer counts.
+     * queued in the task are not handed out, as described above. A pause cancelled or withdrawn
+     * by [allow] before it has the lock has no further effect.
      */
     public suspend fun pause() {
-        pauses.ask()
+        val request = pauses.ask()
         try {
             mutex.withLock {
-                pausedFlow.value = true
+                if (!pauses.begin(request)) return@withLock
                 val task = live ?: return@withLock
                 task.pausedByPhone = true
                 for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.PAUSED))
                 if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
             }
         } finally {
-            pauses.done()
+            pauses.done(request)
         }
     }
 
@@ -349,9 +349,9 @@ public class ClientTasks(
         return last
     }
 
-    /** The user on the phone allows the computer's calls again. */
+    /** The user allows the computer's calls again and withdraws pauses waiting for the lock. */
     public fun allow() {
-        pausedFlow.value = false
+        pauses.allow()
     }
 
     /**
@@ -502,8 +502,8 @@ public class ClientTasks(
             if (task.driver.hasQueued) revive(task)
             return
         }
-        if (stopped?.cause == StopCause.USER && !task.endedFromOutside) pausedFlow.value = true
-        val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
+        if (stopped?.cause == StopCause.USER && !task.endedFromOutside) pauses.markPaused()
+        val text = if (paused.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
         task.finish()
     }
