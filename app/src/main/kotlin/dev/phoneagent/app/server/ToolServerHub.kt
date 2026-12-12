@@ -108,8 +108,10 @@ internal class ToolServerHub(
     private var bound: Int? = null
 
     /**
-     * Whether the start that closed last kept a task for the next one ([restartFor]), and no start
-     * took it up since. Read and written by [serve] alone.
+     * Whether the closing of the start before kept a task for the next one ([restartFor]): set by
+     * each closing that gets to letting the slot go, cleared once it is let go ([serve]). A start
+     * served for the same computer has taken the task up meanwhile, and letting go of it then stops
+     * nothing. Read and written by [serve] alone.
      */
     private var kept = false
 
@@ -195,7 +197,7 @@ internal class ToolServerHub(
      * was not. One at a time: a second call waits until the first has closed its server.
      */
     suspend fun serve() {
-        // Stops a task the start that closed last kept for the next ([restartFor]), unless a start
+        // Stops a task the closing before kept for the next start ([restartFor]), unless a start
         // took it up since.
         suspend fun letGoKept() {
             if (!kept) return
@@ -254,7 +256,6 @@ internal class ToolServerHub(
             ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
         val served = ServerTasks(running)
         try {
-            kept = false
             // A task kept for another computer is stopped before this one's server listens.
             awake.letGo(withContext(main) { slot.serve(served, plan.pairing) }, closing)
             val address = parts.bound(server, work, io)
