@@ -60,14 +60,16 @@ internal class BatchDevice(
     /**
      * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
      * in, this app's accessibility service on and bound, the [ports] mapped, and the device awake,
-     * unlocked and at home. Each change goes into [done] as it is made, a setting before it is put,
-     * so a preparation that fails halfway leaves in [done] what [tearDown] has to undo. A port that
-     * is mapped already, by anyone, is refused rather than taken over, so the teardown removes only
-     * the mappings this batch made.
+     * unlocked and at home. Each change goes into [done] before it is made (a mapping whose command
+     * fails is taken out again), so a preparation that fails halfway, or a teardown that begins while
+     * a command is in flight, finds in [done] what [tearDown] has to undo. A port that is mapped
+     * already, by anyone, is refused rather than taken over, so the teardown removes only the
+     * mappings this batch made; [mapping] is told of each mapping before it is made, to keep it.
      */
     fun prepare(
         ports: BatchPorts,
         done: Prepared,
+        mapping: (PortMapping) -> Unit = {},
     ) {
         for (key in ANIMATIONS) put(adb, done, key, NO_ANIMATION)
         put(adb, done, STAY_ON, STAY_ON_ALWAYS)
@@ -76,14 +78,16 @@ internal class BatchDevice(
         val reversed = mappedPorts(adb.text(ReverseList))
         for (port in ports.reversed) {
             if (port in reversed) refuse("the device's port $port is reversed already, by another batch or tool")
-            adb.ok(Reverse(port))
+            mapping(PortMapping(PortMapping.Direction.REVERSE, port))
             done.reversed += port
+            unless(adb, Reverse(port)) { done.reversed -= port }
         }
         if (ports.toolServer in mappedPorts(adb.text(ForwardList))) {
             refuse("the computer's port ${ports.toolServer} is forwarded already, by another batch or tool")
         }
-        adb.ok(Forward(ports.toolServer))
+        mapping(PortMapping(PortMapping.Direction.FORWARD, ports.toolServer))
         done.forwarded = ports.toolServer
+        unless(adb, Forward(ports.toolServer)) { done.forwarded = null }
         adb.ok(KeyEvent(Key.WAKEUP))
         adb.ok(DismissKeyguard)
         goHome()
@@ -208,6 +212,21 @@ internal class BatchDevice(
     }
 }
 
+/** Runs [command] over [adb]; when it fails, [undo]es what was noted of it before, and fails. */
+private fun unless(
+    adb: Adb,
+    command: AdbCommand,
+    undo: () -> Unit,
+) {
+    try {
+        adb.ok(command)
+    } catch (notMade: AdbException) {
+        // The mapping was not made: the teardown has nothing of it to remove.
+        undo()
+        throw notMade
+    }
+}
+
 /** Puts [value] into [key] over [adb], noting it in [done] first. */
 private fun put(
     adb: Adb,
@@ -220,20 +239,48 @@ private fun put(
 }
 
 /**
- * Puts back what a batch on [device] (over [adb]) changed and did not tear down, [left] holding each
- * setting as that batch found it, and returns the problems; a step that fails is reported and the
- * rest still run. As [BatchDevice.tearDown] with every setting of [left] put (this app's
- * accessibility service among them turned off first, and the app cleared once it is unbound) and no
- * port, without looking for a helper process; then the test contacts and the files in
- * [EVAL_FILES_DIR] a run may have left are deleted.
+ * Puts back what a batch on [device] (over [adb], the device [serial]) changed and did not tear
+ * down, [left] holding each setting as that batch found it and the port [mappings] it made, and
+ * returns the problems; a step that fails is reported and the rest still run. As
+ * [BatchDevice.tearDown] with every setting of [left] put (this app's accessibility service among
+ * them turned off first, and the app cleared once it is unbound), without looking for a helper
+ * process, and with those of [mappings] removed that are still listed as that batch made them (the
+ * port reaching the same port, and a forward on [serial]); one listed otherwise may be another tool's,
+ * so it is left as it is and is a problem; one not listed is gone. Then the test contacts and the
+ * files in [EVAL_FILES_DIR] a run may have left are deleted.
  */
 internal fun restoreLeft(
     adb: Adb,
     device: BatchDevice,
     left: Originals,
+    mappings: List<PortMapping> = emptyList(),
+    serial: String = "",
 ): List<String> {
     val done = Prepared().apply { settings += left.values.keys }
-    val problems = device.tearDown(done, left, helper = false).toMutableList()
+    val problems = mutableListOf<String>()
+    for (mapping in mappings) {
+        var still: Boolean? = false
+        val unlisted = deviceFailure { still = stillMapped(adb, mapping, serial) }
+        when {
+            unlisted != null -> {
+                problems += "listing ${mapping.what}: $unlisted"
+            }
+
+            still == null -> {
+                problems +=
+                    "${mapping.what} is mapped otherwise than the last batch made it: left as it is"
+            }
+
+            still == true && mapping.direction == PortMapping.Direction.REVERSE -> {
+                done.reversed += mapping.port
+            }
+
+            still == true -> {
+                done.forwarded = mapping.port
+            }
+        }
+    }
+    problems += device.tearDown(done, left, helper = false)
     deviceFailure { Contacts(adb).deleteTests() }?.let { problems += "deleting the test contacts: $it" }
     deviceFailure { for (name in fileNames(adb.run(Ls))) adb.ok(Rm(name)) }
         ?.let { problems += "deleting the files in $EVAL_FILES_DIR: $it" }

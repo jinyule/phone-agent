@@ -17,6 +17,7 @@ import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.eval.device.Adb
 import dev.phoneagent.eval.device.BatchDevice
+import dev.phoneagent.eval.device.GatedAdb
 import dev.phoneagent.eval.device.ProcessAdb
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
@@ -85,7 +86,8 @@ internal class LiveCommand(
         val end =
             try {
                 FakeWebServer.start(0).use { web ->
-                    val adb = LoggedAdb(links.adb, writer)
+                    val logged = LoggedAdb(links.adb, writer)
+                    val adb = GatedAdb(logged)
                     val wiring = Wiring(adb, writer, profile, web.address.port, pcRoot)
                     val phone =
                         LivePhone(
@@ -93,7 +95,7 @@ internal class LiveCommand(
                             BatchDevice(adb, profile),
                             ToolServer(adb),
                             PhoneModelConfig(adb),
-                            adb::unlogged,
+                            logged::unlogged,
                         ) { task ->
                             TaskDevice(adb, task, profile, options.files::resolve)
                         }

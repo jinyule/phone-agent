@@ -24,24 +24,24 @@ class BatchJournalTest {
     @Test
     fun `what is kept is read back, unset values too, until it is dropped`() {
         val journal = BatchJournal(dir, SERIAL)
-        assertNull(journal.left())
+        assertNull(journal.left()?.settings)
         journal.keep(SETTINGS)
-        assertEquals(SETTINGS, journal.left())
+        assertEquals(SETTINGS, journal.left()?.settings)
         journal.keep(SETTINGS + (FONT to "1.3"))
-        assertEquals(SETTINGS + (FONT to "1.3"), BatchJournal(dir, SERIAL).left())
+        assertEquals(SETTINGS + (FONT to "1.3"), BatchJournal(dir, SERIAL).left()?.settings)
         assertEquals(listOf("pending-teardown-emulator-5554.json"), dir.listDirectoryEntries().map { it.name })
         journal.drop()
-        assertNull(journal.left())
+        assertNull(journal.left()?.settings)
         journal.drop()
     }
 
     @Test
     fun `each device has its own, named by a serial a file name can hold`() {
         BatchJournal(dir, "10.0.0.2:5555").keep(SETTINGS)
-        assertNull(BatchJournal(dir, SERIAL).left())
+        assertNull(BatchJournal(dir, SERIAL).left()?.settings)
         assertTrue(dir.resolve("pending-teardown-10.0.0.2_5555.json").exists())
         assertTrue("\"serial\":\"10.0.0.2:5555\"" in dir.resolve("pending-teardown-10.0.0.2_5555.json").readText())
-        assertEquals(SETTINGS, BatchJournal(dir, "10.0.0.2:5555").left())
+        assertEquals(SETTINGS, BatchJournal(dir, "10.0.0.2:5555").left()?.settings)
         val renamed = dir.resolve("pending-teardown-10.0.0.2_5555.json")
         Files.copy(renamed, dir.resolve("pending-teardown-10.0.0.2.5555.json"))
         val other = assertThrows<HarnessException> { BatchJournal(dir, "10.0.0.2.5555").left() }
@@ -54,9 +54,11 @@ class BatchJournalTest {
         val broken =
             listOf(
                 "{ not json",
-                """{"format":2,"serial":"$SERIAL","settings":[]}""",
-                """{"format":1,"serial":"$SERIAL","settings":[{"ns":"other","key":"k","value":null}]}""",
-                """{"format":1,"serial":"$SERIAL"}""",
+                """{"format":3,"serial":"$SERIAL","settings":[],"mappings":[]}""",
+                """{"format":1,"serial":"$SERIAL","settings":[]}""",
+                """{"format":2,"serial":"$SERIAL","settings":[{"ns":"other","key":"k","value":null}],"mappings":[]}""",
+                """{"format":2,"serial":"$SERIAL","settings":[],"mappings":[{"direction":"UP","port":1}]}""",
+                """{"format":2,"serial":"$SERIAL"}""",
             )
         for (text in broken) {
             file.writeText(text)

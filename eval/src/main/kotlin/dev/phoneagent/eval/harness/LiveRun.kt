@@ -1,12 +1,13 @@
 package dev.phoneagent.eval.harness
 
-import dev.phoneagent.eval.device.Adb
 import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.BatchPorts
 import dev.phoneagent.eval.device.DeviceStateException
+import dev.phoneagent.eval.device.GatedAdb
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.JvmShutdownHooks
 import dev.phoneagent.eval.device.Originals
+import dev.phoneagent.eval.device.PortMapping
 import dev.phoneagent.eval.device.Prepared
 import dev.phoneagent.eval.device.ShutdownHooks
 import dev.phoneagent.eval.device.TaskDevice
@@ -25,18 +26,20 @@ import dev.phoneagent.eval.web.FakeWebServer
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A live batch on one device from start to end, around [LiveBatch]:
  *
  * 1. what the last batch on the device changed and did not put back ([journal]) is put back
- *    ([restoreLeft]), or the device is refused; the device is checked against its profile before
+ *    ([restoreLeft]), the port mappings it made removed where they are still as it made them, or
+ *    the device is refused; the device is checked against its profile before
  *    anything on it changes, and the APK installed and checked to be the one the device holds;
  * 2. the tool server's port is read from the phone, and what the preparation changes is read and
  *    kept in [journal] before any of it changes;
  * 3. the device is prepared, with the [gateway]'s port ([LiveConfig.baseUrl]) and [web]'s
- *    reversed and the tool server's forwarded;
+ *    reversed and the tool server's forwarded, each mapping kept in [journal] before it is made;
  * 4. the tool server is started and paired with the batch's token; then the device goes home (the
  *    start may open this app's page) and the server, still serving there, must listen on the port
  *    forwarded;
@@ -58,7 +61,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    From step 3 the teardown is also a shutdown hook ([hooks]): a JVM that exits before the batch
  *    ends (an interrupt) tears the device down with adb, within [SHUTDOWN_TEARDOWN], once
  *    ([OnceTeardown]); a teardown the batch began is waited for, and what [journal] kept stays for
- *    the next batch to check.
+ *    the next batch to check. Either way the teardown first closes the phone's adb
+ *    ([GatedAdb.close]): from then on no step of the preparation or the runs reaches the device,
+ *    and the teardown waits, within [SHUTDOWN_TEARDOWN], for the command in flight to end; one that
+ *    does not is a problem of the teardown.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
@@ -102,14 +108,21 @@ internal class LiveRun(
                 )
         val reversed = listOfNotNull(gateway?.config?.baseUrl?.port) + web.address.port
         val ports = BatchPorts(reversed, forwarded)
-        journal.keep(originals.values)
+        val kept = Changes(originals.values)
+        journal.keep(kept.settings)
         val prepared = Prepared()
         val serverStarted = AtomicBoolean(false)
         val teardown =
             OnceTeardown {
-                (if (serverStarted.get()) server.stop() else emptyList()) + device.tearDown(prepared, originals)
+                adb.tearingDown {
+                    (if (serverStarted.get()) server.stop() else emptyList()) + device.tearDown(prepared, originals)
+                }
             }
-        val hook = hooks.add { teardown.onShutdown(SHUTDOWN_TEARDOWN) }
+        val hook =
+            hooks.add {
+                adb.close(SHUTDOWN_TEARDOWN)
+                teardown.onShutdown(SHUTDOWN_TEARDOWN)
+            }
         var started: Started? = null
         var left: List<String> = emptyList()
         var resets: Resets? = null
@@ -117,12 +130,16 @@ internal class LiveRun(
             try {
                 val unprepared =
                     deviceFailure {
-                        device.prepare(ports, prepared)
+                        device.prepare(ports, prepared) { mapping ->
+                            kept.mappings += mapping
+                            journal.keep(kept.settings, kept.mappings)
+                        }
                         serverStarted.set(true)
                         started = started(digest, forwarded)
                     }
                 started?.let {
-                    journal.keep(it.baseline + originals.values)
+                    kept.settings = it.baseline + originals.values
+                    journal.keep(kept.settings, kept.mappings)
                     ready(plan, runners(forwarded), Resets(it.baseline).also { made -> resets = made })
                 }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
@@ -142,13 +159,14 @@ internal class LiveRun(
         hook: AutoCloseable,
         unreset: List<String>,
     ): List<String> {
+        val closed = adb.close(SHUTDOWN_TEARDOWN)
         val ran =
             try {
                 teardown.run()
             } finally {
                 hook.close()
             }
-        val left = (ran ?: listOf(BY_THE_HOOK)) + unreset
+        val left = listOfNotNull(STILL_RUNNING.takeUnless { closed }) + (ran ?: listOf(BY_THE_HOOK)) + unreset
         if (left.isEmpty()) journal.drop()
         left.forEach { writer.log("teardown: $it") }
         return left + listOfNotNull(phone.unlogged())
@@ -175,7 +193,7 @@ internal class LiveRun(
      */
     private fun putBackLeft() {
         val left = journal.left() ?: return
-        val problems = restoreLeft(adb, device, Originals(left))
+        val problems = restoreLeft(adb, device, Originals(left.settings), left.mappings, journal.serial)
         if (problems.isNotEmpty()) {
             throw DeviceStateException(
                 "the last batch on this device was not torn down, and putting back what it changed left: " +
@@ -284,6 +302,16 @@ private suspend fun differentBuild(check: BuildCheck): String? =
         oneLine("the phone's tool server failed: ${failed.message}")
     }
 
+/**
+ * What a batch keeps in its journal, as it goes: the [settings] as it found them, and the port
+ * [mappings] it made, each before it changes it.
+ */
+private class Changes(
+    var settings: Map<SettingKey, String?>,
+) {
+    val mappings: MutableList<PortMapping> = CopyOnWriteArrayList()
+}
+
 /** What starting the tool server read: the device's build [fingerprint], and the tracked settings' [baseline]. */
 private class Started(
     val fingerprint: String?,
@@ -307,12 +335,13 @@ internal class BatchGateway(
 )
 
 /**
- * The phone as a live batch drives it over [adb]: the batch's side of the device ([device]), the
- * tool server, the model config of mode B, and the device side of each task ([taskDevice]); what the
- * harness log missed of [adb]'s commands ([LoggedAdb.unlogged]), `null` when nothing.
+ * The phone as a live batch drives it over [adb], which its teardown closes: the batch's side of the
+ * device ([device]), the tool server, the model config of mode B, and the device side of each task
+ * ([taskDevice]), each over [adb] too; what the harness log missed of [adb]'s commands
+ * ([LoggedAdb.unlogged]), `null` when nothing.
  */
 internal class LivePhone(
-    val adb: Adb,
+    val adb: GatedAdb,
     val device: BatchDevice,
     val server: ToolServer,
     val model: PhoneModelConfig,
@@ -347,6 +376,9 @@ private fun notRun(
 ) = BatchEnd(emptyList(), plan, stop)
 
 private const val FINGERPRINT = "ro.build.fingerprint"
+
+/** What the batch says when a device step was still running once its teardown waited all it could. */
+private const val STILL_RUNNING = "a device step was still running when the teardown began, which ran beside it"
 
 /** What the batch says of a teardown the shutdown hook claimed, whose problems it does not see. */
 private const val BY_THE_HOOK = "the JVM's shutdown hook ran the teardown, whose problems are not known here"

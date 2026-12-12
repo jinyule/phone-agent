@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.eval.device.PortMapping
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
 import kotlinx.serialization.Serializable
@@ -13,23 +14,24 @@ import java.nio.file.StandardCopyOption
 
 /**
  * What a batch on the device [serial] changes, as it found it, kept in [dir] before the first change
- * ([keep]) and dropped once its teardown put everything back ([drop]). A batch whose teardown never
- * ran (the JVM killed, the computer off) or left problems leaves it, and the next batch on that
- * device puts it back before anything else ([left]). One file per device, named by its serial (a
- * character a file name cannot hold is `_`), which the file also holds.
+ * ([keep]) and dropped once its teardown put everything back ([drop]): the settings, and the port
+ * mappings it makes, each kept before it is made. A batch whose teardown never ran (the JVM killed,
+ * the computer off) or left problems leaves it, and the next batch on that device puts it back
+ * before anything else ([left]). One file per device, named by its serial (a character a file name
+ * cannot hold is `_`), which the file also holds.
  */
 internal class BatchJournal(
     dir: Path,
-    private val serial: String,
+    val serial: String,
 ) {
     private val file = dir.resolve("$PREFIX${serial.map { if (it in FILE_SAFE) it else '_' }.joinToString("")}.json")
 
     /**
-     * The settings the last batch on [serial] changed and did not put back, each as it found it
-     * (`null` for unset), or `null` when it left none. A file that is not what [keep] writes, or
-     * that names another device, is a [HarnessException]: the batch must not start over it.
+     * What the last batch on [serial] changed and did not put back, or `null` when it left nothing.
+     * A file that is not what [keep] writes, or that names another device, is a [HarnessException]:
+     * the batch must not start over it.
      */
-    fun left(): Map<SettingKey, String?>? {
+    fun left(): Left? {
         val text =
             try {
                 Files.readString(file)
@@ -44,12 +46,27 @@ internal class BatchJournal(
         if (kept.format != FORMAT || kept.serial != serial) {
             throw HarnessException("$file is not what a batch on $serial keeps")
         }
-        return kept.settings.associate { SettingKey(it.ns, it.key) to it.value }
+        return Left(
+            kept.settings.associate { SettingKey(it.ns, it.key) to it.value },
+            kept.mappings.map { PortMapping(it.direction, it.port) },
+        )
     }
 
-    /** Keeps [settings], each as the batch found it (`null` for unset), replacing what was kept. */
-    fun keep(settings: Map<SettingKey, String?>) {
-        val kept = Kept(FORMAT, serial, settings.map { (key, value) -> KeptSetting(key.ns, key.key, value) })
+    /**
+     * Keeps [settings], each as the batch found it (`null` for unset), and the port [mappings] it
+     * makes, replacing what was kept.
+     */
+    fun keep(
+        settings: Map<SettingKey, String?>,
+        mappings: List<PortMapping> = emptyList(),
+    ) {
+        val kept =
+            Kept(
+                FORMAT,
+                serial,
+                settings.map { (key, value) -> KeptSetting(key.ns, key.key, value) },
+                mappings.map { KeptMapping(it.direction, it.port) },
+            )
         val temp = file.resolveSibling("${file.fileName}.tmp")
         try {
             Files.createDirectories(file.parent)
@@ -83,11 +100,24 @@ internal class BatchJournal(
         }
 }
 
+/** What a batch left: each setting as it found it ([settings], `null` for unset), and the port [mappings] it made. */
+internal data class Left(
+    val settings: Map<SettingKey, String?>,
+    val mappings: List<PortMapping>,
+)
+
 @Serializable
 private data class Kept(
     val format: Int,
     val serial: String,
     val settings: List<KeptSetting>,
+    val mappings: List<KeptMapping>,
+)
+
+@Serializable
+private data class KeptMapping(
+    val direction: PortMapping.Direction,
+    val port: Int,
 )
 
 @Serializable
@@ -98,6 +128,6 @@ private data class KeptSetting(
 )
 
 private val WIRE = Json { explicitNulls = true }
-private const val FORMAT = 1
+private const val FORMAT = 2
 private const val PREFIX = "pending-teardown-"
 private val FILE_SAFE = ('A'..'Z').toSet() + ('a'..'z') + ('0'..'9') + setOf('.', '-')
