@@ -89,8 +89,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  *
  * [scope] has to live as long as the process: the close of a take-back refused while a screen
- * call held the task lease runs on it ([closeWhenFree]). Once it is cancelled that close no longer
- * runs, and the handoff stays open, the task lease held and the handoff's place taken.
+ * call held the task lease runs on it ([closeWhenFree]). A close that [scope]'s cancellation keeps
+ * from starting leaves the handoff open, the task lease held and the handoff's place taken; one
+ * already started still settles them and gives the lease back.
  *
  * [unprobedDisplay] makes a display without the probe, for the debug diagnosis of what the probe
  * checks; it is held, counted and given back like any other.
@@ -452,8 +453,9 @@ internal class HelperSurfaces(
 
     /**
      * A busy take-back leaves the app with the user. The runtime consumes the ticket even on refusal.
-     * Runs on [scope] once the screen call gives the task lease up; with [scope] cancelled it does
-     * not run, and the handoff, the task lease and the handoff's place stay taken.
+     * Runs on [scope] once the screen call gives the task lease up. When [scope]'s cancellation keeps
+     * it from starting, the handoff, the task lease and the handoff's place stay taken; once started,
+     * it settles them and gives the lease back even if cancelled.
      */
     private fun closeWhenFree(
         task: TaskId,
@@ -564,8 +566,8 @@ internal class HelperSurfaces(
 
     /**
      * The tasks holding a display not released and not gone; the debug self-checks keep off them. A
-     * display whose release waits for a handoff move is not among them, though it still counts
-     * toward [SurfaceConfig.maxDisplays].
+     * display whose release waits for a handoff move is not among them, though while it is not gone
+     * and its helper is the connected one it still counts toward [SurfaceConfig.maxDisplays].
      */
     val holders: Set<TaskId> get() = held.filterValues { it.acceptsCalls }.keys
 
