@@ -16,6 +16,7 @@ import dev.phoneagent.app.task.productConfig
 import dev.phoneagent.core.agent.AgentLoop
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.assembly.assembleClient
 import dev.phoneagent.core.ids.TaskId
@@ -31,6 +32,8 @@ import dev.phoneagent.core.protocol.McpTool
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.testing.FakeChatModel
+import dev.phoneagent.core.testing.PRODUCT_OWN_LABELS
+import dev.phoneagent.core.testing.PRODUCT_OWN_PACKAGES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -84,6 +87,22 @@ class AppClientLauncherTest {
 
     private fun launch(launcher: AppClientLauncher = launcher()): ClientLaunch? =
         runBlocking { launcher.launch(FakeChatModel()) }
+
+    /**
+     * What the computer's assembly is built with, not only what `productConfig` gives: a call site
+     * that changed the owners on the way would judge the phone's screens with names core's tests do
+     * not take.
+     */
+    @Test
+    fun theComputersAssemblyIsBuiltWithTheAppsOwnPackagesAndLabelsAsCoreTestsTakeThem() {
+        val given = mutableListOf<ProductConfig>()
+        AppClientLauncher(context, client, slot, { refuse }, assembler = { config ->
+            given += config
+            assembleClient(config)
+        })
+        assertEquals(listOf(PRODUCT_OWN_PACKAGES), given.map { it.ownPackages })
+        assertEquals(listOf(PRODUCT_OWN_LABELS), given.map { it.ownLabels })
+    }
 
     @Test
     fun aTaskThatCannotTakeTheSlotIsNotOpened() {

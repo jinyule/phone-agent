@@ -9,6 +9,7 @@ import dev.phoneagent.app.task.TaskSlot
 import dev.phoneagent.app.task.productConfig
 import dev.phoneagent.app.task.sessionStorage
 import dev.phoneagent.core.assembly.ClientAssembly
+import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assembleClient
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ChatModel
@@ -31,6 +32,8 @@ import java.util.UUID
  * - the task at [level], unattended when [unattended] says so as it opens (the settings are read
  *   for each task, so a change applies to the next one).
  *
+ * [assembler] is [assembleClient]; a test gives one that records the config it is given.
+ *
  * A task opens only once it has taken the phone's task slot from [slot]; until then nothing of it
  * is on disk. Taking the slot is the last step of [launch], so one that took it either opens or is
  * withdrawn ([withdraw]), which gives the slot back.
@@ -41,11 +44,12 @@ internal class AppClientLauncher(
     private val slot: TaskSlot,
     private val unattended: () -> Boolean,
     private val level: SecurityLevel = SecurityLevel.STANDARD,
+    assembler: (ProductConfig) -> ClientAssembly = ::assembleClient,
 ) : ClientLauncher {
     private val config = productConfig(context)
 
     /** The computer's assembly: what the server lists, and what every task is built from. */
-    val assembly: ClientAssembly = assembleClient(config)
+    val assembly: ClientAssembly = assembler(config)
 
     private val storage = sessionStorage(context)
 

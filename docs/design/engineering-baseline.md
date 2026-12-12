@@ -102,7 +102,7 @@ phone-agent/
   - `InMemoryStoragePort`；
   - `TEST_WIRE`；
   - `idleAdbSession()`：一个什么都没连上的 `AdbSession`，只能拿着或者关掉；
-  - `PRODUCT_OWN_PACKAGES`、`PRODUCT_OWN_LABELS`：手机上产品的 policy 认自己用的包名和标签（app 的 `productConfig`，各语言的 App 名和无障碍服务名）。app 的单测在 debug、release 两个变体上都钉住两边相等（`AppTasksTest`、`ReleaseProductOwnersTest`），`ProductOwnersSourceTest` 查 App 的生产代码里只有 `productConfig` 给出它们；core 的 live 导入拿它们核对 `live.json`（§3.2）。
+  - `PRODUCT_OWN_PACKAGES`、`PRODUCT_OWN_LABELS`：手机上产品的 policy 认自己用的包名和标签（app 的 `productConfig`，各语言的 App 名和无障碍服务名）。app 的单测在 debug、release 两个变体上都钉住两边相等（`AppTasksTest`、`ReleaseProductOwnersTest`），两处任务装配（`AppTaskLauncher`、`AppClientLauncher`）交给装配的 config 也钉住（`AppTasksTest`、`AppClientLauncherTest`）；`ProductOwnersSourceTest` 按名字数 App 生产代码里给出它们的地方，绕得过，是评审后面的第二道；core 的 live 导入拿它们核对 `live.json`（§3.2）。
 - 怎么用：
   - core 自己的测试直接用，和用 main 的类一样；
   - 别的模块的单测加一行 `testImplementation(testFixtures(project(":core")))`，app 已经加了；

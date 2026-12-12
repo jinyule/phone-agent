@@ -21,6 +21,8 @@ import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.ui.settings.settingsProblemText
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.assembly.ProductConfig
+import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
@@ -99,6 +101,28 @@ class AppTasksTest {
         assertEquals(PRODUCT_OWN_PACKAGES, config.ownPackages)
         assertEquals(PRODUCT_OWN_LABELS, config.ownLabels)
     }
+
+    /**
+     * What a task is assembled with, not only what [productConfig] gives: a call site that changed
+     * the owners on the way (an argument more, a copy) would judge the phone's screens with names
+     * core's tests do not take.
+     */
+    @Test
+    fun aTaskIsAssembledWithTheAppsOwnPackagesAndLabelsAsCoreTestsTakeThem() =
+        runBlocking {
+            save(keyless)
+            val given = mutableListOf<ProductConfig>()
+            val launcher =
+                AppTaskLauncher(context, services, assembler = { model, config ->
+                    given += config
+                    assemble(model, config)
+                })
+            val job = SupervisorJob()
+            launcher.start(CoroutineScope(job), TaskOptions())
+            job.cancelAndJoin()
+            assertEquals(listOf(PRODUCT_OWN_PACKAGES), given.map { it.ownPackages })
+            assertEquals(listOf(PRODUCT_OWN_LABELS), given.map { it.ownLabels })
+        }
 
     @Test
     fun withoutAModelNoTaskStarts() {
