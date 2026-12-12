@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.eval.device.Adb
 import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.ClearOwnApp
 import dev.phoneagent.eval.device.ContentReadStatus
@@ -21,6 +22,7 @@ import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Reverse
 import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.SettingsPut
 import dev.phoneagent.eval.device.Sha256Sum
 import dev.phoneagent.eval.device.StartComputerPage
 import dev.phoneagent.eval.device.TaskDevice
@@ -68,13 +70,16 @@ class LiveRunTest {
 
     private var withGateway = true
 
-    private fun live(): LiveRun {
+    private fun live(transport: Adb = adb): LiveRun {
         writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", Redaction(listOf(Secret("never-written"))))
         val config = LiveConfig.of(mapOf("PA_EVAL_API_KEY" to "k"), mapOf("eval.maxRequests" to "$LIMIT"))
         val phone =
-            LivePhone(adb, BatchDevice(adb, TEST_DEVICE) {}, ToolServer(adb) {}, PhoneModelConfig(adb) {}) { task ->
-                TaskDevice(adb, task, TEST_DEVICE, { Path.of("/nowhere", it) })
-            }
+            LivePhone(
+                transport,
+                BatchDevice(transport, TEST_DEVICE) {},
+                ToolServer(transport) {},
+                PhoneModelConfig(transport) {},
+            ) { task -> TaskDevice(transport, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
         val gateway = if (withGateway) BatchGateway(config, budget) else null
         return LiveRun(phone, gateway, writer, web) { NONCE }
     }
@@ -317,6 +322,44 @@ class LiveRunTest {
         val problem = "unpairing the tool server: the tool server's unpair answered storage"
         assertEquals(listOf(problem), end.teardown)
         assertEquals("teardown: $problem\n", writer.root.resolve(HARNESS_LOG).readText())
+    }
+
+    @Test
+    fun `a preparation that fails halfway undoes only what it changed, and the server it did not start is left`() {
+        ready(runs = 0)
+        adb.answer(line(Reverse(web.address.port)), out("", exit = 1, stderr = "error: closed"))
+        val end = run(BOTH)
+        val port = web.address.port
+        val stop = "the batch could not be set up: adb reverse tcp:$port tcp:$port exited 1: error: closed"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+        val undone = adb.lines.filter { "--remove" in it || it in listOf(UNPAIR, DISABLE) }
+        assertEquals(listOf("reverse --remove tcp:$GATEWAY"), undone)
+        assertTrue(CLEAR in adb.lines, adb.lines.toString())
+        assertTrue(ANIMATIONS.all { line(SettingsPut(it, "1.0")) in adb.lines }, adb.lines.toString())
+    }
+
+    @Test
+    fun `a preparation that fails other than as a device step still tears down, and the failure is thrown as it was`() {
+        ready(runs = 0)
+        val failure = HarnessException("the harness log cannot be written")
+        val script = adb
+        val failing =
+            Adb { command ->
+                val output = script.run(command)
+                if (command is Reverse) throw failure
+                output
+            }
+        val thrown =
+            assertThrows<HarnessException> {
+                runBlocking {
+                    live(
+                        failing,
+                    ).run(APK, APK_SHA256, DIGEST, BOTH) { error("no runners before the setup") }
+                }
+            }
+        assertEquals(failure, thrown)
+        assertTrue(CLEAR in adb.lines && UNPAIR !in adb.lines, adb.lines.toString())
+        assertTrue(ANIMATIONS.all { line(SettingsPut(it, "1.0")) in adb.lines }, adb.lines.toString())
     }
 
     @Test

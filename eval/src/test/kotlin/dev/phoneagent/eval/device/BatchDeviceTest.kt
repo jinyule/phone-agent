@@ -97,7 +97,8 @@ class BatchDeviceTest {
         val originals = device.originals()
         assertEquals(RESTORED.map(::get), adb.lines)
         adb.lines.clear()
-        device.prepare(PORTS)
+        val done = Prepared()
+        device.prepare(PORTS, done)
         assertEquals(
             mapOf(
                 WINDOW to null,
@@ -132,6 +133,55 @@ class BatchDeviceTest {
             adb.lines,
         )
         assertEquals(2, pauses)
+        assertEquals(RESTORED.toSet(), done.settings)
+        assertEquals(listOf(3425, 8099), done.reversed)
+        assertEquals(47311, done.forwarded)
+    }
+
+    @Test
+    fun `a preparation that fails halfway has noted what it changed, and the teardown undoes only that`() {
+        adb.answer(get(ENABLED), "$READER\n")
+        adb.answer(A11Y, out(UNBOUND), out(BOUND), out(BOUND), out(UNBOUND))
+        adb.answer("reverse tcp:8099 tcp:8099", out("", exit = 1, stderr = "error: closed"))
+        adb.answer(line(PidofHelper), out("", exit = 1))
+        val done = Prepared()
+        assertThrows<AdbException> { device.prepare(PORTS, done) }
+        assertEquals(listOf(3425), done.reversed)
+        assertEquals(null, done.forwarded)
+        adb.lines.clear()
+        val originals = Originals(RESTORED.associateWith { "1" })
+        assertEquals(emptyList<String>(), device.tearDown(done, originals))
+        assertEquals(
+            listOf(
+                "reverse --remove tcp:3425",
+                get(ENABLED),
+                put(ENABLED, READER),
+                A11Y,
+                A11Y,
+                sh("pm", "clear", "dev.phoneagent"),
+            ) + RESTORED.map { put(it, "1") } + line(PidofHelper),
+            adb.lines,
+        )
+    }
+
+    @Test
+    fun `a preparation that stopped before the service leaves its setting alone, and clears the app only unbound`() {
+        adb.answer(put(TRANSITION, "0"), out("", exit = 1, stderr = "boom"))
+        adb.answer(line(PidofHelper), out("", exit = 1))
+        val done = Prepared()
+        assertThrows<AdbException> { device.prepare(PORTS, done) }
+        assertEquals(setOf(WINDOW, TRANSITION), done.settings)
+        val originals = Originals(RESTORED.associateWith { "1" })
+        val cases = listOf(UNBOUND to emptyList(), BOUND to listOf(BOUND_PROBLEM, NOT_CLEARED))
+        for ((service, problems) in cases) {
+            val fake = FakeAdb()
+            fake.answer(A11Y, service)
+            fake.answer(line(PidofHelper), out("", exit = 1))
+            assertEquals(problems, BatchDevice(fake, TEST_DEVICE) {}.tearDown(done, originals))
+            val clear = if (problems.isEmpty()) listOf(sh("pm", "clear", "dev.phoneagent")) else emptyList()
+            val puts = listOf(put(WINDOW, "1"), put(TRANSITION, "1"))
+            assertEquals(listOf(A11Y) + clear + puts + line(PidofHelper), fake.lines)
+        }
     }
 
     @Test
@@ -139,7 +189,7 @@ class BatchDeviceTest {
         adb.answer(get(ENABLED), "$SERVICE\n")
         adb.answer(A11Y, out(UNBOUND), out(BOUND_BY_CLASS))
         adb.answer(FOCUS, LAUNCHER_FOCUS)
-        device.prepare(PORTS)
+        device.prepare(PORTS, Prepared())
         val putsServices = sh("settings", "put", "secure", ENABLED.key) + " "
         assertTrue(adb.lines.none { it.startsWith(putsServices) }, adb.lines.toString())
         assertTrue(put(A11Y_ON, "1") in adb.lines, adb.lines.toString())
@@ -149,11 +199,12 @@ class BatchDeviceTest {
     @Test
     fun `a service that crashes, or never binds, stops the preparation`() {
         adb.answer(A11Y, out(UNBOUND), out(CRASHED))
-        val crashed = assertThrows<DeviceStateException> { device.prepare(PORTS) }
+        val crashed = assertThrows<DeviceStateException> { device.prepare(PORTS, Prepared()) }
         assertTrue("crashed" in crashed.message.orEmpty(), crashed.message)
         val never = FakeAdb()
         never.answer(A11Y, UNBOUND)
-        val unbound = assertThrows<DeviceStateException> { BatchDevice(never, TEST_DEVICE) {}.prepare(PORTS) }
+        val unbound =
+            assertThrows<DeviceStateException> { BatchDevice(never, TEST_DEVICE) {}.prepare(PORTS, Prepared()) }
         assertEquals("this app's accessibility service is not bound", unbound.message)
         assertEquals(LOOKS, never.lines.count { it == A11Y })
         assertTrue(never.lines.none { it.startsWith("reverse") })
@@ -195,7 +246,7 @@ class BatchDeviceTest {
         adb.answer(A11Y, out(BOUND), out(UNBOUND))
         adb.answer(line(PidofHelper), out("", exit = 1))
         val originals = Originals(mapOf(ANIMATOR to "0.5", STAY_ON to null, ENABLED to READER, A11Y_ON to "1"))
-        assertEquals(emptyList<String>(), device.tearDown(PORTS, originals))
+        assertEquals(emptyList<String>(), device.tearDown(everything(), originals))
         assertEquals(
             listOf(
                 "reverse --remove tcp:3425",
@@ -221,7 +272,7 @@ class BatchDeviceTest {
         adb.answer(get(ENABLED), "$SERVICE\n")
         adb.answer(A11Y, UNBOUND)
         adb.answer(line(PidofHelper), out("", exit = 1))
-        assertEquals(emptyList<String>(), device.tearDown(PORTS, Originals(emptyMap())))
+        assertEquals(emptyList<String>(), device.tearDown(everything(), Originals(emptyMap())))
         assertTrue(sh("settings", "delete", "secure", ENABLED.key) in adb.lines, adb.lines.toString())
     }
 
@@ -231,7 +282,7 @@ class BatchDeviceTest {
         adb.answer(get(ENABLED), "$SERVICE\n")
         adb.answer(A11Y, BOUND)
         adb.answer(line(PidofHelper), "4242\n")
-        val problems = device.tearDown(PORTS, Originals(mapOf(STAY_ON to "0")))
+        val problems = device.tearDown(everything(), Originals(mapOf(STAY_ON to "0")))
         assertEquals(
             listOf(
                 "removing the reverse of 3425: adb reverse --remove tcp:3425 exited 1: listener not found",
@@ -279,6 +330,18 @@ class BatchDeviceTest {
                 "$ENABLED_LINE     Crashed services:{}\n"
         const val CRASHED =
             "User state[\n     Bound services:{}\n$ENABLED_LINE     Crashed services:{{$SERVICE}}\n"
+
+        const val BOUND_PROBLEM =
+            "reading this app's accessibility service: this app's accessibility service is still bound"
+        const val NOT_CLEARED = "dev.phoneagent is not cleared, as its accessibility service may still be bound"
+
+        /** What a preparation that ran to the end with [PORTS] noted. */
+        fun everything(): Prepared =
+            Prepared().apply {
+                settings += RESTORED
+                reversed += PORTS.reversed
+                forwarded = PORTS.toolServer
+            }
 
         fun get(key: SettingKey): String = sh("settings", "get", key.ns.wire, key.key)
 

@@ -57,14 +57,23 @@ internal class BatchDevice(
     /**
      * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
      * in, this app's accessibility service on and bound, the [ports] mapped, and the device awake,
-     * unlocked and at home.
+     * unlocked and at home. Each change goes into [done] as it is made, a setting before it is put,
+     * so a preparation that fails halfway leaves in [done] what [tearDown] has to undo.
      */
-    fun prepare(ports: BatchPorts) {
-        for (key in ANIMATIONS) adb.ok(SettingsPut(key, NO_ANIMATION))
-        adb.ok(SettingsPut(STAY_ON, STAY_ON_ALWAYS))
+    fun prepare(
+        ports: BatchPorts,
+        done: Prepared,
+    ) {
+        for (key in ANIMATIONS) put(adb, done, key, NO_ANIMATION)
+        put(adb, done, STAY_ON, STAY_ON_ALWAYS)
+        done.settings += listOf(ENABLED_SERVICES, ACCESSIBILITY_ENABLED)
         serviceOn()
-        for (port in ports.reversed) adb.ok(Reverse(port))
+        for (port in ports.reversed) {
+            adb.ok(Reverse(port))
+            done.reversed += port
+        }
         adb.ok(Forward(ports.toolServer))
+        done.forwarded = ports.toolServer
         adb.ok(KeyEvent(Key.WAKEUP))
         adb.ok(DismissKeyguard)
         goHome()
@@ -97,13 +106,15 @@ internal class BatchDevice(
     }
 
     /**
-     * Puts the device back as [originals] found it and returns the problems; a step that fails is
-     * reported and the rest still run: the ports unmapped; this app's service off and unbound, and
-     * only then the app cleared, which deletes its saved key and logs (pulled before), since clearing
-     * it while bound leaves the service crashed; [originals] put back; no helper process left.
+     * Undoes what [done] says the preparation changed, as [originals] found it, and returns the
+     * problems; a step that fails is reported and the rest still run: the ports it mapped unmapped;
+     * this app's service off and unbound (when the preparation did not get to turning it on, it
+     * must be unbound already), and only then the app cleared, which deletes its saved key and logs
+     * (pulled before), since clearing it while bound leaves the service crashed; the settings it
+     * put put back as [originals] has them; no helper process left.
      */
     fun tearDown(
-        ports: BatchPorts,
+        done: Prepared,
         originals: Originals,
     ): List<String> {
         val problems = mutableListOf<String>()
@@ -116,14 +127,22 @@ internal class BatchDevice(
             problems += "$what: $failure"
             return false
         }
-        for (port in ports.reversed) attempt("removing the reverse of $port") { adb.ok(ReverseRemove(port)) }
-        attempt("removing the forward of ${ports.toolServer}") { adb.ok(ForwardRemove(ports.toolServer)) }
-        if (attempt("turning this app's accessibility service off") { serviceOff() }) {
+        for (port in done.reversed) attempt("removing the reverse of $port") { adb.ok(ReverseRemove(port)) }
+        done.forwarded?.let { port -> attempt("removing the forward of $port") { adb.ok(ForwardRemove(port)) } }
+        val unbound =
+            if (ENABLED_SERVICES in done.settings) {
+                attempt("turning this app's accessibility service off") { serviceOff() }
+            } else {
+                attempt(
+                    "reading this app's accessibility service",
+                ) { if (accessibility(adb).bound) refuse(STILL_BOUND) }
+            }
+        if (unbound) {
             attempt("clearing $OWN_PACKAGE") { adb.ok(ClearOwnApp) }
         } else {
             problems += "$OWN_PACKAGE is not cleared, as its accessibility service may still be bound"
         }
-        for ((key, value) in originals.values) {
+        for ((key, value) in originals.values.filterKeys { it in done.settings }) {
             attempt("putting back $key") { adb.ok(if (value == null) SettingsDelete(key) else SettingsPut(key, value)) }
         }
         attempt("looking for a helper process") {
@@ -155,7 +174,7 @@ internal class BatchDevice(
                 SettingsPut(ENABLED_SERVICES, others.joinToString(SEPARATOR))
             }
         adb.ok(put)
-        await("this app's accessibility service is still bound") { !accessibility(adb).bound }
+        await(STILL_BOUND) { !accessibility(adb).bound }
     }
 
     private fun awaitFocus() =
@@ -175,6 +194,17 @@ internal class BatchDevice(
     }
 }
 
+/** Puts [value] into [key] over [adb], noting it in [done] first. */
+private fun put(
+    adb: Adb,
+    done: Prepared,
+    key: SettingKey,
+    value: String,
+) {
+    done.settings += key
+    adb.ok(SettingsPut(key, value))
+}
+
 /** The state of this app's accessibility service, as [adb] reads it now. */
 private fun accessibility(adb: Adb): ServiceState = serviceState(adb.text(DumpsysAccessibility))
 
@@ -186,6 +216,18 @@ internal data class BatchPorts(
     val reversed: List<Int>,
     val toolServer: Int,
 )
+
+/**
+ * What [BatchDevice.prepare] changed so far, filled in as it goes: the [settings] it put, or was
+ * putting when it failed (this app's accessibility service is on once the enabled services are among
+ * them), the ports it [reversed], and the tool server's port once [forwarded]. One batch's, on the
+ * thread that prepares and tears down.
+ */
+internal class Prepared {
+    val settings: MutableSet<SettingKey> = mutableSetOf()
+    val reversed: MutableList<Int> = mutableListOf()
+    var forwarded: Int? = null
+}
 
 /** What the preparation changed, as it found it: each setting's value, `null` for unset. */
 internal data class Originals(
@@ -239,6 +281,7 @@ private const val STAY_ON_ALWAYS = "7"
 private const val SERVICE = "$OWN_PACKAGE/$OWN_PACKAGE.app.service.AgentAccessibilityService"
 private const val SDK_PROPERTY = "ro.build.version.sdk"
 private const val INSTALLED = "Success"
+private const val STILL_BOUND = "this app's accessibility service is still bound"
 private const val CRASHED =
     "this app's accessibility service is listed as crashed: turn it off, wait until it is neither bound " +
         "nor crashed, and run again"

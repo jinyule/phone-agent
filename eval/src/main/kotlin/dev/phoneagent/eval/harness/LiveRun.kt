@@ -6,6 +6,7 @@ import dev.phoneagent.eval.device.BatchPorts
 import dev.phoneagent.eval.device.DeviceStateException
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.Originals
+import dev.phoneagent.eval.device.Prepared
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.device.deviceFailure
@@ -38,8 +39,10 @@ import java.nio.file.Path
  *    [TEST_AND_SAVE_REQUESTS] of the gateway's budget spent before it starts; a budget without that
  *    many left, or no gateway, stops the batch here;
  * 8. the runs ([LiveBatch]);
- * 9. once step 3 has begun, however the batch ended, the tool server is stopped and the device
- *    torn down ([BatchDevice.tearDown]).
+ * 9. once step 3 has begun, however the batch ended (a failure of any kind, in the preparation
+ *    too), what it changed is undone: the tool server stopped once its start began, and the device
+ *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
+ *    is not a device step's is thrown as it was, once the teardown ran and logged its problems.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
@@ -76,19 +79,22 @@ internal class LiveRun(
             checked ?: return LiveEnd(notRun(plan, "the device could not be checked: $unchecked"), emptyList(), null)
         val reversed = listOfNotNull(gateway?.config?.baseUrl?.port) + web.address.port
         val ports = BatchPorts(reversed, forwarded)
+        val prepared = Prepared()
+        var serverStarted = false
         var started: Started? = null
-        val unprepared =
-            deviceFailure {
-                device.prepare(ports)
-                started = started(digest, forwarded)
-            }
         var left: List<String> = emptyList()
         val end =
             try {
+                val unprepared =
+                    deviceFailure {
+                        device.prepare(ports, prepared)
+                        serverStarted = true
+                        started = started(digest, forwarded)
+                    }
                 started?.let { ready(plan, runners(forwarded), it.baseline) }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
             } finally {
-                left = server.stop() + device.tearDown(ports, originals)
+                left = (if (serverStarted) server.stop() else emptyList()) + device.tearDown(prepared, originals)
                 left.forEach { writer.log("teardown: $it") }
             }
         return LiveEnd(end, left, started?.fingerprint)
