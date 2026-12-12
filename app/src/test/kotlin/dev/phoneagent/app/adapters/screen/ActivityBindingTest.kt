@@ -387,4 +387,13 @@ class ActivityBindingTest {
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE to (SECOND to MAIN), effect)
         }
+
+    @Test
+    fun aTopWindowWithoutAnIdTakesNoActivityFromAChangeWithoutOne() =
+        runTest {
+            host.windows = mapOf(0 to listOf(shown(A11yEvent.NO_WINDOW, text("Home", Rect(0, 100, 1000, 200)))))
+            host.windowStates = listOf(state(MAIN, A11yEvent.NO_WINDOW))
+
+            assertEquals(null to MAIN, port().snapshot().activities())
+        }
 }
