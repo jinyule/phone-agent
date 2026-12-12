@@ -116,6 +116,13 @@ internal open class LiveRunBench {
     protected val builds = mutableListOf<String>()
     protected var build = BuildCheck { builds += "checked at ${adb.lines.size}" }
 
+    /** What a batch that read the baseline leaves, torn down no further: [values] over each tracked setting unset. */
+    protected fun leftBehind(vararg values: Pair<SettingKey, String?>): Map<SettingKey, String?> =
+        TRACKED_SETTINGS.associateWith { "" } +
+            ANIMATIONS.associateWith { "1.0" } +
+            listOf(STAY_ON, ENABLED, A11Y_ON).associateWith { "" } +
+            values
+
     protected fun run(plan: List<PlannedRun>): LiveEnd =
         runBlocking {
             live().run(APK, APK_SHA256, DIGEST, plan) { port ->

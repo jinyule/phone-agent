@@ -108,7 +108,7 @@ internal class LiveRunTeardownTest : LiveRunBench() {
 
     @Test
     fun `a device the last batch left that cannot be put back is refused before anything, and what was kept stays`() {
-        journal().keep(mapOf(FONT to "1.0"))
+        journal().keep(leftBehind(FONT to "1.0"))
         ready(runs = 0, A11Y to listOf(UNBOUND))
         val put = SettingsPut(FONT, "1.0")
         adb.answer(line(put), out("", exit = 1, stderr = "boom"))
@@ -119,7 +119,16 @@ internal class LiveRunTeardownTest : LiveRunBench() {
         assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
         assertTrue(adb.lines.none { it.startsWith("install") }, adb.lines.toString())
         assertTrue(line(ListPackages) !in adb.lines, adb.lines.toString())
-        assertEquals(mapOf(FONT to "1.0"), journal().left()?.settings)
+        assertEquals(leftBehind(FONT to "1.0"), journal().left()?.settings)
+    }
+
+    @Test
+    fun `a journal whose shape is not a stage of a batch stops the batch before any adb command`() {
+        journal().keep(emptyMap())
+        ready(runs = 0)
+        val refused = assertThrows<HarnessException> { run(BOTH) }
+        assertTrue("its settings are not those of a stage of a batch" in refused.message.orEmpty(), refused.message)
+        assertEquals(emptyList<String>(), adb.lines)
     }
 
     @Test
@@ -208,7 +217,7 @@ internal class LiveRunTeardownTest : LiveRunBench() {
             )
         val outcomes =
             listings.mapValues { (_, listed) ->
-                journal().keep(mapOf(FONT to "1.0"), listOf(PortMapping(PortMapping.Direction.FORWARD, PORT)))
+                journal().keep(leftBehind(FONT to "1.0"), listOf(PortMapping(PortMapping.Direction.FORWARD, PORT)))
                 ready(runs = 0, A11Y to listOf(UNBOUND))
                 adb.answer(line(ForwardList), listed)
                 val end = run(BOTH)
@@ -222,7 +231,7 @@ internal class LiveRunTeardownTest : LiveRunBench() {
     @Test
     fun `a reverse the last batch made that is still listed as it made it is removed, and one not listed is gone`() {
         journal().keep(
-            mapOf(FONT to "1.0"),
+            leftBehind(FONT to "1.0"),
             listOf(GATEWAY, 4000).map { PortMapping(PortMapping.Direction.REVERSE, it) },
         )
         ready(runs = 0, A11Y to listOf(UNBOUND))

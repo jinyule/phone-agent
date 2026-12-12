@@ -1,7 +1,10 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.eval.device.PREPARED_SETTINGS
+import dev.phoneagent.eval.device.PortMapping
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -27,8 +30,8 @@ class BatchJournalTest {
         assertNull(journal.left()?.settings)
         journal.keep(SETTINGS)
         assertEquals(SETTINGS, journal.left()?.settings)
-        journal.keep(SETTINGS + (FONT to "1.3"))
-        assertEquals(SETTINGS + (FONT to "1.3"), BatchJournal(dir, SERIAL).left()?.settings)
+        journal.keep(BASELINE + SETTINGS)
+        assertEquals(BASELINE + SETTINGS, BatchJournal(dir, SERIAL).left()?.settings)
         assertEquals(listOf("pending-teardown-emulator-5554.json"), dir.listDirectoryEntries().map { it.name })
         journal.drop()
         assertNull(journal.left()?.settings)
@@ -88,6 +91,72 @@ class BatchJournalTest {
     }
 
     @Test
+    fun `a journal of the right format and device whose shape is not a batch's is refused`() {
+        val journal = BatchJournal(dir, SERIAL)
+        val file = dir.resolve("pending-teardown-$SERIAL.json")
+        journal.keep(SETTINGS, listOf(FORWARD))
+        val good = file.readText()
+        val setting = Regex("""\{"ns":"global","key":"window_animation_scale"[^}]*}""").find(good)!!.value
+        val edited =
+            mapOf(
+                "a key twice" to good.replace("\"serial\":", "\"serial\":\"other\",\"serial\":"),
+                "a key out of place" to good.replace("{\"format\":2,", "{").replace("}\n", ",\"format\":2}\n"),
+                "a key not the journal's" to good.replace("{\"format\":2,", "{\"format\":2,\"note\":1,"),
+                "a setting twice" to good.replace(setting, "$setting,$setting"),
+            )
+        val kept =
+            mapOf(
+                "no settings" to (emptyMap<SettingKey, String?>() to emptyList()),
+                "some of the preparation's" to (SETTINGS - PREPARED_SETTINGS.first() to emptyList()),
+                "the preparation's and some of the baseline" to (SETTINGS + (FONT to "1") to emptyList()),
+                "a mapping twice" to (SETTINGS to listOf(FORWARD, FORWARD)),
+                "no port" to (SETTINGS to listOf(PortMapping(PortMapping.Direction.REVERSE, 0))),
+                "a port too high" to (SETTINGS to listOf(PortMapping(PortMapping.Direction.REVERSE, 65_536))),
+            )
+        val refused =
+            edited.mapValues { (_, text) ->
+                file.writeText(text)
+                refusal(journal)
+            } +
+                kept.mapValues { (_, shape) ->
+                    journal.keep(shape.first, shape.second)
+                    refusal(journal)
+                }
+        val reasons =
+            mapOf(
+                "a key twice" to "it is not written as a batch writes it",
+                "a key out of place" to "it is not written as a batch writes it",
+                "a key not the journal's" to "Encountered an unknown key 'note'",
+                "a setting twice" to "a setting is kept twice",
+                "no settings" to "its settings are not those of a stage of a batch",
+                "some of the preparation's" to "its settings are not those of a stage of a batch",
+                "the preparation's and some of the baseline" to "its settings are not those of a stage of a batch",
+                "a mapping twice" to "a port mapping is kept twice",
+                "no port" to "a port mapping is not of a port",
+                "a port too high" to "a port mapping is not of a port",
+            )
+        assertEquals(
+            reasons.mapValues { true },
+            refused.mapValues { (name, message) ->
+                reasons.getValue(name) in
+                    message
+            },
+        )
+        journal.keep(BASELINE + SETTINGS, listOf(FORWARD, PortMapping(PortMapping.Direction.REVERSE, 1)))
+        assertEquals(listOf(FORWARD, PortMapping(PortMapping.Direction.REVERSE, 1)), journal.left()?.mappings)
+    }
+
+    /** Why [journal]'s file is refused, as [BatchJournal.left] says, or `"read"` when it is not. */
+    private fun refusal(journal: BatchJournal): String =
+        try {
+            journal.left()
+            "read"
+        } catch (refused: HarnessException) {
+            // The cell compares the reason.
+            refused.message.orEmpty()
+        }
+
+    @Test
     fun `a journal that cannot be kept stops the batch before any change`() {
         val notADir = dir.resolve("runs")
         notADir.writeText("")
@@ -98,11 +167,18 @@ class BatchJournalTest {
     private companion object {
         const val SERIAL = "emulator-5554"
         val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
+
+        /** What a batch keeps before the preparation's first change: an unset value, an empty one, and others. */
         val SETTINGS: Map<SettingKey, String?> =
-            mapOf(
-                SettingKey(Namespace.GLOBAL, "window_animation_scale") to "1.0",
-                SettingKey(Namespace.SECURE, "enabled_accessibility_services") to null,
-                FONT to "",
-            )
+            PREPARED_SETTINGS.associateWith { "1.0" } +
+                mapOf(
+                    SettingKey(Namespace.SECURE, "enabled_accessibility_services") to null,
+                    SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in") to "",
+                )
+
+        /** The tracked settings' baseline a batch adds before its first run. */
+        val BASELINE: Map<SettingKey, String?> = TRACKED_SETTINGS.associateWith { "1.3" }
+
+        val FORWARD = PortMapping(PortMapping.Direction.FORWARD, 47_311)
     }
 }

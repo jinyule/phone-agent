@@ -1,16 +1,21 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.eval.device.PREPARED_SETTINGS
 import dev.phoneagent.eval.device.PortMapping
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 
 /**
  * What a batch on the device [serial] changes, as it found it, kept in [dir] before the first change
@@ -18,7 +23,9 @@ import java.nio.file.StandardCopyOption
  * mappings it makes, each kept before it is made. A batch whose teardown never ran (the JVM killed,
  * the computer off) or left problems leaves it, and the next batch on that device puts it back
  * before anything else ([left]). One file per device, named by its serial (a character a file name
- * cannot hold is `_`), which the file also holds.
+ * cannot hold is `_`), which the file also holds. Each [keep] replaces the file whole, and its
+ * contents and the rename reach the disk before it returns (on macOS, fsync reaches the drive, whose
+ * own cache a power loss may still lose).
  */
 internal class BatchJournal(
     dir: Path,
@@ -29,7 +36,7 @@ internal class BatchJournal(
     /**
      * What the last batch on [serial] changed and did not put back, or `null` when it left nothing.
      * A file that is not what [keep] writes, or that names another device, is a [HarnessException]:
-     * the batch must not start over it.
+     * the batch must not start over it. Its whole shape is checked here, before any of it is put back.
      */
     fun left(): Left? {
         val text =
@@ -43,9 +50,7 @@ internal class BatchJournal(
                 throw HarnessException("cannot read $file: ${unreadable.message}", unreadable)
             }
         val kept = decoded(text)
-        if (kept.format != FORMAT || kept.serial != serial) {
-            throw HarnessException("$file is not what a batch on $serial keeps")
-        }
+        unkept(text, kept)?.let { throw HarnessException("$file is not what a batch on $serial keeps: $it") }
         return Left(
             kept.settings.associate { SettingKey(it.ns, it.key) to it.value },
             kept.mappings.map { PortMapping(it.direction, it.port) },
@@ -70,8 +75,9 @@ internal class BatchJournal(
         val temp = file.resolveSibling("${file.fileName}.tmp")
         try {
             Files.createDirectories(file.parent)
-            Files.writeString(temp, WIRE.encodeToString(Kept.serializer(), kept) + "\n")
+            written(temp, WIRE.encodeToString(Kept.serializer(), kept) + "\n")
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            synced(file.parent)
         } catch (failed: IOException) {
             // Without the file a batch killed later could not be put back: no change may start.
             throw HarnessException("cannot keep what the batch changes in $file: ${failed.message}", failed)
@@ -88,6 +94,30 @@ internal class BatchJournal(
         }
     }
 
+    /**
+     * What makes [text], decoded as [kept], other than a file [keep] writes here, or `null`: another
+     * format or device; a key repeated, out of its place or not the journal's (the text is not what
+     * [keep] writes for [kept]); a setting or a mapping kept twice; a port no port can be; or
+     * settings other than those of a stage of the batch: the ones the preparation changes, kept
+     * before it changes them, or those with the tracked settings' baseline, kept before the first run.
+     */
+    private fun unkept(
+        text: String,
+        kept: Kept,
+    ): String? {
+        val keys = kept.settings.map { SettingKey(it.ns, it.key) }
+        return when {
+            kept.format != FORMAT -> "it is of format ${kept.format}, not $FORMAT"
+            kept.serial != serial -> "it is of the device ${kept.serial}"
+            WIRE.encodeToString(Kept.serializer(), kept) + "\n" != text -> "it is not written as a batch writes it"
+            keys.toSet().size != keys.size -> "a setting is kept twice"
+            keys.toSet() !in STAGES -> "its settings are not those of a stage of a batch"
+            kept.mappings.toSet().size != kept.mappings.size -> "a port mapping is kept twice"
+            kept.mappings.any { it.port !in PORTS } -> "a port mapping is not of a port"
+            else -> null
+        }
+    }
+
     private fun decoded(text: String): Kept =
         try {
             WIRE.decodeFromString(Kept.serializer(), text)
@@ -98,6 +128,32 @@ internal class BatchJournal(
             // As above: kotlinx reports some malformed input as this.
             throw HarnessException("$file is not what a batch on $serial keeps: ${malformed.message}", malformed)
         }
+}
+
+/**
+ * Writes [text] to [file] and waits for it to reach the disk, so the rename that follows never
+ * leaves a file whose contents a power loss lost.
+ */
+private fun written(
+    file: Path,
+    text: String,
+) {
+    FileChannel
+        .open(
+            file,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        ).use {
+            val bytes = ByteBuffer.wrap(text.toByteArray())
+            while (bytes.hasRemaining()) it.write(bytes)
+            it.force(true)
+        }
+}
+
+/** Waits for [dir]'s entries, the rename into it among them, to reach the disk. */
+private fun synced(dir: Path) {
+    FileChannel.open(dir, StandardOpenOption.READ).use { it.force(true) }
 }
 
 /**
@@ -145,5 +201,9 @@ private val WIRE = Json { explicitNulls = true }
 private const val FORMAT = 2
 private const val PREFIX = "pending-teardown-"
 private const val STATE_HOME = "XDG_STATE_HOME"
+private val PORTS = 1..65_535
+
+/** The settings a journal holds: before the preparation's first change, then once the baseline is read. */
+private val STAGES = setOf(PREPARED_SETTINGS, PREPARED_SETTINGS + TRACKED_SETTINGS)
 private const val JOURNAL_DIR = "phoneagent-eval"
 private val FILE_SAFE = ('A'..'Z').toSet() + ('a'..'z') + ('0'..'9') + setOf('.', '-')

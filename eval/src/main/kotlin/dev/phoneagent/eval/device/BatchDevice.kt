@@ -55,7 +55,7 @@ internal class BatchDevice(
      * What [prepare] changes, as it is now: what [tearDown] puts back. Read before [prepare] starts,
      * so a preparation that fails halfway is put back too.
      */
-    fun originals(): Originals = Originals(RESTORED.associateWith { settingValue(adb.text(SettingsGet(it))) })
+    fun originals(): Originals = Originals(PREPARED_SETTINGS.associateWith { settingValue(adb.text(SettingsGet(it))) })
 
     /**
      * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
@@ -356,7 +356,11 @@ private val ANIMATIONS =
 private val STAY_ON = SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in")
 private val ENABLED_SERVICES = SettingKey(Namespace.SECURE, "enabled_accessibility_services")
 private val ACCESSIBILITY_ENABLED = SettingKey(Namespace.SECURE, "accessibility_enabled")
-private val RESTORED = ANIMATIONS + STAY_ON + ENABLED_SERVICES + ACCESSIBILITY_ENABLED
+
+/** The settings the preparation changes, and [BatchDevice.originals] reads first. */
+internal val PREPARED_SETTINGS: Set<SettingKey> =
+    (ANIMATIONS + STAY_ON + ENABLED_SERVICES + ACCESSIBILITY_ENABLED)
+        .toSet()
 private const val NO_ANIMATION = "0"
 private const val SEPARATOR = ":"
 
