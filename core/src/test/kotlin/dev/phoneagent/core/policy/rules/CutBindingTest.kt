@@ -26,9 +26,9 @@ import org.junit.jupiter.api.Test
 
 /**
  * What the screen port cut binds a send by the digests it gave ([ScreenSnapshot.cut]), and a send
- * whose window it read in part ([ScreenSnapshot.partialWindows]) cannot be bound
- * (policy-rules.md §6.5). On each path: at execution without an approval (A), at execution with
- * one (B), and on the re-check after approval (C).
+ * whose window it read in part ([ScreenSnapshot.partialWindows]; any window, when no draft field
+ * is found) cannot be bound (policy-rules.md §6.5). On each path: at execution without an approval
+ * (A), at execution with one (B), and on the re-check after approval (C).
  */
 class CutBindingTest {
     private val send = tap("e1")
@@ -97,6 +97,28 @@ class CutBindingTest {
 
     private fun card(verdict: Verdict): ConfirmCard = assertInstanceOf(Verdict.Confirm::class.java, verdict).card
 
+    /** [call] judged on [page] in 自主, without an approval. */
+    private fun unasked(
+        page: ScreenSnapshot,
+        call: ToolCall = send,
+    ): Verdict = judge(call, ctx(SecurityLevel.AUTONOMOUS, page, operated = setOf(APP)))
+
+    /**
+     * [Sends.chat] with the send button e1 and the title in window 1 and the draft field e2 in
+     * window 2 (no draft field, without [field]), the windows [partial] read in part.
+     */
+    private fun apart(
+        partial: Set<Int>,
+        field: Boolean = true,
+    ): ScreenSnapshot {
+        val page = chat("明天见")
+        val elements =
+            page.elements
+                .filter { field || it.ref != ElementRef("e2") }
+                .map { it.copy(window = if (it.ref == ElementRef("e2")) 2 else 1) }
+        return page.copy(elements = elements, partialWindows = partial)
+    }
+
     @Test
     fun `a draft that differs only past the cut is another draft, and one with the same digest the same`() {
         assertBound(cutChat("d1"), cutChat("d2", "s9"))
@@ -163,5 +185,15 @@ class CutBindingTest {
         val approved = approvedIn(send, asked, again(partial, "s2"))
         assertEquals(Verdict.Allow, judge(send, approved))
         assertEquals(Verdict.Allow, atExecution(send, approved, again(partial, "s3")))
+    }
+
+    @Test
+    fun `with no draft field found, any window read in part leaves the send unbound`() {
+        // A send in a dialog read whole over a page read in part: the draft may be in what was not read.
+        assertEquals(true, card(unasked(apart(setOf(2), field = false))).unverifiable)
+        assertEquals(true, card(unasked(apart(setOf(3), field = false))).unverifiable)
+        assertEquals(Verdict.Allow, unasked(apart(emptySet(), field = false)))
+        // With the draft field found, only the send's window counts.
+        assertEquals(Verdict.Allow, unasked(apart(setOf(3))))
     }
 }

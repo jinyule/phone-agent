@@ -118,12 +118,19 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   ([ScreenReader.touchWindows]): the soft keyboard and the other windows the read leaves out too.
  * @property partial ids of the content windows of the display some node of which the read did not
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
- *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
- *   elements the read did get are paired as any other's, and pressed by ref through the node
- *   action of the element that takes the press; no touch checked as a press ([PointCheck]) is made
- *   on it: a tap at a point, a swipe that presses where it starts, the touch at the center of a
- *   press by ref no element takes (a long press of a control that takes only clicks). A swipe that
- *   does not press, and the port's own swipe for a scroll, are made on it as on any window.
+ *   that could not be read; and of the application windows (an app's own, its dialogs and pop-ups)
+ *   whose root could not be read. Those hold no element, so for the policy they count only where
+ *   no element places a send in a window (the snapshot's `partialWindows`: no draft field found,
+ *   or the anchor's window not known): one of them may hold the draft. The other content windows
+ *   whose root could not be read are left out, the system's (the notification shade, a heads-up
+ *   notification, the volume panel, a system dialog): they come and go on their own and hold no
+ *   draft an app sends; a touch on one is refused all the same ([TouchWindow.tree]). Kept apart
+ *   from [TouchWindow.tree]: a window walked in part was walked, and its elements the read did get
+ *   are paired as any other's, and pressed by ref through the node action of the element that
+ *   takes the press; no touch checked as a press ([PointCheck]) is made on it: a tap at a point, a
+ *   swipe that presses where it starts, the touch at the center of a press by ref no element takes
+ *   (a long press of a control that takes only clicks). A swipe that does not press, and the
+ *   port's own swipe for a scroll, are made on it as on any window.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
@@ -459,6 +466,9 @@ internal object ScreenReader {
                 if (walker.unvisited == unvisited) walked += window.id
                 // A window some node of which was not walked for any reason was read in part.
                 if (walker.missed != missed) partial += window.id
+            } else if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                // An app's window or dialog whose root could not be read: none of it was read.
+                partial += window.id
             }
         }
         val (elements, nodes) = walker.finish()

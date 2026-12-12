@@ -72,8 +72,10 @@ public enum class SurfaceKind {
  *   differ only past the cut (policy-rules §6.5).
  * @property partialWindows ids of the windows ([UiElement.window]) the port read in part: some node
  *   of theirs was not walked (deeper than it reads, past its node budget, or a child it could not
- *   read), so what they hold may lack an element, the draft of a send among them. Filled in by the
- *   port.
+ *   read), so what they hold may lack an element, the draft of a send among them; or an app's
+ *   window whose root it could not read, which holds no element at all, and so counts only where
+ *   no element places the send in a window (no draft field found, or the anchor's window not
+ *   known). Filled in by the port.
  * @property lists for each element shown that is in a list, by its ref, the lists it is in,
  *   outermost first, each with the row of it the element is in ([ListRow]), whatever [detail]
  *   shows: a list or a row the snapshot leaves out still counts. A list is a node the port takes
