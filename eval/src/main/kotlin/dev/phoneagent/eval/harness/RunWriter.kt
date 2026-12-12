@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * What a live batch writes into its run directory [root], a new directory, every text through
@@ -20,7 +21,9 @@ import java.nio.file.StandardOpenOption
  * run that went wrong, and the harness's own log. A file that is not text (a blob
  * of a log) is written as it is, once it holds none of the secrets in any form; one that does is a
  * [HarnessException] and is not written. Nothing is written through a link: every directory is made
- * here, and a file that is already there is a [HarnessException].
+ * here, and a file that is already there is a [HarnessException]. The directory [root] is made in a
+ * runs directory that may itself be a link, and is open to its owner only (`0700`, where the file
+ * system has POSIX permissions): its files hold what the device showed.
  */
 internal class RunWriter private constructor(
     val root: Path,
@@ -159,6 +162,9 @@ internal class RunWriter private constructor(
             val root = runs.resolve(runId)
             io(runs, "make") { Files.createDirectories(runs) }
             io(root, "make") { Files.createDirectory(root) }
+            if ("posix" in root.fileSystem.supportedFileAttributeViews()) {
+                io(root, "make private") { Files.setPosixFilePermissions(root, OWNER_ONLY) }
+            }
             return RunWriter(root, redaction)
         }
     }
@@ -214,4 +220,5 @@ internal const val HARNESS_LOG: String = "harness.log"
 
 private val TEXT = listOf(".jsonl", ".json")
 private val SCENE = listOf(LOGCAT, FINAL_SCREEN)
+private val OWNER_ONLY = PosixFilePermissions.fromString("rwx------")
 private val RUN_ID = Regex("[0-9]{8}T[0-9]{6}Z-[a-z0-9]{6}")

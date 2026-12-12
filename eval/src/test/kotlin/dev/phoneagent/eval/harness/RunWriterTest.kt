@@ -16,6 +16,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
@@ -135,6 +136,15 @@ class RunWriterTest {
         assertFalse(dir.resolve("escape.jsonl").exists())
         assertThrows<HarnessException> { RunWriter.create(runs, RUN_ID, redaction) }
         assertThrows<IllegalArgumentException> { RunWriter.create(runs, "../$RUN_ID", redaction) }
+    }
+
+    @Test
+    fun `a run directory is made in a runs directory that is a link, open to its owner only`() {
+        val disk = Files.createDirectory(runs.resolve("disk"))
+        val linked = Files.createSymbolicLink(runs.resolve("linked"), disk)
+        val writer = RunWriter.create(linked, RUN_ID, redaction)
+        assertTrue(Files.isDirectory(disk.resolve(RUN_ID)))
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(writer.root)))
     }
 
     private companion object {
