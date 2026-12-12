@@ -188,6 +188,13 @@ class CutBindingTest {
     }
 
     @Test
+    fun `the window read in part that counts is the send's, not the draft field's`() {
+        assertEquals(true, card(unasked(apart(setOf(1)))).unverifiable)
+        assertEquals(Verdict.Allow, unasked(apart(setOf(2))))
+        assertEquals(Verdict.Allow, unasked(apart(emptySet())))
+    }
+
+    @Test
     fun `with no draft field found, any window read in part leaves the send unbound`() {
         // A send in a dialog read whole over a page read in part: the draft may be in what was not read.
         assertEquals(true, card(unasked(apart(setOf(2), field = false))).unverifiable)
@@ -195,5 +202,17 @@ class CutBindingTest {
         assertEquals(Verdict.Allow, unasked(apart(emptySet(), field = false)))
         // With the draft field found, only the send's window counts.
         assertEquals(Verdict.Allow, unasked(apart(setOf(3))))
+    }
+
+    @Test
+    fun `typing with a submit into a field of a window read in part cannot be bound`() {
+        val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        val page = { partial: Set<Int>, id: String -> windowed(chat("", id), partial) }
+        assertEquals(true, card(unasked(page(setOf(1), "s1"), typing)).unverifiable)
+        assertEquals(Verdict.Allow, unasked(page(setOf(2), "s1"), typing))
+        assertEquals(Verdict.Allow, unasked(page(emptySet(), "s1"), typing))
+        // Allowed on the page read whole, it is not made once the field's window is read in part.
+        val executed = atExecution(typing, autonomous(page(emptySet(), "s1")), page(setOf(1), "s9"))
+        assertEquals(true, card(executed).unverifiable)
     }
 }

@@ -154,6 +154,30 @@ class SendBindingTest {
         assertBound(rowInRow("联系人甲"), rowInRow("联系人乙", "s9"))
     }
 
+    /**
+     * A form laid out as the list o1: the [recipient] in a row of it, the draft field in a list of
+     * its own (l2) in another row (an attachment strip, a nested scroller), 发送 below the list.
+     */
+    private fun nestedForm(
+        recipient: String,
+        id: String = "s1",
+    ): ScreenSnapshot =
+        screen(
+            text("t1", "批量消息", box(0, 40, 500, 100)),
+            list("o1", box(0, 110, 999, 880)),
+            text("t2", recipient, box(0, 200, 999, 260), parent = "o1"),
+            list("l2", box(0, 500, 999, 700)).copy(parent = ElementRef("o1")),
+            field("e2", hint = "发消息", focused = true, bounds = box(0, 600, 999, 660))
+                .copy(value = "同一份测试草稿", parent = ElementRef("l2")),
+            el("e1", "发送", bounds = box(820, 900, 999, 960)),
+            id = id,
+        )
+
+    @Test
+    fun `a row of a list that holds the draft field in a list inside it is bound`() {
+        assertBound(nestedForm("收件人 测试甲"), nestedForm("收件人 测试乙", "s9"))
+    }
+
     @Test
     fun `a list inside the list a draft field is in, holding neither, is not bound`() {
         assertEquals(List(3) { Verdict.Allow }, paths(nested(listOf("在吗")), nested(listOf("在吗", "几点"), "s9")))

@@ -80,6 +80,25 @@ class ListRowBindingTest {
     }
 
     /**
+     * A form laid out as one list that does not scroll: the [recipient] in a row of it, the draft
+     * field in a list of its own (an attachment strip) in another row; 发送 below the list.
+     */
+    private fun FakeHost.nestedForm(recipient: String) {
+        val strip =
+            node("androidx.recyclerview.widget.RecyclerView", Rect(0, 600, 1000, 900)) {
+                collectionInfo = AccessibilityNodeInfo.CollectionInfo(1, 1, false)
+            }.with(row(600, 900, draft(Rect(100, 650, 900, 850))))
+        val list =
+            node("androidx.recyclerview.widget.RecyclerView", Rect(0, 300, 1000, 1100)) {
+                collectionInfo = AccessibilityNodeInfo.CollectionInfo(2, 1, false)
+            }.with(
+                row(350, 450, text(recipient, Rect(100, 360, 900, 430))),
+                row(500, 1000, strip),
+            )
+        show(text("批量消息", Rect(100, 100, 900, 170)), list, button("发送", Rect(700, 1200, 950, 1300), viewId = "send"))
+    }
+
+    /**
      * A contact list whose rows, plain containers, each hold a name and a 发送 button ([first] in
      * the first row, [second] in the other); the draft field is below the list.
      */
@@ -258,6 +277,12 @@ class ListRowBindingTest {
     fun aRecipientRowOfAFormListThatDoesNotScrollBindsTheSend() =
         runTest(timeout = 90.seconds) {
             assertEquals(bound, cells { form(if (it) "收件人 测试乙" else "收件人 测试甲") })
+        }
+
+    @Test
+    fun aRecipientRowOfAFormListWhoseDraftFieldIsInAListInsideItBindsTheSend() =
+        runTest(timeout = 90.seconds) {
+            assertEquals(bound, cells { nestedForm(if (it) "收件人 测试乙" else "收件人 测试甲") })
         }
 
     @Test
