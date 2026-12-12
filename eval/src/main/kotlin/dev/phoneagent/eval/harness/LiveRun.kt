@@ -28,6 +28,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A live batch on one device from start to end, around [LiveBatch]:
@@ -53,11 +54,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 9. once step 3 has begun, however the batch ended (a failure of any kind, in the preparation
  *    too), what it changed is undone: the tool server stopped once its start began, and the device
  *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
- *    is not a device step's is thrown as it was, once the teardown ran and logged its problems. A
+ *    is not a device step's is thrown as it was, once the teardown ran and logged its problems,
+ *    with what the teardown threw attached to it. A
  *    teardown with no problem, after runs each of whose resets put the device back ([Resets]),
  *    drops what [journal] kept; otherwise it is left for the next batch on the device to put back,
- *    and each reset that did not is a problem of the teardown too. The adb lines the harness log
- *    could not take ([LivePhone.unlogged]) are a problem of the teardown, reported once it ran.
+ *    and each reset that did not is a problem of the teardown too. The lines the harness log
+ *    could not take, the adb lines ([LivePhone.unlogged]) and the teardown's problems, are a
+ *    problem of the teardown, reported last once it ran: a log that fails keeps none from the end.
  *    From step 3 the teardown is also a shutdown hook ([hooks]): a JVM that exits before the batch
  *    ends (an interrupt) tears the device down with adb, within [SHUTDOWN_TEARDOWN], once
  *    ([OnceTeardown]); a teardown the batch began is waited for, and what [journal] kept stays for
@@ -126,6 +129,7 @@ internal class LiveRun(
         var started: Started? = null
         var left: List<String> = emptyList()
         var resets: Resets? = null
+        var failed: Throwable? = null
         val end =
             try {
                 val unprepared =
@@ -143,8 +147,15 @@ internal class LiveRun(
                     ready(plan, runners(forwarded), Resets(it.baseline).also { made -> resets = made })
                 }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") thrown: Throwable, // Kept to carry what the teardown throws.
+            ) {
+                failed = thrown
+                throw thrown
             } finally {
-                left = tornDown(teardown, hook, resets?.left.orEmpty())
+                left = tornDownAfter(failed) { tornDown(teardown, hook, resets?.left.orEmpty()) }
             }
         return writer.redacted(LiveEnd(end, left, started?.fingerprint))
     }
@@ -152,7 +163,9 @@ internal class LiveRun(
     /**
      * Runs [teardown] unless the shutdown hook claimed it, then unregisters [hook]; drops what
      * [journal] kept when the teardown had no problem and no run's reset left anything ([unreset]);
-     * logs the problems, then the adb lines the log missed, and returns them all.
+     * logs the problems, and returns them with, last, the lines the harness log missed: the adb
+     * lines ([LivePhone.unlogged]) and these problems' own, which the log not taking them does not
+     * keep from being returned.
      */
     private fun tornDown(
         teardown: OnceTeardown,
@@ -168,8 +181,15 @@ internal class LiveRun(
             }
         val left = listOfNotNull(STILL_RUNNING.takeUnless { closed }) + (ran ?: listOf(BY_THE_HOOK)) + unreset
         if (left.isEmpty()) journal.drop()
-        left.forEach { writer.log("teardown: $it") }
-        return left + listOfNotNull(phone.unlogged())
+        val missed = writer.logEach(left.map { "teardown: $it" })
+        val adbMissed = phone.unlogged()
+        val unlogged =
+            when {
+                missed == null -> adbMissed
+                adbMissed == null -> "the harness log missed $missed"
+                else -> "$adbMissed; and $missed"
+            }
+        return left + listOfNotNull(unlogged)
     }
 
     /**
@@ -368,6 +388,43 @@ private fun RunWriter.redacted(end: LiveEnd): LiveEnd =
         batch = end.batch.copy(stop = end.batch.stop?.let(redaction::redact)),
         teardown = end.teardown.map(redaction::redact),
     )
+
+/**
+ * What [teardown] returns; with [failure] on its way, what [teardown] throws is attached to it
+ * instead ([Throwable.addSuppressed]), so the failure goes on as it was, with nothing returned.
+ */
+private inline fun tornDownAfter(
+    failure: Throwable?,
+    teardown: () -> List<String>,
+): List<String> {
+    if (failure == null) return teardown()
+    return try {
+        teardown()
+    } catch (
+        @Suppress("TooGenericExceptionCaught") second: Throwable, // The first failure is the batch's.
+    ) {
+        failure.addSuppressed(second)
+        emptyList()
+    }
+}
+
+/**
+ * Writes each of [lines] to the harness log; a line it cannot take is counted, not thrown. How many
+ * it missed and why the first, or `null` when it took them all.
+ */
+private fun RunWriter.logEach(lines: List<String>): String? {
+    var missed = 0
+    var first: String? = null
+    for (line in lines) {
+        try {
+            log(line)
+        } catch (missedLine: HarnessException) {
+            // The teardown's problems are returned all the same, this failure with them.
+            if (missed++ == 0) first = oneLine(missedLine.message.orEmpty())
+        }
+    }
+    return first?.let { "$missed teardown lines, the first as $it" }
+}
 
 /** A batch that stopped for [stop] before its first run: none of [plan] ran. */
 private fun notRun(

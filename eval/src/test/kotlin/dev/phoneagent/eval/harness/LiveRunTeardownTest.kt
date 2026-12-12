@@ -54,6 +54,7 @@ import dev.phoneagent.eval.web.FakeWebServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -347,6 +348,76 @@ internal class LiveRunTeardownTest : LiveRunBench() {
         assertTrue(line(ForwardRemove(PORT)) in after && CLEAR in after, adb.lines.toString())
         assertTrue(end.teardown.single().startsWith("the harness log missed"), end.toString())
         assertEquals(null, journal().left(), "the device was put back; only the log missed lines")
+    }
+
+    /** A live batch whose harness log stops taking lines once the server is disabled, the forward left mapped. */
+    private fun liveWithFailingLog(): LiveRun {
+        lateinit var logged: LoggedAdb
+        adb.effect(DISABLE) {
+            val log = writer.root.resolve(HARNESS_LOG)
+            Files.delete(log)
+            Files.createDirectory(log)
+        }
+        adb.answer(line(ForwardRemove(PORT)), out("", exit = 1, stderr = "device offline"))
+        val live = live(Adb { logged.run(it) }) { logged.unlogged }
+        logged = LoggedAdb(adb, writer)
+        return live
+    }
+
+    @Test
+    fun `a teardown problem and a harness log that fails are both told at the batch's end, and nothing is thrown`() {
+        ready(runs = 1)
+        val live = liveWithFailingLog()
+        val end =
+            assertDoesNotThrow<LiveEnd> {
+                runBlocking {
+                    live.run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        val runner = ModeRunner { _, _ -> RunOutcome(record(RunMode.A, wallMs = 5), null) }
+                        BatchRunners(mapOf(RunMode.A to runner), {}) {}
+                    }
+                }
+            }
+        assertTrue(CLEAR in adb.lines.drop(adb.lines.indexOf(DISABLE)), adb.lines.toString())
+        assertTrue(end.teardown.first().startsWith("removing the forward of $PORT"), end.toString())
+        val missed = end.teardown.last()
+        assertTrue(missed.startsWith("the harness log missed") && "; and 1 teardown lines" in missed, missed)
+        assertEquals(2, end.teardown.size, end.toString())
+        assertTrue(journal().left() != null, "the forward was not removed: what was kept stays")
+    }
+
+    @Test
+    fun `a run that throws, then a teardown problem and a harness log that fails, throws the run's failure`() {
+        ready(runs = 1)
+        val live = liveWithFailingLog()
+        val failure = IllegalStateException("the runner broke")
+        val thrown =
+            assertThrows<IllegalStateException> {
+                runBlocking {
+                    live.run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> throw failure }), {}) {}
+                    }
+                }
+            }
+        assertSame(failure, thrown)
+        assertTrue(journal().left() != null, "the forward was not removed: what was kept stays")
+    }
+
+    @Test
+    fun `a run that throws, then a teardown that throws, throws the run's failure with the teardown's attached`() {
+        ready(runs = 1)
+        val broke = IllegalStateException("the transport broke")
+        val live = live(Adb { if (line(it) == DISABLE) throw broke else adb.run(it) })
+        val failure = IllegalStateException("the runner broke")
+        val thrown =
+            assertThrows<IllegalStateException> {
+                runBlocking {
+                    live.run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> throw failure }), {}) {}
+                    }
+                }
+            }
+        assertSame(failure, thrown)
+        assertEquals(listOf(broke), thrown.suppressed.toList())
     }
 
     @Test
