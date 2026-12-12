@@ -71,6 +71,11 @@ class LiveOptionsTest {
             listOf(
                 "eval.device" to "Emulator 36" to "-Peval.device 'Emulator 36' is not a profile id",
                 "eval.serial" to "a b" to "-Peval.serial 'a b' is not an adb serial",
+                "eval.testDevices" to "emulator-5554,a b" to
+                    "-Peval.testDevices 'emulator-5554,a b' is not a list of adb serials",
+                "eval.testDevices" to "emulator-5556, emulator-55541" to
+                    "-Peval.serial emulator-5554 is not one of -Peval.testDevices: " +
+                    "a batch clears apps and data on its device",
                 "eval.tasks" to "open-wifi,open-wifi" to
                     "-Peval.tasks 'open-wifi,open-wifi' is not a list of distinct task ids",
                 "eval.tasks" to "open-wifi,X" to "-Peval.tasks 'open-wifi,X' is not a list of distinct task ids",
@@ -93,6 +98,7 @@ class LiveOptionsTest {
             mapOf(
                 "eval.device" to "emulator-api36-play",
                 "eval.serial" to "emulator-5554",
+                "eval.testDevices" to "10.0.0.2:5555, emulator-5554",
                 "eval.adb" to "/sdk/adb",
                 "eval.apk" to "/build/app.apk",
                 "eval.tasks" to "open-wifi, read-version",

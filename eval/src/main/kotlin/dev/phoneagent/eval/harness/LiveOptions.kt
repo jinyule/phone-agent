@@ -11,7 +11,10 @@ import java.nio.file.Path
  * ([LiveConfigException]).
  *
  * - `eval.device`: the device profile's id, required; `eval.serial`: the device's adb serial,
- *   required; `eval.adb`: the adb executable, required.
+ *   required, one of `eval.testDevices`; `eval.adb`: the adb executable, required.
+ * - `eval.testDevices`: the serials of the devices kept for tests, comma-separated, required. A
+ *   batch clears apps and their data, contacts and settings on its device, so it runs on no other;
+ *   a user's own list, kept outside the checkout (`~/.gradle/gradle.properties`, say).
  * - `eval.apk`: the debug APK built from this checkout, required.
  * - `eval.tasks`: the task ids, comma-separated, required; each runs in each of `eval.modes`
  *   (`A`, `B` or `A,B`, the default), `eval.repeats` times (1 to [MAX_REPEATS], default 1), in
@@ -27,7 +30,7 @@ internal class LiveOptions private constructor(
     private val props: Map<String, String>,
 ) {
     val device: String = formed(DEVICE, PROFILE_ID, "a profile id")
-    val serial: String = formed(SERIAL, SERIAL_FORM, "an adb serial")
+    val serial: String = tested(formed(SERIAL, SERIAL_FORM, "an adb serial"))
     val adb: Path = path(ADB)
     val apk: Path = path(APK)
     val tasks: List<String> = tasks(required(TASKS))
@@ -55,6 +58,17 @@ internal class LiveOptions private constructor(
 
     private fun path(name: String): Path = Path.of(required(name))
 
+    /** [serial] once `eval.testDevices` lists it. */
+    private fun tested(serial: String): String {
+        val listed = required(TEST_DEVICES)
+        val serials = listed.split(",").map(String::trim)
+        if (serials.any { !SERIAL_FORM.matches(it) }) fail("-P$TEST_DEVICES '$listed' is not a list of adb serials")
+        if (serial !in serials) {
+            fail("-P$SERIAL $serial is not one of -P$TEST_DEVICES: a batch clears apps and data on its device")
+        }
+        return serial
+    }
+
     /** The value of [name] when [form] matches it; else it is not [what]. */
     private fun formed(
         name: String,
@@ -74,7 +88,21 @@ internal class LiveOptions private constructor(
 
         /** The names of the `-P` values the device probe reads: all but the modes and repeats. */
         val PROBE_NAMES: Set<String> =
-            setOf(DEVICE, SERIAL, ADB, APK, TASKS, RUNS, COMMIT, DIRTY, TASKS_DIR, DEVICES_DIR, POLICY_RULES, FILES)
+            setOf(
+                DEVICE,
+                SERIAL,
+                TEST_DEVICES,
+                ADB,
+                APK,
+                TASKS,
+                RUNS,
+                COMMIT,
+                DIRTY,
+                TASKS_DIR,
+                DEVICES_DIR,
+                POLICY_RULES,
+                FILES,
+            )
 
         /** The names of the `-P` values options are read from. */
         val NAMES: Set<String> = PROBE_NAMES + setOf(MODES, REPEATS)
@@ -109,6 +137,7 @@ private fun fail(problem: String): Nothing = throw LiveConfigException(problem)
 
 private const val DEVICE = "eval.device"
 private const val SERIAL = "eval.serial"
+private const val TEST_DEVICES = "eval.testDevices"
 private const val ADB = "eval.adb"
 private const val APK = "eval.apk"
 private const val TASKS = "eval.tasks"

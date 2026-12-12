@@ -112,9 +112,11 @@ class AdbCommandTest {
                 "push /tmp/eval files/keep 2.txt /sdcard/Download/eval/保留-2.txt",
             Ls to sh("ls", "-1", "-A", "/sdcard/Download/eval"),
             Rm("临时-1.txt") to sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/临时-1.txt"),
-            Reverse(3425) to "reverse tcp:3425 tcp:3425",
+            ReverseList to "reverse --list",
+            Reverse(3425) to "reverse --no-rebind tcp:3425 tcp:3425",
             ReverseRemove(3425) to "reverse --remove tcp:3425",
-            Forward(27311) to "forward tcp:27311 tcp:27311",
+            ForwardList to "forward --list",
+            Forward(27311) to "forward --no-rebind tcp:27311 tcp:27311",
             ForwardRemove(27311) to "forward --remove tcp:27311",
             Install(Path.of("/tmp/eval build/app-debug.apk")) to "install -r /tmp/eval build/app-debug.apk",
         )

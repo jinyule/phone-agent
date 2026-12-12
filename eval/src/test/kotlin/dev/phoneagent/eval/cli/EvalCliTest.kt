@@ -219,6 +219,7 @@ class EvalCliTest {
             listOf(
                 "eval.device=emulator-api36-play",
                 "eval.serial=emulator-5554",
+                "eval.testDevices=emulator-5554",
                 "eval.adb=/sdk/platform-tools/adb",
                 "eval.apk=/build/app-debug.apk",
                 "eval.tasks=first-task,second-task",

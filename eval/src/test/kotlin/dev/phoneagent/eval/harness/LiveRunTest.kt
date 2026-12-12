@@ -11,6 +11,7 @@ import dev.phoneagent.eval.device.DumpsysAccessibility
 import dev.phoneagent.eval.device.DumpsysWindowFocus
 import dev.phoneagent.eval.device.FakeAdb
 import dev.phoneagent.eval.device.Forward
+import dev.phoneagent.eval.device.ForwardList
 import dev.phoneagent.eval.device.ForwardRemove
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.Install
@@ -21,6 +22,7 @@ import dev.phoneagent.eval.device.OwnApkPath
 import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Reverse
+import dev.phoneagent.eval.device.ReverseList
 import dev.phoneagent.eval.device.SettingsGet
 import dev.phoneagent.eval.device.SettingsPut
 import dev.phoneagent.eval.device.Sha256Sum
@@ -342,12 +344,31 @@ class LiveRunTest {
         adb.answer(line(Reverse(web.address.port)), out("", exit = 1, stderr = "error: closed"))
         val end = run(BOTH)
         val port = web.address.port
-        val stop = "the batch could not be set up: adb reverse tcp:$port tcp:$port exited 1: error: closed"
+        val stop = "the batch could not be set up: adb reverse --no-rebind tcp:$port tcp:$port exited 1: error: closed"
         assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
         val undone = adb.lines.filter { "--remove" in it || it in listOf(UNPAIR, DISABLE) }
         assertEquals(listOf("reverse --remove tcp:$GATEWAY"), undone)
         assertTrue(CLEAR in adb.lines, adb.lines.toString())
         assertTrue(ANIMATIONS.all { line(SettingsPut(it, "1.0")) in adb.lines }, adb.lines.toString())
+    }
+
+    @Test
+    fun `ports are mapped without taking any over, and a preparation that fails before mapping removes none`() {
+        ready(runs = 1)
+        run(BOTH.take(1))
+        val mapped = adb.lines.filter { it.startsWith("reverse tcp") || it.startsWith("forward tcp") }
+        assertEquals(emptyList<String>(), mapped)
+        assertTrue(line(ReverseList) in adb.lines && line(ForwardList) in adb.lines, adb.lines.toString())
+        ready(runs = 1)
+        adb.answer(line(SettingsPut(ANIMATIONS.first(), "0")), out("", exit = 1, stderr = "boom"))
+        val end = run(BOTH.take(1))
+        assertTrue(
+            end.batch.stop
+                .orEmpty()
+                .endsWith("exited 1: boom"),
+            end.batch.stop,
+        )
+        assertEquals(emptyList<String>(), adb.lines.filter { it.startsWith("reverse") || it.startsWith("forward") })
     }
 
     @Test

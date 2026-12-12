@@ -223,7 +223,8 @@ class LiveCommandTest {
         assertEquals(mapOf("probe" to "true", "tasks" to "read-android-version"), manifest.params)
         assertEquals(listOf(null, null, 0), listOf(manifest.model, manifest.protocol, manifest.requests))
         assertFalse(report.runDir.resolve("summary.json").exists())
-        assertTrue(adb.lines.none { it.contains("reverse tcp:${gateway.port}") }, adb.lines.toString())
+        assertTrue(adb.lines.none { it.startsWith("reverse") && "tcp:${gateway.port}" in it }, adb.lines.toString())
+        assertTrue(adb.lines.any { it.startsWith("reverse --no-rebind tcp:") }, adb.lines.toString())
     }
 
     @Test
@@ -290,6 +291,7 @@ class LiveCommandTest {
         mapOf(
             "eval.device" to "emulator-api36-play",
             "eval.serial" to "emulator-5554",
+            "eval.testDevices" to "emulator-5554",
             "eval.adb" to "/nowhere/adb",
             "eval.apk" to apk.toString(),
             "eval.tasks" to "read-android-version",

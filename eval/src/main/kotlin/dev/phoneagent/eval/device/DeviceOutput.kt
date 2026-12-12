@@ -115,3 +115,18 @@ private val ROW_START = Regex("Row: [0-9]+ ")
 private val ANSWER_RESULT = Regex("Result: Bundle\\[\\{outcome=([a-z]+)\\}\\]")
 private val TRIGGER_TIME = Regex("(?m)^\\s*triggerTime=[0-9]{4}-[0-9]{2}-[0-9]{2} ([0-9]{2}):([0-9]{2}):")
 private val CURRENT_FOCUS = Regex("mCurrentFocus=Window\\{\\S+ u[0-9]+ ([^\\s/}]+)")
+
+/**
+ * The ports [ReverseList] or [ForwardList] prints as mapped: each line is `<device> <from> <to>`,
+ * and `<from>` (the device's port of a reverse, the computer's of a forward) is the one a batch
+ * maps; only `tcp:<port>` counts.
+ */
+internal fun mappedPorts(output: String): Set<Int> =
+    output
+        .lineSequence()
+        .mapNotNull { line ->
+            val from = line.split(' ', '\t').filter { it.isNotEmpty() }.getOrNull(1)
+            from?.takeIf { it.startsWith(TCP) }?.removePrefix(TCP)?.toIntOrNull()
+        }.toSet()
+
+private const val TCP = "tcp:"

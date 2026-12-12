@@ -369,7 +369,15 @@ internal data class Rm(
     override val args: List<String> = shell("rm", "-r", "-f", "--", "$EVAL_FILES_DIR/$name")
 }
 
-/** `adb reverse`: the phone's [port] reaches the PC's (the gateway, the fake server). */
+/** `adb reverse --list`: the device's reversed ports, one line each ([mappedPorts]). */
+internal data object ReverseList : AdbCommand() {
+    override val args: List<String> = listOf("reverse", "--list")
+}
+
+/**
+ * `adb reverse`: the phone's [port] reaches the PC's (the gateway, the fake server); fails, rather
+ * than takes it over, when the port is reversed already.
+ */
 internal data class Reverse(
     val port: Int,
 ) : AdbCommand() {
@@ -377,7 +385,7 @@ internal data class Reverse(
         requirePort(port)
     }
 
-    override val args: List<String> = listOf("reverse", "tcp:$port", "tcp:$port")
+    override val args: List<String> = listOf("reverse", "--no-rebind", "tcp:$port", "tcp:$port")
 }
 
 /** Undoes [Reverse]. */
@@ -391,7 +399,15 @@ internal data class ReverseRemove(
     override val args: List<String> = listOf("reverse", "--remove", "tcp:$port")
 }
 
-/** `adb forward`: the PC's [port] reaches the phone's (the tool server). */
+/** `adb forward --list`: the computer's forwarded ports, of any device, one line each ([mappedPorts]). */
+internal data object ForwardList : AdbCommand() {
+    override val args: List<String> = listOf("forward", "--list")
+}
+
+/**
+ * `adb forward`: the PC's [port] reaches the phone's (the tool server); fails, rather than takes it
+ * over, when the port is forwarded already.
+ */
 internal data class Forward(
     val port: Int,
 ) : AdbCommand() {
@@ -399,7 +415,7 @@ internal data class Forward(
         requirePort(port)
     }
 
-    override val args: List<String> = listOf("forward", "tcp:$port", "tcp:$port")
+    override val args: List<String> = listOf("forward", "--no-rebind", "tcp:$port", "tcp:$port")
 }
 
 /** Undoes [Forward]. */

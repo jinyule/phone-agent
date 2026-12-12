@@ -121,9 +121,11 @@ class BatchDeviceTest {
                 put(A11Y_ON, "1"),
                 A11Y,
                 A11Y,
-                "reverse tcp:3425 tcp:3425",
-                "reverse tcp:8099 tcp:8099",
-                "forward tcp:47311 tcp:47311",
+                "reverse --list",
+                "reverse --no-rebind tcp:3425 tcp:3425",
+                "reverse --no-rebind tcp:8099 tcp:8099",
+                "forward --list",
+                "forward --no-rebind tcp:47311 tcp:47311",
                 sh("input", "keyevent", "KEYCODE_WAKEUP"),
                 sh("wm", "dismiss-keyguard"),
                 sh("input", "keyevent", "KEYCODE_HOME"),
@@ -142,7 +144,7 @@ class BatchDeviceTest {
     fun `a preparation that fails halfway has noted what it changed, and the teardown undoes only that`() {
         adb.answer(get(ENABLED), "$READER\n")
         adb.answer(A11Y, out(UNBOUND), out(BOUND), out(BOUND), out(UNBOUND))
-        adb.answer("reverse tcp:8099 tcp:8099", out("", exit = 1, stderr = "error: closed"))
+        adb.answer("reverse --no-rebind tcp:8099 tcp:8099", out("", exit = 1, stderr = "error: closed"))
         adb.answer(line(PidofHelper), out("", exit = 1))
         val done = Prepared()
         assertThrows<AdbException> { device.prepare(PORTS, done) }
@@ -162,6 +164,27 @@ class BatchDeviceTest {
             ) + RESTORED.map { put(it, "1") } + line(PidofHelper),
             adb.lines,
         )
+    }
+
+    @Test
+    fun `a port mapped already, by anyone, is refused, not taken over, and the teardown leaves it`() {
+        val lists =
+            listOf(
+                ReverseList to "emulator-5554 tcp:8099 tcp:8099\n" to "the device's port 8099 is reversed already",
+                ForwardList to "emulator-5556 tcp:47311 tcp:9000\n" to "the computer's port 47311 is forwarded already",
+            )
+        for ((listed, problem) in lists) {
+            val fake = FakeAdb()
+            fake.answer(A11Y, out(UNBOUND), out(BOUND))
+            fake.answer(line(listed.first), listed.second)
+            val done = Prepared()
+            val refused = assertThrows<DeviceStateException> { BatchDevice(fake, TEST_DEVICE) {}.prepare(PORTS, done) }
+            assertTrue(problem in refused.message.orEmpty(), refused.message)
+            val taken = if (listed.first == ReverseList) "reverse --no-rebind tcp:8099" else "forward --no-rebind"
+            assertTrue(fake.lines.none { it.startsWith(taken) }, fake.lines.toString())
+            assertEquals(if (listed.first == ReverseList) listOf(3425) else listOf(3425, 8099), done.reversed)
+            assertEquals(null, done.forwarded)
+        }
     }
 
     @Test

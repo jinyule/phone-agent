@@ -61,7 +61,9 @@ internal class BatchDevice(
      * Prepares the device for the batch's tasks: the animations off, the device awake while plugged
      * in, this app's accessibility service on and bound, the [ports] mapped, and the device awake,
      * unlocked and at home. Each change goes into [done] as it is made, a setting before it is put,
-     * so a preparation that fails halfway leaves in [done] what [tearDown] has to undo.
+     * so a preparation that fails halfway leaves in [done] what [tearDown] has to undo. A port that
+     * is mapped already, by anyone, is refused rather than taken over, so the teardown removes only
+     * the mappings this batch made.
      */
     fun prepare(
         ports: BatchPorts,
@@ -71,9 +73,14 @@ internal class BatchDevice(
         put(adb, done, STAY_ON, STAY_ON_ALWAYS)
         done.settings += listOf(ENABLED_SERVICES, ACCESSIBILITY_ENABLED)
         serviceOn()
+        val reversed = mappedPorts(adb.text(ReverseList))
         for (port in ports.reversed) {
+            if (port in reversed) refuse("the device's port $port is reversed already, by another batch or tool")
             adb.ok(Reverse(port))
             done.reversed += port
+        }
+        if (ports.toolServer in mappedPorts(adb.text(ForwardList))) {
+            refuse("the computer's port ${ports.toolServer} is forwarded already, by another batch or tool")
         }
         adb.ok(Forward(ports.toolServer))
         done.forwarded = ports.toolServer

@@ -136,6 +136,15 @@ class DeviceOutputTest {
     }
 
     @Test
+    fun `the ports a list of reverses or forwards maps are each line's second word, when it is a tcp port`() {
+        val listed =
+            "UsbFfs tcp:3425 tcp:3425\nemulator-5554\ttcp:47311 tcp:47311\n" +
+                "emulator-5554 localabstract:x tcp:1\nemulator-5554 tcp:x tcp:2\nlonely\n\nemulator-5554 5000 tcp:5000\n"
+        assertEquals(setOf(3425, 47311), mappedPorts(listed))
+        assertEquals(emptySet<Int>(), mappedPorts(""))
+    }
+
+    @Test
     fun `a content call's bundle is read by its keys, and nothing else is`() {
         assertEquals(
             mapOf("result" to "ok", "needs_ui" to "true", "port" to "27311"),
