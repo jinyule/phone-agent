@@ -32,14 +32,21 @@ internal class ToolServer(
     /**
      * Starts the server for a batch, paired with [digest], and returns its port once it listens:
      * enabled; the computer page opened when the server says it serves only once it is; paired, which
-     * restarts it; then its status read until it listens, paired and serving. A port another app
-     * holds, or settings the app cannot read, fail at once.
+     * restarts it; then [awaitServing]. The page stays open: the caller goes home after.
      */
     fun start(digest: String): Int {
         val enabled = bundleValues(adb.text(DebugToolServerEnable), ENABLE)
         ok(enabled, ENABLE)
         if (enabled[NEEDS_UI] == TRUE) adb.ok(StartComputerPage)
         ok(bundleValues(adb.text(ToolServerPair(digest)), PAIR), PAIR)
+        return awaitServing()
+    }
+
+    /**
+     * Reads the server's status until it listens, paired and serving, and returns its port. A port
+     * another app holds, or settings the app cannot read, fail at once.
+     */
+    fun awaitServing(): Int {
         var last: ServerState? = null
         for (look in 1..LOOKS) {
             val now = status()

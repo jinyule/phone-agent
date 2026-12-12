@@ -30,7 +30,7 @@ internal class BatchDevice(
         if (missing.isNotEmpty()) refuse("the device lacks the packages $missing of the profile ${profile.id}")
         val sdk = propertyValue(adb.text(Getprop(SDK_PROPERTY)))
         if (sdk != profile.sdk.toString()) refuse("the device's SDK is $sdk, not ${profile.sdk} as ${profile.id} says")
-        if (accessibility().crashed) refuse(CRASHED)
+        if (accessibility(adb).crashed) refuse(CRASHED)
     }
 
     /** Installs [apk], replacing the app's build; once a batch, before the service is turned on. */
@@ -59,6 +59,14 @@ internal class BatchDevice(
         adb.ok(Forward(ports.toolServer))
         adb.ok(KeyEvent(Key.WAKEUP))
         adb.ok(DismissKeyguard)
+        goHome()
+    }
+
+    /**
+     * Goes home and waits for the launcher to have the focus: after the tool server's start, which may
+     * open this app's page, so the first task starts at home as each task does.
+     */
+    fun goHome() {
         adb.ok(KeyEvent(Key.HOME))
         awaitFocus()
     }
@@ -68,7 +76,7 @@ internal class BatchDevice(
      * crashed, the animations off, and the launcher focused once the device is woken and unlocked.
      */
     fun checkBeforeTask() {
-        val service = accessibility()
+        val service = accessibility(adb)
         if (service.crashed) refuse(CRASHED)
         if (!service.bound) refuse("this app's accessibility service is not bound")
         for (key in ANIMATIONS) {
@@ -122,7 +130,7 @@ internal class BatchDevice(
         if (SERVICE !in services) adb.ok(SettingsPut(ENABLED_SERVICES, (services + SERVICE).joinToString(SEPARATOR)))
         adb.ok(SettingsPut(ACCESSIBILITY_ENABLED, "1"))
         await("this app's accessibility service is not bound") {
-            val service = accessibility()
+            val service = accessibility(adb)
             if (service.crashed) refuse(CRASHED)
             service.bound
         }
@@ -139,10 +147,8 @@ internal class BatchDevice(
                 SettingsPut(ENABLED_SERVICES, others.joinToString(SEPARATOR))
             }
         adb.ok(put)
-        await("this app's accessibility service is still bound") { !accessibility().bound }
+        await("this app's accessibility service is still bound") { !accessibility(adb).bound }
     }
-
-    private fun accessibility(): ServiceState = serviceState(adb.text(DumpsysAccessibility))
 
     private fun awaitFocus() =
         await("the launcher ${profile.launcher} does not have the focus") {
@@ -160,6 +166,9 @@ internal class BatchDevice(
         refuse(problem)
     }
 }
+
+/** The state of this app's accessibility service, as [adb] reads it now. */
+private fun accessibility(adb: Adb): ServiceState = serviceState(adb.text(DumpsysAccessibility))
 
 /**
  * The local ports a batch maps: [reversed] the phone's to the PC's (the gateway, the fake server),

@@ -13,11 +13,14 @@ import dev.phoneagent.eval.device.Forward
 import dev.phoneagent.eval.device.ForwardRemove
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.Install
+import dev.phoneagent.eval.device.Key
+import dev.phoneagent.eval.device.KeyEvent
 import dev.phoneagent.eval.device.ListPackages
 import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
 import dev.phoneagent.eval.device.Reverse
 import dev.phoneagent.eval.device.SettingsGet
+import dev.phoneagent.eval.device.StartComputerPage
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.device.ToolServerPair
@@ -150,6 +153,30 @@ class LiveRunTest {
     }
 
     @Test
+    fun `a server that opens this app's page to serve is left at home, still serving, before the first run`() {
+        ready(runs = 1, ENABLE to listOf(bundle("result=ok", "needs_ui=true")))
+        val home = "  mCurrentFocus=Window{1 u0 ${TEST_DEVICE.launcher}/.Launcher}\n"
+        var focused = home
+        adb.state(line(DumpsysWindowFocus)) { out(focused) }
+        adb.effect(line(StartComputerPage)) { focused = "  mCurrentFocus=Window{1 u0 dev.phoneagent/.MainActivity}\n" }
+        adb.effect(HOME) { focused = home }
+        val end = run(BOTH.take(1))
+        assertEquals(listOf("t@A"), ran, end.toString())
+        val page = adb.lines.indexOf(line(StartComputerPage))
+        val after = adb.lines.drop(page + 1)
+        assertEquals(listOf(PAIR, STATUS, HOME, line(DumpsysWindowFocus), STATUS), after.take(5), adb.lines.toString())
+    }
+
+    @Test
+    fun `a server that stops serving once the device is home stops the setup`() {
+        ready(runs = 1, STATUS to listOf(status("off"), status("listening", serving = true), status("paused")))
+        val end = run(BOTH.take(1))
+        val stop = "the batch could not be set up: the tool server did not listen in time; its state was paused"
+        assertEquals(stop, end.batch.stop)
+        assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test
     fun `a batch with no mode B run leaves the phone's model alone`() {
         ready(runs = 1)
         val end = run(BOTH.take(1))
@@ -268,6 +295,7 @@ class LiveRunTest {
         val UNPAIR = line(ToolServerUnpair)
         val CONFIG_WRITE = line(ContentWriteStdin(ByteArray(0)))
         val CLEAR = line(ClearOwnApp)
+        val HOME = line(KeyEvent(Key.HOME))
         val SDK = line(Getprop("ro.build.version.sdk"))
         const val GATEWAY = 3425
         val OK = bundle("result=ok")

@@ -28,7 +28,8 @@ import java.nio.file.Path
  * 4. with a mode B run planned, the phone's model is set ([PhoneModelConfig]), counted as
  *    [TEST_AND_SAVE_REQUESTS] of the gateway's budget spent before it starts; a budget without that
  *    many left, or no gateway, stops the batch here;
- * 5. the tool server is started and paired with the batch's token, and must listen on the port
+ * 5. the tool server is started and paired with the batch's token; then the device goes home (the
+ *    start may open this app's page) and the server, still serving there, must listen on the port
  *    forwarded;
  * 6. the tracked settings are read as the baseline the runs are reset to;
  * 7. the runs ([LiveBatch]);
@@ -75,7 +76,9 @@ internal class LiveRun(
                 if (plan.any { it.mode == RunMode.B }) {
                     configureModel(gateway ?: throw DeviceStateException("a mode B run needs the model gateway"))
                 }
-                val listening = server.start(digest)
+                server.start(digest)
+                device.goHome()
+                val listening = server.awaitServing()
                 if (listening != forwarded) {
                     throw DeviceStateException("the tool server listens on $listening, not on $forwarded as forwarded")
                 }
