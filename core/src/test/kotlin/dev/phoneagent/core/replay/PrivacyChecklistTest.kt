@@ -360,6 +360,25 @@ class PrivacyChecklistTest {
     }
 
     @Test
+    fun `a screen nobody judged lists no blank text, and is an item with no text when that is all it has`() {
+        val input = el("e1", ElementRole.INPUT)
+        val item = "- [ ] seq 1: screen s8 of com.tencent.mm (screen/snapshot of call-1): "
+        val cells =
+            mapOf(
+                "an empty input" to (listOf(input.copy(value = "")) to listOf(PrivacyChecklist.NO_TEXT)),
+                "a blank input and a blank hint" to
+                    (listOf(input.copy(value = " ", hint = "\t")) to listOf(PrivacyChecklist.NO_TEXT)),
+                "a text and an empty input" to
+                    (listOf(el("e2", ElementRole.TEXT, "张三"), input.copy(value = "")) to listOf("张三")),
+            )
+        val got =
+            cells.mapValues { (_, cell) ->
+                section(PrivacyChecklist.UNJUDGED, text(ScreenObserved(call, Screens.snapshot("s8", cell.first))))
+            }
+        assertEquals(cells.mapValues { (_, cell) -> cell.second.map { item + it } }, got)
+    }
+
+    @Test
     fun `a screen nobody judged with a card number in it is flagged`() {
         val text = text(ScreenObserved(call, screen("s5", "卡号 4111 1111 1111 1111")))
         assertEquals(

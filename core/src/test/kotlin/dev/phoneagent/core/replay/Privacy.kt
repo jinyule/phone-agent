@@ -106,8 +106,8 @@ object Gitleaks {
  * the re-check after an approval, the read after a hand-off or a resume, the port's read an action
  * was judged on again (`policy/rejudged`), a read cut off before its judgment
  * ([ScreenReads.unjudged]); a live import refuses those the runtime's screen judgment withholds
- * ([LiveLogSource.refusals]) and keeps the others, so a person goes through each (one with no text
- * too, as [NO_TEXT]); then every
+ * ([LiveLogSource.refusals]) and keeps the others, so a person goes through each, by its texts
+ * that are not blank (one with none too, as [NO_TEXT]); then every
  * screenshot, every other text read from the device, the reasons the device gave for an action or
  * launch it failed or refused (`screen/action`, `screen/launch`), every input and answer of the
  * user, the app list, the app versions and the ROM build (`scenario.json`), and the messages of
@@ -129,7 +129,10 @@ object PrivacyChecklist {
             "the read after a hand-off and the port's read before an action, or read by a tool and cut off before " +
             "their judgment; never shown to the model, but in the fixture)"
 
-    /** The item of a screen nobody judged that has no text: the screen is in the fixture all the same. */
+    /**
+     * The item of a screen nobody judged that has no text but blank ones (an empty input field): the
+     * screen is in the fixture all the same.
+     */
     const val NO_TEXT: String = "no text"
 
     /** The heading of the reasons the device gave for an action or launch it failed or refused. */
@@ -175,7 +178,9 @@ object PrivacyChecklist {
             section(
                 UNJUDGED,
                 unjudged.flatMap { read ->
-                    texts(read.screen).ifEmpty { listOf(NO_TEXT) }.map { unjudgedItem(read, it) }
+                    texts(
+                        read.screen,
+                    ).filter(String::isNotBlank).ifEmpty { listOf(NO_TEXT) }.map { unjudgedItem(read, it) }
                 },
             )
             section("Screenshots (blobs)", frames(log))
