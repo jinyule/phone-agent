@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -35,7 +34,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicReference
 
 /** The hub's server answers the task-level tools from the phone's task slot. */
@@ -61,50 +59,13 @@ class ToolServerTaskToolsTest {
         serving.close()
     }
 
-    /** The answer to the JSON-RPC request [body], read until the server closes the connection. */
-    private fun answer(body: String): JsonObject {
-        val request =
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $TOKEN\r\n" +
-                "Content-Type: application/json\r\nMCP-Protocol-Version: 2025-11-25\r\nConnection: close\r\n" +
-                "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
-        val written =
-            connect(port).use { socket ->
-                socket.getOutputStream().write(request.toByteArray())
-                val until = System.nanoTime() + EXCHANGE_NS
-                val read = ByteArrayOutputStream()
-                val chunk = ByteArray(CHUNK)
-                var n = 0
-                while (n >= 0) {
-                    check(System.nanoTime() < until) { "the server kept the connection open" }
-                    n = socket.getInputStream().read(chunk)
-                    if (n > 0) read.write(chunk, 0, n)
-                }
-                read.toString(Charsets.UTF_8.name())
-            }
-        val content = written.substringAfter("\r\n\r\n")
-        val payload = content.lines().firstOrNull { it.startsWith(DATA) }?.removePrefix(DATA) ?: content
-        return Json
-            .parseToJsonElement(payload)
-            .jsonObject
-            .getValue("result")
-            .jsonObject
-    }
+    /** The answer to the JSON-RPC request [body] ([mcpResult]). */
+    private fun answer(body: String): JsonObject = mcpResult(port, TOKEN, body)
 
     private fun call(
         tool: String,
         arguments: String,
-    ): JsonObject =
-        answer("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$tool","arguments":$arguments}}""")
-
-    private fun JsonObject.isError(): Boolean = this["isError"]?.jsonPrimitive?.content == "true"
-
-    private fun JsonObject.text(): String =
-        getValue("content")
-            .jsonArray
-            .single()
-            .jsonObject
-            .getValue("text")
-            .jsonPrimitive.content
+    ): JsonObject = toolCall(port, TOKEN, tool, arguments)
 
     @Test
     fun theTaskLevelToolsAreListedAfterThePhoneTools() {
@@ -273,6 +234,3 @@ class ToolServerTaskToolsTest {
 }
 
 private val RUN = TaskId("run-1")
-private const val DATA = "data: "
-private const val CHUNK = 4096
-private const val EXCHANGE_NS = 10_000_000_000L
