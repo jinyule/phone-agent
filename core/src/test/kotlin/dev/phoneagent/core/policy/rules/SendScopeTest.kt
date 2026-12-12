@@ -113,10 +113,12 @@ class SendScopeTest {
     fun `a page read without a draft field and not well cannot bind a send, with a draft field it can`() {
         val sparse = chat("明天见").copy(quality = TreeQuality.SPARSE)
         val empty = sparse.copy(elements = sparse.elements.filterNot { it.ref == ElementRef("e2") })
-        // J cannot be bound: never the same send at execution, even read again unchanged.
-        assertEquals(changed, atExecution(empty, again(empty, "s9")))
+        // A send that cannot be bound asks at every level, so at execution it is not made either.
+        val unverifiable = Verdict.Confirm(asked(send, empty))
+        assertEquals(true, unverifiable.card.unverifiable)
+        assertEquals(unverifiable, atExecution(empty, again(empty, "s9")))
         assertEquals(Verdict.Allow, atExecution(sparse, again(sparse, "s9")))
-        assertEquals(changed, atExecution(sparse, again(empty, "s9")))
+        assertEquals(unverifiable, atExecution(sparse, again(empty, "s9")))
     }
 
     @Test
@@ -136,18 +138,19 @@ class SendScopeTest {
         val sparse = chat("明天见").copy(quality = TreeQuality.SPARSE)
         val unbound = sparse.copy(elements = sparse.elements.filterNot { it.ref == ElementRef("e2") })
         val readWell = unbound.copy(quality = TreeQuality.GOOD)
-        assertEquals(asked(send, unbound), asked(send, readWell), "the card shows no change")
+        assertEquals(asked(send, unbound).copy(unverifiable = false), asked(send, readWell), "only the mark differs")
         // C: S' against the page the card was asked on.
         assertEquals(Verdict.Allow, judge(send, approvedIn(send, unbound, again(unbound, "s9"))))
-        val askAgain = Verdict.Confirm(asked(send, unbound))
-        assertEquals(askAgain, judge(send, approvedIn(send, unbound, again(readWell, "s9"))))
-        assertEquals(askAgain, judge(send, approvedIn(send, readWell, again(unbound, "s9"))))
+        val askBound = Verdict.Confirm(asked(send, readWell))
+        val askUnbound = Verdict.Confirm(asked(send, unbound))
+        assertEquals(askBound, judge(send, approvedIn(send, unbound, again(readWell, "s9"))))
+        assertEquals(askUnbound, judge(send, approvedIn(send, readWell, again(unbound, "s9"))))
         // B: the read against S'.
         val onUnbound = approvedIn(send, unbound, again(unbound, "s2"))
         val onBound = approvedIn(send, readWell, again(readWell, "s2"))
         assertEquals(Verdict.Allow, atExecution(send, onUnbound, again(unbound, "s3")))
         assertEquals(Verdict.Allow, atExecution(send, onBound, again(readWell, "s3")))
-        assertEquals(askAgain, atExecution(send, onBound, again(unbound, "s3")))
+        assertEquals(askUnbound, atExecution(send, onBound, again(unbound, "s3")))
     }
 
     @Test

@@ -19,18 +19,21 @@ import dev.phoneagent.core.tool.ToolCall
  *    snapshot than the current one (except on the re-check), apps named other than by package and
  *    links of other schemes are refused;
  * 2. hard refusals, then hand-offs ([HardRules]);
- * 3. confirmations by kind and level (SPEND at every level, refused when unattended);
+ * 3. confirmations by kind and level (SPEND at every level, refused when unattended), and at
+ *    every level for a call that may send on a screen it cannot be bound on ([Cards.unbound]);
  * 4. everything else runs.
  *
  * The re-check ([PolicyContext.approved] set) is its own branch after step 2: whatever the level
  * and the history ask now, the card for the call on the fresh screen is built (from the kind when
- * the level would not ask) and runs only when it equals the approved card as a whole and its
- * amount is not unclear; otherwise the user is asked again.
+ * the level would not ask) and runs only when it equals the approved card as a whole, its
+ * amount is not unclear and what it sends is bound as on the screen the card was asked on
+ * ([Cards.sendsAsApproved]); otherwise the user is asked again.
  *
  * At execution ([PolicyContext.execution] set, the screen being the port's read for the action)
  * the call is judged as any other, but the step's screen is not checked against it, and a risky
  * kind the level lets through without an approval runs only as it was allowed: of the same kind,
- * and with the card that kind asks for equal on both screens; otherwise it is refused
+ * and with the card that kind asks for and what it sends ([Cards.binding]) equal on both screens;
+ * otherwise it is refused
  * ([Refusal.CHANGED_AT_EXECUTION]; its hint does not reach the model, as the action is then not made
  * and the screen port says so). A touch the port found only once digits were left out runs only
  * as a plain READ or NAVIGATE ([Refusal.CHANGED_DIGITS]).
@@ -106,16 +109,17 @@ internal class RulesEngine(
         return if (approved ==
             null
         ) {
-            ask(call, step, intent, reason(intent, ctx), ctx)
+            ask(call, step, intent, reason(intent, ctx) ?: cards.unbound(step, intent, ctx), ctx)
         } else {
             recheck(call, step, intent, ctx, approved)
         }
     }
 
     /**
-     * The re-check: the reason the level gives now, else the one the kind gives, so a call the level
-     * would no longer ask about is still compared. A call that now has no reason to ask at all is
-     * not the call the user approved: asked again with the approved reason, never let through.
+     * The re-check: the reason the level gives now, else the one the kind gives, else the one a
+     * send that cannot be bound asks for ([Cards.unbound]), so a call the level would no longer
+     * ask about is still compared. A call that now has no reason to ask at all is not the call the
+     * user approved: asked again with the approved reason, never let through.
      */
     private fun recheck(
         call: ToolCall,
@@ -124,7 +128,13 @@ internal class RulesEngine(
         ctx: PolicyContext,
         approved: ConfirmCard,
     ): Verdict =
-        ask(call, step, intent, reason(intent, ctx) ?: KIND_REASONS[intent.kind], ctx)
+        ask(
+            call,
+            step,
+            intent,
+            reason(intent, ctx) ?: KIND_REASONS[intent.kind] ?: cards.unbound(step, intent, ctx),
+            ctx,
+        )
             ?: Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
 
     private fun ask(
@@ -193,6 +203,22 @@ internal class RulesEngine(
             intent.pkg != null &&
             !listed(intent.pkg, ctx.operatedPackages)
 }
+
+/**
+ * A call that may send on a screen it cannot be bound on ([Binding.Unknown]) asks whatever the
+ * level and the history ask: for the confirmation its kind asks for, else OUTWARD. `null`
+ * otherwise.
+ */
+private fun Cards.unbound(
+    step: Step,
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): ConfirmReason? =
+    if (binding(step, intent, ctx.screen) == Binding.Unknown) {
+        KIND_REASONS[intent.kind] ?: ConfirmReason.OUTWARD
+    } else {
+        null
+    }
 
 /**
  * Whether what [step] sends now is bound as it was on the screen it was approved for

@@ -270,6 +270,7 @@
 
     <!-- Chat: prompts -->
     <string name="confirm_title">要允许吗？</string>
+    <string name="confirm_unverifiable">这一步要发送的内容或对象无法核对</string>
     <string name="confirm_spend">会花钱</string>
     <string name="confirm_outward">会发送或发布内容</string>
     <string name="confirm_delete">会删除内容</string>
@@ -300,6 +301,7 @@
     <string name="handoff_notice_text">请在手机上完成这一步，然后点“%1$s”。</string>
     <string name="task_running">正在执行你的任务</string>
     <string name="task_waiting_user">等你回答</string>
+    <string name="task_waiting_unverifiable">等你确认：这一步要发送的内容或对象无法核对</string>
     <string name="task_waiting_handoff">轮到你在手机上操作</string>
     <string name="task_waiting_lock">等屏幕解锁</string>
     <string name="task_stop">停止</string>

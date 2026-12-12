@@ -30,7 +30,9 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.ConfirmResult
 import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.ApprovalDecided
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.RequestRetry
@@ -359,6 +361,27 @@ class TaskServiceTest {
     @Test
     fun anInstanceThatStoppedAtItsFirstLookFollowsTheNextWorkWhenStartedAgain() =
         followsTheNextWorkWhenStartedAgain(sawWork = false)
+
+    @Test
+    fun theNotificationSaysWhenTheCardItWaitsOnCannotBeCheckedAndOnlyThen() {
+        tasks.send("a")
+        idle()
+        started()
+        task.append(TurnStarted(1))
+        task.append(command("a"))
+        val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.OUTWARD, "send")
+        task.append(ApprovalAsked(prompt, card.copy(unverifiable = true), 1000))
+        task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+        idle()
+        assertEquals(context.getString(R.string.task_waiting_unverifiable), shown()?.text())
+
+        val next = PromptId("prompt-2")
+        task.append(ApprovalAsked(next, card, 1000))
+        task.append(ApprovalDecided(prompt, ConfirmResult.APPROVED))
+        task.run.phase.value = Phase.Waiting(WaitReason.USER, next)
+        idle()
+        assertEquals(context.getString(R.string.task_waiting_user), shown()?.text())
+    }
 
     @Test
     fun theNotificationSaysWhatTheTaskWaitsFor() {

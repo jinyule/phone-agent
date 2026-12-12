@@ -414,6 +414,7 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 
 - `PolicyContext.approvedOn: JudgedRead?`（默认 null，放在最后）：和 `approved` 一起，是问用户的那次判定的 `PolicyContext.screen` 和那次解析出的 intent（`JudgedRead(screen, intent)`）。Gate 在复核时传：第一次复核是计划那次判定，再问以后是上一次复核。`approved` 有、`approvedOn` 是 null（不经 Gate 的调用方忘了传）时，只有不发送的调用能放行，所以漏传只会更严。
 - 不记进日志，v1 格式不变：它推得出来，是这个调用在这次批准之前最后一条 `policy/verdict`（一条 Confirm，卡就是批准的那张）的 intent，屏按 `screen` 的推导截到那条判定（和第 22 节推 `judged` 同理）。`PolicyContextSourcesTest` 登记来源；测试钉住每次复核传的就是问用户的那次判定。
+- `ConfirmCard.unverifiable: Boolean`（默认 false，`@EncodeDefault(NEVER)`，false 时不写）：会发出东西的调用在这一屏上读不到发送绑定时为 true，读不到的发送没有批准时各档都问用户。它是卡的一个字段，卡相等时一起比。`approval/asked`、`policy/verdict`、`policy/rejudged` 里的卡带上它；按第 5 节 v1 未发布，不升版本，v1 fixture 原地重新生成，样本里加一张带记号的卡；`format-names.txt` 不变。
 - 执行前重新裁定（第 23 节）不用它：E 和放行那一屏（`execution.judged`，批准过的就是复核放行的 S′）比，S′ 已经和问用户的那一屏比过。
 
 ## Alternatives considered

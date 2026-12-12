@@ -199,7 +199,8 @@ public data class PolicyTuning(
          * draft as its field holds it (not as the card masks it) and the page around the send
          * (the editable elements and the list rows that may name the recipient), compared at
          * execution against the screen it was allowed on and on the re-check against the screen
-         * its card was asked on (`PolicyContext.approvedOn`, policy-rules.md §6.5).
+         * its card was asked on (`PolicyContext.approvedOn`, policy-rules.md §6.5); a send on a
+         * screen it cannot be bound on asks at every level, its card marked unverifiable.
          */
         public const val RULES_VERSION: Int = 13
 

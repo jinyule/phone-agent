@@ -181,6 +181,9 @@ private fun ConfirmPrompt(
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(card.reason)), style = MaterialTheme.typography.labelLarge)
     Text(card.action, style = MaterialTheme.typography.bodyLarge)
+    if (card.unverifiable) {
+        Text(stringResource(R.string.confirm_unverifiable), style = MaterialTheme.typography.bodyMedium)
+    }
     confirmLines(card).forEach { (label, value) ->
         Text(
             stringResource(R.string.detail_line, stringResource(label), value),

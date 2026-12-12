@@ -126,9 +126,10 @@ public sealed interface Verdict {
  * Re-check after approval: once the user approves a card and before the call runs, the runtime
  * resolves and evaluates the call again on a fresh screen with [approved] set. The engine returns
  * `Allow` only when the card it computes now equals [approved] as a whole, every [ConfirmCard]
- * field included (`callId`, `reason`, `action`, `target`, `content`, `amount`, `pkg`). Otherwise it
- * returns a new `Confirm`, or `HandOff` / `Refuse` when the fresh screen calls for that. So "one
- * approval is bound to exactly this card" is also decided only here.
+ * field included (`callId`, `reason`, `action`, `target`, `content`, `amount`, `pkg`,
+ * `unverifiable`), and, for a call that may send, what it sends is bound as on [approvedOn].
+ * Otherwise it returns a new `Confirm`, or `HandOff` / `Refuse` when the fresh screen calls for
+ * that. So "one approval is bound to exactly this card" is also decided only here.
  *
  * @property taskId the task.
  * @property level user-selected security level.

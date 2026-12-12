@@ -335,7 +335,8 @@ object SessionSamples {
                 snapshot.copy(id = SnapshotId("s3"), packageActivity = "com.example.chat.ProfileActivity"),
                 TouchMatch.DIGITS_ONLY,
                 ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),
-                Verdict.Confirm(card),
+                // A card whose send cannot be checked carries the mark; other cards leave it out.
+                Verdict.Confirm(card.copy(unverifiable = true)),
             ),
             ScreenActed(
                 call,
