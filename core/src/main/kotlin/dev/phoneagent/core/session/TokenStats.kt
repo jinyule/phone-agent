@@ -59,7 +59,7 @@ public data class TokenStatsKey(
  *   first text and before a complete reply; side requests cancelled before their response (still
  *   without one at the end of the log, with no `session/resumed` after them).
  * @property failed attempts that ended in a model error (a reply that broke the reply contract
- *   included), with or without a prefix the user saw.
+ *   included), with or without a generated text prefix.
  * @property inputTokens input of the [reported] replies, cache reads and writes included (`Usage.inputTokens`).
  * @property outputTokens output of the [reported] replies, reasoning included.
  * @property cacheReadTokens the part of [inputTokens] read from the cache.

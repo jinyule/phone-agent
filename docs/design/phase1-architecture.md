@@ -511,7 +511,7 @@ interface TaskRuntime {
 - 确认之后、执行之前，按 §3.8 的 `toolPreExecute` 在新屏幕上复核一次。
 - **steer 只打断模型 attempt 和重试前的等待**，不打断正在执行的工具。排队中的 steer 只阻止"普通最终回答"结束当前 turn（不走 `turnStopping`，再跑一个 step 把 steer 交给模型）；显式结束（`end_not_done`）、失败、`preStep` 拒绝、max-tokens 和上限照样结束 turn，steer 留在 nextStep，开启下一个 turn。
 - **被放弃的调用绝不晚些执行**；收尾时写日志的代码放在 `withContext(NonCancellable)` 里。
-- **流被中断**：用户已经看到的部分回复写成 `assistant/message(interrupted=true)`，parts 不能为空（什么都没显示就不写）。例外：错误带 `ModelError.discardsStreamed`（回复里出现了本次的密钥，或者回复超出适配器的长度上限，model-layer §2）时不写前缀，只写 `assistant/attempt` 和固定原因；显示过片段的界面撤回或标记作废它们（App 目前不显示流式片段，model-layer §2）。前缀进不进模型视图只看后面先来的是什么：
+- **流被中断**：回复已经生成并以文字 delta 交给主循环的部分写成 `assistant/message(interrupted=true)`。没有文字前缀就不写这条消息。例外：错误带 `ModelError.discardsStreamed`（回复里出现了本次的密钥，或者回复超出适配器的长度上限，model-layer §2）时不写前缀，只写 `assistant/attempt` 和固定原因；显示过片段的界面撤回或标记作废它们（App 目前不显示流式片段，model-layer §2）。前缀进不进模型视图只看后面先来的是什么：
   - 先来的是另一条 `assistant/message`（同一 step 的重试，期间没有新的用户输入）：前缀只给 UI 看。重试重发的是产生它的那个请求，回复是在没有前缀的情况下生成的；
   - 先来的是 `user/message`（steer 截断后重开 step，或者 stop / 最终失败之后下一个 turn 的输入）：前缀跟着这条输入进入模型视图，但去掉其中的 `Part.Reasoning`（没写完的推理块不能回传），compaction 块也一样：回复不完整，其中的 compaction 块不回传，之后的请求由服务端重新压缩。视图是对日志的纯函数，前缀进入视图以后每次请求里的样子都相同，不违反"历史只追加"（model-layer §5）。去掉后为空就整条不进；
   - `DeriveMessagesTest` 用 `deriveMessages` 逐条运行 `core` 测试源码 `DeriveRuleSamples` 里的规则样例；`DeriveRuleSamplesTest` 核对样例本身。
@@ -624,7 +624,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
   给模型看的是 S2，它也是日志里最新的完整屏，下一个调用就在它上面判（`ctx.screen` 的推导不用改）。S 只用来决定能不能截图。截图和读屏不是原子的，见 policy-rules §9.2。
 
-只读的观察事件（记录、流式分片、轨迹卡）走 `TaskRuntime.events`，不能改变行为。
+只读的观察事件（记录、流式分片、轨迹卡）走 `TaskRuntime.events`，不能改变行为。中断前缀按 §3.7 从已生成的文字 delta 记录。App 目前不显示 `LoopEvent.Streamed` 的片段。
 
 **纪律**：改 `agent/` 包内的主循环代码，必须同步更新本节。
 

@@ -15,7 +15,7 @@ public sealed interface LoopEvent {
 
     /**
      * A streaming fragment of the model reply in [turn], [step], [attempt], passed on as it
-     * arrives. The log keeps the attempt's reply, or the part the user saw as an interrupted
+     * arrives. The log keeps the attempt's reply, or its generated text prefix as an interrupted
      * `assistant/message`; when the attempt ends with only its `assistant/attempt` (an error that
      * `ModelError.discardsStreamed`), none of its fragments was kept. The app shows no fragment;
      * a view that does withdraws the attempt's fragments then ([Delta]).

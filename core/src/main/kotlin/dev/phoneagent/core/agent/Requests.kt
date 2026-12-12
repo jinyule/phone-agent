@@ -35,7 +35,7 @@ internal sealed interface Requested {
  * `request/header` when it changed → `deriveMessages` → flush → `ChatModel.complete`, cut off as a
  * `ModelError.Network` at `LoopConfig.modelRequestDeadlineMs` ([completeWithin]). A steer cancels the
  * attempt in flight (or a retry wait) and the step goes on with a new attempt that includes the
- * steer; what the user already saw is kept as an interrupted `assistant/message`. A failed
+ * steer; any generated text prefix is kept as an interrupted `assistant/message`. A failed
  * attempt is recorded (the interrupted prefix if any, unless the error discards what was streamed,
  * then `assistant/attempt`) and handed to the `requestError` chain, which decides on a retry
  * (`request/retry`). A reply that breaks the reply
@@ -153,7 +153,7 @@ internal class Requests(
     }
 
     /**
-     * Records the failed attempt: what the user saw as an interrupted prefix, then
+     * Records the failed attempt: any generated text as an interrupted prefix, then
      * `assistant/attempt`. An [error] that [ModelError.discardsStreamed] keeps nothing the attempt
      * streamed: only the attempt, with the error's fixed message.
      */
