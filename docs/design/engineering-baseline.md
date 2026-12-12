@@ -188,7 +188,7 @@ core/src/test/resources/sessions/<scenario>/
 - `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：还没有对应的回放 fixture。SurfaceManager 移屏失败的 hand-off 装载即失败。
 - 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。被扣下的屏只能写成 authored 场景，live 导入拒绝带它的日志，没人判过但补判会被扣下的屏也一样。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
-- live 录制：导入器有了，往返测试把 authored fixture 当成手机日志导入，逐字节得到原样（只有 `recording` 不同），手机日志给不出的（等画面稳定的 `phone_wait`）和带被扣下的屏的除外，这些导入时被拒；还没有从调优池会话导入的 live fixture。
+- live 录制：导入器有了，往返测试把 authored fixture 当成手机日志导入，逐字节得到原样（只有 `recording`、commit 和自己的包名、标签不同：`live.json` 里写的是手机上产品用的）。手机日志给不出的（等画面稳定的 `phone_wait`）、带被扣下的屏的、带补判会扣下的没人判过的屏的除外：这些只核对拒绝信息里有对应的原因；还没有从调优池会话导入的 live fixture。
 - 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
 
 **原则**：修 fixture，不修归一化器。任何非平凡的、模型可见或用户可见的改动，**同一个 PR 里**就要更新相应的 fixture（`record-session` 技能列出要跑的命令）。

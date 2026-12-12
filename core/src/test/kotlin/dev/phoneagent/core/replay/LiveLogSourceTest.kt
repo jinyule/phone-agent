@@ -1,5 +1,7 @@
 package dev.phoneagent.core.replay
 
+import dev.phoneagent.core.agent.ScreenGate
+import dev.phoneagent.core.agent.ScreenJudgment
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.ToolCallId
@@ -7,8 +9,13 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.policy.SCREEN_JUDGMENT_TOOL
+import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.RequestHeader
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
@@ -20,6 +27,7 @@ import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.PRODUCT_OWN_LABELS
 import dev.phoneagent.core.testing.PRODUCT_OWN_PACKAGES
+import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.test.runTest
@@ -214,22 +222,64 @@ class LiveLogSourceTest {
         }
 
     /**
+     * What a refusal of [fixture] imported as a phone's log must hold, empty when it imports: a
+     * stable wait needs device facts the phone does not log; the log keeps in full a screen
+     * withheld from the model, and one nobody judged that the phone's screen judgment withholds
+     * (judged here as a read with the owners the phone judges with and the fixture's tuning).
+     */
+    private fun refusedFor(fixture: Path): List<String> {
+        val text = fixture.resolve(ReplayFiles.SESSION).readText()
+        val records = SessionCodec().read(Tokens.materializeSession(text).toByteArray()).records
+        val tuning =
+            PolicyPins.tuning(
+                ReplayFiles
+                    .load(fixture)
+                    .scenario.assembly.tuning,
+            )
+        val rules = PolicyRules(PRODUCT_OWN_PACKAGES, PRODUCT_OWN_LABELS, tuning)
+        val read =
+            ToolCall(
+                ToolCallId("read"),
+                ReplayHarness.TASK,
+                ReplayHarness.SESSION,
+                SCREEN_JUDGMENT_TOOL,
+                JsonObject(emptyMap()),
+                "a read",
+            )
+        val withheld = { screen: ScreenSnapshot ->
+            ScreenGate(rules.resolver, rules.engine).judge(read, screen, records) is ScreenJudgment.Withheld
+        }
+        return listOfNotNull(
+            "phone_wait condition=stable: awaitChange is never logged".takeIf { waitsForStable(fixture) },
+            "screen/judged WITHHELD".takeIf {
+                records.any { record -> (record.event as? ScreenJudged)?.outcome == JudgmentOutcome.WITHHELD }
+            },
+            "a screen nobody judged that the screen judgment withholds".takeIf {
+                ScreenReads.unjudged(records).any { unjudged -> withheld(unjudged.screen) }
+            },
+        )
+    }
+
+    /**
      * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
-     * template, and its frames are images ([pulledFrame]): the recording keeps
-     * the values and the frames, the rest is the fixture. A stable wait needs device facts the
-     * phone does not log, so a fixture using them is refused when imported as a phone log; such a
-     * fixture may be refused for more than that (a screen withheld while it waited is refused as
-     * well), so the refusal is checked to hold the stable wait's reason, among others.
+     * template, and its frames are images ([pulledFrame]): the recording keeps the values and the
+     * frames, and `scenario.json` the owners the phone judged with ([onPhone]); the rest is the
+     * fixture. A fixture a phone's log cannot give again or a live fixture may not keep
+     * ([refusedFor]) is refused when imported as a phone log, maybe for more than that (a screen
+     * withheld while it waited for a stable screen is refused as well), so the refusal is checked
+     * to hold each of its reasons, among others.
      */
     @TestFactory
-    fun `each authored fixture pulled as a phone log records as itself or refuses a stable wait`(): List<DynamicTest> =
+    fun `each authored fixture pulled as a phone log records as itself or is refused`(): List<DynamicTest> =
         authored().map { fixture ->
             dynamicTest(fixture.name) {
                 val name = "live-${fixture.name}"
                 val dir = pulled(fixture)
-                if (waitsForStable(fixture)) {
+                val reasons = refusedFor(fixture)
+                if (reasons.isNotEmpty()) {
                     val rejected = refusal(dir, name)
-                    assertTrue("phone_wait condition=stable: awaitChange is never logged" in rejected, rejected)
+                    assertTrue(rejected.startsWith(LiveLogSource.NOT_IMPORTED), rejected)
+                    assertEquals(emptyList<String>(), reasons.filter { it !in rejected }, rejected)
                     return@dynamicTest
                 }
                 val source = LiveLogSource.load(dir, name, KEYS, SAME_BUILD)
