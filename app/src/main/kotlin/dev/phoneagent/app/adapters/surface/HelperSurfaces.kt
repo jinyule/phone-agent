@@ -306,22 +306,25 @@ internal class HelperSurfaces(
                 return
             }
             held.remove(task)
-            leftByRelease(display, cleanDisplay(display))
+            leftByRelease(display, cleanDisplay(display).orEmpty())
         }
         changes.trySend(Unit)
     }
 
-    /** Physical release and audio cleanup. Uses only this display's original helper. */
-    private fun cleanDisplay(display: HeldDisplay): List<String> {
+    /**
+     * Physical release and audio cleanup. Uses only this display's original helper. The packages
+     * that may still be muted, for the release to record; `null` when the display was gone (its
+     * mutes are the loss's to record) or another helper is connected (it restores them).
+     */
+    private fun cleanDisplay(display: HeldDisplay): List<String>? {
         if (connected(display)) released(display.helper, display.displayId)
         display.frames.close()
         if (connected(display)) display.unmuteAll()
         val helper = source.current()
-        // A display marked gone is accounted for by follow. A replacement restores the old mutes.
         return if (!display.gone && (helper == null || display.helper.isSameHelper(helper))) {
             display.maybeMuted()
         } else {
-            emptyList()
+            null
         }
     }
 
@@ -476,13 +479,16 @@ internal class HelperSurfaces(
                 moving = null
                 display.releasing
             }
+        // Mutes the release read before a loss was followed are recorded as left by the release only.
+        var recorded = false
         try {
             if (release) {
                 val left = withContext(io) { cleanDisplay(display) }
-                mutex.withLock { leftByRelease(display, left) }
+                if (left != null) mutex.withLock { leftByRelease(display, left) }
+                recorded = left != null
             }
         } finally {
-            val pending = mutex.withLock { display in lostMutesPending }
+            val pending = !recorded && mutex.withLock { display in lostMutesPending }
             val lostMutes = if (pending) withContext(io) { display.maybeMuted() } else emptyList()
             mutex.withLock {
                 if (lostMutesPending.remove(display) && source.current() == null) {

@@ -91,6 +91,55 @@ class DeferredReleaseOrderTest {
             assertEquals("place unknown true, released 1, after release []", handing.await())
         }
 
+    @Test
+    fun aDeferredReleaseWhoseHelperGoesBeforeItRecordsItsMutesCountsThemOnce() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val (surfaces, displayId) = surfacesOn(io)
+            // Refused: the app stays on the agent display, com.mail muted.
+            helper.move = { _, _ -> false }
+            helper.onCall = { call ->
+                when (call) {
+                    "moveTask $ANDROID_TASK 0" -> launch(start = CoroutineStart.UNDISPATCHED) { surfaces.release(task) }
+
+                    // The helper goes once the display is released. The loss is followed before
+                    // the release records the mutes it read: both are queued, the loss first.
+                    "releaseDisplay $displayId" -> source.connect(null)
+                }
+            }
+            val result = outcome { surfaces.handToUser(task, HandoffKind.LOGIN) }
+
+            assertEquals(
+                "refused true, released 1, lost [], after release [com.mail]",
+                "refused ${result is ScreenUnavailableException}, " +
+                    "released ${helper.released.count { it == displayId }}, " +
+                    "lost ${surfaces.mutedOnLostDisplays.value}, after release ${surfaces.mutedAfterRelease.value}",
+            )
+        }
+
+    @Test
+    fun aDeferredReleaseOfADisplayLostBeforeItsCleanupCountsItsMutesAsLost() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val (surfaces, displayId) = surfacesOn(io)
+            helper.move = { _, _ -> false }
+            helper.onCall = { call ->
+                if (call == "moveTask $ANDROID_TASK 0") {
+                    launch(start = CoroutineStart.UNDISPATCHED) { surfaces.release(task) }
+                    // Followed before the move's cleanup, which then finds the display gone.
+                    source.connect(null)
+                }
+            }
+            val result = outcome { surfaces.handToUser(task, HandoffKind.LOGIN) }
+
+            assertEquals(
+                "refused true, released 0, lost [com.mail], after release []",
+                "refused ${result is ScreenUnavailableException}, " +
+                    "released ${helper.released.count { it == displayId }}, " +
+                    "lost ${surfaces.mutedOnLostDisplays.value}, after release ${surfaces.mutedAfterRelease.value}",
+            )
+        }
+
     private companion object {
         const val ANDROID_TASK = 77
     }
