@@ -101,11 +101,12 @@ object Gitleaks {
  * The manual privacy review of a recording (AGENTS §6), written to
  * `core/build/session-record/<scenario>/privacy-checklist.md`, never committed: first the screens
  * the runtime withheld from the model (`screen/judged` WITHHELD), whose text is in the fixture all
- * the same; then every screenshot, every other text read from the device, the reasons the device
- * gave for an action or launch it failed or refused (`screen/action`, `screen/launch`), every
- * input and answer of the user, the app list, the app versions and the ROM build
- * (`scenario.json`), and the messages of what the device threw (`replay.override.json`), each
- * with a box to tick once a person saw that it comes from a test account. Texts in which
+ * the same (an authored script's only, which is synthetic: a live import refuses a log with one,
+ * [LiveLogSource.refusals]); then every screenshot, every other text read from the device, the
+ * reasons the device gave for an action or launch it failed or refused (`screen/action`,
+ * `screen/launch`), every input and answer of the user, the app list, the app versions and the ROM
+ * build (`scenario.json`), and the messages of what the device threw (`replay.override.json`),
+ * each with a box to tick once a person saw that it comes from a test account. Texts in which
  * [SensitiveNumbers] masks something are flagged as suspected numbers.
  */
 object PrivacyChecklist {
