@@ -124,12 +124,14 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   found, or the anchor's window not known): one of them may hold the draft. The other content
  *   windows whose root could not be read are left out, those accessibility reports as TYPE_SYSTEM:
  *   the system's (the notification shade, a heads-up notification, the volume panel, a system
- *   dialog) and apps' overlays, whoever's. A draft in one of them is sent by a send button in the
- *   same window (an inline reply in the shade), and with its root not read nothing in it can be
- *   pressed: no element to press by ref, a touch refused ([TouchWindow.tree]), and an enter or
- *   typing without a ref goes to a focused field read only, so that draft is not sent. That holds
- *   for a root not read only: a TYPE_SYSTEM window walked in part counts as any other, so with no
- *   sure draft field found it leaves a send unbound at every level, on the main display mostly
+ *   dialog) and apps' overlays, whoever's. What the port holds to is that with its root not read
+ *   nothing in such a window can be pressed: no element to press by ref, a touch refused
+ *   ([TouchWindow.tree]), and an enter or typing without a ref goes to a focused field read only.
+ *   Where a draft is sent by a send button in its own window, as in an inline reply in the shade,
+ *   that draft is not sent; that no control in another window sends a draft in an app's overlay is
+ *   assumed, the window's type does not show it. That holds for a root not read only: a
+ *   TYPE_SYSTEM window walked in part counts as any other, so with no sure draft field found it
+ *   leaves a send unbound at every level, on the main display mostly
  *   (policy-rules.md §6.5). Telling those apart by type later may drop only that branch: a send
  *   whose anchor is in such a window is still unbound.
  *   Kept apart from [TouchWindow.tree]: a window walked in part was walked, and its elements the
