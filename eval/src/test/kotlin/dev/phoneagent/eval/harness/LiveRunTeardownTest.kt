@@ -166,6 +166,15 @@ internal class LiveRunTeardownTest : LiveRunBench() {
     }
 
     @Test
+    fun `a batch is not kept off its device by the lock another device's batch holds`() {
+        ready(runs = 1)
+        val held = checkNotNull(BatchJournal(runs, "emulator-5556").lock()) { "the other device's lock is taken" }
+        val end = held.use { run(BOTH.take(1)) }
+        assertEquals(null, end.batch.stop, end.toString())
+        assertEquals(emptyList<String>(), end.teardown, end.toString())
+    }
+
+    @Test
     fun `a journal whose shape is not a stage of a batch stops the batch before any adb command`() {
         journal().keep(emptyMap())
         ready(runs = 0)

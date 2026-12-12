@@ -64,6 +64,32 @@ internal class LiveRunMappingTest : LiveRunBench() {
     }
 
     @Test
+    fun `a forward whose result is not known is removed where it is listed on the batch's own device only`() {
+        val forward = PortMapping(PortMapping.Direction.FORWARD, PORT)
+        // The device that lists it once the command is over, or none: the other device's case comes
+        // last, as it keeps the journal.
+        for (device in listOf(SERIAL, null, "emulator-5556")) {
+            ready(runs = 1)
+            adb.effect(line(Forward(PORT))) { throw AdbException("${Forward(PORT).line} did not end within PT2M") }
+            var lists = 0
+            adb.state(line(ForwardList)) {
+                out(if (lists++ > 0 && device != null) "$device tcp:$PORT tcp:$PORT\n" else "")
+            }
+            val end = run(BOTH.take(1))
+            val removed = line(ForwardRemove(PORT)) in adb.lines
+            assertEquals(device == SERIAL, removed, "listed on $device: ${adb.lines}")
+            if (device == "emulator-5556") {
+                val otherwise = "${forward.what} is mapped otherwise than this batch may have made it: left as it is"
+                assertEquals(listOf("removing the forward of $PORT: $otherwise"), end.teardown)
+                assertTrue(forward in journal().left()?.mappings.orEmpty(), journal().left().toString())
+            } else {
+                assertEquals(emptyList<String>(), end.teardown, "listed on $device")
+                assertEquals(null, journal().left(), "listed on $device")
+            }
+        }
+    }
+
+    @Test
     fun `each reverse is kept before its command runs`() {
         ready(runs = 1)
         val atReverse = mutableListOf<List<PortMapping>?>()

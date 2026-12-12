@@ -40,6 +40,21 @@ internal class LiveRunResetTest : LiveRunBench() {
         assertEquals("1.0", journal().left()?.settings?.get(FONT))
     }
 
+    @Test
+    fun `a run whose setup ended is reset once, after it ran`() {
+        ready(runs = 1)
+        font(putBack = true)
+        val putBack = line(SettingsPut(FONT, "1.0"))
+        val atRun = mutableListOf<Int>()
+        val end =
+            runFont { _, _ ->
+                atRun += adb.lines.count { it == putBack }
+                RunOutcome(record(RunMode.A, wallMs = 5), null)
+            }
+        assertEquals(listOf(0), atRun, "the setting was put back before the run began")
+        assertEquals(1, adb.lines.count { it == putBack }, end.toString())
+    }
+
     private fun runFont(runner: ModeRunner): LiveEnd =
         runBlocking {
             live().run(APK, APK_SHA256, DIGEST, listOf(PlannedRun(FONT_TASK, RunMode.A, 1))) {
