@@ -21,6 +21,7 @@ import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -257,6 +258,17 @@ class CutBindingTest {
         val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
         assertEquals(true, card(unasked(windowed(chat("", "s1"), setOf(2), window = null), typing)).unverifiable)
         assertEquals(Verdict.Allow, unasked(windowed(chat("", "s1"), emptySet(), window = null), typing))
+    }
+
+    @Test
+    fun `on a screen not read well, the only field read, not focused, is no sure draft field`() {
+        // Over a canvas the only field read may be a search or an address field, the draft in pixels.
+        val page = unfocused(emptySet())
+        assertEquals(Verdict.Allow, unasked(page))
+        assertEquals(true, card(unasked(page.copy(quality = TreeQuality.SPARSE))).unverifiable)
+        assertEquals(true, card(unasked(page.copy(quality = TreeQuality.EMPTY))).unverifiable)
+        // A focused field is the draft field there too.
+        assertEquals(Verdict.Allow, unasked(windowed(chat("明天见"), emptySet()).copy(quality = TreeQuality.SPARSE)))
     }
 
     @Test

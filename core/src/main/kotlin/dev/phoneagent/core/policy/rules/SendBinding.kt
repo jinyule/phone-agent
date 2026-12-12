@@ -87,8 +87,9 @@ internal fun sameSend(
  * over replaces its old value, digest and all; one typed after it keeps it.
  *
  * [Binding.Unknown] on a screen beyond the policy's limits ([Reading.readable]); on one that is not
- * read well ([TreeQuality] other than GOOD) where no draft field is found: what is sent may then
- * be drawn where the tree does not reach; and on one whose anchor's window the port read in part
+ * read well ([TreeQuality] other than GOOD) where no sure draft field is found: what is sent may
+ * then be drawn where the tree does not reach, and the only field read be a search or an address
+ * field over it; and on one whose anchor's window the port read in part
  * ([ScreenSnapshot.partialWindows]; any window, when the anchor's is not known or no sure draft
  * field is found, the field typed into by ref or a focused one: a field taken for being the only
  * one read, typing without a ref into it included, may stand before the draft field in what was
@@ -112,7 +113,7 @@ internal class SendBindings(
         val sure = draft != null && (typed?.aim != null || ElementState.FOCUSED in draft.states)
         val partial =
             screen.partialWindows.let { if (window == null || !sure) it.isNotEmpty() else window in it }
-        return if (partial || (draft == null && screen.quality != TreeQuality.GOOD)) {
+        return if (partial || (!sure && screen.quality != TreeQuality.GOOD)) {
             Binding.Unknown
         } else {
             bound(intent, screen, draft, typed)

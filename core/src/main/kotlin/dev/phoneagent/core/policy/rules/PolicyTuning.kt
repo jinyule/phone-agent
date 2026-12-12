@@ -207,7 +207,8 @@ public data class PolicyTuning(
          * ([partialWindows][dev.phoneagent.core.ports.ScreenSnapshot.partialWindows]): a send
          * whose anchor's window is one of them, or with no sure draft field found (the field
          * typed into by ref or a focused one) any of them, cannot be bound (policy-rules.md
-         * §6.5); and the lists and rows its elements are in as the port gave them
+         * §6.5), nor one on a screen not read well with no sure draft field found; and the
+         * lists and rows its elements are in as the port gave them
          * ([lists][dev.phoneagent.core.ports.ScreenSnapshot.lists]), a list or a row a brief read
          * leaves out included, not as the parents of a snapshot say.
          */
