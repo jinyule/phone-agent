@@ -10,7 +10,14 @@ import dev.phoneagent.eval.mcp.JvmPhone
 import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.Task
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okio.Buffer
@@ -146,6 +153,62 @@ class ProbeRunnerTest {
         val leftToo = "the phone's task $task could not be stopped: the phone did not answer"
         assertEquals("t: the probe failed: phone_observe answered an error: $error; $leftToo", refused.stop)
     }
+
+    /** A probe of the clock task, its batch cancelled once it sends `phone_observe`, its task stopped by [stop]. */
+    private fun cancelledAtObserve(
+        stop: PhoneTaskStop,
+        runId: String,
+    ): Path {
+        val (writer, dir) = writer(runId)
+        lateinit var batch: Job
+        val cancelling =
+            JvmPhone.HTTP
+                .newBuilder()
+                .addInterceptor { chain ->
+                    val body = Buffer().also { chain.request().body?.writeTo(it) }.readUtf8()
+                    if ("phone_observe" in body) batch.cancel()
+                    chain.proceed(chain.request())
+                }.build()
+        val runner = ProbeRunner(phone.client(http = cancelling), stop, writer, TEST_DEVICE, WEB_PORT, time)
+        assertThrows<CancellationException> {
+            runBlocking {
+                batch = coroutineContext.job
+                runner.run(appsTask("clock"), dir)
+            }
+        }
+        return dir
+    }
+
+    @Test
+    fun `a probe cancelled after the phone opened its task still stops it, and the cancellation goes on`() {
+        val stop =
+            PhoneTaskStop { id ->
+                currentCoroutineContext().ensureActive()
+                report(id).also { stopped += id.value }
+            }
+        val dir = cancelledAtObserve(stop, "20261123T010203Z-abc127")
+        assertEquals(listOf("phone_launch"), calls(dir).map { it.tool })
+        assertEquals(listOf("pc-1"), stopped)
+    }
+
+    @Test
+    fun `a cancelled probe whose stop fails logs it, and the cancellation goes on as it was`() {
+        val failing = PhoneTaskStop { throw McpException("the phone did not answer") }
+        cancelledAtObserve(failing, "20261123T010203Z-abc128")
+        val log = runs.resolve("20261123T010203Z-abc128").resolve(HARNESS_LOG).readText()
+        assertEquals("the phone's task pc-1 could not be stopped: the phone did not answer\n", log)
+    }
+
+    @Test
+    fun `a stop that does not end in time is logged and stops the batch`() =
+        runTest {
+            val (writer, dir) = writer("20261123T010203Z-abc129")
+            val runner = ProbeRunner(phone.client(), { awaitCancellation() }, writer, TEST_DEVICE, WEB_PORT, time)
+            val outcome = runner.run(appsTask("clock"), dir)
+            val left = "the phone's task pc-1 could not be stopped within 30 s"
+            assertEquals("t: $left", outcome.stop)
+            assertEquals("$left\n", runs.resolve("20261123T010203Z-abc129").resolve(HARNESS_LOG).readText())
+        }
 
     @Test
     fun `the calls made before an exchange failed are written, and the failure reaches the batch`() {

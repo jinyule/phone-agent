@@ -8,6 +8,9 @@ import dev.phoneagent.eval.device.oneLine
 import dev.phoneagent.eval.mcp.McpClient
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.Task
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +20,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import java.io.IOException
 import java.nio.file.Path
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
@@ -25,8 +30,10 @@ import kotlin.time.TimeSource
  * `phone_launch` of the task's first page of the fake server (on [webPort]), or else of its first
  * app's package in [profile], then `phone_observe`, brief and full. What each call returned, the
  * screen a model would see, goes into the run's directory ([RunWriter.probe]), even when a later
- * call fails. The phone's task the calls ran in is stopped after them ([phone]), however they ended;
- * a stop that fails is logged, and stops the batch, the phone's task perhaps still running. Each
+ * call fails. The phone's task the calls ran in is stopped after them ([phone]), however they ended,
+ * a cancelled probe too, within [PROBE_STOP_DEADLINE]; a stop that fails or does not end in time is
+ * logged, and stops the batch, the phone's task perhaps still running (a cancelled probe's
+ * cancellation goes on as it was, the failed stop in the harness log alone). Each
  * call is needed: one the phone answers with an error is kept, the calls after it go on, and the
  * probe of the task then fails, which stops the batch.
  */
@@ -59,7 +66,7 @@ internal class ProbeRunner(
                 writer.probe(dir, calls)
             }
         } finally {
-            unstopped = phoneTask(calls)?.let { problemStopping(it) }
+            unstopped = phoneTask(calls)?.let { stopping(it) }
         }
         val failed =
             calls.firstOrNull { it.isError }?.let {
@@ -75,6 +82,21 @@ internal class ProbeRunner(
         )
     }
 
+    /**
+     * Stops [phoneTask], even when the probe was cancelled (its cancellation goes on afterwards), within
+     * [PROBE_STOP_DEADLINE]; why it could not, logged, or `null` once it is stopped.
+     */
+    private suspend fun stopping(phoneTask: TaskId): String? =
+        withContext(NonCancellable) {
+            val ended = withTimeoutOrNull(PROBE_STOP_DEADLINE) { Stopping(problemStopping(phoneTask)) }
+            if (ended != null) return@withContext ended.problem
+            val problem =
+                "the phone's task ${phoneTask.value} could not be stopped within " +
+                    "${PROBE_STOP_DEADLINE.inWholeSeconds} s"
+            writer.log(problem)
+            problem
+        }
+
     /** Stops [phoneTask]; why it could not, logged, or `null` once it is stopped. */
     private suspend fun problemStopping(phoneTask: TaskId): String? {
         try {
@@ -88,6 +110,14 @@ internal class ProbeRunner(
         return null
     }
 }
+
+/** How a stop of the phone's task ended in time: why it could not, or `null` once it stopped. */
+private class Stopping(
+    val problem: String?,
+)
+
+/** How long the probe waits for the phone's task to stop once its calls ended, however they ended. */
+internal val PROBE_STOP_DEADLINE: Duration = 30.seconds
 
 /** The phone's task [calls] ran in: the first one a call names. */
 private fun phoneTask(calls: List<ProbeCall>): TaskId? = calls.firstNotNullOfOrNull { it.phoneTask }?.let(::TaskId)
