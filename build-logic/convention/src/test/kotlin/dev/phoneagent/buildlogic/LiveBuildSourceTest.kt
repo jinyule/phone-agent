@@ -198,6 +198,12 @@ class LiveBuildSourceTest {
                 "the dependencies' versions" to { write(VERSIONS, "[versions]\nkotlin = \"2.1.0\"\n") },
                 "a library's build file" to { write(LIBRARY_GRADLE, "plugins { id(\"changed\") }\n") },
                 "names a library gives" to { write(LIBRARY_STRINGS, strings("A", "B")) },
+                "names a module two directories deep gives" to {
+                    write("libs/extra/src/main/res/values-en/strings.xml", strings("A", "B"))
+                },
+                "names in a resource directory outside src" to {
+                    write("app/extra-res/values-en/strings.xml", strings("A", "B"))
+                },
                 "the English names" to { write(STRINGS, strings("PhoneAgent", "Changed")) },
                 "the Chinese names" to { write(ZH_STRINGS, strings("改了", "PhoneAgent 屏幕控制")) },
                 "a language more" to { write("app/src/main/res/values-fr/strings.xml", strings("A", "B")) },

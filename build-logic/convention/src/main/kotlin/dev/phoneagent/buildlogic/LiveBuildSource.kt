@@ -134,17 +134,22 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
          * The files the phone's own packages and labels come from (`productConfig` in `:app`), from
          * the top of the clone: the package (`applicationId`) and whatever else may set or suffix
          * it: the app's build file, the root build and settings scripts, every convention plugin,
-         * and the build file of the Android library the app depends on (`:privileged`); the
-         * resources of every module's source sets' `values*` directories, where the app's names and
-         * their translations are and where a library's resources of the same name would win over
-         * them; the versions of the dependencies, whose resources merge into the app's too; the code
-         * that picks the names and their languages; and the constants `:core`'s tests take for
-         * them, which the app's tests pin to that code, in the debug and the release variant. Whole
-         * files: a change to any text in them counts.
+         * and the build file of the Android library the app depends on (`:privileged`; a new
+         * Android library module's build file has to be added here); every `values*` directory
+         * anywhere in the clone, at any depth, in a source set's `res` or in a resource directory a
+         * build file adds elsewhere, where the app's names and their translations are and where a
+         * library's resources of the same name would win over them; the versions of the dependencies, whose resources merge into the
+         * app's too; the code that picks the names and their languages; and the constants `:core`'s
+         * tests take for them, which the app's tests pin to that code, in the debug and the release
+         * variant. Whole files: a change to any text in them counts. The other modules' build files
+         * (`:core`, `:eval`, build-logic's own) are left out: they change often and set nothing of
+         * the app's.
          *
          * It holds for an APK built from a clean checkout of a commit the app's tests passed on.
          * Not compared: what an APK built from a working tree with changes was built from, and what
-         * git is told not to see (assume-unchanged, skip-worktree, ignored files).
+         * git is told not to see (assume-unchanged, skip-worktree, ignored files). Not pinned by the
+         * app's tests: names a dependency's AAR defines under a qualifier the pins do not read, and
+         * owners given to a task in a way the app's source rule, which counts names, does not see.
          */
         private val OWNERS: List<String> =
             listOf(
@@ -153,7 +158,7 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
                 ":(top,literal)settings.gradle.kts",
                 ":(top,glob)build-logic/convention/src/main/**",
                 ":(top,literal)privileged/build.gradle.kts",
-                ":(top,glob)*/src/*/res/values*/**",
+                ":(top,glob)**/values*/**",
                 ":(top,literal)gradle/libs.versions.toml",
                 ":(top,literal)app/src/main/kotlin/dev/phoneagent/app/task/AppTasks.kt",
                 ":(top,literal)core/src/testFixtures/kotlin/dev/phoneagent/core/testing/ProductOwners.kt",
