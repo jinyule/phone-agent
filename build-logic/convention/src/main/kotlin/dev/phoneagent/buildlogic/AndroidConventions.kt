@@ -9,6 +9,7 @@ import dev.detekt.gradle.Detekt
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.configure
@@ -60,9 +61,34 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             configureKotlinAndroid(explicitApi = false)
             configureRobolectricJvm()
             runOnlyReleaseChecksOnRelease()
+            unitTestsReadTheSources()
             resolveModuleJavaInDetekt()
             verifyKotlinOnly()
         }
+}
+
+/**
+ * Contract: the app's unit tests that read sources as text (the architecture rules: who uses the
+ * computer's protocol, what gives a task the app's own packages and labels, where the app's names
+ * are defined) run again when what they read changes. The app's production Kotlin sources
+ * (`src/main`, `src/debug`, `src/release`) and the `values*` resources of every module's source
+ * sets are inputs of each of its unit test tasks, by path relative to their tree. Without them a
+ * change to the release sources alone, or to resources not merged into the variant tested, changes
+ * nothing the debug tests run against, and the task is up to date or taken from the cache.
+ */
+private fun Project.unitTestsReadTheSources() {
+    val sources = fileTree("src") { include("main/**/*.kt", "debug/**/*.kt", "release/**/*.kt") }
+    val resources = fileTree(isolated.rootProject.projectDirectory) { include("*/src/*/res/values*/**") }
+    tasks.withType<Test>().configureEach {
+        inputs
+            .files(sources)
+            .withPropertyName("productionSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs
+            .files(resources)
+            .withPropertyName("valuesResources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
 }
 
 /**

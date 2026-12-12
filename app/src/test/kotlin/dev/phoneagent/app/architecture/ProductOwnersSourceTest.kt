@@ -28,9 +28,9 @@ import org.junit.Test
  * The rule reads names, not resolved types, so it can be got round (a wrapper in another module, a
  * typealias, a config built by reflection); it is a second line behind review. The two places that
  * give a task its config today are pinned by what they give (`AppTasksTest`,
- * `AppClientLauncherTest`). The sources it reads are not inputs of the test
- * task, but a change to their code changes the classes the task runs against, so it runs again; a
- * change to a comment alone does not, and the rule drops comments.
+ * `AppClientLauncherTest`). The sources it reads are inputs of the app's unit test tasks (the
+ * application convention in build-logic), so a change to any of them, in whichever variant's
+ * sources, runs it again.
  */
 class ProductOwnersSourceTest {
     @Test
