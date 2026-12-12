@@ -71,11 +71,13 @@ internal sealed interface ScreenJudgment {
 /**
  * The copy of a withheld screen a tool gets: its id, surface, pkg and detail, the metadata the
  * model may see (policy-rules §6.4), flagged [ScreenFlag.WITHHELD], with no elements, OCR,
- * activity or other flags, an EMPTY tree and a fixed fingerprint (the real one digests the content).
+ * activity (neither [ScreenSnapshot.activity] nor [ScreenSnapshot.packageActivity]) or other flags,
+ * an EMPTY tree and a fixed fingerprint (the real one digests the content).
  */
 internal fun ScreenSnapshot.withheld(): ScreenSnapshot =
     copy(
         activity = null,
+        packageActivity = null,
         elements = emptyList(),
         ocr = null,
         quality = TreeQuality.EMPTY,

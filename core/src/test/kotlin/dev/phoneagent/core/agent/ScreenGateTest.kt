@@ -96,7 +96,12 @@ class ScreenGateTest {
 
     @Test
     fun `a withheld copy keeps the id, surface, pkg and detail, and nothing of what the screen shows`() {
-        val full = screen.copy(flags = setOf(ScreenFlag.SECURE, ScreenFlag.KEYBOARD), detail = SnapshotDetail.FULL)
+        val full =
+            screen.copy(
+                flags = setOf(ScreenFlag.SECURE, ScreenFlag.KEYBOARD),
+                detail = SnapshotDetail.FULL,
+                packageActivity = "com.example.chat.ProfileActivity",
+            )
         assertTrue(full.elements.isNotEmpty() && !full.ocr.isNullOrEmpty() && full.activity != null)
 
         val copy = full.withheld()
@@ -106,6 +111,7 @@ class ScreenGateTest {
         assertEquals(full.pkg, copy.pkg)
         assertEquals(SnapshotDetail.FULL, copy.detail)
         assertNull(copy.activity)
+        assertNull(copy.packageActivity)
         assertEquals(emptyList<Any>(), copy.elements)
         assertNull(copy.ocr)
         assertEquals(TreeQuality.EMPTY, copy.quality)

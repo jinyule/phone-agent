@@ -35,6 +35,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The system settings app. */
 private const val SETTINGS = "com.android.settings"
+private const val WINDOW_STATE = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 
 /**
  * A tap allowed on one page and made once the page around the element at the point changed, the
@@ -58,13 +59,13 @@ class RejudgeTouchTest {
 
     private val rejudged = ActionOutcome.Status.StaleRef(StaleReason.REJUDGED)
 
-    /** Takes every class of a window-state change for an activity, so the snapshot names it. */
+    /** Takes every class of a window-state change but a platform dialog for an activity, which a snapshot names. */
     private val activities: ScreenSystem =
         object : ScreenSystem by TestSystem() {
             override fun isActivity(
                 packageName: String,
                 className: String,
-            ): Boolean = true
+            ): Boolean = !className.startsWith("android.app.")
         }
 
     /** What a tap came to: its status, the strokes made, and the verdict it was made or refused on. */
@@ -336,7 +337,18 @@ class RejudgeTouchTest {
                     show(button("查看详情", small, SETTINGS, viewId = "open"), pkg = SETTINGS)
                     windowStates =
                         listOf(
-                            A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SETTINGS, "$SETTINGS.$activity"),
+                            A11yEvent(0, WINDOW_STATE, SETTINGS, "$SETTINGS.$activity", 1),
+                        )
+                },
+            "a settings dialog came to sit over a sensitive page before a tap the level lets through" to
+                Shape(SecurityLevel.AUTONOMOUS, approve = false) { changed ->
+                    // A modal dialog: the page under it is not reported, only the change that opened it.
+                    val page = if (changed) "AccessibilitySettings" else "SubSettings"
+                    show(button("确定", small, SETTINGS, viewId = "ok"), pkg = SETTINGS)
+                    windowStates =
+                        listOf(
+                            A11yEvent(0, WINDOW_STATE, SETTINGS, "android.app.AlertDialog", 1),
+                            A11yEvent(0, WINDOW_STATE, SETTINGS, "$SETTINGS.$page", 9),
                         )
                 },
             "a count changed in the name of what is tapped" to
@@ -385,6 +397,8 @@ class RejudgeTouchTest {
                     "the recipient at the top changed after the send was approved" to
                         listOf(refused("Confirm OUTWARD draft one"), made("Allow")),
                     "the settings page turned into a sensitive one before a tap the level lets through" to
+                        listOf(refused("Refuse hard.sensitive_settings"), made("Allow")),
+                    "a settings dialog came to sit over a sensitive page before a tap the level lets through" to
                         listOf(refused("Refuse hard.sensitive_settings"), made("Allow")),
                     "a count changed in the name of what is tapped" to listOf(moved, made("Allow")),
                     "a word changed beside the clock before a tap that opens a page" to listOf(moved, made("Allow")),

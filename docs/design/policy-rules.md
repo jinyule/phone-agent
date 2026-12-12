@@ -84,7 +84,7 @@
 | 判断依据 | 位置 | 内容 |
 |---|---|---|
 | 页面标题候选（顶部 `titleBand` 以内、不属于任何控件的有名字元素，以及那一带的 OCR，全部都看）、点击目标上的全部文字（名字、内容、OCR） | `SettingsPages`（`SENSITIVE_SETTINGS`） | 无障碍、开发者选项、无线调试、USB 调试、权限、设备管理、安装未知应用、安全、隐私、锁屏、指纹、人脸、凭据、通知使用权、使用情况访问、悬浮窗、修改系统设置、VPN、恢复出厂、重置、账户等，含英文 |
-| Activity 名片段 | `SettingsPages`（`SENSITIVE_ACTIVITIES`） | accessibility、development、permission、security、privacy、vpn、masterclear、account 等 |
+| Activity 名片段 | `SettingsPages`（`SENSITIVE_ACTIVITIES`） | accessibility、development、permission、security、privacy、vpn、masterclear、account 等。看快照的两个值，任何一个命中就算：`activity`（顶层窗口自己的事件说的 Activity）和 `packageActivity`（设置 App 在这块屏上最近一次窗口状态变化的 Activity，不看窗口）。盖在敏感页上的对话框、弹出层自己没有 Activity，下层窗口又被模态窗口挡住、不在树里，只能靠后者认出来。下一行的 `DETAILS_ACTIVITIES` 同样两个都看 |
 | 一个 App 的设置页：应用信息页、存储页，以及它们弹出的确认对话框 | `SettingsPages`（`DETAILS`、`DETAILS_ACTIVITIES`、`MANAGEMENT`） | Activity 名含 installedappdetails、appinfo、appdetail、appstorage（AOSP 的 `Settings$AppStorageSettingsActivity`），或者屏上任何一段短文字说的是这类页面（应用信息、强行停止、存储和缓存、清除存储、清除数据、删除应用数据、Storage & cache、Clear storage……）时，页上的短文字（树和 OCR）按名称（本 App、名单）识别被管理的 App；识别出来就按那个 App 拒绝。其他 App（包括识别不出的）的这些页上，强行停止、清除数据 / 存储、卸载、停用、禁用这类控件一律拒绝（`hard.app_management`）；在说这些的对话框里点"确定""删除"这类按钮同样拒绝；权限入口按敏感页拒绝 |
 | 桌面 / 应用选择器 | `HardRules.LAUNCHERS` | 列出的启动器和系统应用选择器包名：AOSP Launcher3、Pixel、MIUI、华为、荣耀、三星、vivo、OPPO、OnePlus 的桌面，`com.android.intentresolver` 和 `android`（系统的应用选择器）。在这些包的屏上，点到的图标名字按名称匹配本 App 和名单。不在清单里的桌面不按图标名称拒绝，只靠打开之后的新屏判定（§6.4）。**更新方式**：在 `LAUNCHERS` 里加包名，只收厂商预装的桌面和系统选择器，包名以真机上桌面前台时的 `pkg` 或 AOSP 源码为准；判定本身由 `CallsTest` 的桌面图标用例覆盖 |
 | 链接 | `LaunchTarget.Link.SCHEMES`（`core.ports`，和 `phone_launch`、适配器共用一份；`Launches.linkAllowed` 按它判） | 只能打开 https、http、geo、mailto、market 链接（§6.1 第 1 步），设置页的链接打不开。先去掉参数首尾的空白，再查剩下的部分：scheme 在名单里，只认 ASCII 字母，不分大小写（开尔文符号 U+212A 不算 k）；冒号后面有正文；里面没有空白（25 个 White_Space）或控制字符（U+0000–U+001F、U+007F–U+009F）。和 `phone_launch` 的判法一样，逐字的对照在 `LinkRulesAgreementTest` |
@@ -467,9 +467,12 @@ px 宽的屏上从"发送"左边一格点或滑，标准档放行）；
 10：执行前重新裁定（§6.5）：`ctx.execution` 不为 null 时跳过快照核对；没有批准、档位放行的
 OUTWARD、SPEND、DELETE、SETTINGS 在执行时 kind 变了、或者放行那一屏和执行那一屏上按 kind 建的卡不同，
 按 `call.changed_at_execution` 拒绝。没有 `execution` 的判定和 9 相同。
-现在是 11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
+11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
 kind 是 READ 或 NAVIGATE 时放行，否则按 `call.changed_digits` 拒绝；10 里这样的点击端口按 MOVED
 直接不做，不来问。别的判定和 10 相同。
+现在是 12：Activity 名片段同时看快照的 `packageActivity`（§2）：顶层窗口自己的 Activity 是普通页、
+这个包最近一次的 Activity 是敏感页（或应用信息页）的快照，11 放行，12 按那一页判。没有这个字段的快照
+（旧日志里的都没有）判定和 11 相同。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 

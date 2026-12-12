@@ -137,6 +137,27 @@ class PagesTest {
     }
 
     @Test
+    fun `a settings page is told by the activity of the package's latest change as well as by the screen's own`() {
+        val accessibility = "com.android.settings.Settings\$AccessibilitySettingsActivity"
+        val wifi = "com.android.settings.WifiSettings"
+        val page = screen(pkg = settings)
+        // A dialog over the accessibility page: its window said no activity of its own.
+        assertTrue(settingsPages.isSensitive(page.copy(activity = null, packageActivity = accessibility)))
+        assertTrue(settingsPages.isSensitive(page.copy(activity = wifi, packageActivity = accessibility)))
+        assertTrue(settingsPages.isSensitive(page.copy(activity = accessibility, packageActivity = wifi)))
+        val sub = "com.android.settings.SubSettings"
+        assertFalse(settingsPages.isSensitive(page.copy(activity = wifi, packageActivity = sub)))
+        assertFalse(settingsPages.isSensitive(page.copy(activity = null, packageActivity = wifi)))
+        val app = screen(pkg = Fx.APP)
+        assertFalse(settingsPages.isSensitive(app.copy(activity = null, packageActivity = accessibility)))
+        val details = "com.android.settings.applications.InstalledAppDetailsTop"
+        assertTrue(settingsPages.isAppDetails(page.copy(activity = null, packageActivity = details)))
+        assertTrue(settingsPages.isAppDetails(page.copy(activity = wifi, packageActivity = details)))
+        assertFalse(settingsPages.isAppDetails(page.copy(activity = null, packageActivity = wifi)))
+        assertFalse(settingsPages.isAppDetails(app.copy(activity = null, packageActivity = details)))
+    }
+
+    @Test
     fun `the title is the first named text in the top band`() {
         val back = el("b1", "返回", bounds = box(0, 40, 80, 100))
         val blank = text("t9", " ", box(0, 0, 9, 9))

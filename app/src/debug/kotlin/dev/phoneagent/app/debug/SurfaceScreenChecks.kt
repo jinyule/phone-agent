@@ -75,7 +75,7 @@ internal object SurfaceScreenChecks {
             return
         }
         val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id, judged = null, check = ActionCheck.UNCHECKED)
-        val moved = clicked.status == ActionOutcome.Status.Ok && clicked.after?.activity != top.activity
+        val moved = clicked.status == ActionOutcome.Status.Ok && openedAnotherPage(top, clicked.after)
         steps.check("click by ref", moved, describeOutcome(clicked))
         val back = port.act(UiAction.Key(SystemKey.BACK), null, judged = null, check = ActionCheck.UNCHECKED)
         steps.check("back", back.status == ActionOutcome.Status.Ok, describeOutcome(back))
@@ -270,9 +270,9 @@ internal class SearchPages(
      * page is in as the same read found it ([AndroidScreen.DeviceChecks.topWindowOf]), when that window is of the
      * search package and the newest activity it said it is (its own window-state events on the
      * display that name an activity, [AndroidScreen.DeviceChecks.isActivity]) is the search activity. The
-     * snapshot's activity is not looked at: the read gives the package's activity from the
-     * package's latest event, which another window of the same app, above or under the page, may
-     * have sent. Else `null`. A field of another window on the display at the same time is never it.
+     * snapshot's activity is not looked at: it is that of the read's top window, and the page's
+     * window is the one wanted here, which another window of the app may lie over. Else `null`.
+     * A field of another window on the display at the same time is never it.
      * How many fields of the window have its view id counts every one the read walked, those it
      * does not show (not visible to the user) too: one may show once the field is typed into.
      */
@@ -420,6 +420,18 @@ internal fun clickableNames(elements: List<UiElement>): List<String> {
         }
     return elements.filter(::inClickable).mapNotNull { it.name }.distinct()
 }
+
+/**
+ * Whether [after] shows another page than [before]: another package, or other elements by role and
+ * name. Activities are not compared: a page that has not yet said its activity names none, as the
+ * page it was opened from may too.
+ */
+internal fun openedAnotherPage(
+    before: ScreenSnapshot,
+    after: ScreenSnapshot?,
+): Boolean = after != null && (after.pkg != before.pkg || shown(after) != shown(before))
+
+private fun shown(snapshot: ScreenSnapshot) = snapshot.elements.map { it.role to it.name }
 
 internal fun describeScreen(snapshot: ScreenSnapshot): String =
     "screen ${snapshot.id} pkg=${snapshot.pkg} activity=${snapshot.activity} elements=${snapshot.elements.size}"

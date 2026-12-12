@@ -191,8 +191,12 @@ public data class PolicyTuning(
          * 11: at execution, a touch the screen port found only with the digits of its window's
          * labels left out runs only without an approval and as a READ or a NAVIGATE
          * (`call.changed_digits`, policy-rules.md §6.5).
+         * 12: a fragment of an activity's name is looked for in the snapshot's
+         * [packageActivity][dev.phoneagent.core.ports.ScreenSnapshot.packageActivity] as well as in
+         * its activity, so a snapshot whose top window names an ordinary page and whose package's
+         * latest change names a sensitive one is refused as that one (policy-rules.md §2, §8).
          */
-        public const val RULES_VERSION: Int = 11
+        public const val RULES_VERSION: Int = 12
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

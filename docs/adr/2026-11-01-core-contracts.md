@@ -396,6 +396,16 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - `PolicyContext.execution: ExecutionRead?`（默认 null）：执行前重新裁定时是放行那一屏、它上面解析出的 intent 和端口给的 `match`，别的判定都是 null。`PolicyContext` 仍不序列化（第 5 节）；它的来源是 `policy/rejudged` 所指的那条 Allow 和这个调用放行前的日志，`PolicyContextSourcesTest` 列出。RulesEngine 用它跳过快照核对，并对没有批准的有风险放行比较两屏的 kind 和卡（policy-rules §6.5，`call.changed_at_execution`，RULES_VERSION 10），`match` 是 `DIGITS_ONLY` 时只放行没有批准的 READ、NAVIGATE（`call.changed_digits`，RULES_VERSION 11）。
 - 新事件 `policy/rejudged`（`PolicyRejudged`：`callId`、`verdictSeq`、`snapshot`（端口读的那一屏全文）、`match`、`intent`、`verdict`），不可忽略：它记下了一次放行之后才做的判定，跳过它就重建不出这次动作为什么没做。新增事件类型按第 5 节不升版本，登记 `format-names.txt`，v1 fixture 原地重新生成。不进模型请求，不参与 `PolicyContext.screen` 的推导；`SessionInvariants` 要求它在这个调用的 `tool/started` 之后、`tool/executed` 和结果之前，`verdictSeq` 等于 `tool/started.verdictSeq`。回放按它记下的那一屏重判，结论和记录的结果（REJUDGED 与否）不一致就失败。
 
+### 24. 快照带上这个包最近一次的 Activity
+
+屏幕头里的 activity 改成只取顶层窗口自己的窗口状态事件（phase1 §3.3"activity 只认顶层窗口自己的事件"）。顶层窗口自己没说是哪个 Activity 时（盖在页面上的对话框、获得焦点的弹出层，或者没看到它自己的事件），activity 是 null，不再借同包别的窗口的事件。模态的窗口盖住下层时，系统不把下层窗口报给无障碍，树里只有这扇对话框；policy 原来靠借来的 Activity 名认出"这是无障碍页上的对话框"，只换成新值会让敏感设置页的硬拒和应用信息页的识别变松。
+
+- `ScreenSnapshot` 加 `packageActivity: String? = null`：这个包在本屏最近一次窗口状态变化的 Activity，不看是哪扇窗口（也就是原来屏幕头里的那个值）；和 `activity` 相同或者没有时为 null。由端口填写。
+- 只给 policy 用：屏幕格式不打印，fingerprint 不算它，不进模型请求；扣下的屏（`withheld()`）和 activity 一起清掉。`SettingsPages` 判 Activity 名片段时两个值都看，任何一个命中就算（policy-rules §2），所以按 Activity 名的判断只会不变或变严，不会变松。同一张带这个字段的快照，旧规则和新规则判的可能不同，所以 `PolicyTuning.RULES_VERSION` 升到 12（policy-rules §8），日志里的 `policy/rules` 由此分得清是哪一版判的。
+- 判定用的就是日志里那张快照（初判是最新一屏，复核是 S′），兜底值和快照一起从 session 日志重建，`PolicyContext` 不变。
+- 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上这个字段；它没有枚举和多态，`format-names.txt` 不变。
+- 备选：policy 把"设置 App 并且 activity 为 null"一律当敏感页。也不会变松，但设置 App 里普通的对话框（Wi-Fi 密码框、下拉菜单）都会被硬拒，没有采用。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -417,6 +427,7 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - **任务停止时返回 `CANCELLED` 结果**：工具可能把它当成普通结果继续往下执行；用协程取消，"停止"就只有一种表达。
 - **`ConfirmCard` 留在 `policy`，把 `UserInteraction` 放进新的 `interaction` 契约层**：要多加一层，而且 `IntentKind` 和 `Money` 仍要跟着下移。
 - **`ElementRisk` 带上"在当前级别下是否确认"**：格式化器拿不到安全级别和任务历史。要传进来，屏幕格式就得依赖 `PolicyContext`；而且同一屏的格式会随设置变化，回放和金样也要跟着分情况。
+- **快照不加字段，policy 把"设置 App 并且 activity 为 null"一律当敏感页**（第 24 节）：不加格式，也不会变松，但设置 App 里的普通对话框和下拉菜单都会被硬拒，变严太多。
 - **v1 加了字段就升到 v2**：v1 还没有合入，也没有任何代码写过 v1 日志；升版本只会留下一个永远用不到的空迁移。
 - **给 `Tool` 加 `plan(call): PlannedEffect`，由工具自己申报效果**：要改每个工具和 fake，而且安全结论会依赖工具的申报（AGENTS.md §3.3）。所以改用 policy 里的 `IntentResolver`。
 - **`ScreenPort` 实现自带指纹和差分算法**：Android 侧和 core 会各有一套，回放和单测对不上。
