@@ -90,6 +90,7 @@ class RunSceneTest {
         val announced =
             listOf(
                 line(other, "AndroidRuntime", "Process: dev.phoneagent.sample, PID: $other"),
+                line(SYSTEM, "AndroidRuntime", "Child Process: dev.phoneagent, PID: $other"),
                 line(SYSTEM, "ActivityManager", "Start proc $other:dev.phoneagentx/u0a202 for service"),
                 line(SYSTEM, "ActivityTaskManager", "Start proc $other:dev.phoneagent/u0a201 for service"),
                 line(other, "SomeApp", "Process: dev.phoneagent, PID: $other"),
