@@ -8,6 +8,7 @@ import dev.phoneagent.core.policy.rules.Fx.box
 import dev.phoneagent.core.policy.rules.Fx.call
 import dev.phoneagent.core.policy.rules.Fx.ctx
 import dev.phoneagent.core.policy.rules.Fx.el
+import dev.phoneagent.core.policy.rules.Fx.field
 import dev.phoneagent.core.policy.rules.Fx.screen
 import dev.phoneagent.core.policy.rules.Fx.tap
 import dev.phoneagent.core.policy.rules.Fx.text
@@ -23,10 +24,12 @@ import dev.phoneagent.core.policy.rules.Sends.intentOf
 import dev.phoneagent.core.policy.rules.Sends.judge
 import dev.phoneagent.core.policy.rules.Sends.list
 import dev.phoneagent.core.policy.rules.Sends.password
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -80,6 +83,80 @@ class SendBindingTest {
     @Test
     fun `a recipient row in the list the draft field is in is bound under the same title`() {
         assertBound(form("收件人 测试甲"), form("收件人 测试乙", "s9"))
+    }
+
+    /** A share sheet: contact rows, each with a name and a 发送 button, and the focused draft field below the list. */
+    private fun share(
+        first: String,
+        id: String = "s1",
+    ): ScreenSnapshot =
+        screen(
+            text("t1", "分享给", box(0, 40, 500, 100)),
+            list("l3"),
+            row("r1", "l3", box(0, 200, 999, 300)),
+            text("t4", first, box(0, 200, 600, 300), parent = "r1"),
+            el("e1", "发送", bounds = box(700, 200, 999, 300)).copy(parent = ElementRef("r1")),
+            row("r2", "l3", box(0, 300, 999, 400)),
+            text("t5", "联系人丙", box(0, 300, 600, 400), parent = "r2"),
+            el("e5", "发送", bounds = box(700, 300, 999, 400)).copy(parent = ElementRef("r2")),
+            field("e2", hint = "给朋友留言", focused = true).copy(value = "同一份测试草稿"),
+            id = id,
+        )
+
+    /** A chat whose whole body scrolls (the outer list o1 holds the draft field), its messages in an inner list l2. */
+    private fun nested(
+        messages: List<String>,
+        id: String = "s1",
+    ): ScreenSnapshot {
+        val shown =
+            messages.mapIndexed { i, m -> text("m${i + 1}", m, box(0, 150 + 60 * i, 999, 200 + 60 * i), parent = "l2") }
+        return screen(
+            text("t1", "张三", box(0, 40, 500, 100)),
+            list("o1", box(0, 110, 999, 999)),
+            list("l2", box(0, 120, 999, 880)).copy(parent = ElementRef("o1")),
+            *shown.toTypedArray(),
+            field("e2", hint = "发消息", focused = true).copy(value = "明天见", parent = ElementRef("o1")),
+            el("e1", "发送", bounds = box(820, 900, 999, 960)).copy(parent = ElementRef("o1")),
+            id = id,
+        )
+    }
+
+    /** Row r6 of the outer list o1 holds the inner list l5; 发送 is in its row c1, with the name [name]. */
+    private fun rowInRow(
+        name: String,
+        id: String = "s1",
+    ): ScreenSnapshot =
+        screen(
+            text("t1", "分享给", box(0, 40, 500, 100)),
+            list("o1", box(0, 110, 999, 800)),
+            row("r6", "o1", box(0, 120, 999, 400)),
+            list("l5", box(0, 150, 999, 380)).copy(parent = ElementRef("r6")),
+            row("c1", "l5", box(0, 150, 999, 260)),
+            text("t7", name, box(0, 150, 600, 260), parent = "c1"),
+            el("e1", "发送", bounds = box(700, 150, 999, 260)).copy(parent = ElementRef("c1")),
+            field("e2", hint = "给朋友留言", focused = true).copy(value = "同一份测试草稿"),
+            id = id,
+        )
+
+    private fun row(
+        ref: String,
+        list: String,
+        bounds: Bounds,
+    ): UiElement = el(ref, null, ElementRole.CONTAINER, bounds, emptySet()).copy(parent = ElementRef(list))
+
+    @Test
+    fun `the row of a list the send is in is bound, a draft field outside the list notwithstanding`() {
+        assertBound(share("联系人甲"), share("联系人乙", "s9"))
+    }
+
+    @Test
+    fun `the send's row in a list inside a row of another list is bound`() {
+        assertBound(rowInRow("联系人甲"), rowInRow("联系人乙", "s9"))
+    }
+
+    @Test
+    fun `a list inside the list a draft field is in, holding neither, is not bound`() {
+        assertEquals(List(3) { Verdict.Allow }, paths(nested(listOf("在吗")), nested(listOf("在吗", "几点"), "s9")))
     }
 
     @Test

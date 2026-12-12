@@ -128,6 +128,37 @@ class ListPlacesTest {
         assertNotBound(form("收件人 测试甲").copy(lists = alone), form("收件人 测试乙", "s9").copy(lists = alone))
     }
 
+    /**
+     * As a brief read shows it: a name [name] and 发送 in row 4 of the list 3, itself in row 2 of
+     * the list 1; the name [other] in another row of the outer list; the draft field below both.
+     */
+    private fun rowInRow(
+        name: String,
+        id: String = "s1",
+        other: String = "联系人丙",
+    ): ScreenSnapshot =
+        screen(
+            text("t1", "分享给", box(0, 40, 500, 100)),
+            text("t7", name, box(0, 150, 600, 260)),
+            el("e1", "发送", bounds = box(700, 150, 999, 260)),
+            text("t8", other, box(0, 450, 600, 560)),
+            field("e2", hint = "给朋友留言", focused = true, bounds = box(0, 900, 999, 960)).copy(value = "同一份测试草稿"),
+            id = id,
+        ).copy(
+            lists =
+                mapOf(
+                    ElementRef("t7") to listOf(ListRow(1, 2), ListRow(3, 4)),
+                    ElementRef("e1") to listOf(ListRow(1, 2), ListRow(3, 4)),
+                    ElementRef("t8") to listOf(ListRow(1, 5)),
+                ),
+        )
+
+    @Test
+    fun `the send's row in a list inside a row of another list, as the port gives it, is bound and no other`() {
+        assertBound(rowInRow("联系人甲"), rowInRow("联系人乙", "s9"))
+        assertNotBound(rowInRow("联系人甲"), rowInRow("联系人甲", "s9", "联系人丁"))
+    }
+
     @Test
     fun `in a list without a field, the anchor's row is bound and another row is not`() {
         assertBound(contacts("联系人甲"), contacts("联系人乙", id = "s9"))

@@ -165,9 +165,9 @@ internal class SendBindings(
             (places.isNotEmpty() && places.all { it.list in forms || rows[it.list] == it.row })
 
     /**
-     * The lists each element of [screen] is in, each with the row of it the element is in: as the
-     * port gave them ([ScreenSnapshot.lists]), else from the elements' parents, the lists and rows
-     * numbered by their positions on [screen].
+     * The lists each element of [screen] is in, outermost first, each with the row of it the
+     * element is in: as the port gave them ([ScreenSnapshot.lists]), else from the elements'
+     * parents, the lists and rows numbered by their positions on [screen].
      */
     private fun places(
         screen: ScreenSnapshot,
@@ -185,7 +185,7 @@ internal class SendBindings(
                 }
                 below = above
             }
-            places
+            places.asReversed()
         }
     }
 
