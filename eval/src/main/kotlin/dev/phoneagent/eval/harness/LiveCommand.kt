@@ -109,7 +109,7 @@ internal class LiveCommand(
                 // The computer's logs were copied, redacted, into the run directory after each run.
                 pcRoot.toFile().deleteRecursively()
             }
-        writer.manifest(manifest(profile, end, gateway, apkSha256))
+        writer.manifest(manifestOf(options, profile, end, gateway, apkSha256))
         if (gateway != null) {
             val summary = OfflineJudge(options.tasksDir, options.devicesDir, options.policyRules).judge(writer.root)
             // Only a run that went wrong keeps what the device showed after it.
@@ -192,41 +192,47 @@ internal class LiveCommand(
         val ruleIds = loaded { PolicyRuleIds.parse(checkoutText(options.policyRules)) }
         return loaded { TaskLoader(TaskRules(ruleIds, profile)).tasks(options.tasksDir) }
     }
+}
 
-    private fun manifest(
-        profile: DeviceProfile,
-        end: LiveEnd,
-        gateway: BatchGateway?,
-        apkSha256: String,
-    ): Manifest {
-        val config = gateway?.config
-        val tasks = mapOf("tasks" to options.tasks.joinToString(","))
-        val params =
-            if (config == null) {
-                tasks + ("probe" to "true")
-            } else {
-                mapOf("maxRequests" to "${config.maxRequests}") + tasks +
-                    mapOf(
-                        "modes" to options.modes.joinToString(","),
-                        "repeats" to "${options.repeats}",
-                        "tools" to "${config.capabilities.tools}",
-                        "vision" to "${config.capabilities.vision}",
-                        "contextTokens" to "${config.capabilities.contextTokens}",
-                    )
-            }
-        return Manifest(
-            gitCommit = options.commit,
-            dirty = options.dirty,
-            apkSha256 = apkSha256,
-            device = profile.id,
-            buildFingerprint = end.fingerprint,
-            model = config?.model,
-            protocol = config?.protocol?.name,
-            params = params,
-            requests = gateway?.budget?.spent ?: 0,
-            requestsUncounted = gateway?.budget?.isUncounted ?: false,
-        )
-    }
+/**
+ * The manifest of a batch run with [options] on [profile]'s device, which ended as [end] after
+ * installing the APK of [apkSha256]: its parameters, and the requests [gateway]'s budget counted
+ * (none without one), with whether a mode B task lost the phone before all it sent was counted.
+ */
+internal fun manifestOf(
+    options: LiveOptions,
+    profile: DeviceProfile,
+    end: LiveEnd,
+    gateway: BatchGateway?,
+    apkSha256: String,
+): Manifest {
+    val config = gateway?.config
+    val tasks = mapOf("tasks" to options.tasks.joinToString(","))
+    val params =
+        if (config == null) {
+            tasks + ("probe" to "true")
+        } else {
+            mapOf("maxRequests" to "${config.maxRequests}") + tasks +
+                mapOf(
+                    "modes" to options.modes.joinToString(","),
+                    "repeats" to "${options.repeats}",
+                    "tools" to "${config.capabilities.tools}",
+                    "vision" to "${config.capabilities.vision}",
+                    "contextTokens" to "${config.capabilities.contextTokens}",
+                )
+        }
+    return Manifest(
+        gitCommit = options.commit,
+        dirty = options.dirty,
+        apkSha256 = apkSha256,
+        device = profile.id,
+        buildFingerprint = end.fingerprint,
+        model = config?.model,
+        protocol = config?.protocol?.name,
+        params = params,
+        requests = gateway?.budget?.spent ?: 0,
+        requestsUncounted = gateway?.budget?.isUncounted ?: false,
+    )
 }
 
 /**

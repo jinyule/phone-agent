@@ -39,6 +39,7 @@ import dev.phoneagent.eval.mcp.JvmPhoneTasks
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TEST_DEVICE
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -210,6 +211,20 @@ class LiveCommandTest {
         )
         assertFalse(KEY in kept.single(), kept[0])
         assertEquals(listOf<Byte>(7, 8), dir.resolve(FINAL_SCREEN).readBytes().toList())
+    }
+
+    @Test
+    fun `the manifest counts the budget's requests, and says when a mode B task left some uncounted`() {
+        val options = LiveOptions.of(values())
+        val config = LiveConfig.of(mapOf("PA_EVAL_API_KEY" to KEY), mapOf("eval.maxRequests" to "3"))
+        val end = LiveEnd(BatchEnd(emptyList(), emptyList(), null), emptyList(), FINGERPRINT)
+        val counted =
+            listOf(false, true).map { lost ->
+                val budget = RequestBudget(3).apply { if (lost) uncounted(2) else spend(2) }
+                val manifest = manifestOf(options, TEST_DEVICE, end, BatchGateway(config, budget), "ab".repeat(32))
+                manifest.requests to manifest.requestsUncounted
+            }
+        assertEquals(listOf(2 to false, 2 to true), counted)
     }
 
     @Test
