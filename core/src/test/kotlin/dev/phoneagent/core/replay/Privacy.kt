@@ -8,6 +8,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.screen.SensitiveNumbers
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.JudgmentOutcome
+import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.ScreenFrame
@@ -102,8 +103,12 @@ object Gitleaks {
  * `core/build/session-record/<scenario>/privacy-checklist.md`, never committed: first the screens
  * the runtime withheld from the model (`screen/judged` WITHHELD), whose text is in the fixture all
  * the same (an authored script's only, which is synthetic: a live import refuses a log with one,
- * [LiveLogSource.refusals]); then every screenshot, every other text read from the device, the
- * reasons the device gave for an action or launch it failed or refused (`screen/action`,
+ * [LiveLogSource.refusals]); then, by the seq of the record that keeps each, the screens nobody
+ * judged (no `screen/judged` at all), which the runtime read itself and the model never saw either:
+ * the re-check after an approval, the read after a hand-off or a resume, the port's read an action
+ * was judged on again (`policy/rejudged`), a read cut off before its judgment; a live import keeps
+ * them, so a person goes through each; then every screenshot, every other text read from the
+ * device, the reasons the device gave for an action or launch it failed or refused (`screen/action`,
  * `screen/launch`), every input and answer of the user, the app list, the app versions and the ROM
  * build (`scenario.json`), and the messages of what the device threw (`replay.override.json`),
  * each with a box to tick once a person saw that it comes from a test account. Texts in which
@@ -116,6 +121,12 @@ object PrivacyChecklist {
 
     /** The heading of the withheld screens, the first section. */
     const val WITHHELD: String = "Withheld screens: 没给模型看过 (never shown to the model, but in the fixture)"
+
+    /** The heading of the screens nobody judged, the second section. */
+    const val UNJUDGED: String =
+        "Screens nobody judged: 模型没看过 (read by the runtime itself, such as the re-check after an approval, " +
+            "the read after a hand-off and the port's read before an action; never shown to the model, but in the " +
+            "fixture)"
 
     /** The heading of the reasons the device gave for an action or launch it failed or refused. */
     const val REASONS: String =
@@ -147,10 +158,19 @@ object PrivacyChecklist {
             appendLine()
             appendLine("gitleaks: ${scanned(scan)}")
             val withheld = withheld(log)
-            val (hidden, shown) = screens(log).partition { it.id in withheld }
-            section(WITHHELD, hidden.flatMap { screen -> texts(screen).map { withheldItem(screen, withheld, it) } })
+            val judged = log.records.mapNotNullTo(HashSet()) { (it.event as? ScreenJudged)?.snapshot }
+            val reads = reads(log)
+            val (hidden, rest) = reads.partition { it.screen.id in withheld }
+            val (shown, unjudged) = rest.partition { it.screen.id in judged }
+            section(
+                WITHHELD,
+                hidden.flatMap { read ->
+                    texts(read.screen).map { withheldItem(read.screen, withheld, it) }
+                },
+            )
+            section(UNJUDGED, unjudged.flatMap { read -> texts(read.screen).map { unjudgedItem(read, it) } })
             section("Screenshots (blobs)", frames(log))
-            section("Text read from the device", shown.flatMap(::texts))
+            section("Text read from the device", shown.flatMap { texts(it.screen) })
             section(REASONS, reasons(log, withheld))
             section("What the user typed and answered", userTexts(log))
             section("Installed apps (scenario.json)", scenario.device.apps.map { "${it.label} (${it.packageName})" })
@@ -168,6 +188,12 @@ object PrivacyChecklist {
             .mapNotNull { it.event as? ScreenJudged }
             .filter { it.outcome == JudgmentOutcome.WITHHELD }
             .associate { it.snapshot to it.rule }
+
+    private fun unjudgedItem(
+        read: Read,
+        text: String,
+    ): String =
+        "seq ${read.seq}: screen ${read.screen.id.value} of ${read.screen.pkg ?: "no app"} (${read.source}): $text"
 
     private fun withheldItem(
         screen: ScreenSnapshot,
@@ -264,14 +290,55 @@ object PrivacyChecklist {
         what: String,
     ): String = "blobs/$blob ($what, $mime, $width×$height)"
 
-    /** Every screen read from the device, in log order: observed, and after an action or a launch. */
-    private fun screens(log: SessionLog): List<ScreenSnapshot> =
+    /** A screen read from the device: the seq of the record that keeps it, and which record that is. */
+    private data class Read(
+        val seq: Long,
+        val source: String,
+        val screen: ScreenSnapshot,
+    )
+
+    /**
+     * Every screen read from the device, in log order: observed, after an action or a launch, and
+     * the port's read an action was judged on again before it was made (`policy/rejudged`).
+     */
+    private fun reads(log: SessionLog): List<Read> =
         log.records.mapNotNull { record ->
             when (val event = record.event) {
-                is ScreenObserved -> event.snapshot
-                is ScreenActed -> event.outcome.after
-                is ScreenLaunched -> event.outcome.after
-                else -> null
+                is ScreenObserved -> {
+                    Read(
+                        record.seq,
+                        "screen/snapshot of ${event.callId?.value ?: "no call"}",
+                        event.snapshot,
+                    )
+                }
+
+                is ScreenActed -> {
+                    event.outcome.after?.let {
+                        Read(
+                            record.seq,
+                            "screen/action of ${event.callId.value}",
+                            it,
+                        )
+                    }
+                }
+
+                is ScreenLaunched -> {
+                    event.outcome.after?.let {
+                        Read(
+                            record.seq,
+                            "screen/launch of ${event.callId.value}",
+                            it,
+                        )
+                    }
+                }
+
+                is PolicyRejudged -> {
+                    Read(record.seq, "policy/rejudged of ${event.callId.value}", event.snapshot)
+                }
+
+                else -> {
+                    null
+                }
             }
         }
 
