@@ -295,6 +295,10 @@ interface AppCatalog { suspend fun apps(): List<AppEntry> }   // AppEntry(packag
 实现上的几条要点：
 - **activity 只认顶层窗口自己的事件**：`activity` 是读屏顶层窗口（`pkg` 来自的那扇，`TreeRead.topWindow`）自己发出的、类名是这个包的 Activity 的最近一次窗口状态变化（`TYPE_WINDOW_STATE_CHANGED`，按事件的 windowId 和窗口 id 对上；两者是同一个 id 空间，minSdk 30 起都有）。端口每块屏只留最近 8 次窗口状态变化。顶层窗口自己的事件说的不是 Activity（对话框、弹出层）、没看到它自己的事件（被挤出这 8 次，或者事件没有窗口 id）时，`activity` 是 null，不借同包别的窗口的 Activity：同包两个 Activity 的窗口同时在屏上（多窗口、两个任务）时，借来的名字是错的。屏幕头这时只写包名，fingerprint 也按 null 算。同包最近一次的 Activity（原来借的那个值）放在 `packageActivity` 里，只给 policy 用：模态对话框盖住的下层窗口系统不报给无障碍，policy 认"敏感设置页上的对话框"只能靠它（policy-rules §2，ADR core-contracts 第 24 节）。
   - 取舍：fingerprint 含 activity。同一扇窗口、内容没变，它自己的事件晚到、落在动作前读的那一屏之后、读回之前时，activity 从 null 变成它的名字，效果判成"有变化"（CHANGED），点按就不再多等那一个窗口（下面"点按和 ENTER 多等一个窗口"）。动作前的那一屏在动作开始时读，上一个动作已经等事件静下来，只有窗口刚出现就紧跟着下一个动作时才会碰上；后果是效果说成有变化，不影响 policy。差分比的是可见行，配对比的是元素身份，都不看 activity。
+  - 8 次保留的边界上和原来取法的差别（`ActivityBindingTest`）：
+    - 顶层窗口自己的事件是 8 次里最早的一次，动作以后又来了一次别的事件把它挤出去：activity 从它的名字变成 null，第一次读回就判 CHANGED，不再多等一个窗口。原来取法给的是同包最近一次的 Activity，前后都是下层窗口那个，判 NO_CHANGE、会多等。
+    - 反过来，动作前只有顶层窗口自己的事件，动作以后下层窗口发了自己的事件：activity 前后都是顶层的，判 NO_CHANGE、多等一个窗口。原来取法从顶层的变成下层的，判 CHANGED。
+    - 两种情形 `packageActivity` 都还是同包最近一次的 Activity，policy 的判定不受影响。
 - **引用延续**：一次读屏保留全部可见节点，BRIEF / FULL 只是它的投影；ref 挂在全树上，切换详略不换号，所以 BRIEF 里的编号可以不连续。元素身份 = 窗口 | 角色 | 视图 id | 名字（节点自己的标签，不借后代的文字）| 上下文，不含位置、值和状态。读屏没留下的节点（不可见、太小、被去重）也记下它留下时会有的身份和边界，和留下的节点一起配对（见下面的配对），只是不显示、不占编号。两屏之间沿用编号（`RefCarrier`）、动作前找回目标（`RefMatcher`）和屏幕差分共用这一份身份，没有第二套判断。
   - **列表**只指会回收或惰性加载子项的集合：角色是列表，并且带 CollectionInfo，或者类名是 RecyclerView、ListView、GridView、ViewPager（ViewPager2 内部是 RecyclerView）。ScrollView、NestedScrollView 和其他可滚动容器会把内容全部挂在树上，不算列表，它们的内容按列表外处理。
   - **规则 1，列表外以窗口为上下文**：不在任何列表里的元素（列表节点自己也算），上下文是它所在窗口全部列表外的标签：按阅读顺序算摘要（SHA-256 取前 128 位），不限个数和长度，数字也算；不可见、但仍挂在树上的节点也算；列表只算它自己的标签，不算子项，所以列表滚动不会让工具栏和底栏换号。窗口里任何一个列表外的标签变了，这个窗口的列表外元素全部换号，列表节点换了号，它的行也跟着换。根节点、列表这些列表外的节点没留下时也一样：它们不发编号，但照样按换了的上下文配对，配不上，下面的元素照样换号。

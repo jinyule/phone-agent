@@ -12,11 +12,14 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.OcrLine
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
@@ -340,5 +343,48 @@ class ActivityBindingTest {
             host.windowStates = listOf(shared, state(MAIN, 1), state(SECOND, 2))
 
             assertEquals(SECOND to MAIN, port().snapshot().activities())
+        }
+
+    /**
+     * The effect of tapping OK on a dialog of the app (window 2) over its page (window 1), and the
+     * activities of the read after it, with the display's changes [before] the tap and [after] it;
+     * the windows and what they show stay as they were.
+     */
+    private suspend fun TestScope.tapOk(
+        before: List<A11yEvent>,
+        after: List<A11yEvent>,
+    ): Pair<ActionOutcome.Effect, Pair<String?, String?>?> {
+        val ok = button("OK", Rect(300, 1000, 700, 1100))
+        val page = shown(1, text("Home", Rect(0, 100, 1000, 200)))
+        host.windows = mapOf(0 to listOf(page, shown(2, ok, bounds = Rect(100, 800, 900, 1200))))
+        host.windowStates = before
+        ok.log.answer = { _, _ -> true.also { host.windowStates = after } }
+        val screen = port()
+        val shot = screen.snapshot()
+        val tap = UiAction.Tap(Target.Ref(shot.elements.single { it.name == "OK" }.ref))
+        val outcome = screen.act(tap, shot.id, shot.id)
+        return outcome.effect to outcome.after?.activities()
+    }
+
+    @Test
+    fun theTopWindowsOwnChangePushedOutOfTheEightKeptChangesTheScreen() =
+        runTest {
+            // The dialog's own change is the oldest of the eight kept; one more change of another
+            // package pushes it out. The package's latest activity stays the page's.
+            val other = state(POPUP, 3, "com.example.other")
+            val kept = listOf(state(MAIN, 1)) + List(6) { other } + state(SECOND, 2)
+
+            assertEquals(ActionOutcome.Effect.CHANGED to (null to MAIN), tapOk(kept, listOf(other) + kept.take(7)))
+        }
+
+    @Test
+    fun aChangeOfTheWindowUnderTheTopOneLeavesTheScreenAsItWas() =
+        runTest {
+            // The page under the dialog says its activity only after the tap: the dialog's own stays.
+            val dialog = state(SECOND, 2)
+
+            val effect = tapOk(listOf(dialog), listOf(state(MAIN, 1), dialog))
+
+            assertEquals(ActionOutcome.Effect.NO_CHANGE to (SECOND to MAIN), effect)
         }
 }
