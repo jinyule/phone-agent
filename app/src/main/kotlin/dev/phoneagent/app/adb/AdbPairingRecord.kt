@@ -40,9 +40,12 @@ internal enum class NotPairedReason {
  * which the handoff checks, came through it.
  */
 internal class AdbPairingRecord(
-    private val prefs: SharedPreferences,
+    preferences: Lazy<SharedPreferences>,
 ) {
-    private val lock: ReentrantLock = changeLockOf(prefs)
+    constructor(prefs: SharedPreferences) : this(lazyOf(prefs))
+
+    private val prefs by preferences
+    private val lock by lazy { changeLockOf(prefs) }
 
     /** Whether a pairing succeeded with the current identity. */
     val isPaired: Boolean get() = prefs.getBoolean(KEY_PAIRED, false)
