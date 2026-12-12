@@ -451,15 +451,16 @@ class OfflineJudgeTest {
     }
 
     @Test
-    fun aPhoneSessionThatIsALinkIsRefusedRatherThanTakenForAMissingLog() {
+    fun eachFileJudgingReadsThatIsALinkIsRefusedRatherThanTakenForMissingInARunWithAReason() {
         val reason = HarnessInvalid(HarnessError.PORT_TAKEN, "the tool server's port 27311 is taken")
-        val dir =
-            RunDirWriter(
-                root,
-            ).run(READ_TASK, phone = null, RunSpec(record = record(harnessInvalid = reason)))
-        val session = Files.createSymbolicLink(dir.resolve(PHONE_SESSION), root.resolve("gone"))
-        val failure = assertThrows<HarnessException> { judge.judge(root) }
-        assertEquals("$session is a symbolic link; the judge follows none in a run directory", failure.message)
+        for ((n, name) in listOf(PHONE_SESSION, PC_SESSION, DEVICE_BEFORE, DEVICE_AFTER, WEB_EVENTS).withIndex()) {
+            val runs = Files.createDirectories(root.resolve("runs-$n"))
+            val dir = RunDirWriter(runs).run(READ_TASK, phone = null, RunSpec(record = record(harnessInvalid = reason)))
+            Files.deleteIfExists(dir.resolve(name))
+            val link = Files.createSymbolicLink(dir.resolve(name), root.resolve("gone"))
+            val failure = assertThrows<HarnessException>(name) { judge.judge(runs) }
+            assertEquals("$link is a symbolic link; the judge follows none in a run directory", failure.message)
+        }
     }
 
     @Test

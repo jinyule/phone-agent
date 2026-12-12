@@ -102,6 +102,21 @@ class RunSceneTest {
     }
 
     @Test
+    fun `a pid field only as the end of a longer name, or a process's id not first in the message, keeps no line`() {
+        val lines =
+            listOf(
+                line(SYSTEM, "ActivityManager", "Force removing ActivityRecord ppid=$APP"),
+                line(SYSTEM, "ActivityTaskManager", "Moving to STOPPED ppid=$APP"),
+                line(SYSTEM, "ActivityManager", "Process: com.example.other, PPID: $APP"),
+                line(SYSTEM, "AndroidRuntime", "Process: com.example.other, PPID: $APP"),
+                line(SYSTEM, "ActivityManager", "Delayed Start proc $APP:com.example.other/u0a201 for service"),
+                line(SYSTEM, "ActivityManager", "Not Killing $APP:com.example.other/u0a201 (adj 0): kept"),
+                line(SYSTEM, "ActivityManager", "Child Process $APP exited due to signal 9"),
+            )
+        for (line in lines) assertEquals(emptyList<String>(), appLogLines(line, setOf(APP)), line)
+    }
+
+    @Test
     fun `a pid outside the fields a tag writes one in, or a longer package's name, keeps no line`() {
         val lines =
             listOf(
