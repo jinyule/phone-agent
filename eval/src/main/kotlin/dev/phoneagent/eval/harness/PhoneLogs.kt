@@ -2,9 +2,11 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.eval.device.Adb
 import dev.phoneagent.eval.device.AppDir
 import dev.phoneagent.eval.device.AppFile
@@ -42,6 +44,27 @@ internal class PhoneLogs(
         }
 
     /**
+     * The task of the session made since [before] whose first user message names [client], as the
+     * phone opens a computer's task for the client its first call names (`ClientTexts.openedFor`);
+     * `null` when none does. A session whose log core cannot read, or that has no user message yet,
+     * is not it.
+     */
+    fun openedFor(
+        client: String,
+        before: Set<SessionId>,
+    ): TaskId? =
+        (sessions() - before).sortedBy { it.value }.firstNotNullOfOrNull { id ->
+            val top = AppFile.Session(id).path
+            val log =
+                tarFiles(
+                    adb.ok(RunAsTar(AppFile.Session(id))).stdout,
+                    top,
+                    "the session $id",
+                )[SessionFiles.LOG_FILE]
+            log?.let { openedTask(it, client) }
+        }
+
+    /**
      * The tool server's audit log, `null` while its directory does not list one: a tar of a file that
      * is not there fails only as output that is no tar ([RunAsTar]).
      */
@@ -49,6 +72,22 @@ internal class PhoneLogs(
         if (AUDIT_LOG !in appDirNames(adb.run(RunAsLs(AppDir.MCP)), AppDir.MCP)) return null
         val files = tarFiles(adb.ok(RunAsTar(AppFile.McpAudit)).stdout, MCP_DIR, "the audit log")
         return files[AUDIT_LOG] ?: throw HarnessException("the audit log is listed, but its tar holds none")
+    }
+
+    private fun openedTask(
+        log: ByteArray,
+        client: String,
+    ): TaskId? {
+        val read =
+            try {
+                codec.read(log)
+            } catch (ignoredOther: SessionLogException) {
+                // A log core cannot read names no client: not this task's session.
+                null
+            }
+        val first = read?.records?.firstNotNullOfOrNull { it.event as? UserMessage }
+        val named = first?.parts.orEmpty().any { part -> part is Part.Text && client in part.text }
+        return read?.header?.taskId?.takeIf { named }
     }
 
     private fun headerTask(log: ByteArray?): TaskId? {

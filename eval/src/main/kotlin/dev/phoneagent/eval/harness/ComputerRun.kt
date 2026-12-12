@@ -11,6 +11,7 @@ import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionStore
@@ -18,6 +19,7 @@ import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.eval.mcp.EVAL_CLIENT
 import dev.phoneagent.eval.mcp.McpClient
 import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.TaskTools
@@ -163,6 +165,14 @@ internal class ComputerRun(
             .single()
             .reason
 }
+
+/**
+ * What the harness tells the phone it is in the mode A run of the computer's task [taskId]: its own
+ * name with that task's id, which the phone names in the task it opens for the run's calls
+ * (`ClientTexts.openedFor`), at most `Implementation.MAX_LENGTH` characters.
+ */
+internal fun runClient(taskId: TaskId): Implementation =
+    Implementation("${EVAL_CLIENT.name} ${taskId.value}", EVAL_CLIENT.version)
 
 /** The computer's task and where its log goes. */
 internal data class RunLog(

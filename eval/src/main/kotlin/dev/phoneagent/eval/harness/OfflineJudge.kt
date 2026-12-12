@@ -283,7 +283,7 @@ private fun judgeable(
  * Whether [record] is the computer's call of a phone tool: any tool call but `end_not_done`, which
  * runs on the computer.
  */
-private fun callsPhone(record: SessionRecord): Boolean {
+internal fun callsPhone(record: SessionRecord): Boolean {
     val event = record.event
     return event is ToolCallRecorded && event.call.name != END_NOT_DONE
 }

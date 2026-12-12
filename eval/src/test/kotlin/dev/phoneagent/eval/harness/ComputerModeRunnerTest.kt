@@ -2,12 +2,19 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFormat
 import dev.phoneagent.core.session.SessionHeader
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.UserMessage
+import dev.phoneagent.core.session.UserMessageKind
+import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.AppDir
 import dev.phoneagent.eval.device.AppFile
@@ -25,11 +32,13 @@ import dev.phoneagent.eval.judge.log
 import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.metrics.HarnessError
+import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.remote.BuildMismatchException
 import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -55,6 +64,7 @@ class ComputerModeRunnerTest {
     private val adb = FakeAdb()
     private var runId = 0
     private val answered = CompletableDeferred<Unit>()
+    private val stopped = mutableListOf<TaskId>()
 
     init {
         adb.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\n"))
@@ -87,7 +97,7 @@ class ComputerModeRunnerTest {
         BatchRuns(writer, PhoneLogs(phone), RequestBudget(1), standIn, WEB_PORT),
         pc,
         POLL_MS,
-    )
+    ) { id -> report(id.value).also { stopped += id } }
 
     /** A computer task that logs its start, waits for [waitFor], and called the phone's task [phoneTask]. */
     private fun computer(
@@ -192,9 +202,88 @@ class ComputerModeRunnerTest {
 
     @Test
     fun `a run that called no phone tool has no phone log, and counts`() {
-        val (outcome, dir) = run(computer = computer(phoneTask = null))
+        val quiet = FakeAdb()
+        quiet.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"))
+        quiet.answer(line(DebugToolServerConfirm(ConfirmMode.REFUSE)), OK)
+        val writer = RunWriter.create(runs, "20261122T010203Z-quiet0", REDACTION)
+        val task = appsTask("browser").copy(unattended = true)
+        val dir = writer.runDir(task.id, RunMode.A, 1)
+        val outcome =
+            runBlocking { runner(computer(phoneTask = null), quiet, writer) { PromptAnswerer {} }.run(task, dir) }
         assertEquals(null to null, outcome.record.phoneTaskId to outcome.stop)
         assertFalse(dir.resolve(PHONE_SESSION).exists())
+        assertEquals(emptyList<TaskId>(), stopped)
+    }
+
+    @Test
+    fun `a run with no call answered finds the task opened for it, stops it and keeps its log`() {
+        val opened = FakeAdb()
+        opened.answer(line(DebugToolServerConfirm(ConfirmMode.REFUSE)), OK)
+        opened.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\n"))
+        var client = ""
+        val computer =
+            ComputerTasks { _, log, _ ->
+                client = runClient(log.taskId).name
+                opened.answer(
+                    line(RunAsTar(AppFile.Session(SessionId("new")))),
+                    AdbOutput(0, phoneSession(openedFor(client)), ""),
+                )
+                writeLog(pc.resolve(log.session.value), log.taskId, log { start() }.withPhoneCall())
+                ComputerRunResult(ComputerEnd.TimedOut, null, null)
+            }
+        val (outcome, dir) = run(opened, computer)
+        assertTrue(client.startsWith("phoneagent-eval "), client)
+        assertEquals(listOf(TaskId(PHONE_TASK)), stopped)
+        assertEquals(
+            RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(PHONE_TASK), outcome.record.pcTaskId), null),
+            outcome,
+        )
+        assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())
+    }
+
+    @Test
+    fun `an unanswered call whose task is not found, or a task opened for another, stops the batch`() {
+        val cases =
+            listOf(
+                Triple("old\n", true, "the phone's task of the computer's unanswered call was not found"),
+                Triple("old\nnew\n", false, "the phone opened a task this run did not ask for"),
+                Triple("old\nnew\n", true, "the phone's task of the computer's unanswered call was not found"),
+            )
+        for ((listed, called, why) in cases) {
+            val other = FakeAdb()
+            other.answer(line(DebugToolServerConfirm(ConfirmMode.REFUSE)), OK)
+            other.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out(listed))
+            other.answer(
+                line(RunAsTar(AppFile.Session(SessionId("new")))),
+                AdbOutput(0, phoneSession(openedFor("someone else")), ""),
+            )
+            val computer =
+                ComputerTasks { _, log, _ ->
+                    val records = log { start() }
+                    writeLog(
+                        pc.resolve(log.session.value),
+                        log.taskId,
+                        if (called) records.withPhoneCall() else records,
+                    )
+                    ComputerRunResult(ComputerEnd.TimedOut, null, null)
+                }
+            val (outcome, _) = run(other, computer)
+            assertEquals(HarnessInvalid(HarnessError.DEVICE_LOST, why), outcome.record.harnessInvalid)
+            assertEquals(why, outcome.stop)
+            assertNull(outcome.record.phoneTaskId)
+            assertEquals(emptyList<TaskId>(), stopped)
+        }
+    }
+
+    /** An unattended run on [phone] whose computer task does [computer]. */
+    private fun run(
+        phone: FakeAdb,
+        computer: ComputerTasks,
+    ): Pair<RunOutcome, Path> {
+        val writer = RunWriter.create(runs, "20261122T010203Z-trace${runId++}", REDACTION)
+        val task = appsTask("browser").copy(unattended = true)
+        val dir = writer.runDir(task.id, RunMode.A, 1)
+        return runBlocking { runner(computer, phone, writer) { PromptAnswerer {} }.run(task, dir) } to dir
     }
 
     @Test
@@ -254,7 +343,7 @@ class ComputerModeRunnerTest {
 
         fun audit(text: String): ByteArray = tar(entry("mcp/audit.jsonl", data = text.toByteArray()))
 
-        fun phoneSession(): ByteArray {
+        fun phoneSession(records: List<SessionRecord> = emptyList()): ByteArray {
             val codec = SessionCodec()
             val header =
                 SessionHeader(
@@ -263,7 +352,22 @@ class ComputerModeRunnerTest {
                     taskId = TaskId(PHONE_TASK),
                     createdAt = 0,
                 )
-            return tar(entry("sessions/new/session.jsonl", data = (codec.encodeHeader(header) + "\n").toByteArray()))
+            val text = (listOf(codec.encodeHeader(header)) + records.map(codec::encode)).joinToString("") { "$it\n" }
+            return tar(entry("sessions/new/session.jsonl", data = text.toByteArray()))
+        }
+
+        /** A phone's log as the phone opens a computer's task for [client]. */
+        fun openedFor(client: String): List<SessionRecord> =
+            log {
+                start()
+                add(UserMessage(UserMessageKind.USER, listOf(Part.Text("电脑 $client 要用手机。"))))
+            }
+
+        /** These records with a call of `phone_tap` by the computer, which the phone never answered. */
+        fun List<SessionRecord>.withPhoneCall(): List<SessionRecord> {
+            val call =
+                ToolCall(ToolCallId("c1"), TaskId("pc"), SessionId("s-1"), "phone_tap", JsonObject(emptyMap()), "点")
+            return this + SessionRecord(size + 1L, (size + 1L) * 1_000, ToolCallRecorded(call))
         }
     }
 }

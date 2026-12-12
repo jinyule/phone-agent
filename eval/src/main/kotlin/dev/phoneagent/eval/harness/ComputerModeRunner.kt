@@ -5,7 +5,9 @@ import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionLogException
 import dev.phoneagent.core.storage.FileStoragePort
 import dev.phoneagent.eval.device.ConfirmMode
 import dev.phoneagent.eval.device.ToolServer
@@ -42,10 +44,15 @@ import kotlin.time.TimeSource
  * attended task runs, the batch's user ([BatchRuns.standIn])
  * answers what the phone asks its user, [pollMs] apart.
  *
+ * Each run calls the phone as [runClient] of its computer's task, which the phone names in the task
+ * it opens: a run none of whose calls was answered (its first one waited until the run's time ran
+ * out) finds its phone's task by that name, stops it with [phone] and keeps its log.
+ *
  * The run does not count, and the batch stops, on a rate limit or a spent quota (the run tells of
  * it), when the phone is not this checkout's build, when an exchange with the phone's tool server
- * fails, or when the log of the phone's task is not found. The phone lost while its logs are pulled
- * is a [RunLostException] naming the tasks the run had.
+ * fails, when the log of the phone's task is not found, or when the phone's task of an unanswered
+ * call is not, or the phone opened one the run did not ask for. The phone lost while its logs are
+ * pulled is a [RunLostException] naming the tasks the run had.
  */
 internal class ComputerModeRunner(
     private val computer: ComputerTasks,
@@ -53,9 +60,11 @@ internal class ComputerModeRunner(
     private val runs: BatchRuns,
     private val pcRoot: Path,
     private val pollMs: Long,
-    private val time: TimeSource = TimeSource.Monotonic,
+    private val phone: PhoneTaskStop,
 ) : ModeRunner {
     private val pcStorage = FileStoragePort(pcRoot)
+    private val time = TimeSource.Monotonic
+    private val codec = SessionCodec()
 
     override suspend fun run(
         task: Task,
@@ -63,7 +72,6 @@ internal class ComputerModeRunner(
     ): RunOutcome {
         server.confirm(if (task.unattended) ConfirmMode.REFUSE else ConfirmMode.WAIT)
         val logs = runs.logs
-        val writer = runs.writer
         val before = logs.sessions()
         val auditBefore =
             logs
@@ -78,50 +86,131 @@ internal class ComputerModeRunner(
         val started = time.markNow()
         val ran = ran(task, log) { limit = it }
         val wallMs = started.elapsedNow().inWholeMilliseconds
-        val pcDir = pcRoot.resolve(sessionId.value)
-        val pcLogged = Files.isDirectory(pcDir, LinkOption.NOFOLLOW_LINKS)
-        if (pcLogged) writer.session(dir, PC_SESSION, localFiles(pcDir))
-        val pcTask = log.taskId.takeIf { pcLogged }
-        val phoneTask = (ran as? Ran.Done)?.result?.phoneTask
-        val session =
-            keepingTasks(phoneTask, pcTask) {
-                val pulled = phoneTask?.let { logs.session(it, before) }
-                pulled?.let { writer.session(dir, PHONE_SESSION, it) }
-                logs.audit()?.let { audit ->
-                    val lines =
-                        auditLines(audit).filter {
-                            it !in auditBefore &&
-                                auditTaskOf(it) in setOf(null, phoneTask?.value)
-                        }
-                    writer.audit(dir, lines.joinToString("") { "$it\n" }.encodeToByteArray())
-                }
-                pulled
-            }
-        val invalid =
-            when {
-                ran is Ran.Failed -> {
-                    ran.reason
-                }
-
-                limit != null -> {
-                    HarnessInvalid(HarnessError.RATE_LIMITED, "the computer's request failed: ${limit.kind}")
-                }
-
-                (ran as Ran.Done).result.end is ComputerEnd.PhoneFailed -> {
-                    HarnessInvalid(HarnessError.DEVICE_LOST, "an exchange with the phone's tool server failed")
-                }
-
-                phoneTask != null && session == null -> {
-                    val missing = "the phone's log of its task ${phoneTask.value} was not found"
-                    HarnessInvalid(HarnessError.DEVICE_LOST, missing)
-                }
-
-                else -> {
-                    null
+        val pcFiles = pcLog(dir, sessionId)
+        val pcTask = log.taskId.takeIf { pcFiles != null }
+        val done = (ran as? Ran.Done)?.result?.takeIf { it.end !is ComputerEnd.PhoneFailed }
+        val traced =
+            keepingTasks(done?.phoneTask, pcTask) {
+                if (done == null || done.phoneTask != null) {
+                    Traced(done?.phoneTask, null)
+                } else {
+                    traced(runClient(log.taskId).name, before, pcFiles?.get(SessionFiles.LOG_FILE))
                 }
             }
+        val phoneTask = traced.task ?: (ran as? Ran.Done)?.result?.phoneTask
+        val session = keepingTasks(phoneTask, pcTask) { pulled(dir, phoneTask, before, auditBefore) }
+        val invalid = invalid(ran, limit, traced, phoneTask, session != null)
         return RunOutcome(RunRecord(wallMs, invalid, phoneTask, pcTask), invalid?.detail)
     }
+
+    /** The computer's log of [session], copied into the run directory [dir]; `null` when it wrote none. */
+    private fun pcLog(
+        dir: Path,
+        session: SessionId,
+    ): Map<String, ByteArray>? {
+        val pcDir = pcRoot.resolve(session.value)
+        if (!Files.isDirectory(pcDir, LinkOption.NOFOLLOW_LINKS)) return null
+        return localFiles(pcDir).also { runs.writer.session(dir, PC_SESSION, it) }
+    }
+
+    /**
+     * Pulls the log of [phoneTask] (made since [before]) into [dir], and the tool server's audit lines
+     * of the run: those not in [auditBefore] that name [phoneTask] or none. The log, or `null` when it
+     * is not found.
+     */
+    private fun pulled(
+        dir: Path,
+        phoneTask: TaskId?,
+        before: Set<SessionId>,
+        auditBefore: Set<String>,
+    ): Map<String, ByteArray>? {
+        val logs = runs.logs
+        val pulled = phoneTask?.let { logs.session(it, before) }
+        pulled?.let { runs.writer.session(dir, PHONE_SESSION, it) }
+        logs.audit()?.let { audit ->
+            val lines =
+                auditLines(audit).filter {
+                    it !in auditBefore &&
+                        auditTaskOf(it) in setOf(null, phoneTask?.value)
+                }
+            runs.writer.audit(dir, lines.joinToString("") { "$it\n" }.encodeToByteArray())
+        }
+        return pulled
+    }
+
+    /** Why the run does not count, or `null`; [pulled] says whether the log of [phoneTask] was. */
+    private fun invalid(
+        ran: Ran,
+        limit: ModelError?,
+        traced: Traced,
+        phoneTask: TaskId?,
+        pulled: Boolean,
+    ): HarnessInvalid? =
+        when {
+            ran is Ran.Failed -> {
+                ran.reason
+            }
+
+            limit != null -> {
+                HarnessInvalid(HarnessError.RATE_LIMITED, "the computer's request failed: ${limit.kind}")
+            }
+
+            (ran as Ran.Done).result.end is ComputerEnd.PhoneFailed -> {
+                HarnessInvalid(HarnessError.DEVICE_LOST, "an exchange with the phone's tool server failed")
+            }
+
+            traced.untraced != null -> {
+                HarnessInvalid(HarnessError.DEVICE_LOST, traced.untraced)
+            }
+
+            phoneTask != null && !pulled -> {
+                HarnessInvalid(HarnessError.DEVICE_LOST, "the phone's log of its task ${phoneTask.value} was not found")
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    /**
+     * The phone's task of a run no call of which was answered: the one the phone opened since
+     * [before] for [client], the name the run's calls gave (the phone opens a computer's task naming
+     * it), stopped with [phone]. Without it, why the run cannot count when [pcLog] holds a call of a
+     * phone tool, which the phone may still run, or when the phone opened a task for another.
+     */
+    private suspend fun traced(
+        client: String,
+        before: Set<SessionId>,
+        pcLog: ByteArray?,
+    ): Traced {
+        val opened = runs.logs.openedFor(client, before)
+        if (opened != null) {
+            phone.stop(opened)
+            return Traced(opened, null)
+        }
+        val untraced =
+            when {
+                pcLog != null &&
+                    calledPhone(
+                        pcLog,
+                    )
+                -> "the phone's task of the computer's unanswered call was not found"
+
+                (runs.logs.sessions() - before).isNotEmpty() -> "the phone opened a task this run did not ask for"
+
+                else -> null
+            }
+        return Traced(null, untraced)
+    }
+
+    /** Whether the computer's log [bytes] holds a call of a phone tool; one core cannot read is taken to. */
+    private fun calledPhone(bytes: ByteArray): Boolean =
+        try {
+            codec.read(bytes).records.any(::callsPhone)
+        } catch (ignoredUnreadable: SessionLogException) {
+            // The judge reports the log; it may hold a call the phone runs.
+            true
+        }
 
     /** Runs [task] as the computer's task of [log]; how it ended, or why it could not run. */
     private suspend fun ran(
@@ -173,6 +262,12 @@ internal class ComputerModeRunner(
         ) : Ran
     }
 }
+
+/** The phone's [task] a run traced, or why it could not ([untraced]); neither when it made none. */
+private class Traced(
+    val task: TaskId?,
+    val untraced: String?,
+)
 
 /**
  * The whole lines of the tool server's audit log [bytes]; a last line without its line break is

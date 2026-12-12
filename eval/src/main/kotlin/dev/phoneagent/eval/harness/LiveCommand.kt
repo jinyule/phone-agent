@@ -119,7 +119,8 @@ internal class LiveCommand(
         wiring: Wiring,
         gateway: BatchGateway?,
     ): Map<RunMode, ModeRunner> {
-        val client = McpClient("http://127.0.0.1:$port/mcp".toHttpUrl(), token.secret, links.http, links.io)
+        val endpoint = "http://127.0.0.1:$port/mcp".toHttpUrl()
+        val client = McpClient(endpoint, token.secret, links.http, links.io)
         val tools = PhoneTasks(client)
         val writer = wiring.writer
         if (gateway == null) {
@@ -146,13 +147,14 @@ internal class LiveCommand(
                 val main = adapters.model(provider, ModelId(config.model), config.capabilities, blobs(log.files), wire)
                 val model = BudgetedModel(main, runs.budget)
                 val parts = assemble(model, PRODUCT)
+                val calls = McpClient(endpoint, token.secret, links.http, links.io, runClient(log.taskId))
                 coroutineScope {
-                    ComputerRun(client, tools.stopper(), model, parts, ClientConfig.DEFAULT_WAIT_FOR_USER_MS, onLimit)
+                    ComputerRun(calls, tools.stopper(), model, parts, ClientConfig.DEFAULT_WAIT_FOR_USER_MS, onLimit)
                         .run(task, log, this)
                 }
             }
         return mapOf(
-            RunMode.A to ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS),
+            RunMode.A to ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
             RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
         )
     }
