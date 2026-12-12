@@ -126,8 +126,9 @@ internal class LiveCommand(
 
     /**
      * Each mode's runner, the phone's tool server at [port], the check of its build and of its task
-     * slot: with no [gateway], the probe's runner for mode A only, and no build check (the probe runs
-     * no model and calls no task-level tool).
+     * slot: with no [gateway], the probe's runner for mode A only, and no build check, as the probe
+     * runs no model. It does call task-level tools, `task_cancel` and `task_status`, to stop each
+     * task's phone task; one that fails there is reported on its own ([ProbeRunner]).
      */
     private fun runners(
         port: Int,
