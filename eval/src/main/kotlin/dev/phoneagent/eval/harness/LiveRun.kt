@@ -65,12 +65,13 @@ import kotlin.coroutines.cancellation.CancellationException
  *    could not take, the adb lines ([LivePhone.unlogged]) and the teardown's problems, are a
  *    problem of the teardown, reported last once it ran: a log that fails keeps none from the end.
  *    From step 3 the teardown is also a shutdown hook ([hooks]): a JVM that exits before the batch
- *    ends (an interrupt) tears the device down with adb, within [SHUTDOWN_TEARDOWN], once
- *    ([OnceTeardown]); a teardown the batch began is waited for, and what [journal] kept stays for
- *    the next batch to check. Either way the teardown first closes the phone's adb
- *    ([GatedAdb.close]): from then on no step of the preparation or the runs reaches the device,
- *    and the teardown waits, within [SHUTDOWN_TEARDOWN], for the command in flight to end; one that
- *    does not is a problem of the teardown.
+ *    ends (an interrupt) tears the device down with adb, once ([OnceTeardown]); a teardown the
+ *    batch began is waited for, and what [journal] kept stays for the next batch to check. Either
+ *    way the teardown first closes the phone's adb ([GatedAdb.close]): from then on no step of the
+ *    preparation or the runs reaches the device, and the teardown waits, within
+ *    [BatchGuards.teardownDeadline], for the command in flight to end; one that does not is a
+ *    problem of the teardown, the hook's too when the batch gets to report it. The hook waits for
+ *    the command and then for the teardown within that one deadline, so the JVM exits within it.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
@@ -89,6 +90,7 @@ internal class LiveRun(
 ) {
     private val journal = guards.journal
     private val hooks = guards.hooks
+    private val deadline = guards.teardownDeadline
     private val adb = phone.adb
     private val device = phone.device
     private val server = phone.server
@@ -146,10 +148,12 @@ internal class LiveRun(
                     (if (serverStarted.get()) server.stop() else emptyList()) + device.tearDown(prepared, originals)
                 }
             }
+        val hookClosed = AtomicBoolean(true)
         val hook =
             hooks.add {
-                adb.close(SHUTDOWN_TEARDOWN)
-                teardown.onShutdown(SHUTDOWN_TEARDOWN)
+                val began = System.nanoTime()
+                hookClosed.set(adb.close(deadline))
+                teardown.onShutdown(maxOf(Duration.ZERO, deadline.minusNanos(System.nanoTime() - began)))
             }
         var started: Started? = null
         var left: List<String> = emptyList()
@@ -177,7 +181,7 @@ internal class LiveRun(
                 failed = thrown
                 throw thrown
             } finally {
-                left = tornDownAfter(failed) { tornDown(teardown, hook, resets?.left.orEmpty()) }
+                left = tornDownAfter(failed) { tornDown(teardown, hook, hookClosed, resets?.left.orEmpty()) }
             }
         return writer.redacted(LiveEnd(end, left, started?.fingerprint))
     }
@@ -192,9 +196,10 @@ internal class LiveRun(
     private fun tornDown(
         teardown: OnceTeardown,
         hook: AutoCloseable,
+        hookClosed: AtomicBoolean,
         unreset: List<String>,
     ): List<String> {
-        val closed = adb.close(SHUTDOWN_TEARDOWN)
+        val closed = adb.close(deadline) && hookClosed.get()
         val ran =
             try {
                 teardown.run()
@@ -231,7 +236,8 @@ internal class LiveRun(
 
     /**
      * Puts back what the last batch on this device changed and did not put back, as [journal] kept
-     * it; a device that is not all put back is refused, the journal kept for the next try.
+     * it; a device that is not all put back is refused, the journal kept for the next try, and the
+     * refusal names its file and the ways out: put back by hand what is left, or delete the file.
      */
     private fun putBackLeft() {
         val left = journal.left() ?: return
@@ -239,7 +245,9 @@ internal class LiveRun(
         if (problems.isNotEmpty()) {
             throw DeviceStateException(
                 "the last batch on this device was not torn down, and putting back what it changed left: " +
-                    problems.joinToString("; "),
+                    problems.joinToString("; ") + "; it stays kept in ${journal.file} for the next batch: " +
+                    "put back by hand what is left (remove a port mapping listed otherwise, if it is not " +
+                    "another tool's), or delete that file once the device is known to be as it was",
             )
         }
         journal.drop()
@@ -380,12 +388,14 @@ private class Started(
 
 /**
  * What keeps a batch's changes on the device from outliving it: where they are kept until its
- * teardown put them back ([journal]), and where the teardown is registered to run when the JVM
- * shuts down ([hooks]).
+ * teardown put them back ([journal]), where the teardown is registered to run when the JVM shuts
+ * down ([hooks]), and how long the teardown waits for the command in flight, and the shutdown hook
+ * for that and its teardown together ([teardownDeadline]).
  */
 internal class BatchGuards(
     val journal: BatchJournal,
     val hooks: ShutdownHooks = JvmShutdownHooks,
+    val teardownDeadline: Duration = SHUTDOWN_TEARDOWN,
 )
 
 /** The model gateway of a batch's runs ([config]), and the requests they may send to it ([budget]). */
@@ -480,5 +490,5 @@ private const val STILL_RUNNING = "a device step was still running when the tear
 /** What the batch says of a teardown the shutdown hook claimed, whose problems it does not see. */
 private const val BY_THE_HOOK = "the JVM's shutdown hook ran the teardown, whose problems are not known here"
 
-/** How long the shutdown hook waits for the teardown before the JVM exits anyway. */
+/** How long the shutdown hook waits for the command in flight and the teardown before the JVM exits anyway. */
 private val SHUTDOWN_TEARDOWN = Duration.ofSeconds(30)

@@ -119,7 +119,10 @@ internal class LiveRunTeardownTest : LiveRunBench() {
         val end = run(BOTH)
         val stop =
             "the device could not be checked: the last batch on this device was not torn down, and putting back " +
-                "what it changed left: putting back $FONT: ${put.line} exited 1: boom"
+                "what it changed left: putting back $FONT: ${put.line} exited 1: boom; it stays kept in " +
+                "${journal().file} for the next batch: put back by hand what is left (remove a port mapping " +
+                "listed otherwise, if it is not another tool's), or delete that file once the device is known " +
+                "to be as it was"
         assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
         assertTrue(adb.lines.none { it.startsWith("install") }, adb.lines.toString())
         assertTrue(line(ListPackages) !in adb.lines, adb.lines.toString())

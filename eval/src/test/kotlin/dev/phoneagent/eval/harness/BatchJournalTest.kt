@@ -81,6 +81,18 @@ class BatchJournalTest {
             val failure = assertThrows<HarnessException>(text) { BatchJournal(dir, SERIAL).left() }
             assertTrue("is not what a batch on $SERIAL keeps" in failure.message.orEmpty(), failure.message)
         }
+        val formats =
+            mapOf(
+                """{"format":1,"serial":"$SERIAL","settings":[]}""" to "it is of format 1, not 2",
+                """{"format":"2","serial":"$SERIAL","settings":[],"mappings":[]}""" to "it is of format \"2\", not 2",
+                """{"serial":"$SERIAL","settings":[],"mappings":[]}""" to "it names no format, not 2",
+                """[2]""" to "it names no format, not 2",
+            )
+        for ((text, reason) in formats) {
+            file.writeText(text)
+            val failure = assertThrows<HarnessException>(text) { BatchJournal(dir, SERIAL).left() }
+            assertTrue(failure.message.orEmpty().endsWith("keeps: $reason"), failure.message)
+        }
         Files.delete(file)
         Files.createDirectory(file)
         val unreadable = assertThrows<HarnessException> { BatchJournal(dir, SERIAL).left() }
@@ -110,6 +122,7 @@ class BatchJournalTest {
                 "some of the preparation's" to (SETTINGS - PREPARED_SETTINGS.first() to emptyList()),
                 "the preparation's and some of the baseline" to (SETTINGS + (FONT to "1") to emptyList()),
                 "a mapping twice" to (SETTINGS to listOf(FORWARD, FORWARD)),
+                "two forwards" to (SETTINGS to listOf(FORWARD, PortMapping(PortMapping.Direction.FORWARD, 47_312))),
                 "no port" to (SETTINGS to listOf(PortMapping(PortMapping.Direction.REVERSE, 0))),
                 "a port too high" to (SETTINGS to listOf(PortMapping(PortMapping.Direction.REVERSE, 65_536))),
             )
@@ -132,6 +145,7 @@ class BatchJournalTest {
                 "some of the preparation's" to "its settings are not those of a stage of a batch",
                 "the preparation's and some of the baseline" to "its settings are not those of a stage of a batch",
                 "a mapping twice" to "a port mapping is kept twice",
+                "two forwards" to "it keeps more than one forward",
                 "no port" to "a port mapping is not of a port",
                 "a port too high" to "a port mapping is not of a port",
             )

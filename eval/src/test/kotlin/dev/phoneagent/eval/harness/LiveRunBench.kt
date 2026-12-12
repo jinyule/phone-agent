@@ -61,6 +61,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.concurrent.thread
 import kotlin.io.path.readText
 
@@ -82,6 +83,9 @@ internal open class LiveRunBench {
 
     protected var withGateway = true
 
+    /** How long the teardown, and the hook, wait for the command in flight. */
+    protected var teardownDeadline: Duration = Duration.ofSeconds(30)
+
     protected lateinit var gate: GatedAdb
 
     protected fun live(
@@ -100,7 +104,7 @@ internal open class LiveRunBench {
                 unlogged,
             ) { task -> TaskDevice(gate, task, TEST_DEVICE, { Path.of("/nowhere", it) }) }
         val gateway = if (withGateway) BatchGateway(config, budget) else null
-        return LiveRun(phone, gateway, writer, web, BatchGuards(journal(), hooks)) { NONCE }
+        return LiveRun(phone, gateway, writer, web, BatchGuards(journal(), hooks, teardownDeadline)) { NONCE }
     }
 
     protected fun journal() = BatchJournal(runs, SERIAL)

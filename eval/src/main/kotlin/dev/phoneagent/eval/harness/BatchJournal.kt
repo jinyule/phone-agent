@@ -8,6 +8,7 @@ import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -36,7 +37,9 @@ internal class BatchJournal(
     val serial: String,
 ) {
     private val name = "$PREFIX${serial.map { if (it in FILE_SAFE) it else '_' }.joinToString("")}"
-    private val file = dir.resolve("$name.json")
+
+    /** The file what the batch changes is kept in. */
+    val file: Path = dir.resolve("$name.json")
 
     /** The file whose lock a batch on [serial] holds ([lock]); it stays when the lock is released. */
     val lockFile: Path = dir.resolve("$name.lock")
@@ -136,10 +139,11 @@ internal class BatchJournal(
 
     /**
      * What makes [text], decoded as [kept], other than a file [keep] writes here, or `null`: another
-     * format or device; a key repeated, out of its place or not the journal's (the text is not what
-     * [keep] writes for [kept]); a setting or a mapping kept twice; a port no port can be; or
-     * settings other than those of a stage of the batch: the ones the preparation changes, kept
-     * before it changes them, or those with the tracked settings' baseline, kept before the first run.
+     * device; a key repeated, out of its place or not the journal's (the text is not what [keep]
+     * writes for [kept]); a setting or a mapping kept twice; more than one forward (a batch makes
+     * one); a port no port can be; or settings other than those of a stage of the batch: the ones
+     * the preparation changes, kept before it changes them, or those with the tracked settings'
+     * baseline, kept before the first run.
      */
     private fun unkept(
         text: String,
@@ -147,20 +151,43 @@ internal class BatchJournal(
     ): String? {
         val keys = kept.settings.map { SettingKey(it.ns, it.key) }
         return when {
-            kept.format != FORMAT -> "it is of format ${kept.format}, not $FORMAT"
             kept.serial != serial -> "it is of the device ${kept.serial}"
+
             WIRE.encodeToString(Kept.serializer(), kept) + "\n" != text -> "it is not written as a batch writes it"
+
             keys.toSet().size != keys.size -> "a setting is kept twice"
+
             keys.toSet() !in STAGES -> "its settings are not those of a stage of a batch"
+
             kept.mappings.toSet().size != kept.mappings.size -> "a port mapping is kept twice"
+
+            kept.mappings.count {
+                it.direction == PortMapping.Direction.FORWARD
+            } > 1 -> "it keeps more than one forward"
+
             kept.mappings.any { it.port !in PORTS } -> "a port mapping is not of a port"
+
             else -> null
         }
     }
 
-    private fun decoded(text: String): Kept =
+    /**
+     * [text] decoded, once its format is this harness's: a file of another format is refused for its
+     * format, before what that format holds is looked at.
+     */
+    private fun decoded(text: String): Kept {
+        val format = malformedAs { (WIRE.parseToJsonElement(text) as? JsonObject)?.get(FORMAT_KEY)?.toString() }
+        if (format != "$FORMAT") {
+            val which = format?.let { "it is of format $it" } ?: "it names no format"
+            throw HarnessException("$file is not what a batch on $serial keeps: $which, not $FORMAT")
+        }
+        return malformedAs { WIRE.decodeFromString(Kept.serializer(), text) }
+    }
+
+    /** What [read] reads of the file; what it cannot is a [HarnessException]. */
+    private fun <T> malformedAs(read: () -> T): T =
         try {
-            WIRE.decodeFromString(Kept.serializer(), text)
+            read()
         } catch (malformed: SerializationException) {
             // Not a file this harness wrote, or cut short.
             throw HarnessException("$file is not what a batch on $serial keeps: ${malformed.message}", malformed)
@@ -206,7 +233,7 @@ internal fun journalDir(
     env: Map<String, String>,
     home: Path,
 ): Path {
-    val state = env[STATE_HOME]?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }?.takeIf { it.isAbsolute }
+    val state = env[STATE_HOME]?.let { Path.of(it) }?.takeIf { it.isAbsolute }
     return (state ?: home.resolve(".local").resolve("state")).resolve(JOURNAL_DIR)
 }
 
@@ -239,6 +266,7 @@ private data class KeptSetting(
 
 private val WIRE = Json { explicitNulls = true }
 private const val FORMAT = 2
+private const val FORMAT_KEY = "format"
 private const val PREFIX = "pending-teardown-"
 private const val STATE_HOME = "XDG_STATE_HOME"
 private val PORTS = 1..65_535
