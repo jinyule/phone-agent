@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
+import dev.phoneagent.eval.mcp.TASK_WAIT_MS
 import dev.phoneagent.eval.mcp.TaskTools
 import dev.phoneagent.eval.mcp.ended
 import kotlinx.serialization.SerialName
@@ -64,7 +65,9 @@ internal data class PhoneTask(
 /**
  * Mode B: the phone runs the task with its own main model, through its task-level [tools]. [run]
  * starts it (`task_run`, capped at the task's steps), then waits on it (`task_wait`) [waitMs] at a
- * time, or what is left of its wall time when that is less. While it waits for the user, the [user]
+ * time, or what is left of its wall time when that is less, but never less than the phone's shortest
+ * wait ([TASK_WAIT_MS]): with under that left, the last wait may end that much past the task's time,
+ * and the task is cancelled as out of time unless it ended. While it waits for the user, the [user]
  * answers the prompt it shows, each prompt once, and only a prompt of the task `task_run` gave; an
  * unattended task has none to answer. Between
  * waits [run] cancels the task when it went past its steps, used all the requests it had, or ran
@@ -80,6 +83,10 @@ internal class PhoneRun(
     private val waitMs: Long,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
+    init {
+        require(waitMs in TASK_WAIT_MS) { "the phone waits $TASK_WAIT_MS ms, not $waitMs" }
+    }
+
     /** Runs [task] on the phone. */
     suspend fun run(task: PhoneTask): PhoneRunResult {
         val started = tools.run(task.prompt, task.unattended, task.steps)
@@ -107,7 +114,7 @@ internal class PhoneRun(
                 user.answer(answered) { it == id }
             }
             val left = (task.timeout - clock.elapsedNow()).inWholeMilliseconds
-            report = tools.await(id, left.coerceIn(1, waitMs))
+            report = tools.await(id, left.coerceIn(TASK_WAIT_MS.first, waitMs))
         }
         return PhoneRunResult(stop, id, tools.status(id))
     }

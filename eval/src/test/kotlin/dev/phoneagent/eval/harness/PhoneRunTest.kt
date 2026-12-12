@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -117,6 +118,42 @@ class PhoneRunTest {
             assertEquals(null, runner.run(task).stop)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 2000", STATUS), tools.calls)
         }
+
+    @Test
+    fun `with under a second of its time left, the last wait is the phone's shortest, then the task is cancelled`() =
+        runTest {
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.onAwait = { time += 119_700.milliseconds }
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.next(stopped(steps = 1))
+            tools.next(stopped(steps = 1))
+            assertEquals(HarnessStop.WALL_CLOCK, runner.run(task).stop)
+            assertEquals(
+                listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 1000", CANCEL, STATUS),
+                tools.calls,
+                "300 ms left: the wait is the 1000 ms the phone takes at least, not 300",
+            )
+        }
+
+    @Test
+    fun `a task that ends in its last short wait ended by itself`() =
+        runTest {
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.onAwait = { time += 119_700.milliseconds }
+            tools.next(report(TaskReport.State.RUNNING, steps = 1))
+            tools.next(report(TaskReport.State.DONE, steps = 1))
+            tools.next(report(TaskReport.State.DONE, steps = 1))
+            assertEquals(null, runner.run(task).stop)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, "await $TASK_ID 1000", STATUS), tools.calls)
+        }
+
+    @Test
+    fun `a run waits as long as the phone takes, no shorter and no longer`() {
+        for (waitMs in listOf(999L, 60_001L)) {
+            assertThrows<IllegalArgumentException> { PhoneRun(tools, { _, _ -> }, waitMs, time) }
+        }
+    }
 
     @Test
     fun `a task needs a request left`() {
