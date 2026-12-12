@@ -1,11 +1,17 @@
 package dev.phoneagent.core.replay
 
+import dev.phoneagent.core.agent.ScreenGate
+import dev.phoneagent.core.agent.ScreenJudgment
 import dev.phoneagent.core.ids.BlobRef
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.policy.SCREEN_JUDGMENT_TOOL
+import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.session.AssistantAttempt
@@ -35,6 +41,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
+import dev.phoneagent.core.tool.ToolCall
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -212,6 +219,22 @@ class LiveLogSource private constructor(
         private const val WITHHELD =
             "the log keeps the full screen the model was not shown, and a live fixture would keep it too"
 
+        /**
+         * The reason a screen nobody judged is refused when the runtime's screen judgment withholds
+         * it ([refusals]): the phone logs it in full, as it does a withheld one.
+         */
+        private const val GATED =
+            "a screen nobody judged that the screen judgment withholds: the log keeps it in full, and a live " +
+                "fixture would keep it too"
+
+        /** The reason a log with a screen nobody judged is refused when its assembly makes no policy. */
+        private const val NO_GATE =
+            "live.json: assembly makes no policy (own packages, own labels or tuning the rules refuse), so the " +
+                "screens nobody judged cannot be judged"
+
+        /** The call a screen read for no call is judged for ([gated]): the read after a resume. */
+        private val NO_CALL = ToolCallId("no-call")
+
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -268,7 +291,8 @@ class LiveLogSource private constructor(
          * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
          *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
          *   or a fixture may not keep ([refusals]: a request the log cannot tell was sent, a screen
-         *   withheld from the model, refused before the session runs, so nothing is staged), a
+         *   withheld from the model or nobody judged and withheld when judged, refused before the
+         *   session runs, so nothing is staged), a
          *   field of [unclassified] (no class in `normalized-fields.txt`), and [name] of an
          *   authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse, by the side and the class of
@@ -303,14 +327,21 @@ class LiveLogSource private constructor(
          * (`awaitChange` is never logged) or did not meet its condition (how many reads fit in the
          * wait depends on the device's delays); a screen withheld from the model (`screen/judged`
          * WITHHELD, whatever its rule and purpose: the log keeps the full screen, the most sensitive
-         * ones there are, and a fixture would keep it too); a `side/request` or `side/response`
+         * ones there are, and a fixture would keep it too); a screen nobody judged that the
+         * runtime's screen judgment withholds ([gated], judged with [assembly] and, for a read of no
+         * call, [task] and [session]); a `side/request` or `side/response`
          * (replay answers the main requests only); a `session/resumed` (a new runtime took the log
          * over); a request the log cannot tell was sent ([unplaced]); no `request/header`, or
          * headers of more than one model (a provider, model and protocol: the same provider and
          * model over another protocol is another model), named by what differs and never by its
          * values.
          */
-        fun refusals(records: List<SessionRecord>): List<String> {
+        fun refusals(
+            records: List<SessionRecord>,
+            assembly: Assembly = Assembly(),
+            task: TaskId = ReplayHarness.TASK,
+            session: SessionId = ReplayHarness.SESSION,
+        ): List<String> {
             val refused = mutableListOf<String>()
             val stable = mutableSetOf<ToolCallId>()
             for (record in records) {
@@ -343,6 +374,7 @@ class LiveLogSource private constructor(
                 }
             }
             refused += withheld(records)
+            refused += gated(records, assembly, task, session)
             refused += unplaced(records)
             refused += unfinished(records)
             refused += stopsInSteer(records)
@@ -367,6 +399,62 @@ class LiveLogSource private constructor(
             records
                 .filter { (it.event as? ScreenJudged)?.outcome == JudgmentOutcome.WITHHELD }
                 .map { "seq ${it.seq}: screen/judged WITHHELD: $WITHHELD" }
+
+        /**
+         * The screens of [records] nobody judged ([ScreenReads.unjudged]) that the runtime would have
+         * withheld, each at the seq of the record that keeps it: judged as the runtime judges a
+         * screen a tool read ([ScreenGate.judge], the PolicyEngine and IntentResolver of [assembly]
+         * as replay assembles them), on the log up to that record, for the call it was read for
+         * (its `tool/call`), or for a call of [task] and [session] with no `tool/call`, read after a
+         * resume, which belongs to none ([ScreenGate] judges it as a [SCREEN_JUDGMENT_TOOL] call
+         * either way). The read is refused whether or not that judgment is what the runtime would
+         * decide later in the log: the screen is in the log in full. [NO_GATE] when there is a
+         * screen to judge and [assembly] makes no policy; none for a log that does not start with
+         * `task/start` ([read] refuses it).
+         */
+        private fun gated(
+            records: List<SessionRecord>,
+            assembly: Assembly,
+            task: TaskId,
+            session: SessionId,
+        ): List<String> {
+            val unjudged = ScreenReads.unjudged(records)
+            // A log that does not start with task/start has no policy context, and is refused for that.
+            if (unjudged.isEmpty() || records.first().event !is TaskStarted) return emptyList()
+            val gate = gate(assembly)
+            val calls = records.mapNotNull { (it.event as? ToolCallRecorded)?.call }.associateBy { it.id }
+            return if (gate == null) {
+                listOf(NO_GATE)
+            } else {
+                unjudged
+                    .filter { read ->
+                        val call =
+                            calls[read.callId]
+                                ?: ToolCall(
+                                    read.callId ?: NO_CALL,
+                                    task,
+                                    session,
+                                    SCREEN_JUDGMENT_TOOL,
+                                    JsonObject(emptyMap()),
+                                    "read for no call",
+                                )
+                        val before = records.takeWhile { it.seq <= read.seq }
+                        gate.judge(call, read.screen, before) is ScreenJudgment.Withheld
+                    }.map { "seq ${it.seq}: $GATED" }
+            }
+        }
+
+        /** The runtime's screen judgment with the policy of [assembly], or `null` when it makes none. */
+        @Suppress("SwallowedException") // The message quotes live.json; the refusal says what failed.
+        private fun gate(assembly: Assembly): ScreenGate? {
+            val rules =
+                try {
+                    PolicyRules(assembly.ownPackages, assembly.ownLabels, PolicyPins.tuning(assembly.tuning))
+                } catch (invalid: IllegalArgumentException) {
+                    return null
+                }
+            return ScreenGate(rules.resolver, rules.engine)
+        }
 
         /**
          * The requests of [records] that got nothing back and of which the log cannot tell
@@ -644,7 +732,7 @@ class LiveLogSource private constructor(
             val refused =
                 manifestRefusals(manifest) +
                     listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
-                    refusals(records) +
+                    refusals(records, manifest.assembly, log.header.taskId, log.header.sessionId) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
                     listOfNotNull("the name is an authored fixture's name".takeIf { name in authored })
             require(refused.isEmpty()) { refused.joinToString("; ") }

@@ -8,13 +8,11 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.screen.SensitiveNumbers
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.JudgmentOutcome
-import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.ScreenFrame
 import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.ScreenLaunched
-import dev.phoneagent.core.session.ScreenObserved
 import dev.phoneagent.core.session.SessionLog
 import java.io.File
 import java.nio.file.Files
@@ -106,13 +104,15 @@ object Gitleaks {
  * [LiveLogSource.refusals]); then, by the seq of the record that keeps each, the screens nobody
  * judged (no `screen/judged` at all), which the runtime read itself and the model never saw either:
  * the re-check after an approval, the read after a hand-off or a resume, the port's read an action
- * was judged on again (`policy/rejudged`), a read cut off before its judgment; a live import keeps
- * them, so a person goes through each; then every screenshot, every other text read from the
- * device, the reasons the device gave for an action or launch it failed or refused (`screen/action`,
- * `screen/launch`), every input and answer of the user, the app list, the app versions and the ROM
- * build (`scenario.json`), and the messages of what the device threw (`replay.override.json`),
- * each with a box to tick once a person saw that it comes from a test account. Texts in which
- * [SensitiveNumbers] masks something are flagged as suspected numbers.
+ * was judged on again (`policy/rejudged`), a read cut off before its judgment
+ * ([ScreenReads.unjudged]); a live import refuses those the runtime's screen judgment withholds
+ * ([LiveLogSource.refusals]) and keeps the others, so a person goes through each; then every
+ * screenshot, every other text read from the device, the reasons the device gave for an action or
+ * launch it failed or refused (`screen/action`, `screen/launch`), every input and answer of the
+ * user, the app list, the app versions and the ROM build (`scenario.json`), and the messages of
+ * what the device threw (`replay.override.json`), each with a box to tick once a person saw that it
+ * comes from a test account. Texts in which [SensitiveNumbers] masks something are flagged as
+ * suspected numbers.
  */
 object PrivacyChecklist {
     const val FILE: String = "privacy-checklist.md"
@@ -158,8 +158,8 @@ object PrivacyChecklist {
             appendLine()
             appendLine("gitleaks: ${scanned(scan)}")
             val withheld = withheld(log)
-            val judged = log.records.mapNotNullTo(HashSet()) { (it.event as? ScreenJudged)?.snapshot }
-            val reads = reads(log)
+            val judged = ScreenReads.judged(log.records)
+            val reads = ScreenReads.of(log.records)
             val (hidden, rest) = reads.partition { it.screen.id in withheld }
             val (shown, unjudged) = rest.partition { it.screen.id in judged }
             section(
@@ -190,7 +190,7 @@ object PrivacyChecklist {
             .associate { it.snapshot to it.rule }
 
     private fun unjudgedItem(
-        read: Read,
+        read: ScreenRead,
         text: String,
     ): String =
         "seq ${read.seq}: screen ${read.screen.id.value} of ${read.screen.pkg ?: "no app"} (${read.source}): $text"
@@ -289,58 +289,6 @@ object PrivacyChecklist {
         height: Int,
         what: String,
     ): String = "blobs/$blob ($what, $mime, $width×$height)"
-
-    /** A screen read from the device: the seq of the record that keeps it, and which record that is. */
-    private data class Read(
-        val seq: Long,
-        val source: String,
-        val screen: ScreenSnapshot,
-    )
-
-    /**
-     * Every screen read from the device, in log order: observed, after an action or a launch, and
-     * the port's read an action was judged on again before it was made (`policy/rejudged`).
-     */
-    private fun reads(log: SessionLog): List<Read> =
-        log.records.mapNotNull { record ->
-            when (val event = record.event) {
-                is ScreenObserved -> {
-                    Read(
-                        record.seq,
-                        "screen/snapshot of ${event.callId?.value ?: "no call"}",
-                        event.snapshot,
-                    )
-                }
-
-                is ScreenActed -> {
-                    event.outcome.after?.let {
-                        Read(
-                            record.seq,
-                            "screen/action of ${event.callId.value}",
-                            it,
-                        )
-                    }
-                }
-
-                is ScreenLaunched -> {
-                    event.outcome.after?.let {
-                        Read(
-                            record.seq,
-                            "screen/launch of ${event.callId.value}",
-                            it,
-                        )
-                    }
-                }
-
-                is PolicyRejudged -> {
-                    Read(record.seq, "policy/rejudged of ${event.callId.value}", event.snapshot)
-                }
-
-                else -> {
-                    null
-                }
-            }
-        }
 
     private fun texts(snapshot: ScreenSnapshot): List<String> =
         snapshot.elements.flatMap { listOfNotNull(it.name, it.value, it.hint) } + snapshot.ocr.orEmpty().map { it.text }
