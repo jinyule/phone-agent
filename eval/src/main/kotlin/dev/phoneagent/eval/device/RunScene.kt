@@ -94,8 +94,8 @@ private val LOG_LINE =
 /** `PID: <n>`: a crash's `Process: <package>, PID: <n>`, an ANR's `PID: <n>`. */
 private val PID_COLON = Regex("""(?<![A-Za-z])PID: ([0-9]+)""")
 
-/** `pid=<n>`, not a longer name's (`callingPid=`). */
-private val PID_EQUALS = Regex("""(?<![A-Za-z])pid=([0-9]+)""")
+/** `pid=<n>`, not as the end of a longer name: `ppid=`, `caller_pid=`, `app2pid=`. */
+private val PID_EQUALS = Regex("""(?<![A-Za-z0-9_])pid=([0-9]+)""")
 
 /** `(pid <n>)`: `Process <package> (pid <n>) has died`. */
 private val PID_IN_PARENS = Regex("""\(pid ([0-9]+)\)""")

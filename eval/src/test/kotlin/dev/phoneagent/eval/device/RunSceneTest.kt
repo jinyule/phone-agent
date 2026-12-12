@@ -107,6 +107,8 @@ class RunSceneTest {
             listOf(
                 line(SYSTEM, "ActivityManager", "Force removing ActivityRecord ppid=$APP"),
                 line(SYSTEM, "ActivityTaskManager", "Moving to STOPPED ppid=$APP"),
+                line(SYSTEM, "ActivityManager", "Force removing ActivityRecord caller_pid=$APP"),
+                line(SYSTEM, "ActivityTaskManager", "Moving to STOPPED app2pid=$APP"),
                 line(SYSTEM, "ActivityManager", "Process: com.example.other, PPID: $APP"),
                 line(SYSTEM, "AndroidRuntime", "Process: com.example.other, PPID: $APP"),
                 line(SYSTEM, "ActivityManager", "Delayed Start proc $APP:com.example.other/u0a201 for service"),

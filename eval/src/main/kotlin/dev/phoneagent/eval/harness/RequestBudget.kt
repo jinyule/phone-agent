@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The model requests a batch may send, [limit] in all (`-Peval.maxRequests`, which has no
  * default). Mode A takes one before each request ([BudgetedModel]); mode B counts what the phone
  * reports it sent, after the fact ([spend]), and gives a task at most what is [left]. Then [spent] is
- * at least what was sent, unless a mode B task lost the phone before all it sent was counted
- * ([uncounted]).
+ * at least what was sent, unless the full log of a mode B task could not be read, so not all it
+ * sent was counted ([uncounted]).
  */
 internal class RequestBudget(
     val limit: Int,

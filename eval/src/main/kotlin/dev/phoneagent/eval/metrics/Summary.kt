@@ -20,8 +20,9 @@ import dev.phoneagent.eval.judge.TurnEnd
  *   those sent: mode A counts each one before it sends it, mode B the phone's model test and save
  *   in full before the phone sends any of them, then the most of what the phone's reports and log say
  *   it sent; but see [requestsUncounted].
- * @property requestsUncounted whether a mode B task lost the phone before all it sent was counted:
- *   [requests] has what its reports said, and how many more it sent is unknown.
+ * @property requestsUncounted whether the full log of a mode B task could not be read (the phone
+ *   was lost, or the log was not found or not readable), so not all it sent was counted: [requests]
+ *   has what its reports said, and how many more it sent is unknown.
  */
 internal data class Manifest(
     val gitCommit: String,

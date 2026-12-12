@@ -197,7 +197,7 @@ internal class LiveCommand(
 /**
  * The manifest of a batch run with [options] on [profile]'s device, which ended as [end] after
  * installing the APK of [apkSha256]: its parameters, and the requests [gateway]'s budget counted
- * (none without one), with whether a mode B task lost the phone before all it sent was counted.
+ * (none without one), with whether a mode B task left some uncounted ([RequestBudget.isUncounted]).
  */
 internal fun manifestOf(
     options: LiveOptions,

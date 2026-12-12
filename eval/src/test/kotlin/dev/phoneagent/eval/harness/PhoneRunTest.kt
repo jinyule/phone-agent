@@ -6,7 +6,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.api.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -161,17 +160,13 @@ class PhoneRunTest {
         assertThrows<IllegalArgumentException> { task.copy(requests = 0) }
     }
 
-    /**
-     * [runner]'s run of [task], the cell failing (not erroring) when the run asks the phone for a
-     * wait it refuses, as [FakeTaskTools.await] does.
-     */
-    private suspend fun waitedOnly() =
-        try {
-            runner.run(task)
-        } catch (refused: IllegalArgumentException) {
-            // A wait outside what the phone takes: the batch would have ended here, so the cell fails.
-            fail("the run asked the phone for a wait it refuses: ${refused.message}")
-        }
+    /** [runner]'s run of [task], asserting it asked the phone for no wait the phone refuses. */
+    private suspend fun waitedOnly(): PhoneRunResult {
+        tools.throwOnRefused = false
+        val ran = runner.run(task)
+        assertEquals(emptyList<Long>(), tools.refusedWaits, "the waits the phone refuses")
+        return ran
+    }
 
     private fun report(
         state: TaskReport.State,

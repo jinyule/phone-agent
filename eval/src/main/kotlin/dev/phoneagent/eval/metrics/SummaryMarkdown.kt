@@ -43,11 +43,11 @@ internal object SummaryMarkdown {
         append("- tokens: the main conversation's, from the agent's log, lower bounds; side requests in summary.json\n")
     }
 
-    /** What the batch's request count bounds: what was sent, unless a mode B task lost the phone first. */
+    /** What the batch's request count bounds: what was sent, unless a mode B task's full log could not be read. */
     private fun requests(manifest: Manifest): String =
         if (manifest.requestsUncounted) {
-            "${manifest.requests} counted, and an unknown number more: a mode B task lost the phone " +
-                "before all it sent was counted"
+            "${manifest.requests} counted, and an unknown number more: the full log of a mode B task " +
+                "could not be read (the phone was lost, or the log was not found or not readable)"
         } else {
             "at most ${manifest.requests}: mode A counts each before it is sent, mode B what the phone counted"
         }

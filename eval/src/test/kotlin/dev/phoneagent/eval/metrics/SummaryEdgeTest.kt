@@ -27,14 +27,15 @@ class SummaryEdgeTest {
         )
 
     @Test
-    fun `a batch whose mode B task lost the phone before its requests were counted does not bound them`() {
+    fun `a batch with a mode B task whose full log could not be read does not bound its requests`() {
         val markdown =
             SummaryMarkdown.render(
                 Summary(manifest.copy(requests = 7, requestsUncounted = true), emptyList()),
             )
         val uncounted =
             "- gateway requests: 7 counted, and an unknown number more: " +
-                "a mode B task lost the phone before all it sent was counted\n"
+                "the full log of a mode B task could not be read (the phone was lost, or the log was not found " +
+                "or not readable)\n"
         assertTrue(uncounted in markdown, markdown)
         val json =
             Json.parseToJsonElement(

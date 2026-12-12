@@ -8,7 +8,8 @@ import dev.phoneagent.eval.mcp.TaskTools
 /**
  * Answers from a script: [next] queues the reports, in the order the calls ask for them; [calls]
  * records each call with the task it names. A wait outside [TASK_WAIT_MS] is refused, as the phone's
- * tools refuse it.
+ * tools refuse it, and noted in [refusedWaits]; with [throwOnRefused] off it is only noted, and
+ * answered, so a cell can assert there was none.
  */
 internal class FakeTaskTools : TaskTools {
     private val reports = ArrayDeque<TaskReport>()
@@ -16,6 +17,12 @@ internal class FakeTaskTools : TaskTools {
     var onRun: () -> Unit = {}
     var onAwait: () -> Unit = {}
     var onCancel: () -> Unit = {}
+
+    /** The waits asked for outside [TASK_WAIT_MS], in order. */
+    val refusedWaits = mutableListOf<Long>()
+
+    /** Whether a wait outside [TASK_WAIT_MS] throws, as the phone's tools refuse it. */
+    var throwOnRefused = true
 
     fun next(report: TaskReport) {
         reports.addLast(report)
@@ -41,7 +48,10 @@ internal class FakeTaskTools : TaskTools {
         taskId: TaskId,
         timeoutMs: Long,
     ): TaskReport {
-        require(timeoutMs in TASK_WAIT_MS) { "the phone waits $TASK_WAIT_MS ms, not $timeoutMs" }
+        if (timeoutMs !in TASK_WAIT_MS) {
+            refusedWaits += timeoutMs
+            require(!throwOnRefused) { "the phone waits $TASK_WAIT_MS ms, not $timeoutMs" }
+        }
         onAwait()
         return answer("await ${taskId.value} $timeoutMs")
     }
