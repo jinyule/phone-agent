@@ -6,6 +6,7 @@ import dev.phoneagent.app.task.DisplayPlanner
 import dev.phoneagent.app.task.SurfacePlan
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
@@ -70,13 +71,7 @@ class BlockedHandoffTest {
             assertFalse(move.plan.held.displayId in move.helper.released)
 
             val allocation = withTimeoutOrNull(CALL_MS) { move.surfaces.agentDisplay(otherTask) }
-            assertEquals(
-                SurfaceAllocation.Unavailable(
-                    SurfaceUnavailableReason.CREATE_FAILED,
-                    "the limit of 1 agent display(s) at once is reached",
-                ),
-                allocation,
-            )
+            assertEquals(LIMIT_REACHED, allocation)
             val plan = withTimeoutOrNull(CALL_MS) { move.planner.plan(otherTask) }
             assertEquals(SurfacePlan.Main(SurfaceUnavailableReason.CREATE_FAILED), plan)
 
@@ -88,20 +83,70 @@ class BlockedHandoffTest {
 
     @Test(timeout = TEST_MS)
     fun aSecondHandoffIsRefusedBeforeTheFirstMoveAnswers() =
-        duringMove(maxDisplays = 2, takingBack = false, withOtherDisplay = true) { move ->
-            val other = checkNotNull(move.surfaces.displayOf(otherTask))
-            move.helper.top[other.displayId] = ANDROID_TASK + 1
-            val refused =
-                withTimeoutOrNull(CALL_MS) {
-                    try {
-                        move.surfaces.handToUser(otherTask, HandoffKind.LOGIN)
-                        false
-                    } catch (busy: ScreenUnavailableException) {
-                        busy.message == "another app is with the user; one handoff at a time"
-                    }
+        duringMove(maxDisplays = 2, takingBack = false, withOtherDisplay = true) { secondHandoffRefused(it) }
+
+    @Test(timeout = TEST_MS)
+    fun aSecondHandoffIsRefusedWhileTheFirstAsksWhichAppIsOnTop() =
+        duringMove(
+            maxDisplays = 2,
+            takingBack = false,
+            withOtherDisplay = true,
+            stuck = Stuck.ASKING,
+        ) { secondHandoffRefused(it) }
+
+    private suspend fun secondHandoffRefused(move: BlockedMove) {
+        val other = checkNotNull(move.surfaces.displayOf(otherTask))
+        move.helper.top[other.displayId] = ANDROID_TASK + 1
+        val refused =
+            withTimeoutOrNull(CALL_MS) {
+                try {
+                    move.surfaces.handToUser(otherTask, HandoffKind.LOGIN)
+                    false
+                } catch (busy: ScreenUnavailableException) {
+                    busy.message == "another app is with the user; one handoff at a time"
                 }
-            assertEquals("the in-flight move already owns the handoff", true, refused)
-            assertFalse(move.helper.calls.any { it.startsWith("moveTask ${ANDROID_TASK + 1} ") })
+            }
+        assertEquals("the in-flight move already owns the handoff", true, refused)
+        assertFalse(move.helper.calls.any { it.startsWith("moveTask ${ANDROID_TASK + 1} ") })
+    }
+
+    @Test(timeout = TEST_MS)
+    fun closingTheTaskWhileItsHandOutAsksWhichAppIsOnTopMovesNothingAndReleasesOnce() =
+        duringMove(maxDisplays = 1, takingBack = false, stuck = Stuck.ASKING) { move ->
+            val closing = move.scope.async { move.plan.release() }
+            val closed = withTimeoutOrNull(CALL_MS) { closing.await() }
+            assertEquals("closing the task does not wait for the helper", Unit, closed)
+            assertFalse(
+                "the display is not released while the hand-out still asks",
+                move.plan.held.displayId in move.helper.released,
+            )
+            assertEquals(LIMIT_REACHED, withTimeoutOrNull(CALL_MS) { move.surfaces.agentDisplay(otherTask) })
+
+            move.answer.countDown()
+            val result = withTimeout(CALL_MS) { outcome { move.finished.await() } }
+            assertEquals(
+                "the agent display went away before handoff",
+                (result as? ScreenUnavailableException)?.message,
+            )
+            assertFalse(
+                "nothing is moved off a display being released",
+                move.helper.calls.any { it.startsWith("moveTask ") },
+            )
+            assertEquals(1, move.helper.released.count { it == move.plan.held.displayId })
+            assertTrue(move.surfaces.agentDisplay(otherTask) is SurfaceAllocation.Ready)
+        }
+
+    @Test(timeout = TEST_MS)
+    fun aRepeatedTakeBackOfATicketBeingMovedBackLeavesThePlaceUnknown() =
+        duringMove(maxDisplays = 1, takingBack = true) { move ->
+            val ticket = checkNotNull(move.ticket)
+            val again = withTimeoutOrNull(CALL_MS) { outcome { move.surfaces.takeBack(ticket) } }
+            assertTrue("the place is unknown: $again", again is IOException && again !is ScreenUnavailableException)
+            assertEquals("the app is already being moved; its place is unknown", (again as IOException).message)
+
+            move.answer.countDown()
+            withTimeout(CALL_MS) { move.finished.await() }
+            assertEquals(null, move.plan.held.handed)
         }
 
     @Test(timeout = TEST_MS)
@@ -143,7 +188,7 @@ class BlockedHandoffTest {
 
     @Test(timeout = TEST_MS)
     fun aHelperCanReconnectWhileATakeBackMuteIsWaitingForAnAnswer() =
-        duringMove(maxDisplays = 1, takingBack = true, blockRemute = true) { move ->
+        duringMove(maxDisplays = 1, takingBack = true, stuck = Stuck.REMUTING) { move ->
             move.source.connect(null)
             val disconnected =
                 withTimeoutOrNull(CALL_MS) {
@@ -168,7 +213,7 @@ class BlockedHandoffTest {
         maxDisplays: Int,
         takingBack: Boolean,
         withOtherDisplay: Boolean = false,
-        blockRemute: Boolean = false,
+        stuck: Stuck = Stuck.MOVING,
         check: suspend (BlockedMove) -> Unit,
     ) = runBlocking {
         val io = Executors.newFixedThreadPool(IO_THREADS).asCoroutineDispatcher()
@@ -187,12 +232,16 @@ class BlockedHandoffTest {
             val plan = planner.plan(task) as SurfacePlan.Agent
             if (withOtherDisplay) surfaces.ready(otherTask)
             helper.top[plan.held.displayId] = ANDROID_TASK
-            if (blockRemute) surfaces.started(task, "com.mail")
+            if (stuck == Stuck.REMUTING) surfaces.started(task, "com.mail")
             val ticket = if (takingBack) surfaces.handToUser(task, HandoffKind.LOGIN) else null
-            val blocked =
-                if (blockRemute) "setAudioMuted com.mail true" else "moveTask $ANDROID_TASK "
+            val blocked: (String) -> Boolean =
+                when (stuck) {
+                    Stuck.MOVING -> { call -> call.startsWith("moveTask $ANDROID_TASK ") }
+                    Stuck.ASKING -> { call -> call == "taskOnTop ${plan.held.displayId}" }
+                    Stuck.REMUTING -> { call -> call.startsWith("setAudioMuted com.mail true") }
+                }
             helper.onCall = { call ->
-                if (call.startsWith(blocked)) {
+                if (blocked(call)) {
                     entered.countDown()
                     answer.await(LATCH_S, TimeUnit.SECONDS)
                 }
@@ -207,7 +256,7 @@ class BlockedHandoffTest {
                     Unit
                 }
             assertTrue("the move entered the helper", entered.await(LATCH_S, TimeUnit.SECONDS))
-            check(BlockedMove(MoveSetup(surfaces, planner, helper, source, scope), plan, answer, finished))
+            check(BlockedMove(MoveSetup(surfaces, planner, helper, source, scope), plan, ticket, answer, finished))
         } finally {
             answer.countDown()
             try {
@@ -227,9 +276,13 @@ class BlockedHandoffTest {
         val scope: CoroutineScope,
     )
 
+    /** The helper call the move is held in: the move itself, the hand-out's question, or the take-back's mute. */
+    private enum class Stuck { MOVING, ASKING, REMUTING }
+
     private class BlockedMove(
         setup: MoveSetup,
         val plan: SurfacePlan.Agent,
+        val ticket: HandoffTicket?,
         val answer: CountDownLatch,
         val finished: Deferred<Unit>,
     ) {
@@ -248,5 +301,10 @@ class BlockedHandoffTest {
         const val CALL_MS = 2_000L
         const val LATCH_S = 15L
         const val TEST_MS = 60_000L
+        val LIMIT_REACHED =
+            SurfaceAllocation.Unavailable(
+                SurfaceUnavailableReason.CREATE_FAILED,
+                "the limit of 1 agent display(s) at once is reached",
+            )
     }
 }

@@ -157,6 +157,7 @@ class HandoffScreenLeaseTest {
 
             val refused = moveRefused { fixture.plan.surfaces.handToUser(task, HandoffKind.LOGIN) }
             assertEquals("hand-out cannot proceed while this task is reading", true, refused)
+            assertFalse("the helper is not even asked", fixture.helper.calls.any { it.startsWith("taskOnTop ") })
             assertFalse(fixture.helper.calls.any { it.startsWith("moveTask ") })
 
             fixture.answer.countDown()
@@ -165,10 +166,36 @@ class HandoffScreenLeaseTest {
         }
 
     @Test(timeout = TEST_MS)
+    fun aBlockedTakeBackRefusesTheSameTasksScreenCallsUntilItReturns() =
+        withDisplay { fixture ->
+            val session = fixture.session(CapabilitiesOnly)
+            val surfaces = fixture.plan.surfaces
+            val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
+            val windows = AtomicInteger()
+            fixture.host.onWindows = { windows.incrementAndGet() }
+            fixture.helper.onCall = { call ->
+                if (call == "moveTask $ANDROID_TASK ${fixture.plan.held.displayId}") fixture.block()
+            }
+            val taking = fixture.scope.async { surfaces.takeBack(ticket) }
+            fixture.awaitEntry()
+
+            val screen = checkNotNull(session.setup.screen)
+            val refused = moveRefused { screen.awaitChange(0) }
+            assertEquals("the task's screen calls are refused while its app is taken back", true, refused)
+            assertEquals("no device read while the take-back is blocked", 0, windows.get())
+
+            fixture.answer.countDown()
+            assertEquals(fixture.plan.held.ref, withTimeout(CALL_MS) { taking.await() })
+            assertScreenBecomesAvailable(screen)
+        }
+
+    @Test(timeout = TEST_MS)
     fun aScreenPortCallInFlightRefusesTakeBackAndClosesTheHandoffAfterItReturns() =
         withDisplay { fixture ->
             val session = fixture.session(CapabilitiesOnly)
             val surfaces = fixture.plan.surfaces
+            fixture.helper.packagesOf[ANDROID_TASK] = listOf("com.mail")
+            surfaces.started(task, "com.mail")
             val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
             fixture.host.onWindows = fixture::block
             val screen = checkNotNull(session.setup.screen)
@@ -189,6 +216,39 @@ class HandoffScreenLeaseTest {
                 },
             )
             assertEquals(ANDROID_TASK, fixture.helper.top[0])
+            assertEquals("the app the user keeps is forgotten", emptyList<String>(), fixture.plan.held.mutes())
+        }
+
+    @Test(timeout = TEST_MS)
+    fun closingTheTaskWhileARefusedTakeBackWaitsToCloseReleasesItsDisplayAfterTheClose() =
+        withDisplay { fixture ->
+            val session = fixture.session(CapabilitiesOnly)
+            val surfaces = fixture.plan.surfaces
+            val displayId = fixture.plan.held.displayId
+            val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
+            fixture.host.onWindows = fixture::block
+            val screen = checkNotNull(session.setup.screen)
+            val reading = fixture.scope.async { screen.awaitChange(0) }
+            fixture.awaitEntry()
+            assertEquals(true, moveRefused { surfaces.takeBack(ticket) })
+
+            assertEquals("closing the task returns", Unit, withTimeoutOrNull(CALL_MS) { fixture.plan.release() })
+            assertFalse("not released before the handoff is closed", displayId in fixture.helper.released)
+            fixture.answer.countDown()
+            withTimeout(CALL_MS) { reading.await() }
+            val released =
+                withTimeoutOrNull(CALL_MS) {
+                    while (displayId !in fixture.helper.released) yield()
+                    true
+                }
+            assertEquals(true, released)
+            val asked = listOf("taskOnTop $displayId", "releaseDisplay $displayId")
+            val calls = fixture.helper.calls.filter { it in asked }
+            assertEquals(
+                "the close asks the helper what the user keeps, then the display is released once",
+                listOf("taskOnTop $displayId", "taskOnTop $displayId", "releaseDisplay $displayId"),
+                calls,
+            )
         }
 
     private suspend fun moveRefused(call: suspend () -> Unit): Boolean? =
