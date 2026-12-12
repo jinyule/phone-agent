@@ -100,6 +100,9 @@ class LiveLogAssemblyTest {
         val label = authored(recheckOn("recheck-own-label", OWN_LABEL))
         val crowded = authored(recheckOn("recheck-crowded", CROWDED, Assembly(tuning = mapOf(MAX_ELEMENTS to 50))))
         val chats = authored(recheckOn("recheck-chats", CHATS))
+        // No screen nobody judged: what the assembly is checked for is not the judgment.
+        val tap = SnapshotMode.fixtures.resolve("observe-tap")
+        assertEquals(emptyList<Any>(), ScreenReads.unjudged(observeTap()))
         val gated = { fixture: Path, screen: ScreenSnapshot ->
             "${LiveLogSource.NOT_IMPORTED}: seq ${kept(fixture, screen)}: $GATED" to false
         }
@@ -135,6 +138,14 @@ class LiveLogAssemblyTest {
                         pulledFixture(temp, crowded, assembly { it.copy(tuning = emptyMap()) }) to
                             unbound("seq 2: $TUNING")
                     ),
+                "no screen nobody judged, the app's labels but the Chinese one" to (
+                    pulledFixture(temp, tap, assembly { it.copy(ownLabels = PRODUCT_OWN_LABELS - ZH_LABEL) }) to
+                        unbound(LABELS)
+                ),
+                "no screen nobody judged, a looser tuning than the log's policy/rules" to (
+                    pulledFixture(temp, tap, assembly { it.copy(tuning = mapOf(MAX_ELEMENTS to 10_000)) }) to
+                        unbound("seq 2: $TUNING")
+                ),
             )
         val got = cells.mapValues { (cell, input) -> imported(input.first, "import-${cells.keys.indexOf(cell)}") }
         assertEquals(cells.mapValues { it.value.second }, got)
