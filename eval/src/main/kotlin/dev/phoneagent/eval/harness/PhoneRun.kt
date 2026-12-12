@@ -65,7 +65,8 @@ internal data class PhoneTask(
  * Mode B: the phone runs the task with its own main model, through its task-level [tools]. [run]
  * starts it (`task_run`, capped at the task's steps), then waits on it (`task_wait`) [waitMs] at a
  * time, or what is left of its wall time when that is less. While it waits for the user, the [user]
- * answers the prompt it shows, each prompt once; an unattended task has none to answer. Between
+ * answers the prompt it shows, each prompt once, and only a prompt of the task `task_run` gave; an
+ * unattended task has none to answer. Between
  * waits [run] cancels the task when it went past its steps, used all the requests it had, or ran
  * out of its time, so it may take up to one wait more steps (the judge counts the steps from the
  * log) and send the requests of one wait more, and when it waits for the phone to be unlocked,
@@ -102,7 +103,9 @@ internal class PhoneRun(
                 tools.cancel(id)
                 break
             }
-            if (report.state == TaskReport.State.WAITING_FOR_USER && !task.unattended) user.answer(answered)
+            if (report.state == TaskReport.State.WAITING_FOR_USER && !task.unattended) {
+                user.answer(answered) { it == id }
+            }
             val left = (task.timeout - clock.elapsedNow()).inWholeMilliseconds
             report = tools.await(id, left.coerceIn(1, waitMs))
         }
@@ -140,15 +143,32 @@ internal class PhoneRun(
         }
 }
 
-/** Answers the prompt the phone's task waits on, unless it is in [answered]; adds what it answered. */
+/**
+ * Answers the prompt the phone's task waits on, unless it is in [answered] or its task is not the
+ * run's ([TaskOwner]); adds what it answered.
+ */
 internal fun interface PromptAnswerer {
-    /** Answers the pending prompt once. */
-    suspend fun answer(answered: MutableSet<PromptId>)
+    /** Answers the pending prompt once, if [ours] owns its task. */
+    suspend fun answer(
+        answered: MutableSet<PromptId>,
+        ours: TaskOwner,
+    )
 }
 
-/** [StandIn] answering through [prompts]: the pending prompt, when there is one it has not answered. */
+/** Whether a phone task is the run's own, the only one whose prompts the run's user answers. */
+internal fun interface TaskOwner {
+    /** Whether [task] is the run's. */
+    suspend fun owns(task: TaskId): Boolean
+}
+
+/**
+ * [StandIn] answering through [prompts]: the pending prompt, when its task is the run's and it has not
+ * answered it, naming the task in the answer, so the phone takes it only while that task is current.
+ */
 internal fun StandIn.answerer(prompts: PhonePrompts): PromptAnswerer =
-    PromptAnswerer { answered ->
+    PromptAnswerer { answered, ours ->
         val prompt = prompts.pending()
-        if (prompt != null && answered.add(prompt.id)) prompts.answer(prompt.id, reply(prompt))
+        if (prompt != null && ours.owns(prompt.task) && answered.add(prompt.id)) {
+            prompts.answer(prompt.task, prompt.id, reply(prompt))
+        }
     }

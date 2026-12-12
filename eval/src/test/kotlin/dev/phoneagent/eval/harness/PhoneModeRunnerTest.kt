@@ -66,7 +66,17 @@ class PhoneModeRunnerTest {
         val writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", REDACTION)
         val dir = writer.runDir("t", RunMode.B, 1)
         val runner =
-            PhoneModeRunner(tools, BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer {} }, WEB_PORT), WAIT_MS)
+            PhoneModeRunner(
+                tools,
+                BatchRuns(writer, PhoneLogs(adb), budget, {
+                    PromptAnswerer {
+                        _,
+                        _,
+                        ->
+                    }
+                }, WEB_PORT),
+                WAIT_MS,
+            )
         return runBlocking { runner.run(appsTask("browser"), dir) } to dir
     }
 
@@ -240,7 +250,17 @@ class PhoneModeRunnerTest {
         val writer = RunWriter.create(runs, "20261122T010203Z-abcdef", REDACTION)
         val dir = writer.runDir("t", RunMode.B, 1)
         val runner =
-            PhoneModeRunner(tools, BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer {} }, WEB_PORT), WAIT_MS)
+            PhoneModeRunner(
+                tools,
+                BatchRuns(writer, PhoneLogs(adb), budget, {
+                    PromptAnswerer {
+                        _,
+                        _,
+                        ->
+                    }
+                }, WEB_PORT),
+                WAIT_MS,
+            )
         val outcome = runBlocking { runner.run(appsTask("browser"), dir) }
         assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null, null), null), outcome)
     }

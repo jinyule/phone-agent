@@ -40,8 +40,9 @@ import kotlin.time.TimeSource
  * run directory, with the phone's log of the task the calls ran in and the tool server's audit
  * lines of the run: those not in the log when it began that name that task or none. They are told
  * apart by content, not by offset, since the phone rewrites a full log with its last lines. While an
- * attended task runs, the batch's user ([BatchRuns.standIn])
- * answers what the phone asks its user, [pollMs] apart.
+ * attended task runs, the batch's user ([BatchRuns.standIn]) answers what the phone's task of the
+ * run asks its user, [pollMs] apart; until the phone's logs show which task that is, it answers
+ * nothing.
  *
  * Each run calls the phone as [runClient] of its computer's task, which the phone names in the task
  * it opens: a run none of whose calls was answered (its first one waited until the run's time ran
@@ -83,7 +84,7 @@ internal class ComputerModeRunner(
         val log = RunLog(TaskId(UUID.randomUUID().toString()), sessionId, files)
         var limit: ModelError? = null
         val started = time.markNow()
-        val ran = ran(task, log) { limit = it }
+        val ran = ran(task, log, before) { limit = it }
         val wallMs = started.elapsedNow().inWholeMilliseconds
         val pcFiles = pcLog(dir, sessionId)
         val pcTask = log.taskId.takeIf { pcFiles != null }
@@ -211,10 +212,14 @@ internal class ComputerModeRunner(
             true
         }
 
-    /** Runs [task] as the computer's task of [log]; how it ended, or why it could not run. */
+    /**
+     * Runs [task] as the computer's task of [log], its user answering only prompts of the phone's task
+     * opened for it since [before]; how it ended, or why it could not run.
+     */
     private suspend fun ran(
         task: Task,
         log: RunLog,
+        before: Set<SessionId>,
         onLimit: (ModelError) -> Unit,
     ): Ran {
         val limits = task.limits
@@ -223,7 +228,8 @@ internal class ComputerModeRunner(
         return try {
             Ran.Done(
                 coroutineScope {
-                    val answering = if (task.unattended) null else launch { answer(runs.standIn(task)) }
+                    val answering =
+                        if (task.unattended) null else launch { answer(runs.standIn(task), owner(log, before)) }
                     try {
                         computer.run(computerTask, log, onLimit)
                     } finally {
@@ -238,12 +244,33 @@ internal class ComputerModeRunner(
         }
     }
 
-    /** Answers the phone's prompts until cancelled, each once. */
-    private suspend fun answer(answerer: PromptAnswerer) {
+    /** Answers the phone's prompts of the tasks [ours] owns until cancelled, each once. */
+    private suspend fun answer(
+        answerer: PromptAnswerer,
+        ours: TaskOwner,
+    ) {
         val answered = mutableSetOf<PromptId>()
         while (true) {
-            answerer.answer(answered)
+            answerer.answer(answered, ours)
             delay(pollMs)
+        }
+    }
+
+    /**
+     * The phone's task of the run of [log], as the phone's logs show it: the one opened since [before]
+     * for the run's client ([runClient]), which the phone names in the task it opens. Until the logs
+     * show it, no task is the run's, so a prompt is only read, not answered: a prompt id alone could
+     * be another task's.
+     */
+    private fun owner(
+        log: RunLog,
+        before: Set<SessionId>,
+    ): TaskOwner {
+        val client = runClient(log.taskId).name
+        var mine: TaskId? = null
+        return TaskOwner { task ->
+            if (mine == null) mine = runs.logs.openedFor(client, before)
+            task == mine
         }
     }
 

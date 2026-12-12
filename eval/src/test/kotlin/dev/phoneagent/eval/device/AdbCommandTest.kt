@@ -2,6 +2,7 @@ package dev.phoneagent.eval.device
 
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.task.Category
 import dev.phoneagent.eval.task.Limits
 import dev.phoneagent.eval.task.Namespace
@@ -49,21 +50,26 @@ class AdbCommandTest {
         assertShapes(
             ContentReadPrompt to sh("content", "read", "--uri", "$TASKS/prompt"),
             ContentReadApps to sh("content", "read", "--uri", "$TASKS/apps"),
-            ContentCallAnswer(PROMPT, AnswerKind.APPROVE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"approve\"}'",
-            ContentCallAnswer(PROMPT, AnswerKind.REJECT) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"reject\"}'",
-            ContentCallAnswer(PROMPT, AnswerKind.DECLINE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"decline\"}'",
-            ContentCallAnswer(PROMPT, AnswerKind.DONE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"done\"}'",
-            ContentCallAnswer(PromptId("p'1"), AnswerKind.ANSWER, "M, it's \"fine\"") to
-                "$answer '{\"id\":\"p'\\''1\",\"reply\":\"answer\",\"text\":\"M, it'\\''s \\\"fine\\\"\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"approve\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.REJECT) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"reject\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"decline\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DONE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"done\"}'",
+            ContentCallAnswer(TaskId("t'1"), PromptId("p'1"), AnswerKind.ANSWER, "M, it's \"fine\"") to
+                "$answer '{\"task\":\"t'\\''1\",\"id\":\"p'\\''1\"," +
+                "\"reply\":\"answer\",\"text\":\"M, it'\\''s \\\"fine\\\"\"}'",
         )
     }
 
     @Test
     fun `only an answer has a text, and not a blank one`() {
-        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.APPROVE, "yes") }
-        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.DECLINE, "no") }
-        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.ANSWER) }
-        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.ANSWER, " ") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE, "yes") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE, "no") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.ANSWER) }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.ANSWER, " ") }
     }
 
     @Test
@@ -342,3 +348,4 @@ internal const val RAW: String = "content://com.android.contacts/raw_contacts"
 internal const val DATA: String = "content://com.android.contacts/data"
 private const val TASKS = "content://dev.phoneagent.debug.task"
 private val PROMPT = PromptId("prompt-1")
+private val TASK_ID = TaskId("task-1")

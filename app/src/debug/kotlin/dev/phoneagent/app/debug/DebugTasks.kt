@@ -6,6 +6,7 @@ import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.HandoffKind
@@ -22,28 +23,30 @@ import kotlinx.serialization.json.Json
  * made on the main thread, where the process's [dev.phoneagent.app.task.TaskController] lives.
  */
 internal object DebugTasks {
-    /** The prompt the task waits on now, as a [PromptReport]. */
+    /** The current task and the prompt it waits on now, read together, as a [PromptReport]. */
     fun prompt(context: Context): String {
-        val waiting =
+        val report =
             onMain {
-                Tasks
-                    .of(context)
-                    .view.value.chat
-                    ?.waitingFor
+                val view = Tasks.of(context).view.value
+                PromptReport(view.task, view.chat?.waitingFor?.let(ShownPrompt::of))
             }
-        return WIRE.encodeToString(PromptReport.serializer(), PromptReport(waiting?.let(ShownPrompt::of)))
+        return WIRE.encodeToString(PromptReport.serializer(), report)
     }
 
     /**
      * Answers the prompt [request] names through `TaskController.answer`, the entry the chat's
-     * buttons use, with no judgement of its own; [request] is an [AnswerRequest] in JSON.
+     * buttons use, with no judgement of its own; [request] is an [AnswerRequest] in JSON. The task it
+     * names must be the current one when the controller takes the answer, checked on the main thread
+     * in the same step: a prompt of another task with the same id is closed.
      */
     fun answer(
         context: Context,
         request: String?,
     ): AnswerOutcome {
-        val (id, reply) = AnswerRequest.reply(request) ?: return AnswerOutcome.BROKEN
-        val taken = onMain { Tasks.of(context).answer(id, reply) }
+        val (answer, reply) =
+            AnswerRequest.decode(request)?.let { decoded -> decoded.userReply()?.let { decoded to it } }
+                ?: return AnswerOutcome.BROKEN
+        val taken = onMain { Tasks.of(context).answer(answer.task, answer.id, reply) }
         return if (taken) AnswerOutcome.ANSWERED else AnswerOutcome.CLOSED
     }
 
@@ -56,9 +59,13 @@ internal object DebugTasks {
     private fun <T> onMain(block: () -> T): T = runBlocking(Dispatchers.Main.immediate) { block() }
 }
 
-/** `{"prompt":null}`, or the prompt the task waits on. */
+/**
+ * `{"task":…,"prompt":…}`: the current task, `null` without one, and the prompt it waits on, `null`
+ * when it waits on none. Prompt ids count anew in each task, so an answer names both.
+ */
 @Serializable
 internal data class PromptReport(
+    val task: TaskId?,
     val prompt: ShownPrompt?,
 )
 
@@ -111,11 +118,13 @@ internal data class AppsReport(
 )
 
 /**
- * An answer from the shell: `{"id":…,"reply":"approve"|"reject"|"answer"|"decline"|"done"}`, and
- * `"text"` (non-blank) with `answer` only. Anything else is broken and answers nothing.
+ * An answer from the shell: `{"task":…,"id":…,"reply":"approve"|"reject"|"answer"|"decline"|"done"}`,
+ * and `"text"` (non-blank) with `answer` only; [task] and [id] are what the prompt report gave.
+ * Anything else is broken and answers nothing.
  */
 @Serializable
 internal data class AnswerRequest(
+    val task: TaskId,
     val id: PromptId,
     val reply: ReplyKind,
     val text: String? = null,
@@ -131,10 +140,6 @@ internal data class AnswerRequest(
         }
 
     companion object {
-        /** The prompt [request] answers and the reply, or `null` when it is broken. */
-        fun reply(request: String?): Pair<PromptId, UserReply>? =
-            decode(request)?.let { answer -> answer.userReply()?.let { answer.id to it } }
-
         /** [request] decoded, or `null` when it is missing, too long or not an answer request. */
         fun decode(request: String?): AnswerRequest? {
             if (request == null || request.length > MAX_REQUEST_CHARS) return null

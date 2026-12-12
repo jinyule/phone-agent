@@ -54,7 +54,9 @@ class DebugTaskProviderTest {
         for (path in listOf("prompt", "apps", "nowhere")) {
             assertThrows(path, SecurityException::class.java) { rig.provider.openFile(rig.uri(path), "r") }
         }
-        assertThrows(SecurityException::class.java) { rig.answer("""{"id":"prompt-1","reply":"approve"}""") }
+        assertThrows(SecurityException::class.java) {
+            rig.answer("""{"task":"task-1","id":"prompt-1","reply":"approve"}""")
+        }
         assertThrows(SecurityException::class.java) { rig.provider.call("nowhere", null, null) }
         assertEquals(emptyList<Pair<PromptId, UserReply>>(), rig.task.run.answers)
     }
@@ -62,9 +64,9 @@ class DebugTaskProviderTest {
     @Test
     fun aTaskThatWaitsOnNoPromptReadsAsNull() {
         ShadowBinder.setCallingUid(DebugModelConfigProvider.SHELL_UID)
-        assertEquals("""{"prompt":null}""" + "\n", rig.read("prompt"))
+        assertEquals("""{"task":null,"prompt":null}""" + "\n", rig.read("prompt"))
         rig.start()
-        assertEquals("""{"prompt":null}""" + "\n", rig.read("prompt"))
+        assertEquals("""{"task":"task-1","prompt":null}""" + "\n", rig.read("prompt"))
     }
 
     @Test
@@ -73,8 +75,9 @@ class DebugTaskProviderTest {
         rig.start()
         rig.waitOn(ApprovalAsked(first, card, EXPIRES), first)
         assertEquals(
-            """{"prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1","reason":"SPEND",""" +
-                """"action":"pay","target":"Shop","amount":{"minor":1250,"currency":"CNY"}}}}""" + "\n",
+            """{"task":"task-1","prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1",""" +
+                """"reason":"SPEND","action":"pay","target":"Shop","amount":{"minor":1250,"currency":"CNY"}}}}""" +
+                "\n",
             rig.read("prompt"),
         )
     }
@@ -89,8 +92,10 @@ class DebugTaskProviderTest {
         rig.waitOn(HandoffStarted(second, HandoffKind.LOGIN, "sign in to pay"), second)
         assertEquals(
             listOf(
-                """{"prompt":{"kind":"ask","id":"prompt-1","question":{"text":"Which size?","options":["S","M"]}}}""",
-                """{"prompt":{"kind":"handoff","id":"prompt-2","handoff":"LOGIN","reason":"sign in to pay"}}""",
+                """{"task":"task-1","prompt":{"kind":"ask","id":"prompt-1",""" +
+                    """"question":{"text":"Which size?","options":["S","M"]}}}""",
+                """{"task":"task-1","prompt":{"kind":"handoff","id":"prompt-2",""" +
+                    """"handoff":"LOGIN","reason":"sign in to pay"}}""",
             ),
             listOf(asked, rig.read("prompt")).map { it.removeSuffix("\n") },
         )

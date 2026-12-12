@@ -18,15 +18,17 @@ import kotlin.concurrent.thread
  *
  * ```
  * adb shell content read --uri content://dev.phoneagent.debug.task/prompt
- * adb shell content call --uri content://dev.phoneagent.debug.task --method answer --arg '{"id":"…","reply":"approve"}'
+ * adb shell content call --uri content://dev.phoneagent.debug.task --method answer \
+ *   --arg '{"task":"…","id":"…","reply":"approve"}'
  * adb shell content read --uri content://dev.phoneagent.debug.task/apps
  * ```
  *
- * `prompt` prints the prompt the task waits on ([PromptReport]); `answer` hands the reply of an
- * [AnswerRequest] to `TaskController.answer`, the entry the chat's buttons use, and returns
- * `outcome` ([AnswerOutcome]): the provider judges nothing, a reply the prompt does not fit is the
- * task's to refuse. `apps` prints `AppCatalog.apps` ([AppsReport]), the apps' names adb cannot
- * read.
+ * `prompt` prints the current task and the prompt it waits on ([PromptReport]); `answer` hands
+ * the reply of an [AnswerRequest] to `TaskController.answer`, the entry the chat's buttons use,
+ * once the task it names is the current one (checked in the same step on the main thread), and
+ * returns `outcome` ([AnswerOutcome]): the provider checks only the caller and the request's form,
+ * a reply the prompt does not fit is the task's to refuse. `apps` prints `AppCatalog.apps`
+ * ([AppsReport]), the apps' names adb cannot read.
  *
  * Exported because the shell cannot reach an unexported provider; DUMP in the manifest keeps
  * ordinary apps out of `prompt` and `apps`. `call` is not covered by a provider's permissions, so

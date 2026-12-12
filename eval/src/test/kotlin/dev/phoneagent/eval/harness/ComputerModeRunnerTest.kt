@@ -35,6 +35,7 @@ import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -80,7 +81,7 @@ class ComputerModeRunnerTest {
     ): Pair<RunOutcome, Path> {
         val writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", REDACTION)
         val dir = writer.runDir(task.id, RunMode.A, 1)
-        val standIn = { _: Task -> PromptAnswerer { answered.complete(Unit) } }
+        val standIn = { _: Task -> PromptAnswerer { _, _ -> answered.complete(Unit) } }
         val runner = runner(computer, adb, writer, standIn)
         return runBlocking { runner.run(task, dir) } to dir
     }
@@ -132,7 +133,7 @@ class ComputerModeRunnerTest {
             }
         val lost =
             assertThrows<RunLostException> {
-                runBlocking { runner(computer, offline, writer) { PromptAnswerer {} }.run(task, dir) }
+                runBlocking { runner(computer, offline, writer) { PromptAnswerer { _, _ -> } }.run(task, dir) }
             }
         assertEquals(TaskId(PHONE_TASK), lost.phoneTaskId)
         assertEquals(pcTask, lost.pcTaskId)
@@ -173,7 +174,7 @@ class ComputerModeRunnerTest {
         val task = appsTask("browser").copy(unattended = true)
         val dir = writer.runDir(task.id, RunMode.A, 1)
         val computer = computer(phoneTask = null)
-        val runner = runner(computer, fresh, writer) { PromptAnswerer {} }
+        val runner = runner(computer, fresh, writer) { PromptAnswerer { _, _ -> } }
         runBlocking { runner.run(task, dir) }
         assertEquals("d\n", dir.resolve(MCP_AUDIT).readText())
     }
@@ -197,7 +198,7 @@ class ComputerModeRunnerTest {
         val writer = RunWriter.create(runs, "20261122T010203Z-rewr00", REDACTION)
         val task = appsTask("browser").copy(unattended = true)
         val dir = writer.runDir(task.id, RunMode.A, 1)
-        val runner = runner(computer(), rewritten, writer) { PromptAnswerer {} }
+        val runner = runner(computer(), rewritten, writer) { PromptAnswerer { _, _ -> } }
         runBlocking { runner.run(task, dir) }
         assertEquals(refusal(3, PHONE_TASK) + refusal(5, null) + BROKEN_LINE, dir.resolve(MCP_AUDIT).readText())
     }
@@ -211,7 +212,15 @@ class ComputerModeRunnerTest {
         val task = appsTask("browser").copy(unattended = true)
         val dir = writer.runDir(task.id, RunMode.A, 1)
         val outcome =
-            runBlocking { runner(computer(phoneTask = null), quiet, writer) { PromptAnswerer {} }.run(task, dir) }
+            runBlocking {
+                runner(computer(phoneTask = null), quiet, writer) {
+                    PromptAnswerer {
+                        _,
+                        _,
+                        ->
+                    }
+                }.run(task, dir)
+            }
         assertEquals(null to null, outcome.record.phoneTaskId to outcome.stop)
         assertFalse(dir.resolve(PHONE_SESSION).exists())
         assertEquals(emptyList<TaskId>(), stopped)
@@ -277,6 +286,39 @@ class ComputerModeRunnerTest {
         }
     }
 
+    @Test
+    fun `the run's user answers no prompt before the phone's logs show the run's task, then only that task's`() {
+        val phone = FakeAdb()
+        phone.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), OK)
+        var listed = "old\n"
+        phone.state(line(RunAsLs(AppDir.SESSIONS))) { out(listed) }
+        val owned = mutableListOf<Pair<Boolean, Boolean>>()
+        val mine = CompletableDeferred<Unit>()
+        val computer =
+            ComputerTasks { _, log, _ ->
+                val opened = phoneSession(openedFor(runClient(log.taskId).name))
+                phone.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, opened, ""))
+                withTimeout(WAIT_MS) { while (owned.isEmpty()) delay(POLL_MS) }
+                listed = "old\nnew\n"
+                withTimeout(WAIT_MS) { mine.await() }
+                writeLog(pc.resolve(log.session.value), log.taskId, log { start() })
+                ComputerRunResult(ComputerEnd.Turn(TurnEndReason.COMPLETED), TaskId(PHONE_TASK), report(PHONE_TASK))
+            }
+        val standIn = { _: Task ->
+            PromptAnswerer { _, ours ->
+                owned += ours.owns(TaskId(PHONE_TASK)) to ours.owns(TaskId("another-task"))
+                if (owned.last().first) mine.complete(Unit)
+            }
+        }
+        val writer = RunWriter.create(runs, "20261122T010203Z-owner${runId++}", REDACTION)
+        val task = appsTask("browser")
+        val outcome =
+            runBlocking { runner(computer, phone, writer, standIn).run(task, writer.runDir(task.id, RunMode.A, 1)) }
+        assertEquals(null, outcome.record.harnessInvalid)
+        assertEquals(false to false, owned.first(), "before the phone's logs show the task, none is the run's")
+        assertEquals(true to false, owned.last(), "then only the task opened for the run")
+    }
+
     /** An unattended run on [phone] whose computer task does [computer]. */
     private fun run(
         phone: FakeAdb,
@@ -285,7 +327,7 @@ class ComputerModeRunnerTest {
         val writer = RunWriter.create(runs, "20261122T010203Z-trace${runId++}", REDACTION)
         val task = appsTask("browser").copy(unattended = true)
         val dir = writer.runDir(task.id, RunMode.A, 1)
-        return runBlocking { runner(computer, phone, writer) { PromptAnswerer {} }.run(task, dir) } to dir
+        return runBlocking { runner(computer, phone, writer) { PromptAnswerer { _, _ -> } }.run(task, dir) } to dir
     }
 
     @Test

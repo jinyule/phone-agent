@@ -443,6 +443,17 @@ internal class TaskController(
     ): Boolean = showing.runtime?.answer(id, reply) ?: false
 
     /**
+     * Answers prompt [id] of [task] with [reply], as [answer] does, but only while [task] is the
+     * current task's: prompt ids count anew in each task, so an id alone may name another task's
+     * prompt. `false` when [task] is not the current task, or the prompt no longer takes it.
+     */
+    fun answer(
+        task: TaskId,
+        id: PromptId,
+        reply: UserReply,
+    ): Boolean = showing.runtime?.takeIf { it.id == task }?.answer(id, reply) ?: false
+
+    /**
      * Stops the task's current run for [cause]: [StopCause.USER] by default, [StopCause.SHUTDOWN]
      * when the app's service goes away. Commands sent before it are dropped; a run being opened is
      * stopped once it is open, for the cause of the first stop that came meanwhile (as a run keeps

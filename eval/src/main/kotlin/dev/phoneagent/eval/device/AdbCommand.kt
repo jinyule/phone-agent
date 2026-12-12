@@ -2,6 +2,7 @@ package dev.phoneagent.eval.device
 
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.task.EVAL_FILES_DIR
 import dev.phoneagent.eval.task.HOURS
 import dev.phoneagent.eval.task.MINUTES
@@ -158,11 +159,13 @@ internal data object ContentReadApps : AdbCommand() {
 }
 
 /**
- * `content call` of the debug task provider's `answer`: answers prompt [id] with [reply], and with
- * [text] for [AnswerKind.ANSWER] only (non-blank), as the user would in the chat. The request goes in
+ * `content call` of the debug task provider's `answer`: answers prompt [id] of [task] with [reply],
+ * and with [text] for [AnswerKind.ANSWER] only (non-blank), as the user would in the chat; the
+ * provider takes it only while [task] is the app's current task. The request goes in
  * `--arg` as JSON; it holds no secret. The provider prints `Result: Bundle[{outcome=<outcome>}]`.
  */
 internal data class ContentCallAnswer(
+    val task: TaskId,
     val id: PromptId,
     val reply: AnswerKind,
     val text: String? = null,
@@ -177,6 +180,7 @@ internal data class ContentCallAnswer(
 
     private fun request(): String =
         buildJsonObject {
+            put("task", task.value)
             put("id", id.value)
             put("reply", reply.wire)
             text?.let { put("text", it) }

@@ -23,14 +23,19 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The app's task behind a [DebugTaskProvider]: [tasks] is the process's controller, on the main
- * thread as in the app, and [task] the fake task it runs. The caller's uid is the test's to set.
+ * thread as in the app, and [task] the fake task it runs ([next] instead, once set). The caller's
+ * uid is the test's to set.
  */
 internal class DebugTaskRig {
     val context: Context = ApplicationProvider.getApplicationContext()
     val provider: DebugTaskProvider =
         Robolectric.setupContentProvider(DebugTaskProvider::class.java, DEBUG_TASK_AUTHORITY)
     val task = FakeTask()
-    val tasks = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { _, _ -> task.started }
+
+    /** The task the controller opens next, when not [task]. */
+    var next: FakeTask? = null
+    val tasks =
+        TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { _, _ -> (next ?: task).started }
 
     init {
         Tasks.install(context, tasks)
@@ -44,15 +49,22 @@ internal class DebugTaskRig {
         idle()
     }
 
-    /** Logs [event], which asks prompt [id], and has the run wait on it. */
+    /** Logs [event], which asks prompt [id], and has the run of [on] wait on it. */
     fun waitOn(
+        on: FakeTask,
         event: SessionEvent,
         id: PromptId,
     ) {
-        task.append(event, silently = true)
-        task.run.phase.value = Phase.Waiting(WaitReason.USER, id)
+        on.append(event, silently = true)
+        on.run.phase.value = Phase.Waiting(WaitReason.USER, id)
         idle()
     }
+
+    /** Logs [event], which asks prompt [id], and has the run of [task] wait on it. */
+    fun waitOn(
+        event: SessionEvent,
+        id: PromptId,
+    ) = waitOn(task, event, id)
 
     fun uri(path: String): Uri = Uri.parse("content://$DEBUG_TASK_AUTHORITY/$path")
 

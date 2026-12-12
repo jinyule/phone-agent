@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.HandoffKind
@@ -26,8 +27,9 @@ import kotlinx.serialization.serializer
 
 /**
  * The prompts of the app's task on the phone, through its debug task provider: [pending] reads
- * `prompt`, [answer] calls `answer`, which hands the reply to the app's task controller as the
- * chat's buttons do. adb runs on [io]. What the provider prints is decoded strictly, since the
+ * `prompt` (the current task and the prompt it waits on), [answer] calls `answer` naming both,
+ * which hands the reply to the app's task controller as the chat's buttons do while that task is
+ * still the current one. adb runs on [io]. What the provider prints is decoded strictly, since the
  * harness and the app are built from the same commit; output the harness cannot read, and an
  * answer the provider calls broken (the harness made it), are [AdbException]s.
  */
@@ -37,25 +39,28 @@ internal class PhoneTaskPrompts(
 ) : PhonePrompts {
     override suspend fun pending(): PendingPrompt? {
         val output = withContext(io) { adb.text(ContentReadPrompt) }
-        return when (val shown = decode(serializer<PromptReport>(), output, "prompt").prompt) {
-            null -> null
-            is ShownPrompt.Confirm -> PendingPrompt.Confirm(shown.id, shown.card)
-            is ShownPrompt.Ask -> PendingPrompt.Ask(shown.id, shown.question)
-            is ShownPrompt.Handoff -> PendingPrompt.Handoff(shown.id, shown.handoff, shown.reason)
+        val report = decode(serializer<PromptReport>(), output, "prompt")
+        val shown = report.prompt ?: return null
+        val task = report.task ?: throw AdbException("content read of prompt printed a prompt of no task")
+        return when (shown) {
+            is ShownPrompt.Confirm -> PendingPrompt.Confirm(task, shown.id, shown.card)
+            is ShownPrompt.Ask -> PendingPrompt.Ask(task, shown.id, shown.question)
+            is ShownPrompt.Handoff -> PendingPrompt.Handoff(task, shown.id, shown.handoff, shown.reason)
         }
     }
 
     override suspend fun answer(
+        task: TaskId,
         id: PromptId,
         reply: UserReply,
     ): Boolean {
         val command =
             when (reply) {
-                UserReply.Approve -> ContentCallAnswer(id, AnswerKind.APPROVE)
-                UserReply.Reject -> ContentCallAnswer(id, AnswerKind.REJECT)
-                is UserReply.Answer -> ContentCallAnswer(id, AnswerKind.ANSWER, reply.text)
-                UserReply.Decline -> ContentCallAnswer(id, AnswerKind.DECLINE)
-                UserReply.HandoffDone -> ContentCallAnswer(id, AnswerKind.DONE)
+                UserReply.Approve -> ContentCallAnswer(task, id, AnswerKind.APPROVE)
+                UserReply.Reject -> ContentCallAnswer(task, id, AnswerKind.REJECT)
+                is UserReply.Answer -> ContentCallAnswer(task, id, AnswerKind.ANSWER, reply.text)
+                UserReply.Decline -> ContentCallAnswer(task, id, AnswerKind.DECLINE)
+                UserReply.HandoffDone -> ContentCallAnswer(task, id, AnswerKind.DONE)
             }
         return when (answerOutcome(withContext(io) { adb.text(command) })) {
             AnswerOutcome.ANSWERED -> true
@@ -84,6 +89,7 @@ private fun <T> decode(
 
 @Serializable
 private data class PromptReport(
+    val task: TaskId?,
     val prompt: ShownPrompt?,
 )
 

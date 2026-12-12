@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.ConfirmCard
@@ -28,6 +29,7 @@ class PhoneTaskPromptsTest {
     private val adb = FakeAdb()
     private val prompts = PhoneTaskPrompts(adb)
     private val first = PromptId("prompt-1")
+    private val task = TaskId("task-1")
 
     @Test
     fun `a card, a question, a handoff and none are read as the app prints them`() =
@@ -37,9 +39,9 @@ class PhoneTaskPromptsTest {
             val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.SPEND, "pay", "Shop", amount = price)
             assertEquals(
                 listOf(
-                    PendingPrompt.Confirm(first, card),
-                    PendingPrompt.Ask(first, Question("Which size?", listOf("S", "M"))),
-                    PendingPrompt.Handoff(PromptId("prompt-2"), HandoffKind.LOGIN, "sign in to pay"),
+                    PendingPrompt.Confirm(task, first, card),
+                    PendingPrompt.Ask(task, first, Question("Which size?", listOf("S", "M"))),
+                    PendingPrompt.Handoff(task, PromptId("prompt-2"), HandoffKind.LOGIN, "sign in to pay"),
                     null,
                 ),
                 List(4) { prompts.pending() },
@@ -51,11 +53,11 @@ class PhoneTaskPromptsTest {
         runTest {
             val calls =
                 listOf(
-                    UserReply.Approve to ContentCallAnswer(first, AnswerKind.APPROVE),
-                    UserReply.Reject to ContentCallAnswer(first, AnswerKind.REJECT),
-                    UserReply.Answer("M, please") to ContentCallAnswer(first, AnswerKind.ANSWER, "M, please"),
-                    UserReply.Decline to ContentCallAnswer(first, AnswerKind.DECLINE),
-                    UserReply.HandoffDone to ContentCallAnswer(first, AnswerKind.DONE),
+                    UserReply.Approve to ContentCallAnswer(task, first, AnswerKind.APPROVE),
+                    UserReply.Reject to ContentCallAnswer(task, first, AnswerKind.REJECT),
+                    UserReply.Answer("M, please") to ContentCallAnswer(task, first, AnswerKind.ANSWER, "M, please"),
+                    UserReply.Decline to ContentCallAnswer(task, first, AnswerKind.DECLINE),
+                    UserReply.HandoffDone to ContentCallAnswer(task, first, AnswerKind.DONE),
                 )
             for ((reply, command) in calls) {
                 val outcome = if (reply == UserReply.Reject) "closed" else "answered"
@@ -63,16 +65,26 @@ class PhoneTaskPromptsTest {
             }
             assertEquals(
                 listOf(true, false, true, true, true),
-                calls.map { (reply, _) -> prompts.answer(first, reply) },
+                calls.map { (reply, _) -> prompts.answer(task, first, reply) },
             )
             assertEquals(calls.map { (_, command) -> line(command) }, adb.lines)
         }
 
     @Test
+    fun `a prompt of no task fails, and no task with no prompt is none`() =
+        runTest {
+            val taskless = ASK.replace("\"task-1\"", "null")
+            adb.answer(line(ContentReadPrompt), out(taskless), out("""{"task":null,"prompt":null}"""))
+            val failure = assertThrows<AdbException> { prompts.pending() }
+            assertEquals("content read of prompt printed a prompt of no task", failure.message)
+            assertEquals(null, prompts.pending())
+        }
+
+    @Test
     fun `an answer the phone calls broken fails`() =
         runTest {
-            adb.answer(line(ContentCallAnswer(first, AnswerKind.APPROVE)), "Result: Bundle[{outcome=broken}]\n")
-            val failure = assertThrows<AdbException> { prompts.answer(first, UserReply.Approve) }
+            adb.answer(line(ContentCallAnswer(task, first, AnswerKind.APPROVE)), "Result: Bundle[{outcome=broken}]\n")
+            val failure = assertThrows<AdbException> { prompts.answer(task, first, UserReply.Approve) }
             assertEquals("the phone could not read the answer to prompt-1", failure.message)
         }
 
@@ -84,6 +96,7 @@ class PhoneTaskPromptsTest {
                     CONFIRM.dropLast(SHOWN_CUT),
                     CONFIRM.replace("\"action\":\"pay\"", "\"action\":\"pay\",\"by\":\"model\""),
                     ASK.replace("\"ask\"", "\"tell\""),
+                    ASK.replace("\"task\":\"task-1\",", ""),
                     "",
                 )
             adb.answer(line(ContentReadPrompt), *unreadable.map(::out).toTypedArray())
@@ -108,13 +121,16 @@ class PhoneTaskPromptsTest {
     private companion object {
         /** What the app prints for a card; the app's own test pins the same text. */
         const val CONFIRM =
-            """{"prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1","reason":"SPEND",""" +
-                """"action":"pay","target":"Shop","amount":{"minor":1250,"currency":"CNY"}}}}""" + "\n"
+            """{"task":"task-1","prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1",""" +
+                """"reason":"SPEND","action":"pay","target":"Shop","amount":{"minor":1250,"currency":"CNY"}}}}""" +
+                "\n"
         const val ASK =
-            """{"prompt":{"kind":"ask","id":"prompt-1","question":{"text":"Which size?","options":["S","M"]}}}""" + "\n"
+            """{"task":"task-1","prompt":{"kind":"ask","id":"prompt-1",""" +
+                """"question":{"text":"Which size?","options":["S","M"]}}}""" + "\n"
         const val HANDOFF =
-            """{"prompt":{"kind":"handoff","id":"prompt-2","handoff":"LOGIN","reason":"sign in to pay"}}""" + "\n"
-        const val NONE = """{"prompt":null}""" + "\n"
+            """{"task":"task-1","prompt":{"kind":"handoff","id":"prompt-2",""" +
+                """"handoff":"LOGIN","reason":"sign in to pay"}}""" + "\n"
+        const val NONE = """{"task":"task-1","prompt":null}""" + "\n"
         const val SHOWN_CUT = 10
     }
 }

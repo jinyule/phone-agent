@@ -119,7 +119,7 @@ class LiveCommandTest {
             adb.answer(line(step), ok)
         }
         adb.answer(line(DebugToolServerConfirm(ConfirmMode.WAIT)), ok)
-        adb.answer(line(ContentReadPrompt), """{"prompt":null}""")
+        adb.answer(line(ContentReadPrompt), """{"task":null,"prompt":null}""")
         adb.answer(line(PidofHelper), out("", exit = 1))
     }
 

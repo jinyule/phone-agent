@@ -65,8 +65,8 @@ class DebugTaskOriginsTest {
         computer.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
         rig.idle()
 
-        assertEquals(SHOWN, rig.read("prompt"))
-        assertEquals("answered", rig.answer("""{"id":"prompt-1","reply":"approve"}"""))
+        assertEquals(shown("pc-1"), rig.read("prompt"))
+        assertEquals("answered", rig.answer("""{"task":"pc-1","id":"prompt-1","reply":"approve"}"""))
         assertEquals(listOf(prompt to UserReply.Approve), computer.run.answers)
     }
 
@@ -78,15 +78,17 @@ class DebugTaskOriginsTest {
         assertEquals(TaskOrigin.RUN, rig.tasks.view.value.origin)
         rig.waitOn(ApprovalAsked(prompt, card, EXPIRES), prompt)
 
-        assertEquals(SHOWN, rig.read("prompt"))
-        assertEquals("answered", rig.answer("""{"id":"prompt-1","reply":"reject"}"""))
+        assertEquals(shown("task-1"), rig.read("prompt"))
+        assertEquals("answered", rig.answer("""{"task":"task-1","id":"prompt-1","reply":"reject"}"""))
         assertEquals(listOf(prompt to UserReply.Reject), rig.task.run.answers)
     }
 
     private companion object {
         const val EXPIRES = 100L
-        const val SHOWN =
-            """{"prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1","reason":"SPEND",""" +
-                """"action":"pay"}}}""" + "\n"
+
+        /** What `content read` of the prompt prints while [task] waits on the card. */
+        fun shown(task: String): String =
+            """{"task":"$task","prompt":{"kind":"confirm","id":"prompt-1","card":{"callId":"call-1",""" +
+                """"reason":"SPEND","action":"pay"}}}""" + "\n"
     }
 }

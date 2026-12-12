@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Question
@@ -11,27 +12,35 @@ import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.HandoffReply
 import dev.phoneagent.eval.task.Reply
 import dev.phoneagent.eval.task.Task
-import kotlinx.coroutines.delay
 
-/** A prompt the phone's task waits on, as the phone reports it to the harness. */
+/**
+ * A prompt the phone's task waits on, as the phone reports it to the harness: [task]'s prompt [id].
+ * Prompt ids count anew in each task, so the two together name it.
+ */
 internal sealed interface PendingPrompt {
+    /** The task that waits on it. */
+    val task: TaskId
+
     /** The prompt, as the phone answers it. */
     val id: PromptId
 
     /** A confirmation of [card]. */
     data class Confirm(
+        override val task: TaskId,
         override val id: PromptId,
         val card: ConfirmCard,
     ) : PendingPrompt
 
     /** A question to the user. */
     data class Ask(
+        override val task: TaskId,
         override val id: PromptId,
         val question: Question,
     ) : PendingPrompt
 
     /** A step of [kind] handed to the user, with the [reason] the phone shows. */
     data class Handoff(
+        override val task: TaskId,
         override val id: PromptId,
         val kind: HandoffKind,
         val reason: String,
@@ -43,8 +52,12 @@ internal interface PhonePrompts {
     /** The prompt the phone's current task waits on, `null` when it waits on none. */
     suspend fun pending(): PendingPrompt?
 
-    /** Answers [id] with [reply]; `false` when the prompt no longer takes it. */
+    /**
+     * Answers [task]'s prompt [id] with [reply]; `false` when [task] is no longer the phone's current
+     * task or the prompt no longer takes it.
+     */
     suspend fun answer(
+        task: TaskId,
         id: PromptId,
         reply: UserReply,
     ): Boolean
@@ -81,22 +94,6 @@ internal class StandIn(
                 }
             }
         }
-
-    /**
-     * Answers every prompt [prompts] shows, each once, looking every [pollMs] until cancelled.
-     * Returns only by cancellation; a failure of [prompts] ends it with that failure.
-     */
-    suspend fun serve(
-        prompts: PhonePrompts,
-        pollMs: Long,
-    ): Nothing {
-        val answered = mutableSetOf<PromptId>()
-        while (true) {
-            val prompt = prompts.pending()
-            if (prompt != null && answered.add(prompt.id)) prompts.answer(prompt.id, reply(prompt))
-            delay(pollMs)
-        }
-    }
 }
 
 /** The fixed replies to questions, by id, from the resources `<id>.txt` next to this class. */

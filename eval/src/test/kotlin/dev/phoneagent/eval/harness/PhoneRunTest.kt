@@ -15,7 +15,19 @@ class PhoneRunTest {
     private val tools = FakeTaskTools()
     private val time = TestTimeSource()
     private val answers = mutableListOf<Int>()
-    private val runner = PhoneRun(tools, { answers += tools.calls.size }, WAIT_MS, time)
+
+    /** For each answer, whether the run's task and another one are the run's. */
+    private val owned = mutableListOf<Pair<Boolean, Boolean>>()
+    private val runner =
+        PhoneRun(
+            tools,
+            { _, ours ->
+                answers += tools.calls.size
+                owned += ours.owns(TASK) to ours.owns(TaskId("another-task"))
+            },
+            WAIT_MS,
+            time,
+        )
     private val task = PhoneTask("打开设置", unattended = false, steps = 5, timeout = 2.minutes, requests = 10)
 
     @Test
@@ -29,6 +41,7 @@ class PhoneRunTest {
             assertEquals(PhoneRunResult(null, TASK, report(TaskReport.State.DONE, steps = 3)), result)
             assertEquals(listOf("run 打开设置 false 5", AWAIT, AWAIT, STATUS), tools.calls)
             assertEquals(listOf(2), answers, "answered once, after the wait that found it waiting")
+            assertEquals(listOf(true to false), owned, "only the task task_run gave is the run's")
         }
 
     @Test
