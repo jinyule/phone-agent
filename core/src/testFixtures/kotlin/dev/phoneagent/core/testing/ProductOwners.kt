@@ -1,9 +1,11 @@
 package dev.phoneagent.core.testing
 
 /**
- * The package the product's policy knows the app by on a phone (`ProductConfig.ownPackages`, as
- * the app's `productConfig` gives it). An app test pins `productConfig` to it; core's live import
- * refuses a `live.json` that names others, since a phone's log does not say them.
+ * The package the product's policy knows the app by on a phone running a build of this checkout
+ * (`ProductConfig.ownPackages`, as the app's `productConfig` gives it). An app test pins
+ * `productConfig` to it. A phone's log does not say it, so core's live import refuses a `live.json`
+ * that names others, and a phone's build whose files these come from (this one among them) are not
+ * this checkout's: what it judged with may have been other names.
  */
 val PRODUCT_OWN_PACKAGES: Set<String> = setOf("dev.phoneagent")
 

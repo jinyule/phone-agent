@@ -30,9 +30,10 @@ import kotlin.io.path.writeText
 /**
  * A live import judges the screens nobody judged with `live.json`'s assembly, so it refuses an
  * assembly that is not the one the phone ran with, before the session runs and anything is
- * staged: own packages or own labels that are not the app's (the phone's product always judges
- * with those, and its log does not say them), a tuning that is not the one each `policy/rules` of
- * the log says, or a log with no `policy/rules`. Each of those would import a screen the phone
+ * staged: own packages or own labels that are not the app's as this checkout gives them (the
+ * phone's product always judges with those, and its log does not say them), a phone's build whose
+ * files those come from are not this checkout's, a tuning that is not the one each `policy/rules`
+ * of the log says, or a log with no `policy/rules`. Each of those would import a screen the phone
  * withholds. The refusals are fixed reasons, never the values.
  */
 @Timeout(300)
@@ -71,18 +72,19 @@ class LiveLogAssemblyTest {
     }
 
     /**
-     * [dir] imported as [name] the way record mode does it (load, then record into a work directory
-     * under [temp]): its refusal, [LOADED_NOT_INSTALLED] or [INSTALLED]; and whether anything was
-     * staged for it.
+     * [dir] imported as [name] with what the convention found, [build], the way record mode does it
+     * (load, then record into a work directory under [temp]): its refusal, [LOADED_NOT_INSTALLED]
+     * or [INSTALLED]; and whether anything was staged for it.
      */
     private fun imported(
         dir: Path,
         name: String,
+        build: LiveBuild = SAME_BUILD,
     ): Pair<String, Boolean> {
         val work = temp.resolve("live-work")
         val source =
             try {
-                LiveLogSource.load(dir, name, KEYS, SAME_BUILD, unclassified = emptyList())
+                LiveLogSource.load(dir, name, KEYS, build, unclassified = emptyList())
             } catch (refused: IllegalArgumentException) {
                 // What the cell checks.
                 return refused.message.orEmpty() to work.resolve(name).exists()
@@ -137,6 +139,61 @@ class LiveLogAssemblyTest {
         val got = cells.mapValues { (cell, input) -> imported(input.first, "import-${cells.keys.indexOf(cell)}") }
         assertEquals(cells.mapValues { it.value.second }, got)
         got.values.forEach { (refusal, _) -> assertFalse(MARKER in refusal || "com.example" in refusal, refusal) }
+    }
+
+    @Test
+    fun `the app's names changed since the phone's build are refused before anything is staged`() {
+        // The phone judged with the names of its build; the import would judge with this checkout's.
+        val drifted = authored(recheckOn("recheck-drifted", DRIFTED))
+        val reason = { changed: Int ->
+            "the app's own packages or labels may have changed since live.json's commit (changed files they " +
+                "come from: $changed): the screens nobody judged would be judged with this checkout's, not the phone's"
+        }
+        val phonesLabels = { live: LiveManifest ->
+            live.copy(assembly = live.assembly.copy(ownLabels = PRODUCT_OWN_LABELS - ZH_LABEL + PHONE_LABEL))
+        }
+        val cells =
+            mapOf(
+                "no file they come from changed: this checkout's names do not withhold the phone's page" to
+                    ((pulledFixture(temp, drifted) to SAME_BUILD) to (INSTALLED to true)),
+                "only the Chinese accessibility label changed" to
+                    (
+                        (pulledFixture(temp, drifted) to LiveBuild(PULLED_COMMIT, 0, 1)) to
+                            ("${LiveLogSource.NOT_IMPORTED}: ${reason(1)}" to false)
+                    ),
+                "the label and the constants core's tests take for it changed" to
+                    (
+                        (pulledFixture(temp, drifted) to LiveBuild(PULLED_COMMIT, 0, 2)) to
+                            ("${LiveLogSource.NOT_IMPORTED}: ${reason(2)}" to false)
+                    ),
+                "a file they come from not in the checkout" to
+                    (
+                        (pulledFixture(temp, drifted) to LiveBuild(PULLED_COMMIT, 0, null)) to
+                            (
+                                "${LiveLogSource.NOT_IMPORTED}: the files the app's own packages and labels come " +
+                                    "from are not all in this checkout: the names the phone judged with cannot be " +
+                                    "compared with it" to false
+                            )
+                    ),
+                "live.json naming the phone's labels" to
+                    (
+                        (pulledFixture(temp, drifted, phonesLabels) to LiveBuild(PULLED_COMMIT, 0, 1)) to
+                            (
+                                "${LiveLogSource.NOT_IMPORTED}: $LABELS; ${reason(1)}; " +
+                                    "seq ${kept(drifted, DRIFTED)}: $GATED" to false
+                            )
+                    ),
+            )
+        val got =
+            cells.mapValues { (cell, input) ->
+                val name = "drifted-${cells.keys.indexOf(cell)}"
+                imported(input.first.first, name, input.first.second).also { (refusal, _) ->
+                    val installed = temp.resolve(name).exists()
+                    assertEquals(refusal == INSTALLED, installed, "$cell: installed only when recorded")
+                }
+            }
+        assertEquals(cells.mapValues { it.value.second }, got)
+        got.values.forEach { (refusal, _) -> assertFalse(MARKER in refusal || PHONE_LABEL in refusal, refusal) }
     }
 
     /** The records of observe-tap, whose one `policy/rules` is seq 2, with [events] appended. */
@@ -226,6 +283,20 @@ class LiveLogAssemblyTest {
                     "s14",
                     listOf(
                         el("e1", ElementRole.TEXT, ZH_LABEL, box(300, 40, 700, 80)),
+                        el("e2", ElementRole.TEXT, MARKER),
+                    ),
+                ).copy(pkg = "com.android.settings", activity = "com.android.settings.applications.InstalledAppDetails")
+
+        /** The Chinese accessibility label of a build of the app other than this checkout's, synthetic. */
+        const val PHONE_LABEL = "PhoneAgent 屏幕操控"
+
+        /** The app's page in the system settings, named by [PHONE_LABEL], which that build withholds. */
+        val DRIFTED: ScreenSnapshot =
+            Screens
+                .snapshot(
+                    "s14",
+                    listOf(
+                        el("e1", ElementRole.TEXT, PHONE_LABEL, box(300, 40, 700, 80)),
                         el("e2", ElementRole.TEXT, MARKER),
                     ),
                 ).copy(pkg = "com.android.settings", activity = "com.android.settings.applications.InstalledAppDetails")

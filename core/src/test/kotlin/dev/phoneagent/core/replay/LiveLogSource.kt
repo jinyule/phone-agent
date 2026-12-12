@@ -103,15 +103,16 @@ enum class LiveMode {
  * @property description what the fixture shows, for reviewers: what it brings that the authored
  *   fixtures do not.
  * @property commit the full git commit the phone's APK was built from, a SHA-1 in 40 lowercase hex
- *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`
- *   is the same in it as in this checkout, which the `phoneagent.session-replay` convention finds
- *   with git ([LiveBuild]): the phone's log holds no request, and requests derived by another
- *   build may not be the ones the phone sent. The convention reads it off its own line, as
+ *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`,
+ *   and the files the app's own packages and labels come from, are the same in it as in this
+ *   checkout, which the `phoneagent.session-replay` convention finds with git ([LiveBuild]): the
+ *   phone's log holds no request, and requests derived by another build may not be the ones the
+ *   phone sent; nor does it say the owners. The convention reads it off its own line, as
  *   [encode] writes it: four spaces, `"commit": "<commit>",`.
  * @property capabilities the main model's capabilities; the log's `request/header` names the model.
  * @property assembly product settings of the run that differ from the defaults; its owners are the
- *   app's and its tuning the one the log's `policy/rules` says, or the import refuses
- *   ([LiveAssembly.unbound]).
+ *   app's as this checkout gives them (the phone's build's, as [commit]'s check finds) and its
+ *   tuning the one the log's `policy/rules` says, or the import refuses ([LiveAssembly.unbound]).
  * @property device the device side, `AppCatalog.apps()` included.
  */
 @Serializable
@@ -290,9 +291,10 @@ class LiveLogSource private constructor(
          *   [LiveManifest.encode] writes it, byte for byte;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
-         * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
-         *   this checkout's or was not checked ([LiveBuild.refusal]), an assembly that is not the
-         *   run's ([LiveAssembly.unbound]: owners that are not the app's, a tuning that is not the log's
+         * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main`, or
+         *   files the app's own packages and labels come from, are not this checkout's, or that was
+         *   not checked ([LiveBuild.refusal]), an assembly that is not the run's
+         *   ([LiveAssembly.unbound]: owners that are not the app's, a tuning that is not the log's
          *   `policy/rules`), what replay cannot give again or a fixture may not keep ([refusals]: a
          *   request the log cannot tell was sent, a screen withheld from the model or nobody judged
          *   and withheld when judged with that assembly), a field of [unclassified] (no class in
@@ -413,11 +415,12 @@ class LiveLogSource private constructor(
          * either way). The read is refused whether or not that judgment is what the runtime would
          * decide later in the log: the screen is in the log in full. [NO_GATE] when there is a
          * screen to judge and [assembly] makes no policy; none for a log that does not start with
-         * `task/start` ([read] refuses it). [read] refuses an [assembly] that is not the run's
-         * first ([LiveAssembly.unbound]). Under the current rules a read's judgment depends on the
-         * screen and the assembly only: the level, the task, the call and the approvals in the log
-         * do not change it. Once the judgment of a read takes one of them, this needs cases that
-         * set it.
+         * `task/start` ([read] refuses it). [read] refuses, with these, an [assembly] that is not
+         * the run's ([LiveAssembly.unbound]) and a build whose owners may not be this checkout's
+         * ([LiveBuild]), so a judgment with owners or a tuning other than the phone's never lets a
+         * session through. Under the current rules a read's judgment depends on the screen and
+         * the assembly only: the level, the task, the call and the approvals in the log do not
+         * change it. Once the judgment of a read takes one of them, this needs cases that set it.
          */
         private fun gated(
             records: List<SessionRecord>,

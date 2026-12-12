@@ -106,8 +106,9 @@ class SnapshotModeTest {
         val (commit, changes) =
             System.getProperty(SnapshotMode.LIVE_COMMIT_PROPERTY) to
                 System.getProperty(SnapshotMode.LIVE_CORE_CHANGES_PROPERTY)
+        val owners = System.getProperty(SnapshotMode.LIVE_OWNERS_CHANGES_PROPERTY)
         assertEquals(
-            SnapshotMode.live(SnapshotMode.current(), session, name, commit, changes),
+            SnapshotMode.live(SnapshotMode.current(), session, name, BuildProperties(commit, changes, owners)),
             SnapshotMode.currentLive(),
         )
     }
@@ -118,14 +119,35 @@ class SnapshotModeTest {
         val cells =
             mapOf(
                 "nothing found" to (null to SnapshotMode.live(record, "/pulled", "web-cart")),
-                "the same core" to
-                    (LiveBuild(COMMIT, 0) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "0")),
+                "the same core and owners" to
+                    (
+                        LiveBuild(COMMIT, 0, 0) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, "0", "0"))
+                    ),
                 "three files differ" to
-                    (LiveBuild(COMMIT, 3) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "3")),
+                    (
+                        LiveBuild(COMMIT, 3, 0) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, "3", "0"))
+                    ),
+                "two files the owners come from differ" to
+                    (
+                        LiveBuild(COMMIT, 0, 2) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, "0", "2"))
+                    ),
+                "a file the owners come from not in the checkout" to
+                    (
+                        LiveBuild(COMMIT, 0, null) to
+                            SnapshotMode.live(
+                                record,
+                                "/pulled",
+                                "web-cart",
+                                BuildProperties(COMMIT, "0", SnapshotMode.UNKNOWN_COMMIT),
+                            )
+                    ),
                 "an unknown commit" to
                     (
-                        LiveBuild(COMMIT, null) to
-                            SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, SnapshotMode.UNKNOWN_COMMIT)
+                        LiveBuild(COMMIT, null, null) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, UNKNOWN, UNKNOWN))
                     ),
             )
         assertEquals(cells.mapValues { it.value.first }, cells.mapValues { it.value.second?.build })
@@ -134,18 +156,31 @@ class SnapshotModeTest {
     @Test
     fun `a build half given, without an import or with a count that is not one fails loudly`() {
         val record = SnapshotMode.RECORD
-        val together = "phoneagent.liveCommit and phoneagent.liveCoreChanges go together, got only one"
+        val together =
+            "phoneagent.liveCommit, phoneagent.liveCoreChanges and phoneagent.liveOwnersChanges go together, " +
+                "got only some"
         val count = "phoneagent.liveCoreChanges: expected a whole number or unknown"
+        val ownersCount = "phoneagent.liveOwnersChanges: expected a whole number or unknown"
         val cells =
             listOf(
-                together to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, null) },
-                together to { SnapshotMode.live(record, "/pulled", "web-cart", null, "0") },
-                together to { SnapshotMode.live(record, null, null, COMMIT, null) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, null)) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, "0")) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, null, "0")) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(null, "0", "0")) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(null, null, "0")) },
+                together to { SnapshotMode.live(record, null, null, BuildProperties(COMMIT, null)) },
                 "phoneagent.liveCommit is set without a live import" to
-                    { SnapshotMode.live(record, null, null, COMMIT, "0") },
+                    { SnapshotMode.live(record, null, null, BuildProperties(COMMIT, "0", "0")) },
+                "phoneagent.liveOwnersChanges: expected unknown when phoneagent.liveCoreChanges is" to
+                    { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, UNKNOWN, "0")) },
             ) +
-                listOf("-1", "", "x", "1.5", "Unknown", MARKED).map { changes ->
-                    count to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, changes) }
+                listOf("-1", "", "x", "1.5", "Unknown", MARKED).flatMap { value ->
+                    listOf(
+                        count to
+                            { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, value, "0")) },
+                        ownersCount to
+                            { SnapshotMode.live(record, "/pulled", "web-cart", BuildProperties(COMMIT, "0", value)) },
+                    )
                 }
         val missed =
             cells
@@ -168,6 +203,7 @@ class SnapshotModeTest {
         const val GRADLE_WORKER = "org.gradle.test.worker"
 
         const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
+        const val UNKNOWN = SnapshotMode.UNKNOWN_COMMIT
 
         /** A value of a property, which a refusal does not quote (it may be anything, a key too). */
         const val MARKED = "synthetic_marker_qz"

@@ -20,8 +20,11 @@ import kotlin.io.path.writeText
 /** The commit [pulledFixture] puts in `live.json`: a full commit, of no clone. */
 const val PULLED_COMMIT: String = "0123456789abcdef0123456789abcdef01234567"
 
-/** What the convention finds for [pulledFixture] when `core/src/main` is the same: the build imported. */
-val SAME_BUILD: LiveBuild = LiveBuild(PULLED_COMMIT, 0)
+/**
+ * What the convention finds for [pulledFixture] when `core/src/main` and the files the app's owners
+ * come from are the same: the build imported.
+ */
+val SAME_BUILD: LiveBuild = LiveBuild(PULLED_COMMIT, 0, 0)
 
 /**
  * [fixture] as a session pulled from a phone, in a new directory under [parent], for the live
@@ -71,9 +74,9 @@ fun pulledFixture(
 }
 
 /**
- * [assembly] with the owners the phone's product judges with ([PRODUCT_OWN_PACKAGES],
- * [PRODUCT_OWN_LABELS]), as a phone's `live.json` must name them; an authored scenario may name
- * others.
+ * [assembly] with the owners the phone's product built from this checkout judges with
+ * ([PRODUCT_OWN_PACKAGES], [PRODUCT_OWN_LABELS]), as a phone's `live.json` must name them; an
+ * authored scenario may name others.
  */
 fun onPhone(assembly: Assembly): Assembly =
     assembly.copy(ownPackages = PRODUCT_OWN_PACKAGES, ownLabels = PRODUCT_OWN_LABELS)
