@@ -36,6 +36,9 @@ import kotlin.time.Duration.Companion.seconds
 /** A contact come in at the top of the list on a later read. */
 private const val HEAD = "联系人戊"
 
+/** A line come in above the list on a later read. */
+private const val ABOVE = "新来的一行"
+
 /**
  * A send whose recipient is in a row of a list, on the real port and the production rules, at both
  * details: the list and the row containers a brief read leaves out still bind it. Allowed (in 自主)
@@ -106,12 +109,14 @@ class ListRowBindingTest {
 
     /**
      * A contact list whose rows, plain containers, each hold a name and a 发送 button ([first] in
-     * the first row, [second] in the other); the draft field is below the list. [head], a row with
-     * a name alone come in at the top of the list, if any, the rows below it moved down by one.
+     * the first row, [second] in the other); the draft field is below the list. [above], a line
+     * come in at the top, if any; [head], a row with a name alone come in at the top of the list, if
+     * any, the rows below it moved down by one.
      */
     private fun FakeHost.contacts(
         first: String,
         second: String = "联系人丙",
+        above: String? = null,
         head: String? = null,
     ) {
         val heads = listOfNotNull(head?.let { row(300, 450, text(it, Rect(100, 320, 600, 430))) })
@@ -135,7 +140,8 @@ class ListRowBindingTest {
                     button("发送", Rect(700, 470 + y, 950, 580 + y), viewId = "send"),
                 ),
             )
-        show(text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
+        val top = listOfNotNull(above?.let { text(it, Rect(100, 20, 900, 80)) })
+        show(*top.toTypedArray(), text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
     }
 
     /**
@@ -389,18 +395,22 @@ class ListRowBindingTest {
         }
 
     /**
-     * The contact list read once, then with a row come in at the top of it: the elements carried
-     * over below it have refs other than their positions, and the row, read before them, has a ref
-     * after theirs (a new element gets a number above all handed out before).
+     * The contact list read once, then with a line come in [above] it or a row come in at its
+     * [head]: every element after it has a ref other than its position. Above the list, the line
+     * renumbers the whole window in reading order (a label outside lists changed); at the head, the
+     * rows carried over keep their refs and the row, read before them, has a ref after theirs (a new
+     * element gets a number above all handed out before).
      */
     private suspend fun TestScope.shifted(
         host: FakeHost,
         detail: SnapshotDetail,
+        above: String? = null,
+        head: String? = null,
     ): Pair<AndroidScreen, ScreenSnapshot> {
         val port = mainPort(host)
         host.contacts("联系人甲")
         port.snapshot(SnapshotOptions(detail = detail))
-        host.contacts("联系人甲", head = HEAD)
+        host.contacts("联系人甲", above = above, head = head)
         val read = port.snapshot(SnapshotOptions(detail = detail))
         assertNotEquals("$detail", read.elements.indices.map { "e${it + 1}" }, read.elements.map { it.ref.value })
         return port to read
@@ -410,7 +420,7 @@ class ListRowBindingTest {
     fun theListsGoByTheRefsTheSnapshotShowsAndOnlyItsElements() =
         runTest(timeout = 90.seconds) {
             for (detail in SnapshotDetail.entries) {
-                val (_, read) = shifted(FakeHost(), detail)
+                val (_, read) = shifted(FakeHost(), detail, head = HEAD)
                 val lists = checkNotNull(read.lists)
                 val names = read.elements.associate { it.ref to it.name }
                 assertTrue("$detail", read.elements.map { it.ref }.containsAll(lists.keys))
@@ -433,10 +443,10 @@ class ListRowBindingTest {
                 SnapshotDetail.entries.flatMap { detail ->
                     listOf(true, false).map { changed ->
                         val host = FakeHost()
-                        val (port, planned) = shifted(host, detail)
+                        val (port, planned) = shifted(host, detail, above = ABOVE)
                         val call = tap(planned)
                         val approved = approval(call, planned)
-                        host.contacts(if (changed) "联系人乙" else "联系人甲", head = HEAD)
+                        host.contacts(if (changed) "联系人乙" else "联系人甲", above = ABOVE)
                         val verdict =
                             judged(call, approved.copy(screen = port.snapshot(SnapshotOptions(detail = detail))))
                         when {
