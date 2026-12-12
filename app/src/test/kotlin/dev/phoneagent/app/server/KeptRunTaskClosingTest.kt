@@ -66,6 +66,11 @@ class KeptRunTaskClosingTest {
         /** Whether binding fails, as for a port another app holds. */
         var taken = false
 
+        /** The closing's wake lock. */
+        val awake = RecordedAwake()
+
+        override fun closingAwake(context: Context): KeepAwake = awake
+
         override fun listen(
             server: ToolServer,
             scope: CoroutineScope,
@@ -180,8 +185,11 @@ class KeptRunTaskClosingTest {
             restart()
             runCurrent()
             assertTrue("waiting for its stop", hub.settling.value)
+            assertTrue("held awake meanwhile", parts.awake.held)
+            assertEquals("for the closing's time", SHUTDOWN_MS, parts.awake.holds.last())
             stoppedAsClosed()
             assertFalse(hub.settling.value)
+            assertFalse("let go", parts.awake.held)
             assertEquals(ServerState.Off, hub.state.value)
             serving.cancel()
             runCurrent()
