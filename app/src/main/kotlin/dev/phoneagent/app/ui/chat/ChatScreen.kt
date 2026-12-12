@@ -46,7 +46,8 @@ import dev.phoneagent.core.ports.ConfirmCard
  * (confirmation, question, handoff), what kept the last command from running, and the composer.
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
  * runs or waits; "new task" once the task has no work. A question before a task starts shows
- * above the status; a task on the main display says so at the top. Commands given back
+ * above the status; a task on the main display says so at the top, and so does one that runs
+ * unattended (what needs the user is refused at once there). Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
@@ -65,6 +66,7 @@ internal fun ChatScreen(
     val chat = view.chat
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         view.mainDisplay?.let { MainBanner(it) }
+        if (view.unattended) UnattendedBanner()
         val entries = chat?.entries.orEmpty()
         val continues = view.takesCommands
         val list = rememberLazyListState()

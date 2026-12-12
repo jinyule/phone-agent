@@ -35,6 +35,24 @@ internal fun MainBanner(main: SurfacePlan.Main) {
     }
 }
 
+/**
+ * That the task runs unattended (`TaskView.unattended`): steps that need the user's confirmation
+ * are refused at once, and it asks no questions and hands nothing over.
+ */
+@Composable
+internal fun UnattendedBanner() {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        Text(
+            stringResource(R.string.chat_unattended),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(12.dp),
+        )
+    }
+}
+
 /** The question asked before the task starts, with a button for each answer it offers. */
 @Composable
 internal fun StartPrompt(

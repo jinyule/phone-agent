@@ -157,6 +157,7 @@
     <string name="main_reason_probe_failed">这台手机没有通过后台屏检查。</string>
     <string name="main_reason_create_failed">后台屏没能打开。</string>
     <string name="main_banner">这个任务在主屏上执行，执行期间请不要同时使用手机。</string>
+    <string name="chat_unattended">这个任务无人值守，手机前不会有人回应。需要你确认的操作会被直接拒绝，任务也不会向你提问或把操作交给你。</string>
     <string name="muted_apps">%1$s 可能还在静音，增强服务重新启动时会尝试恢复声音。</string>
     <string name="muted_apps_separator">、</string>
     <string name="mute_unavailable">这台手机不让增强服务给 App 静音，后台屏上的 App 可能会有声音。</string>

@@ -159,6 +159,7 @@
     <string name="main_reason_probe_failed">This phone did not pass the background screen check.</string>
     <string name="main_reason_create_failed">The background screen could not be opened.</string>
     <string name="main_banner">This task runs on the main screen. Do not use the phone while it works.</string>
+    <string name="chat_unattended">This task runs unattended: no one is expected at the phone. Steps that need your confirmation are refused at once, and it cannot ask you questions or hand steps over to you.</string>
     <string name="muted_apps">%1$s may still be muted. The enhanced service tries to turn their sound back on when it starts again.</string>
     <string name="muted_apps_separator">", "</string>
     <string name="mute_unavailable">This phone does not let the enhanced service mute apps, so apps on the background screen can be heard.</string>
