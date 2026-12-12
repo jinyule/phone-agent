@@ -71,12 +71,14 @@ internal class TaskDevice(
             analyzer: SnapshotAnalyzer,
             tuning: PolicyTuning,
             leases: SurfaceLeases = SurfaceLeases.PROCESS,
-        ): TaskDevice =
-            TaskDevice(
-                LeasedScreen(screenPort(context, plan, task, analyzer, tuning), leases),
-                surfaces = (plan as? SurfacePlan.Agent)?.surfaces,
+        ): TaskDevice {
+            val surfaces = (plan as? SurfacePlan.Agent)?.surfaces
+            return TaskDevice(
+                LeasedScreen(screenPort(context, plan, task, analyzer, tuning), leases, surfaces?.taskLease(task)),
+                surfaces = surfaces,
                 apps = AndroidAppCatalog(context),
             )
+        }
     }
 }
 

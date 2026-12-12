@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.surface
 
 import android.util.Log
 import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.TaskLeases
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.app.helper.isSameHelper
@@ -94,7 +95,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class HelperSurfaces(
     private val source: HelperSource,
     private val device: SurfaceDevice,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     val config: SurfaceConfig = SurfaceConfig(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : SurfaceManager {
@@ -167,6 +168,10 @@ internal class HelperSurfaces(
             if (state == MuteState.UNMUTED) releaseMutes.unmuted(helper, packageName)
         }
     private val moves = TaskMoves(io, config)
+    private val taskLeases = TaskLeases()
+
+    /** Shared by a task's screen ports and both directions of its handoff. */
+    fun taskLease(task: TaskId): TaskLeases.Lease = taskLeases.forTask(task)
 
     /** Display ownership and handoff reservations. Handoff IPC runs outside this lock. */
     private val mutex = Mutex()
@@ -336,6 +341,13 @@ internal class HelperSurfaces(
         kind: HandoffKind,
     ): HandoffTicket {
         currentCoroutineContext().ensureActive()
+        return taskLease(task).use { handOut(task, kind) }
+    }
+
+    private suspend fun handOut(
+        task: TaskId,
+        kind: HandoffKind,
+    ): HandoffTicket {
         val display = reserveHandOut(task)
         try {
             // Main-display activity from the handoff onwards does not belong to the last action.
@@ -373,7 +385,8 @@ internal class HelperSurfaces(
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
-        val (display, token) = reserveTakeBack(ticket)
+        val lease = taskLease(ticket.task)
+        val (display, token) = reserveTakeBack(ticket, lease)
         try {
             moves.bringBack(display, token) { connected(display) }
             if (!connected(display) || display.releasing) throw takeBackLost()
@@ -381,21 +394,61 @@ internal class HelperSurfaces(
         } catch (unmoved: ScreenUnavailableException) {
             throw if (connected(display)) unmoved else takeBackLost(unmoved)
         } finally {
-            finishMove(ticket.task, display, closeHandoff = true)
+            closeHandoff(ticket.task, display, lease)
         }
     }
 
-    private suspend fun reserveTakeBack(ticket: HandoffTicket): Pair<HeldDisplay, Int> =
+    private suspend fun reserveTakeBack(
+        ticket: HandoffTicket,
+        lease: TaskLeases.Lease,
+    ): Pair<HeldDisplay, Int> =
         mutex.withLock {
-            val display = held.live(ticket.task, source)
-            val token = ticket.token.toIntOrNull()
-            if (token == null || token != display.handed || ticket.from != display.ref) {
-                throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
-            }
+            val (display, token) = openHandoff(ticket)
             if (moving != null) throw IOException("the app is already being moved; its place is unknown")
             moving = display
+            if (!lease.take { closeWhenFree(ticket.task, display, token, lease) }) {
+                throw ScreenUnavailableException("the task's screen is in use by another call")
+            }
             display to token
         }
+
+    /** Validates the open handoff under [mutex]. */
+    private fun openHandoff(ticket: HandoffTicket): Pair<HeldDisplay, Int> {
+        val display = held.live(ticket.task, source)
+        val token = ticket.token.toIntOrNull()
+        if (token == null || token != display.handed || ticket.from != display.ref) {
+            throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
+        }
+        return display to token
+    }
+
+    /** A busy take-back leaves the app with the user. The runtime consumes the ticket even on refusal. */
+    private fun closeWhenFree(
+        task: TaskId,
+        display: HeldDisplay,
+        token: Int,
+        lease: TaskLeases.Lease,
+    ) {
+        scope.launch(io) {
+            try {
+                if (connected(display)) display.kept(token)
+            } finally {
+                closeHandoff(task, display, lease)
+            }
+        }
+    }
+
+    private suspend fun closeHandoff(
+        task: TaskId,
+        display: HeldDisplay,
+        lease: TaskLeases.Lease,
+    ) {
+        try {
+            finishMove(task, display, closeHandoff = true)
+        } finally {
+            lease.give()
+        }
+    }
 
     private fun connected(display: HeldDisplay): Boolean =
         !display.gone && display.helper.isSameHelper(source.current())
