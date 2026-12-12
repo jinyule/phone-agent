@@ -88,6 +88,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  *
+ * [scope] has to live as long as the process: the close of a take-back refused while a screen
+ * call held the task lease runs on it ([closeWhenFree]). Once it is cancelled that close no longer
+ * runs, and the handoff stays open, the task lease held and the handoff's place taken.
+ *
  * [unprobedDisplay] makes a display without the probe, for the debug diagnosis of what the probe
  * checks; it is held, counted and given back like any other.
  */
@@ -436,7 +440,11 @@ internal class HelperSurfaces(
 
     private fun alreadyMoving() = IOException("the app is already being moved; its place is unknown")
 
-    /** A busy take-back leaves the app with the user. The runtime consumes the ticket even on refusal. */
+    /**
+     * A busy take-back leaves the app with the user. The runtime consumes the ticket even on refusal.
+     * Runs on [scope] once the screen call gives the task lease up; with [scope] cancelled it does
+     * not run, and the handoff, the task lease and the handoff's place stay taken.
+     */
     private fun closeWhenFree(
         task: TaskId,
         display: HeldDisplay,
@@ -544,7 +552,11 @@ internal class HelperSurfaces(
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
     fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { it.acceptsCalls }
 
-    /** The tasks holding a display not released and not gone; the debug self-checks keep off them. */
+    /**
+     * The tasks holding a display not released and not gone; the debug self-checks keep off them. A
+     * display whose release waits for a handoff move is not among them, though it still counts
+     * toward [SurfaceConfig.maxDisplays].
+     */
     val holders: Set<TaskId> get() = held.filterValues { it.acceptsCalls }.keys
 
     /** Follows one change; a failure other than cancellation is PROBE_FAILED naming its class. */
