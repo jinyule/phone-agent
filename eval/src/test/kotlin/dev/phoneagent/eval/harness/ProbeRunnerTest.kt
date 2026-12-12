@@ -7,11 +7,13 @@ import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.eval.device.appsTask
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.mcp.JvmPhone
+import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.Task
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import okio.Buffer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -37,6 +39,11 @@ class ProbeRunnerTest {
     @AfterEach
     fun close() = phone.close()
 
+    private fun writer(runId: String): Pair<RunWriter, Path> {
+        val writer = RunWriter.create(runs, runId, Redaction(listOf(JvmPhone.TOKEN)))
+        return writer to writer.runDir("t", RunMode.A, 1)
+    }
+
     private fun probe(
         task: Task,
         stop: PhoneTaskStop =
@@ -44,9 +51,9 @@ class ProbeRunnerTest {
                 time += 4.milliseconds
                 report(id).also { stopped += id.value }
             },
+        runId: String = "20261123T010203Z-abc123",
     ): Pair<RunOutcome, List<ProbeCall>> {
-        val writer = RunWriter.create(runs, "20261123T010203Z-abc123", Redaction(listOf(JvmPhone.TOKEN)))
-        val dir = writer.runDir(task.id, RunMode.A, 1)
+        val (writer, dir) = writer(runId)
         val runner = ProbeRunner(phone.client(), stop, writer, TEST_DEVICE, WEB_PORT, time)
         val outcome =
             runBlocking {
@@ -92,12 +99,52 @@ class ProbeRunnerTest {
     }
 
     @Test
-    fun `a call the phone refuses is kept as it came, and the probe goes on`() {
+    fun `a call the phone refuses is kept as it came, the probe goes on, and then fails, the task stopped`() {
         phone.screen.unavailable = "the screen is off"
-        val (_, calls) = probe(appsTask("clock"))
+        val (outcome, calls) = probe(appsTask("clock"))
         assertEquals(3, calls.size)
-        assertEquals(listOf(true, true), calls.drop(1).map { it.isError })
+        assertEquals(listOf(false, true, true), calls.map { it.isError })
         assertTrue(calls.drop(1).all { it.status != "OK" }, calls.toString())
+        val refused = calls[1].texts.joinToString(" ")
+        assertEquals("t: the probe failed: phone_observe answered an error: $refused", outcome.stop)
+        assertEquals(listOf("pc-1"), stopped)
+        assertEquals(TaskId("pc-1"), outcome.record.phoneTaskId)
+    }
+
+    @Test
+    fun `the phone's task is stopped when an exchange fails after it opened`() {
+        var observed = 0
+        val failing =
+            JvmPhone.HTTP
+                .newBuilder()
+                .addInterceptor { chain ->
+                    val body = Buffer().also { chain.request().body?.writeTo(it) }.readUtf8()
+                    if ("phone_observe" in body && ++observed == 1) throw IOException("the link dropped")
+                    chain.proceed(chain.request())
+                }.build()
+        val (writer, dir) = writer("20261123T010203Z-abc125")
+        val client = phone.client(http = failing)
+        val stop = PhoneTaskStop { id -> report(id).also { stopped += id.value } }
+        val runner = ProbeRunner(client, stop, writer, TEST_DEVICE, WEB_PORT, time)
+        val thrown = assertThrows<IOException> { runBlocking { runner.run(appsTask("clock"), dir) } }
+        assertEquals("the link dropped", thrown.message)
+        assertEquals(listOf("pc-1"), stopped)
+        assertEquals(listOf("phone_launch"), calls(dir).map { it.tool })
+    }
+
+    @Test
+    fun `a stop that fails is logged and stops the batch, after the probe's own failure or alone`() {
+        val failing = PhoneTaskStop { throw McpException("the phone did not answer") }
+        val left = "the phone's task pc-1 could not be stopped: the phone did not answer"
+        val (outcome, _) = probe(appsTask("clock"), failing)
+        assertEquals("t: $left", outcome.stop)
+        assertEquals("$left\n", runs.resolve("20261123T010203Z-abc123").resolve(HARNESS_LOG).readText())
+        phone.screen.unavailable = "the screen is off"
+        val (refused, calls) = probe(appsTask("clock"), failing, "20261123T010203Z-abc126")
+        val error = calls[1].texts.joinToString(" ")
+        val task = checkNotNull(refused.record.phoneTaskId).value
+        val leftToo = "the phone's task $task could not be stopped: the phone did not answer"
+        assertEquals("t: the probe failed: phone_observe answered an error: $error; $leftToo", refused.stop)
     }
 
     @Test

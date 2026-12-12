@@ -4,6 +4,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.CallToolResult
 import dev.phoneagent.core.protocol.ContentBlock
 import dev.phoneagent.core.tool.ToolCall
+import dev.phoneagent.eval.device.oneLine
 import dev.phoneagent.eval.mcp.McpClient
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.Task
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.time.TimeSource
 
@@ -23,7 +25,10 @@ import kotlin.time.TimeSource
  * `phone_launch` of the task's first page of the fake server (on [webPort]), or else of its first
  * app's package in [profile], then `phone_observe`, brief and full. What each call returned, the
  * screen a model would see, goes into the run's directory ([RunWriter.probe]), even when a later
- * call fails. The phone's task the calls ran in is stopped after them ([phone]).
+ * call fails. The phone's task the calls ran in is stopped after them ([phone]), however they ended;
+ * a stop that fails is logged, and stops the batch, the phone's task perhaps still running. Each
+ * call is needed: one the phone answers with an error is kept, the calls after it go on, and the
+ * probe of the task then fails, which stops the batch.
  */
 internal class ProbeRunner(
     private val client: McpClient,
@@ -42,20 +47,50 @@ internal class ProbeRunner(
             task.pages(webPort).firstOrNull()?.let { mapOf("link" to it) }
                 ?: mapOf("app" to profile.packageOf(task.apps.first()))
         val calls = mutableListOf<ProbeCall>()
+        var unstopped: String? = null
         try {
-            for ((tool, arguments) in listOf(LAUNCH to launch, OBSERVE to BRIEF, OBSERVE to FULL)) {
-                val given = arguments.mapValues { JsonPrimitive(it.value) } + (ToolCall.REASON to JsonPrimitive(REASON))
-                calls += ProbeCall.of(tool, arguments, client.call(tool, JsonObject(given)))
+            try {
+                for ((tool, arguments) in listOf(LAUNCH to launch, OBSERVE to BRIEF, OBSERVE to FULL)) {
+                    val reason = ToolCall.REASON to JsonPrimitive(REASON)
+                    val given = arguments.mapValues { JsonPrimitive(it.value) } + reason
+                    calls += ProbeCall.of(tool, arguments, client.call(tool, JsonObject(given)))
+                }
+            } finally {
+                writer.probe(dir, calls)
             }
         } finally {
-            writer.probe(dir, calls)
+            unstopped = phoneTask(calls)?.let { problemStopping(it) }
         }
-        val phoneTask = calls.firstNotNullOfOrNull { it.phoneTask }?.let(::TaskId)
-        phoneTask?.let { phone.stop(it) }
+        val failed =
+            calls.firstOrNull { it.isError }?.let {
+                "${it.tool} answered an error: ${it.texts.joinToString(
+                    " ",
+                )}"
+            }
+        val stop = listOfNotNull(failed?.let { "the probe failed: $it" }, unstopped).joinToString("; ")
         val wallMs = started.elapsedNow().inWholeMilliseconds
-        return RunOutcome(RunRecord(wallMs, null, phoneTask, null, null), null)
+        return RunOutcome(
+            RunRecord(wallMs, null, phoneTask(calls), null, null),
+            stop.takeIf { it.isNotEmpty() }?.let { oneLine("${task.id}: $it") },
+        )
+    }
+
+    /** Stops [phoneTask]; why it could not, logged, or `null` once it is stopped. */
+    private suspend fun problemStopping(phoneTask: TaskId): String? {
+        try {
+            phone.stop(phoneTask)
+        } catch (failure: IOException) {
+            // The phone's task may still run, which the next run's slot check would find.
+            val problem = oneLine("the phone's task ${phoneTask.value} could not be stopped: ${failure.message}")
+            writer.log(problem)
+            return problem
+        }
+        return null
     }
 }
+
+/** The phone's task [calls] ran in: the first one a call names. */
+private fun phoneTask(calls: List<ProbeCall>): TaskId? = calls.firstNotNullOfOrNull { it.phoneTask }?.let(::TaskId)
 
 /**
  * One tool call of the probe: the [tool], its [arguments] but the reason, and what the phone

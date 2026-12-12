@@ -144,8 +144,11 @@ internal class JvmPhone(
     /** Where the server listens. */
     val endpoint: HttpUrl = "http://127.0.0.1:$port/mcp".toHttpUrl()
 
-    /** A client of this phone with [token]. */
-    fun client(token: Secret = TOKEN): McpClient = McpClient(endpoint, token, HTTP, Dispatchers.IO)
+    /** A client of this phone with [token], over [http]. */
+    fun client(
+        token: Secret = TOKEN,
+        http: OkHttpClient = HTTP,
+    ): McpClient = McpClient(endpoint, token, http, Dispatchers.IO)
 
     /** Task [n]'s log as persisted (from 1). */
     fun events(n: Int = 1): List<SessionEvent> =
