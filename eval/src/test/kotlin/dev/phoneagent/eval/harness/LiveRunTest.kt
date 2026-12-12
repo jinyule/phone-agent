@@ -167,6 +167,14 @@ internal class LiveRunTest : LiveRunBench() {
     }
 
     @Test
+    fun `an installed APK whose path is not of an installed APK's shape is a device that fails its check`() {
+        ready(runs = 0, line(OwnApkPath) to listOf("package:/data/app/~~a1b2==/dev.phoneagent-c3 d4==/base.apk\n"))
+        val end = assertDoesNotThrow<LiveEnd> { run(BOTH) }
+        val stop = "the device could not be checked: pm path printed a path that is not an installed APK's"
+        assertEquals(LiveEnd(BatchEnd(emptyList(), BOTH, stop), emptyList(), null), end)
+    }
+
+    @Test
     fun `a batch with no mode B run leaves the phone's model alone`() {
         ready(runs = 1)
         val end = run(BOTH.take(1))

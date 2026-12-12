@@ -71,6 +71,10 @@ class BatchDeviceTest {
                 "package:$INSTALLED\npackage:/data/app/~~x==/dev.phoneagent-y==/split_a.apk\n" to
                     "pm path printed 2 lines for this app, not one",
                 "$INSTALLED\n" to "pm path printed a line that names no APK",
+                "package:/data/app/~~a1b2==/dev.phoneagent-c3 d4==/base.apk\n" to
+                    "pm path printed a path that is not an installed APK's",
+                "package:/data/app/../local/tmp/base.apk\n" to "pm path printed a path that is not an installed APK's",
+                "package:/sdcard/base.apk\n" to "pm path printed a path that is not an installed APK's",
             )
         for ((printed, problem) in outputs) {
             val fake = FakeAdb()

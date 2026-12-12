@@ -497,14 +497,18 @@ internal data class Sha256Sum(
     val path: String,
 ) : AdbCommand() {
     init {
-        val segments = path.split('/').drop(1)
-        require(INSTALLED_APK.matches(path) && segments.none { it.isEmpty() || it == "." || it == ".." }) {
-            "'$path' is not an installed APK"
-        }
+        require(isInstalledApk(path)) { "'$path' is not an installed APK" }
     }
 
     override val args: List<String> = shell("sha256sum", path)
 }
+
+/**
+ * Whether [path] is one `pm path` prints for an installed APK: an `.apk` under `/data/app/` of the
+ * characters such paths hold, with no empty, `.` or `..` segment ([Sha256Sum] takes no other).
+ */
+internal fun isInstalledApk(path: String): Boolean =
+    INSTALLED_APK.matches(path) && path.split('/').drop(1).none { it.isEmpty() || it == "." || it == ".." }
 
 /** `pidof` of this app's helper process (`<package>:helper`): exit 0 with its pid while one runs, 1 when none does. */
 internal data object PidofHelper : AdbCommand() {

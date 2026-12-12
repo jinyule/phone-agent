@@ -16,14 +16,16 @@ internal fun installedPackages(output: String): Set<String> =
         }
 
 /**
- * The one APK `pm path` printed for this app, as a `package:<path>` line; none, more than one (a split
- * install, which the harness never makes), or any other line is an [AdbException].
+ * The one APK `pm path` printed for this app, as a `package:<path>` line whose path is an installed
+ * APK's ([isInstalledApk]); none, more than one (a split install, which the harness never makes), a
+ * path of another shape, or any other line is an [AdbException].
  */
 internal fun installedApk(output: String): String {
     val lines = withoutNewline(output).lines().filter { it.isNotEmpty() }
     val line = lines.singleOrNull() ?: unreadable("pm path printed ${lines.size} lines for this app, not one")
     if (!line.startsWith(PACKAGE_LINE)) unreadable("pm path printed a line that names no APK")
-    return line.removePrefix(PACKAGE_LINE)
+    return line.removePrefix(PACKAGE_LINE).takeIf(::isInstalledApk)
+        ?: unreadable("pm path printed a path that is not an installed APK's")
 }
 
 /**
