@@ -85,7 +85,7 @@ phone-agent/
 | L3 提示词金样 | 系统提示词、工具 schema、反馈文字的全文，与 L2 的边车文件共用 | 本地 + PR | P0 |
 | L4 Android 单测 | Robolectric 测适配层（树转快照、格式化、PolicyEngine 与 Android 类型的接缝） | PR | P0 |
 | L5 端口契约 | ScreenPort 和 IPrivilegedCore 的同一套用例在模拟器上跑 | 主干 | P1 |
-| L6 真实 API | `@EnabledIfEnvironmentVariable("PA_E2E_KEY")`：无 key 时跳过，**但 CI 在 secret 为空时判红** | 主干 + 每日 | P1 |
+| L6 真实 API | `e2e.yml` 分别运行 OpenAI 兼容 API 和 Anthropic Messages 的 `core` 端到端用例。缺 API key secret、端点或模型变量时，跳过对应套件并在运行摘要说明原因 | 目前仅手动触发（`workflow_dispatch`）。配置 secret 后再加主干、每日触发和缺 secret 时的失败检查 | P1 |
 | L7 真机评测 | 任务 YAML，分调优池和保留池；在自建 runner 上接 USB 真机 | 每日 + 发版前 | P1 |
 | L8 UI 截图 | Roborazzi | PR | P2 |
 | L9 性能 | kotlinx-benchmark 测 core 的格式化和压缩；Macrobenchmark 测冷启动 | 主干 | P2 |
