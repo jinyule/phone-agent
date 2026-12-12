@@ -96,6 +96,20 @@ internal fun problemText(problem: TaskProblem): Int =
     }
 
 /**
+ * The problems the chat shows of [view], oldest first: its problem, after the loss of the task's
+ * agent display when another problem came since ([TaskView.displayLost]). The loss's says that the
+ * next message starts a new task, which holds whatever problem comes after it.
+ */
+internal fun shownProblems(view: TaskView): List<TaskProblem> {
+    val problem = view.problem ?: return emptyList()
+    return if (view.displayLost && problem != TaskProblem.DISPLAY_LOST) {
+        listOf(TaskProblem.DISPLAY_LOST, problem)
+    } else {
+        listOf(problem)
+    }
+}
+
+/**
  * What the chat's status row says while the task is [status], `null` for nothing. A wait is told
  * in the words of the task's notification (`TaskService.textOf`).
  */

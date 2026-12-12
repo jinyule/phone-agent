@@ -51,10 +51,10 @@ import dev.phoneagent.core.ports.ConfirmCard
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
- * its model failures do not say to send a message to continue: for a task the computer opened the
- * composer's hint says that a command starts a new task; once the task's agent display is lost the
- * problem of the loss says so, also after another problem is shown or while the next message is on
- * its way.
+ * its model failures do not say to send a message to continue, also while the next message is on
+ * its way: for a task the computer opened the composer's hint says that a command starts a new
+ * task; once the task's agent display is lost the problem of the loss says so, and stays shown above
+ * another problem shown after it ([shownProblems]) until the next message is sent.
  */
 @Composable
 internal fun ChatScreen(
@@ -83,7 +83,7 @@ internal fun ChatScreen(
         }
         view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
-        view.problem?.let { Problem(it, onModels) }
+        shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
     }
