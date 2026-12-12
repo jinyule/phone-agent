@@ -27,6 +27,23 @@ class SummaryEdgeTest {
         )
 
     @Test
+    fun `a batch whose mode B task lost the phone before its requests were counted does not bound them`() {
+        val markdown =
+            SummaryMarkdown.render(
+                Summary(manifest.copy(requests = 7, requestsUncounted = true), emptyList()),
+            )
+        val uncounted =
+            "- gateway requests: 7 counted, and an unknown number more: " +
+                "a mode B task lost the phone before all it sent was counted\n"
+        assertTrue(uncounted in markdown, markdown)
+        val json =
+            Json.parseToJsonElement(
+                SummaryJson.encode(Summary(manifest.copy(requestsUncounted = true), emptyList())),
+            )
+        assertEquals("true", "${json.jsonObject.getValue("manifest").jsonObject["requestsUncounted"]}")
+    }
+
+    @Test
     fun `a batch the harness could not judge has empty cells and no failures`() {
         val markdown =
             SummaryMarkdown.render(

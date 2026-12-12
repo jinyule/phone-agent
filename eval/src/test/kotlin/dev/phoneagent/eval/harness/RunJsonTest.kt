@@ -55,6 +55,14 @@ class RunJsonTest {
     }
 
     @Test
+    fun aManifestWhoseRequestsAreNotAllCountedSaysSoAndIsReadBack() {
+        val manifest = MANIFEST_SAMPLE.copy(requests = 3, requestsUncounted = true)
+        val text = RunJson.manifest(manifest)
+        assertTrue(text.endsWith("    \"requests\": 3,\n    \"requestsUncounted\": true\n}\n"), text)
+        assertEquals(manifest, RunJson.manifestOf(file, text))
+    }
+
+    @Test
     fun aManifestWithAFieldTheHarnessDoesNotWriteIsRefused() {
         val text = RunJson.manifest(MANIFEST_SAMPLE).replace("\"requests\": 0", "\"requests\": 0, \"key\": \"x\"")
         val failure = assertThrows<HarnessException> { RunJson.manifestOf(file, text) }

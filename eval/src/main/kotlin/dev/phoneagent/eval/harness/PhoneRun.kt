@@ -87,17 +87,26 @@ internal class PhoneRun(
         require(waitMs in TASK_WAIT_MS) { "the phone waits $TASK_WAIT_MS ms, not $waitMs" }
     }
 
-    /** Runs [task] on the phone. */
-    suspend fun run(task: PhoneTask): PhoneRunResult {
-        val started = tools.run(task.prompt, task.unattended, task.steps)
+    /**
+     * Runs [task] on the phone; [seen] keeps the most requests any report of it gave (start, wait,
+     * cancel, status), also when the run throws.
+     */
+    suspend fun run(
+        task: PhoneTask,
+        seen: SeenRequests = SeenRequests(),
+    ): PhoneRunResult {
+        val started = seen.of(tools.run(task.prompt, task.unattended, task.steps))
         val id = started.taskId
-        return keepingTasks(id, null, onLost = { lost -> cancelAfter(id, lost) }) { followed(task, started) }
+        return keepingTasks(id, null, onLost = { lost -> cancelAfter(id, lost, seen) }) {
+            followed(task, started, seen)
+        }
     }
 
     /** Follows the task [started] reports on until it no longer runs. */
     private suspend fun followed(
         task: PhoneTask,
         started: TaskReport,
+        seen: SeenRequests,
     ): PhoneRunResult {
         val id = started.taskId
         val clock = time.markNow()
@@ -107,25 +116,26 @@ internal class PhoneRun(
         while (!report.ended) {
             stop = over(task, report, clock.elapsedNow())
             if (stop != null) {
-                tools.cancel(id)
+                seen.of(tools.cancel(id))
                 break
             }
             if (report.state == TaskReport.State.WAITING_FOR_USER && !task.unattended) {
                 user.answer(answered) { it == id }
             }
             val left = (task.timeout - clock.elapsedNow()).inWholeMilliseconds
-            report = tools.await(id, left.coerceIn(TASK_WAIT_MS.first, waitMs))
+            report = seen.of(tools.await(id, left.coerceIn(TASK_WAIT_MS.first, waitMs)))
         }
-        return PhoneRunResult(stop, id, tools.status(id))
+        return PhoneRunResult(stop, id, seen.of(tools.status(id)))
     }
 
     /** Cancels [id] once [lost] stopped following it, as far as the phone still answers; a failure joins [lost]. */
     private suspend fun cancelAfter(
         id: TaskId,
         lost: Exception,
+        seen: SeenRequests,
     ) {
         try {
-            tools.cancel(id)
+            seen.of(tools.cancel(id))
         } catch (failed: IOException) {
             // The tool server is gone too: the batch stops and the teardown turns it off.
             lost.addSuppressed(failed)
@@ -148,6 +158,19 @@ internal class PhoneRun(
             elapsed >= task.timeout -> HarnessStop.WALL_CLOCK
             else -> null
         }
+}
+
+/** The most model requests the reports of one phone task said it had sent, 0 before any. */
+internal class SeenRequests {
+    /** The most requests a report gave so far. */
+    var most: Int = 0
+        private set
+
+    /** [report], once its requests are counted. */
+    fun of(report: TaskReport): TaskReport {
+        most = maxOf(most, report.requests)
+        return report
+    }
 }
 
 /**

@@ -213,6 +213,7 @@ internal class LiveCommand(
             protocol = config?.protocol?.name,
             params = params,
             requests = gateway?.budget?.spent ?: 0,
+            requestsUncounted = gateway?.budget?.isUncounted ?: false,
         )
     }
 }

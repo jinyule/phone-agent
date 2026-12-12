@@ -10,7 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * The model requests a batch may send, [limit] in all (`-Peval.maxRequests`, which has no
  * default). Mode A takes one before each request ([BudgetedModel]); mode B counts what the phone
- * reports it sent, after the fact ([spend]), and gives a task at most what is [left].
+ * reports it sent, after the fact ([spend]), and gives a task at most what is [left]. Then [spent] is
+ * at least what was sent, unless a mode B task lost the phone before all it sent was counted
+ * ([uncounted]).
  */
 internal class RequestBudget(
     val limit: Int,
@@ -20,6 +22,12 @@ internal class RequestBudget(
     }
 
     private val used = AtomicInteger()
+
+    @Volatile
+    private var lost = false
+
+    /** Whether a mode B task may have sent more than [spent] counts of it: the phone was lost first. */
+    val isUncounted: Boolean get() = lost
 
     /** The requests sent or spent so far; may pass [limit] by what mode B's last task overran. */
     val spent: Int get() = used.get()
@@ -34,6 +42,12 @@ internal class RequestBudget(
     fun spend(requests: Int) {
         require(requests >= 0) { "requests are not negative: $requests" }
         used.addAndGet(requests)
+    }
+
+    /** Counts the [requests] a task's reports said it sent before the phone was lost; it may have sent more. */
+    fun uncounted(requests: Int) {
+        spend(requests)
+        lost = true
     }
 }
 

@@ -12,7 +12,8 @@
             "eval.modes": "A,B",
             "eval.repeat": "2"
         },
-        "requests": 123
+        "requests": 123,
+        "requestsUncounted": false
     },
     "runs": [
         {

@@ -58,6 +58,7 @@ internal object SummaryJson {
             put("protocol", manifest.protocol)
             putJsonObject("params") { manifest.params.toSortedMap().forEach { (key, value) -> put(key, value) } }
             put("requests", manifest.requests)
+            put("requestsUncounted", manifest.requestsUncounted)
         }
 
     private fun run(run: RunResult): JsonObject =

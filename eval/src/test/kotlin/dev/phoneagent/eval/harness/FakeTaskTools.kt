@@ -13,6 +13,7 @@ import dev.phoneagent.eval.mcp.TaskTools
 internal class FakeTaskTools : TaskTools {
     private val reports = ArrayDeque<TaskReport>()
     val calls = mutableListOf<String>()
+    var onRun: () -> Unit = {}
     var onAwait: () -> Unit = {}
     var onCancel: () -> Unit = {}
 
@@ -29,7 +30,10 @@ internal class FakeTaskTools : TaskTools {
         prompt: String,
         unattended: Boolean,
         maxSteps: Int?,
-    ): TaskReport = answer("run $prompt $unattended $maxSteps")
+    ): TaskReport {
+        onRun()
+        return answer("run $prompt $unattended $maxSteps")
+    }
 
     override suspend fun status(taskId: TaskId): TaskReport = answer("status ${taskId.value}")
 

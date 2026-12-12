@@ -14,6 +14,7 @@ import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.remote.STOPPING
 import dev.phoneagent.eval.task.Task
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -21,8 +22,11 @@ import kotlin.time.TimeSource
 /**
  * Mode B runs ([PhoneRun]) in a batch: each task may send at most the requests the batch's budget
  * ([BatchRuns.budget]) has left when it starts (the batch starts a run only while one is), and spends
- * what it sent: the most of what its last report and its log say. Its log is pulled into the run
- * directory. Why the harness cancelled the task, if it did, goes into the run's record.
+ * what it sent: the most of what any of its reports (start, wait, cancel, status) and its log say.
+ * When the phone is lost before the log is read, or the harness finds no log core can read, the
+ * budget spends what the reports said and marks the rest unknown ([RequestBudget.uncounted]). Its
+ * log is pulled into the run directory. Why the harness cancelled the task, if it did, goes into the
+ * run's record.
  *
  * The run does not count, and the batch stops, when the task sent more requests than it had, or
  * used all it had while still running (the harness cancelled it: its next request would have been
@@ -51,14 +55,15 @@ internal class PhoneModeRunner(
         val limits = task.limits
         val timeout = limits.timeoutS.seconds
         val phoneTask = PhoneTask(task.withWeb(runs.webPort), task.unattended, limits.steps, timeout, runs.budget.left)
-        val result = PhoneRun(tools, runs.standIn(task), waitMs, time).run(phoneTask)
+        val seen = SeenRequests()
+        val result = counting(seen) { PhoneRun(tools, runs.standIn(task), waitMs, time).run(phoneTask, seen) }
         val wallMs = started.elapsedNow().inWholeMilliseconds
         val id = result.taskId
-        val session = keepingTasks(id, null) { runs.logs.session(id, before) }
+        val session = counting(seen) { keepingTasks(id, null) { runs.logs.session(id, before) } }
         val log = session?.get(SessionFiles.LOG_FILE)?.let(::logOf)
         val logged = log?.let { TaskReport.of(it, Phase.Done) }
-        val sent = maxOf(result.report.requests, logged?.requests ?: 0)
-        runs.budget.spend(sent)
+        val sent = maxOf(seen.most, logged?.requests ?: 0)
+        if (logged == null) runs.budget.uncounted(sent) else runs.budget.spend(sent)
         if (session == null) {
             val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone's log of its task ${id.value} was not found")
             return RunOutcome(RunRecord(wallMs, lost, id, null, result.stop), lost.detail)
@@ -74,6 +79,27 @@ internal class PhoneModeRunner(
             }
         return RunOutcome(RunRecord(wallMs, invalid, id, null, result.stop), stop)
     }
+
+    /**
+     * What [block] gives; when it loses the phone (also before `task_run` answered, when the task may
+     * have started), the budget spends the requests [seen] knows the task sent, the rest unknown, and
+     * the loss goes on.
+     */
+    private inline fun <T> counting(
+        seen: SeenRequests,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (lost: RunLostException) {
+            // The phone may have sent more than its last report said; the manifest tells.
+            runs.budget.uncounted(seen.most)
+            throw lost
+        } catch (lost: IOException) {
+            // task_run got no answer: the task may run, and send, all the same.
+            runs.budget.uncounted(seen.most)
+            throw lost
+        }
 
     /** The log [bytes]; `null` when core cannot read it, which the judge reports. */
     private fun logOf(bytes: ByteArray): SessionLog? =

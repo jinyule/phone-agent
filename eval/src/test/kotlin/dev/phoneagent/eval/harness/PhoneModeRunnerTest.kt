@@ -167,6 +167,63 @@ class PhoneModeRunnerTest {
     }
 
     @Test
+    fun `a task sent the most any of its reports gave, a later report giving fewer notwithstanding`() {
+        val running = report(TaskReport.State.RUNNING, 0)
+        val pastSteps = report(TaskReport.State.RUNNING, 1, steps = 26)
+        val reports =
+            mapOf(
+                "start" to listOf(report(TaskReport.State.RUNNING, 6), done(2), done(2)),
+                "wait" to listOf(running, done(6), done(2)),
+                "cancel" to listOf(running, pastSteps, report(TaskReport.State.STOPPED, 6), done(2)),
+                "status" to listOf(running, done(2), done(6)),
+            )
+        val spent =
+            reports.mapValues { (_, given) ->
+                budget = RequestBudget(LIMIT)
+                run(log { start() }, *given.toTypedArray())
+                budget.spent to budget.isUncounted
+            }
+        assertEquals(reports.mapValues { 6 to false }, spent)
+    }
+
+    @Test
+    fun `a task that sent more than it had by a wait does not count when its status says less`() {
+        budget = RequestBudget(3)
+        val (outcome, _) = run(log { start() }, report(TaskReport.State.RUNNING, 0), done(4), done(2))
+        val over = "the phone's task sent 4 requests, more than the batch's 3 left"
+        assertEquals(HarnessInvalid(HarnessError.RATE_LIMITED, over), outcome.record.harnessInvalid)
+        assertEquals(4, budget.spent)
+    }
+
+    @Test
+    fun `the phone lost while the log is pulled spends what the reports said, the rest unknown`() {
+        val offline = out("", exit = 1, stderr = "error: device offline")
+        assertThrows<RunLostException> { run(log { start() }, done(4), done(4), listedAfter = offline) }
+        assertEquals(4 to true, budget.spent to budget.isUncounted)
+    }
+
+    @Test
+    fun `no log to read spends what the reports said, the rest unknown`() {
+        run(null, done(3), done(3))
+        assertEquals(3 to true, budget.spent to budget.isUncounted)
+    }
+
+    @Test
+    fun `the phone lost while the task runs spends what its reports said, the cancel's too, the rest unknown`() {
+        val running = report(TaskReport.State.RUNNING, 2)
+        assertThrows<RunLostException> {
+            run(log { start() }, running, report(TaskReport.State.STOPPED, 3)) { it.onAwait = DROPPED }
+        }
+        assertEquals(3 to true, budget.spent to budget.isUncounted)
+    }
+
+    @Test
+    fun `task_run with no answer leaves the task's requests unknown`() {
+        assertThrows<McpException> { run(log { start() }) { it.onRun = DROPPED } }
+        assertEquals(0 to true, budget.spent to budget.isUncounted)
+    }
+
+    @Test
     fun `a task the harness cancelled past its steps counts, and its record says why`() {
         val (outcome, _) =
             run(

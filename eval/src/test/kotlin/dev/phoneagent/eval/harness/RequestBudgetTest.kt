@@ -43,6 +43,18 @@ class RequestBudgetTest {
     }
 
     @Test
+    fun `requests counted when the phone was lost are spent, and leave the count short of what was sent`() {
+        val budget = RequestBudget(5)
+        budget.spend(1)
+        assertFalse(budget.isUncounted)
+        budget.uncounted(2)
+        assertEquals(3, budget.spent)
+        assertTrue(budget.isUncounted)
+        budget.spend(1)
+        assertTrue(budget.isUncounted, "a later count does not make up for what was not counted")
+    }
+
+    @Test
     fun `a budget is at least one request, and a spend is not negative`() {
         assertThrows<IllegalArgumentException> { RequestBudget(0) }
         assertThrows<IllegalArgumentException> { RequestBudget(1).spend(-1) }

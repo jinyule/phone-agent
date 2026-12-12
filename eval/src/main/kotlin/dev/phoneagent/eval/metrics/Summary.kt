@@ -18,7 +18,10 @@ import dev.phoneagent.eval.judge.TurnEnd
  * @property params the batch's parameters by name.
  * @property requests the gateway requests the batch counted against its budget, an upper bound of
  *   those sent: mode A counts each one before it sends it, mode B the phone's model test and save
- *   in full before the phone sends any of them, then what the phone reports it sent.
+ *   in full before the phone sends any of them, then the most of what the phone's reports and log say
+ *   it sent; but see [requestsUncounted].
+ * @property requestsUncounted whether a mode B task lost the phone before all it sent was counted:
+ *   [requests] has what its reports said, and how many more it sent is unknown.
  */
 internal data class Manifest(
     val gitCommit: String,
@@ -30,6 +33,7 @@ internal data class Manifest(
     val protocol: String?,
     val params: Map<String, String>,
     val requests: Int,
+    val requestsUncounted: Boolean = false,
 )
 
 /** The summary of a batch's [runs] (design §6): its groups, repeats and invalid runs. */

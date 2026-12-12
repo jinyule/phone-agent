@@ -33,7 +33,18 @@ internal object RunJson {
             serializer<ManifestFile>(),
             with(manifest) {
                 val params = params.toSortedMap()
-                ManifestFile(gitCommit, dirty, apkSha256, device, buildFingerprint, model, protocol, params, requests)
+                ManifestFile(
+                    gitCommit,
+                    dirty,
+                    apkSha256,
+                    device,
+                    buildFingerprint,
+                    model,
+                    protocol,
+                    params,
+                    requests,
+                    requestsUncounted,
+                )
             },
         ) + "\n"
 
@@ -44,7 +55,18 @@ internal object RunJson {
     ): Manifest =
         with(decode(file, text, serializer<ManifestFile>())) {
             if (requests < 0) badFile(file, "counts $requests gateway requests, below 0")
-            Manifest(gitCommit, dirty, apkSha256, device, buildFingerprint, model, protocol, params, requests)
+            Manifest(
+                gitCommit,
+                dirty,
+                apkSha256,
+                device,
+                buildFingerprint,
+                model,
+                protocol,
+                params,
+                requests,
+                requestsUncounted,
+            )
         }
 
     /** [record] as pretty-printed JSON, ending with a newline. */
@@ -147,4 +169,6 @@ private data class ManifestFile(
     val protocol: String?,
     val params: Map<String, String>,
     val requests: Int,
+    /** Written only when `true`, so a manifest from before it reads the same. */
+    val requestsUncounted: Boolean = false,
 )

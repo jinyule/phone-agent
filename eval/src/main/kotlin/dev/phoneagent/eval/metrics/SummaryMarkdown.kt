@@ -39,9 +39,18 @@ internal object SummaryMarkdown {
         append("- commit: `${manifest.gitCommit}`${if (manifest.dirty) " (uncommitted changes)" else ""}\n")
         append("- device: `${manifest.device}`\n")
         append("- model: ${manifest.model?.let { "`$it` over ${manifest.protocol}" } ?: "none"}\n")
-        append("- gateway requests: at most ${manifest.requests}, each counted before it was sent\n")
+        append("- gateway requests: ${requests(manifest)}\n")
         append("- tokens: the main conversation's, from the agent's log, lower bounds; side requests in summary.json\n")
     }
+
+    /** What the batch's request count bounds: what was sent, unless a mode B task lost the phone first. */
+    private fun requests(manifest: Manifest): String =
+        if (manifest.requestsUncounted) {
+            "${manifest.requests} counted, and an unknown number more: a mode B task lost the phone " +
+                "before all it sent was counted"
+        } else {
+            "at most ${manifest.requests}: mode A counts each before it is sent, mode B what the phone counted"
+        }
 
     private fun StringBuilder.table(
         title: String,
