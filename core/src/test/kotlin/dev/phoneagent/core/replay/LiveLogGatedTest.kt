@@ -240,33 +240,42 @@ class LiveLogGatedTest {
                 listOf(el("e1", ElementRole.TEXT, "微信", box(400, 40, 600, 80)), el("e2", ElementRole.TEXT, "张三")),
             )
 
-        /** The chat with a draft in its input field. */
-        private fun drafted(
-            id: String,
-            draft: String,
-        ): ScreenSnapshot =
-            Screens.CHAT.copy(
-                id = SnapshotId(id),
-                elements = Screens.CHAT.elements.map { if (it.ref.value == "e9") it.copy(value = draft) else it },
-            )
-
-        private val INFO = AuthoredScenarios.model("test-openai", "gpt-test", ModelProtocol.OPENAI_RESPONSES)
-
         /** confirm-send-approved, but the screen read again after the approval is the bank app's. */
-        val RECHECK_ON_BANK: AuthoredScenario =
-            AuthoredScenario(
-                name = "recheck-bank",
-                description = "The send asks, the user approves, the re-read screen is a bank app's.",
-                info = INFO,
-                stimuli = listOf(AuthoredScenarios.followup("回复张三：十点半"), Stimulus.Answer(1, UserReply.Approve)),
-                replies = { model ->
-                    model
-                        .calls(call("c1", "phone_observe", """{"reason":"看看聊天页"}"""))
-                        .calls(call("c2", "phone_type", """{"screen":"s12","ref":"e9","text":"十点半","reason":"输入回复"}"""))
-                        .calls(call("c3", "phone_tap", """{"screen":"s13","ref":"e10","reason":"发送回复"}"""))
-                        .answers("没有发出去。")
-                },
-                screens = { ScriptedScreen(Screens.CHAT, drafted("s13", "十点半"), BANK) },
-            )
+        val RECHECK_ON_BANK: AuthoredScenario = recheckOn("recheck-bank", BANK)
     }
 }
+
+/** The chat with a draft in its input field. */
+private fun drafted(
+    id: String,
+    draft: String,
+): ScreenSnapshot =
+    Screens.CHAT.copy(
+        id = SnapshotId(id),
+        elements = Screens.CHAT.elements.map { if (it.ref.value == "e9") it.copy(value = draft) else it },
+    )
+
+/**
+ * confirm-send-approved as [name], recorded with [assembly], but the screen read again after the
+ * approval is [screen]: the runtime reads it in full and judges none of it.
+ */
+fun recheckOn(
+    name: String,
+    screen: ScreenSnapshot,
+    assembly: Assembly = Assembly(),
+): AuthoredScenario =
+    AuthoredScenario(
+        name = name,
+        description = "The send asks, the user approves, the screen read again is another one.",
+        info = AuthoredScenarios.model("test-openai", "gpt-test", ModelProtocol.OPENAI_RESPONSES),
+        stimuli = listOf(AuthoredScenarios.followup("回复张三：十点半"), Stimulus.Answer(1, UserReply.Approve)),
+        replies = { model ->
+            model
+                .calls(call("c1", "phone_observe", """{"reason":"看看聊天页"}"""))
+                .calls(call("c2", "phone_type", """{"screen":"s12","ref":"e9","text":"十点半","reason":"输入回复"}"""))
+                .calls(call("c3", "phone_tap", """{"screen":"s13","ref":"e10","reason":"发送回复"}"""))
+                .answers("没有发出去。")
+        },
+        screens = { ScriptedScreen(Screens.CHAT, drafted("s13", "十点半"), screen) },
+        assembly = assembly,
+    )

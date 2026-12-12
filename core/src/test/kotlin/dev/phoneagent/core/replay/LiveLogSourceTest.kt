@@ -18,6 +18,8 @@ import dev.phoneagent.core.session.SideRequest
 import dev.phoneagent.core.session.SideResponse
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.testing.PRODUCT_OWN_LABELS
+import dev.phoneagent.core.testing.PRODUCT_OWN_PACKAGES
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.test.runTest
@@ -160,9 +162,27 @@ class LiveLogSourceTest {
     private fun missed(cells: Map<String, () -> String>): Map<String, String> =
         cells.mapValues { (_, cell) -> cell() }.filter { (want, got) -> want !in got || KEY in got }
 
-    /** An authored fixture's `scenario.json` [text] as its import writes it: `live`, and live.json's commit last. */
-    private fun liveScenario(text: String): String =
-        text.replace("\"authored\"", "\"live\"").removeSuffix("\n}\n") + ",\n    \"commit\": \"$PULLED_COMMIT\"\n}\n"
+    /**
+     * An authored fixture's `scenario.json` [text] as its import writes it: `live`, the owners a
+     * phone judged with in place of the authored ones (every authored fixture names the default
+     * ones), and live.json's commit last.
+     */
+    private fun liveScenario(text: String): String {
+        val owners = { name: String, values: Set<String> ->
+            "\"$name\": [\n" + values.joinToString(",\n") { "            \"$it\"" } + "\n        ]"
+        }
+        val authored = Assembly()
+        val replaced =
+            listOf(
+                owners("ownPackages", authored.ownPackages) to owners("ownPackages", PRODUCT_OWN_PACKAGES),
+                owners("ownLabels", authored.ownLabels) to owners("ownLabels", PRODUCT_OWN_LABELS),
+            ).fold(text) { scenario, (was, now) ->
+                assertEquals(2, scenario.split(was).size, scenario)
+                scenario.replace(was, now)
+            }
+        return replaced.replace("\"authored\"", "\"live\"").removeSuffix("\n}\n") +
+            ",\n    \"commit\": \"$PULLED_COMMIT\"\n}\n"
+    }
 
     /**
      * [text] with each blob name of [fixture] replaced by the name of the frame a phone gives for

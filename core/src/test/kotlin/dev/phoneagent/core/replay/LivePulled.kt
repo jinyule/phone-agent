@@ -3,6 +3,8 @@ package dev.phoneagent.core.replay
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.SessionLog
+import dev.phoneagent.core.testing.PRODUCT_OWN_LABELS
+import dev.phoneagent.core.testing.PRODUCT_OWN_PACKAGES
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -27,8 +29,8 @@ val SAME_BUILD: LiveBuild = LiveBuild(PULLED_COMMIT, 0)
  * template of a reply resolved against the request before it ([RequestTemplates]), changed by
  * [session]; its blobs as the images a phone captures ([pulledFrame]: an authored frame is two
  * bytes of text, which the import refuses as an image), the log naming them; and a `live.json`
- * with its scenario's settings and [PULLED_COMMIT], changed by [manifest], as
- * [LiveManifest.encode] writes it, then changed by [manifestText].
+ * with its scenario's settings, the owners a phone judged with ([onPhone]) and [PULLED_COMMIT],
+ * changed by [manifest], as [LiveManifest.encode] writes it, then changed by [manifestText].
  */
 fun pulledFixture(
     parent: Path,
@@ -49,7 +51,7 @@ fun pulledFixture(
             scenario.description,
             PULLED_COMMIT,
             scenario.model.capabilities,
-            scenario.assembly,
+            onPhone(scenario.assembly),
             scenario.device,
         )
     dir.resolve(LiveLogSource.MANIFEST).writeText(manifestText(LiveManifest.encode(manifest(live))))
@@ -67,6 +69,14 @@ fun pulledFixture(
     dir.resolve(ReplayFiles.SESSION).writeText(session(log))
     return dir
 }
+
+/**
+ * [assembly] with the owners the phone's product judges with ([PRODUCT_OWN_PACKAGES],
+ * [PRODUCT_OWN_LABELS]), as a phone's `live.json` must name them; an authored scenario may name
+ * others.
+ */
+fun onPhone(assembly: Assembly): Assembly =
+    assembly.copy(ownPackages = PRODUCT_OWN_PACKAGES, ownLabels = PRODUCT_OWN_LABELS)
 
 /**
  * The frame a phone would have captured for an authored fixture's frame [bytes] ([pulledFixture]):

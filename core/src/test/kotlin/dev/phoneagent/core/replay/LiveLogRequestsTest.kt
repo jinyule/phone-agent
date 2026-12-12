@@ -87,7 +87,7 @@ class LiveLogRequestsTest {
 
     private fun TestScope.harness(model: FakeChatModel) = ReplayHarness(this, scenario, model, authored::screen)
 
-    /** [log] as a session pulled from a phone, with a `live.json` of the scenario's settings. */
+    /** [log] as a session pulled from a phone, with a `live.json` of the scenario's settings on a phone. */
     private fun pulled(log: SessionLog): Path = pulled(FixtureTexts.canonical(log))
 
     private fun pulled(log: String): Path {
@@ -101,7 +101,7 @@ class LiveLogRequestsTest {
                 "a synthetic session of the requests test",
                 PULLED_COMMIT,
                 scenario.model.capabilities,
-                scenario.assembly,
+                onPhone(scenario.assembly),
                 scenario.device,
             )
         dir.resolve(LiveLogSource.MANIFEST).writeText(LiveManifest.encode(manifest))

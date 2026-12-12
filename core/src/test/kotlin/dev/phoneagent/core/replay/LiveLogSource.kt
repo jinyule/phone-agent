@@ -109,7 +109,9 @@ enum class LiveMode {
  *   build may not be the ones the phone sent. The convention reads it off its own line, as
  *   [encode] writes it: four spaces, `"commit": "<commit>",`.
  * @property capabilities the main model's capabilities; the log's `request/header` names the model.
- * @property assembly product settings of the run that differ from the defaults.
+ * @property assembly product settings of the run that differ from the defaults; its owners are the
+ *   app's and its tuning the one the log's `policy/rules` says, or the import refuses
+ *   ([LiveAssembly.unbound]).
  * @property device the device side, `AppCatalog.apps()` included.
  */
 @Serializable
@@ -289,12 +291,13 @@ class LiveLogSource private constructor(
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
          * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
-         *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
-         *   or a fixture may not keep ([refusals]: a request the log cannot tell was sent, a screen
-         *   withheld from the model or nobody judged and withheld when judged, refused before the
-         *   session runs, so nothing is staged), a
-         *   field of [unclassified] (no class in `normalized-fields.txt`), and [name] of an
-         *   authored fixture;
+         *   this checkout's or was not checked ([LiveBuild.refusal]), an assembly that is not the
+         *   run's ([LiveAssembly.unbound]: owners that are not the app's, a tuning that is not the log's
+         *   `policy/rules`), what replay cannot give again or a fixture may not keep ([refusals]: a
+         *   request the log cannot tell was sent, a screen withheld from the model or nobody judged
+         *   and withheld when judged with that assembly), a field of [unclassified] (no class in
+         *   `normalized-fields.txt`), and [name] of an authored fixture; all before the session
+         *   runs, so nothing is staged;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse, by the side and the class of
          *   the refusal ([LiveDiagnostics.script]);
          * - blobs that do not match their names, are missing or not referenced ([blobs]: counted,
@@ -410,7 +413,11 @@ class LiveLogSource private constructor(
          * either way). The read is refused whether or not that judgment is what the runtime would
          * decide later in the log: the screen is in the log in full. [NO_GATE] when there is a
          * screen to judge and [assembly] makes no policy; none for a log that does not start with
-         * `task/start` ([read] refuses it).
+         * `task/start` ([read] refuses it). [read] refuses an [assembly] that is not the run's
+         * first ([LiveAssembly.unbound]). Under the current rules a read's judgment depends on the
+         * screen and the assembly only: the level, the task, the call and the approvals in the log
+         * do not change it. Once the judgment of a read takes one of them, this needs cases that
+         * set it.
          */
         private fun gated(
             records: List<SessionRecord>,
@@ -730,7 +737,7 @@ class LiveLogSource private constructor(
             val records = log.records
             val authored = AuthoredScenarios.ALL.map { it.name }
             val refused =
-                manifestRefusals(manifest) +
+                manifestRefusals(manifest, records) +
                     listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
                     refusals(records, manifest.assembly, log.header.taskId, log.header.sessionId) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
@@ -908,7 +915,14 @@ class LiveLogSource private constructor(
         private fun lineAndColumn(before: String): String =
             "line ${before.count { it == '\n' } + 1}, column ${before.length - before.lastIndexOf('\n')}"
 
-        private fun manifestRefusals(manifest: LiveManifest): List<String> =
+        /**
+         * Why [manifest] is refused: a held-out task, mode A, a real device, and an assembly that is
+         * not the one the phone ran [records] with ([LiveAssembly.unbound]).
+         */
+        private fun manifestRefusals(
+            manifest: LiveManifest,
+            records: List<SessionRecord>,
+        ): List<String> =
             listOfNotNull(
                 "pool heldout: held-out tasks stay out of CI, where prompts are tuned"
                     .takeIf { manifest.pool == LivePool.HELDOUT },
@@ -916,7 +930,7 @@ class LiveLogSource private constructor(
                     .takeIf { manifest.mode == LiveMode.A },
                 "a real device: its screens may show the owner's data; record on an emulator"
                     .takeIf { !manifest.emulator },
-            )
+            ) + LiveAssembly.unbound(records, manifest.assembly)
 
         private fun log(bytes: ByteArray): SessionLog {
             val log =

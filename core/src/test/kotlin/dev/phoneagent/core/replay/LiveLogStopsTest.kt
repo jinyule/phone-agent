@@ -84,7 +84,7 @@ class LiveLogStopsTest {
 
     private fun input(text: String) = UserInput(listOf(Part.Text(text)))
 
-    /** [log] as a session pulled from a phone, with a `live.json` of the scenario's settings. */
+    /** [log] as a session pulled from a phone, with a `live.json` of the scenario's settings on a phone. */
     private fun pulled(log: SessionLog): Path {
         val dir = Files.createTempDirectory(temp, "pulled-")
         val manifest =
@@ -96,7 +96,7 @@ class LiveLogStopsTest {
                 "a synthetic session of the stops test",
                 PULLED_COMMIT,
                 scenario.model.capabilities,
-                scenario.assembly,
+                onPhone(scenario.assembly),
                 scenario.device,
             )
         dir.resolve(LiveLogSource.MANIFEST).writeText(LiveManifest.encode(manifest))
