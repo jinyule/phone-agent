@@ -48,6 +48,30 @@ internal class LiveRunHookTest : LiveRunBench() {
         assertEquals(listOf(stillRunning, byTheHook), end.teardown)
     }
 
+    @Test
+    fun `a quick teardown ends before the hook returns, though the command in flight outlasts the deadline`() {
+        ready(runs = 0)
+        teardownDeadline = Duration.ofMillis(DEADLINE_MS)
+        var forwarded = false
+        adb.state(line(ForwardList)) { out(if (forwarded) "$SERIAL tcp:$PORT tcp:$PORT\n" else "") }
+        val tornDown = CountDownLatch(1)
+        adb.effect(line(PidofHelper)) { tornDown.countDown() }
+        val hookEnded = CountDownLatch(1)
+        var endedInTime: Boolean? = null
+        adb.effect(line(Forward(PORT))) {
+            forwarded = true
+            thread {
+                hooksAdded.single().invoke()
+                endedInTime = tornDown.count == 0L
+                hookEnded.countDown()
+            }
+            hookEnded.await(WAIT_S, TimeUnit.SECONDS)
+        }
+        run(BOTH.take(1))
+        assertTrue(tornDown.await(WAIT_S, TimeUnit.SECONDS), "the hook's teardown did not end")
+        assertEquals(true, endedInTime, "the teardown had ended when the hook returned")
+    }
+
     private companion object {
         const val DEADLINE_MS = 2_000L
         const val SLOW_TEARDOWN_MS = 5_000L

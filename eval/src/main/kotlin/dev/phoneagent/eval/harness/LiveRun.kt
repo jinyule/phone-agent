@@ -71,7 +71,10 @@ import kotlin.coroutines.cancellation.CancellationException
  *    preparation or the runs reaches the device, and the teardown waits, within
  *    [BatchGuards.teardownDeadline], for the command in flight to end; one that does not is a
  *    problem of the teardown, the hook's too when the batch gets to report it. The hook waits for
- *    the command and then for the teardown within that one deadline, so the JVM exits within it.
+ *    the command and then for the teardown within that one deadline, so the JVM exits within it:
+ *    for the command at most half of it, so that a command that outlasts the deadline still leaves
+ *    the teardown the rest, running beside it. A teardown that does not end in time is left to the
+ *    next batch, by what [journal] kept.
  *
  * A step before the runs that fails ([deviceFailure], or a phone of another build) stops the batch:
  * no run is run, and the gateway has had no request. A batch without a [gateway] sends no model
@@ -152,7 +155,7 @@ internal class LiveRun(
         val hook =
             hooks.add {
                 val began = System.nanoTime()
-                hookClosed.set(adb.close(deadline))
+                hookClosed.set(adb.close(deadline.dividedBy(HOOK_CLOSE_SHARE)))
                 teardown.onShutdown(maxOf(Duration.ZERO, deadline.minusNanos(System.nanoTime() - began)))
             }
         var started: Started? = null
@@ -491,6 +494,9 @@ private const val STILL_RUNNING = "a device step was still running when the tear
 
 /** What the batch says of a teardown the shutdown hook claimed, whose problems it does not see. */
 private const val BY_THE_HOOK = "the JVM's shutdown hook ran the teardown, whose problems are not known here"
+
+/** The share of the hook's deadline, as its divisor, it waits at most for the command in flight. */
+private const val HOOK_CLOSE_SHARE = 2L
 
 /** How long the shutdown hook waits for the command in flight and the teardown before the JVM exits anyway. */
 private val SHUTDOWN_TEARDOWN = Duration.ofSeconds(30)
