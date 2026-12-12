@@ -34,6 +34,40 @@ class RunSceneTest {
     }
 
     @Test
+    fun `a system tag's line is kept for the app's pid in each field that tag writes a pid in`() {
+        val lines =
+            listOf(
+                line(SYSTEM, "AndroidRuntime", "Process: com.example.helper, PID: $APP"),
+                line(SYSTEM, "ActivityManager", "PID: $APP"),
+                line(SYSTEM, "ActivityManager", "Process com.example.other (pid $APP) has died: fg TOP"),
+                line(SYSTEM, "ActivityManager", "Start proc $APP:com.example.helper/u0a201 for service"),
+                line(SYSTEM, "ActivityManager", "Killing $APP:com.example.helper/u0a201 (adj 0): crash"),
+                line(SYSTEM, "ActivityManager", "Process $APP exited due to signal 9 (Killed)"),
+                line(SYSTEM, "ActivityManager", "Force removing ActivityRecord pid=$APP"),
+                line(SYSTEM, "ActivityTaskManager", "Launch timeout for (pid $APP)"),
+                line(SYSTEM, "ActivityTaskManager", "Moving to STOPPED pid=$APP"),
+                line(SYSTEM, "ActivityManager", "Force stopping dev.phoneagent."),
+            )
+        assertEquals(lines, appLogLines(lines.joinToString("\n"), setOf(APP)))
+    }
+
+    @Test
+    fun `a pid outside the fields a tag writes one in, or a longer package's name, keeps no line`() {
+        val lines =
+            listOf(
+                line(SYSTEM, "ActivityManager", "Start proc 9:com.example.other/u$APP for service"),
+                line(SYSTEM, "ActivityManager", "Killing 9:com.example.other/u0a201 (adj $APP): empty"),
+                line(SYSTEM, "ActivityTaskManager", "START u0 {cmp=com.other/.Main} from uid $APP callingPid=$APP"),
+                line(SYSTEM, "ActivityTaskManager", "Process $APP exited due to signal 9"),
+                line(SYSTEM, "AndroidRuntime", "Process: com.other, pid=$APP"),
+                line(SYSTEM, "ActivityManager", "Start proc 9:dev.phoneagent.sample/u0a201 for activity"),
+                line(SYSTEM, "ActivityTaskManager", "Displayed dev.phoneagent.sample/.Main: +312ms"),
+                line(SYSTEM, "WindowManager", "Process: dev.phoneagent, PID: $APP"),
+            )
+        assertEquals(emptyList<String>(), appLogLines(lines.joinToString("\n"), setOf(APP)))
+    }
+
+    @Test
     fun `the adb pairing service's lines are never kept, whatever process logged them`() {
         val pairing = line(APP, "AdbDebuggingManager", "pairing started on port 37123")
         assertEquals(emptyList<String>(), appLogLines(pairing, setOf(APP)))

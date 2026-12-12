@@ -30,11 +30,12 @@ internal fun runScene(adb: Adb): RunScene {
 }
 
 /**
- * The lines of [log] (`logcat -v threadtime`) from a process in [pids], or of a [KEPT_TAGS] tag
- * whose message names this app's package or a process in [pids], in order: a system tag's line about
- * another app is not kept. A line of the adb pairing service ([PAIRING_TAG]), from whatever process,
- * or one that tells of a pairing code ([tellsOfPairingCode]) is never kept: the code lets a computer
- * pair with the phone. Lines that are not log lines are not kept.
+ * The lines of [log] (`logcat -v threadtime`) from a process in [pids], or of a [PID_FIELDS] tag
+ * whose message names this app's package or a process in [pids] where that tag writes one
+ * ([namesApp]), in order: a system tag's line about another app is not kept. A line of the adb
+ * pairing service ([PAIRING_TAG]), from whatever process, or one that tells of a pairing code
+ * ([tellsOfPairingCode]) is never kept: the code lets a computer pair with the phone. Lines that are
+ * not log lines are not kept.
  */
 internal fun appLogLines(
     log: String,
@@ -45,7 +46,7 @@ internal fun appLogLines(
         val pid = match?.groupValues?.get(1)?.toIntOrNull()
         val tag = match?.groupValues?.get(2)
         match != null &&
-            (pid in pids || (tag in KEPT_TAGS && namesApp(line.substring(match.range.last + 1), pids))) &&
+            (pid in pids || namesApp(tag, line.substring(match.range.last + 1), pids)) &&
             tag != PAIRING_TAG &&
             !tellsOfPairingCode(line)
     }
@@ -53,18 +54,47 @@ internal fun appLogLines(
 /** Whether [text] tells of a pairing code, in any case: `pairing code`, `pairing_code`, `PairCode`. */
 internal fun tellsOfPairingCode(text: String): Boolean = PAIRING_CODE.containsMatchIn(text)
 
-/** Whether a system tag's [message] names this app's package, or a process in [pids] by its number. */
+/**
+ * Whether [message], of a [PID_FIELDS] [tag], names this app's package, or a process in [pids] in a
+ * field that tag writes a process id in; a number anywhere else (a uid, a caller's pid, an adj) is
+ * not taken for one.
+ */
 private fun namesApp(
+    tag: String?,
     message: String,
     pids: Set<Int>,
-): Boolean = OWN_APP.containsMatchIn(message) || NUMBER.findAll(message).any { it.value.toIntOrNull() in pids }
+): Boolean {
+    val fields = PID_FIELDS[tag] ?: return false
+    return OWN_APP.containsMatchIn(message) ||
+        fields.any { field -> field.findAll(message).any { it.groupValues[1].toIntOrNull() in pids } }
+}
 
 /** A `threadtime` line: date, time, then its pid (group 1), tid, level and tag (group 2). */
 private val LOG_LINE =
     Regex("""^[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} +([0-9]+) +[0-9]+ [VDIWEFA] ([^:]*?) *: """)
 
-/** System tags that tell of this app's process: a crash, an app killed or not responding, an activity. */
-private val KEPT_TAGS = setOf("AndroidRuntime", "ActivityManager", "ActivityTaskManager")
+/** `PID: <n>`: a crash's `Process: <package>, PID: <n>`, an ANR's `PID: <n>`. */
+private val PID_COLON = Regex("""(?<![A-Za-z])PID: ([0-9]+)""")
+
+/** `pid=<n>`, not a longer name's (`callingPid=`). */
+private val PID_EQUALS = Regex("""(?<![A-Za-z])pid=([0-9]+)""")
+
+/** `(pid <n>)`: `Process <package> (pid <n>) has died`. */
+private val PID_IN_PARENS = Regex("""\(pid ([0-9]+)\)""")
+
+/** A process started, killed or exited, its id first: `Start proc <n>:`, `Killing <n>:`, `Process <n> exited`. */
+private val PID_FIRST = Regex("""^(?:Start proc|Killing|Process) ([0-9]+)(?::| exited)""")
+
+/**
+ * System tags that tell of this app's process (a crash, an app killed or not responding, an
+ * activity), and the fields each writes a process id in.
+ */
+private val PID_FIELDS: Map<String, List<Regex>> =
+    mapOf(
+        "AndroidRuntime" to listOf(PID_COLON),
+        "ActivityManager" to listOf(PID_COLON, PID_EQUALS, PID_IN_PARENS, PID_FIRST),
+        "ActivityTaskManager" to listOf(PID_EQUALS, PID_IN_PARENS),
+    )
 
 /** The adb pairing service's tag: its lines tell pairing codes. */
 private const val PAIRING_TAG = "AdbDebuggingManager"
@@ -72,11 +102,11 @@ private const val PAIRING_TAG = "AdbDebuggingManager"
 /** Text that tells of a pairing code, in any case. */
 private val PAIRING_CODE = Regex("pair(?:ing)?[ _-]?code", RegexOption.IGNORE_CASE)
 
-/** This app's package, not as part of a longer name: `dev.phoneagent/.Main`, `dev.phoneagent,`. */
-private val OWN_APP = Regex("""(?<![A-Za-z0-9_.])dev\.phoneagent(?![A-Za-z0-9_])""")
-
-/** A run of digits, which may be a process id. */
-private val NUMBER = Regex("[0-9]+")
+/**
+ * This app's package, not as part of a longer name: `dev.phoneagent/.Main`, `dev.phoneagent,`,
+ * `dev.phoneagent:helper`, `dev.phoneagent.` at a sentence's end; never `dev.phoneagent.sample`.
+ */
+private val OWN_APP = Regex("""(?<![A-Za-z0-9_.])dev\.phoneagent(?![A-Za-z0-9_]|\.[A-Za-z0-9_])""")
 
 /** Properties that are `1` on an emulator: the boot one on recent images, the kernel one on older. */
 private val EMULATOR_PROPERTIES = listOf("ro.boot.qemu", "ro.kernel.qemu")
