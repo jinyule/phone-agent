@@ -221,6 +221,15 @@ internal data class TaskView(
     val takesCommands: Boolean
         get() = origin.takesCommands && !displayLost
 
+    /**
+     * Whether it waits for the answer to a card whose send the policy cannot check
+     * (`ConfirmCard.unverifiable`): what the task's notification and the tool server's both say.
+     */
+    val waitsUnverifiable: Boolean
+        get() =
+            status == TaskStatus.WAITING_ANSWER &&
+                (chat?.waitingFor as? PendingPrompt.Confirm)?.card?.unverifiable == true
+
     /** Whether the current run is working on a retry of a failed model request. */
     val retryingModel: Boolean
         get() = chat?.let { it.retrying && it.phase is Phase.Running } == true

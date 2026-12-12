@@ -277,7 +277,7 @@ private fun textOf(view: TaskView): Int =
             R.string.chat_model_retrying
         }
 
-        view.status == TaskStatus.WAITING_ANSWER && asksUnverifiable(view) -> {
+        view.waitsUnverifiable -> {
             R.string.task_waiting_unverifiable
         }
 
@@ -285,14 +285,6 @@ private fun textOf(view: TaskView): Int =
             TaskService.textOf(view.status)
         }
     }
-
-/** Whether [view] waits on a card whose send the policy cannot check (`ConfirmCard.unverifiable`). */
-private fun asksUnverifiable(view: TaskView): Boolean =
-    view.chat
-        ?.prompts
-        .orEmpty()
-        .values
-        .any { it is PendingPrompt.Confirm && it.card.unverifiable }
 
 /**
  * Whether the phone's own task has work: what [TaskService] runs for. A task the chat opened has

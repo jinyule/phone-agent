@@ -237,7 +237,9 @@ class ToolServerService : Service() {
         companion object {
             /**
              * What it says for [state] while the chat shows [view]: what a task of the computer's
-             * waits for, or that it works, while the server listens; else what the server does.
+             * waits for (saying so of a card whose send cannot be checked,
+             * [TaskView.waitsUnverifiable]), or that it works, while the server listens; else what
+             * the server does.
              * While a task the computer started works, it offers Stop for that task (once its id is
              * known) in place of Pause: stopping it pauses the computer too. Paused, the computer
              * is told paused only once such a task has stopped; till then, that it stops.
@@ -251,8 +253,9 @@ class ToolServerService : Service() {
                 val text =
                     when {
                         run && view.status == TaskStatus.WORKING && view.retryingModel -> R.string.chat_model_retrying
-                        view.origin != TaskOrigin.CHAT -> taskText(view.status)
-                        else -> null
+                        view.origin == TaskOrigin.CHAT -> null
+                        view.waitsUnverifiable -> R.string.task_waiting_unverifiable
+                        else -> taskText(view.status)
                     }
                 val port = listening?.port?.takeIf { text == R.string.toolserver_working }
                 return when {
