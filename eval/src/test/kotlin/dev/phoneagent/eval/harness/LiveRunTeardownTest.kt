@@ -65,6 +65,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.concurrent.thread
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.readText
 
 /** What a live batch keeps for the next, and how it is put back however the batch ends. */
@@ -513,6 +514,24 @@ internal class LiveRunTeardownTest : LiveRunBench() {
                 }
             }
         assertSame(failure, thrown)
+        assertEquals(listOf(broke), thrown.suppressed.toList())
+    }
+
+    @Test
+    fun `a cancelled batch, then a teardown that throws, ends as cancelled with the teardown's failure attached`() {
+        ready(runs = 1)
+        val broke = IllegalStateException("the transport broke")
+        val live = live(Adb { if (line(it) == DISABLE) throw broke else adb.run(it) })
+        val cancelled = CancellationException("the batch was cancelled")
+        val thrown =
+            assertThrows<CancellationException> {
+                runBlocking {
+                    live.run(APK, APK_SHA256, DIGEST, BOTH.take(1)) {
+                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> throw cancelled }), {}) {}
+                    }
+                }
+            }
+        assertSame(cancelled, thrown)
         assertEquals(listOf(broke), thrown.suppressed.toList())
     }
 

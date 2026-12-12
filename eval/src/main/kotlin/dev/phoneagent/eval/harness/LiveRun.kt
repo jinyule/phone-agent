@@ -57,8 +57,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * 9. once step 3 has begun, however the batch ended (a failure of any kind, in the preparation
  *    too), what it changed is undone: the tool server stopped once its start began, and the device
  *    torn down ([BatchDevice.tearDown]) as far as the preparation got ([Prepared]); a failure that
- *    is not a device step's is thrown as it was, once the teardown ran and logged its problems,
- *    with what the teardown threw attached to it. A
+ *    is not a device step's, a cancellation too, is thrown as it was, once the teardown ran and
+ *    logged its problems, with what the teardown threw attached to it. A
  *    teardown with no problem, after runs each of whose resets put the device back ([Resets]),
  *    drops what [journal] kept; otherwise it is left for the next batch on the device to put back,
  *    and each reset that did not is a problem of the teardown too. The lines the harness log
@@ -159,6 +159,8 @@ internal class LiveRun(
         var left: List<String> = emptyList()
         var resets: Resets? = null
         var failed: Throwable? = null
+
+        @Suppress("SuspendFunSwallowedCancellation") // Rethrown as it is: only noted for the teardown to attach to.
         val end =
             try {
                 val unprepared =
@@ -174,7 +176,7 @@ internal class LiveRun(
                 }
                     ?: notRun(plan, "the batch could not be set up: $unprepared")
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                throw cancelled.also { failed = it }
             } catch (
                 @Suppress("TooGenericExceptionCaught") thrown: Throwable, // Kept to carry what the teardown throws.
             ) {
