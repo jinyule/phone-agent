@@ -136,6 +136,30 @@ class ClientPauseAskedTest {
         }
 
     @Test
+    fun `allow withdraws every stop's pause waiting for the task lock`() =
+        runTest {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val older = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+            val newer = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause(PauseSource.STOP) }
+            assertTrue(rig.tasks.pausePending)
+
+            rig.tasks.allow()
+            assertFalse(rig.tasks.pausePending, "both withdrawn before the lock is free")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(older.isCompleted)
+            assertTrue(newer.isCompleted)
+            assertFalse(rig.tasks.paused.value)
+            assertFalse(rig.tasks.pausePending)
+            assertEquals(2L, rig.tasks.pauseRequests)
+            answeredNow(opening.await())
+            assertEquals(1, first.calls.size, "the call ran as usual")
+        }
+
+    @Test
     fun `allow does not withdraw a command's pause, so the run its asker stops next ends under the pause`() =
         runTest(timeout = 20.seconds) {
             val rig = rig()
