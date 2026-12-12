@@ -31,8 +31,11 @@ import kotlin.time.TimeSource
  * through [isolate], which the port makes off the call ([IsolatedReads.read]): a caller that stops
  * waiting does not wait for a blocking call of the read, and what the read finds then is not
  * registered. [capture] itself is made where it is called.
+ *
+ * Each snapshot says which texts of the elements it shows the read cut, with their [digests]
+ * ([ScreenSnapshot.cut]), and which windows the read walked in part ([ScreenSnapshot.partialWindows]).
  */
-@Suppress("LongParameterList") // The surface and its system, ids, history, timings, and where reads are made.
+@Suppress("LongParameterList") // The surface and its system, ids, history, timings, where reads are made, digests.
 internal class ScreenObserver(
     private val surface: SurfaceRef,
     private val system: ScreenSystem,
@@ -41,6 +44,7 @@ internal class ScreenObserver(
     val history: SnapshotHistory,
     private val timings: ScreenTimings,
     private val isolate: suspend (read: suspend () -> Capture) -> Capture,
+    private val digests: TextDigests,
 ) {
     /** The windows found to show secure content, each captured within [ScreenTimings.screenshotWaitMs]. */
     val secure: SecureWindows = SecureWindows(timings.screenshotWaitMs)
@@ -171,6 +175,8 @@ internal class ScreenObserver(
                 detail = detail,
                 touch = capture.geometry.touch,
                 packageActivity = capture.packageActivity,
+                cut = read.cut(carried.refs, detail, digests::of),
+                partialWindows = read.partial,
             )
         history.put(Observed(snapshot, detail, carried.tree, read.touchWindows, read.topWindow))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
