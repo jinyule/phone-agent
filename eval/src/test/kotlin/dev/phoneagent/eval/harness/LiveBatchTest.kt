@@ -93,7 +93,7 @@ class LiveBatchTest {
                 PlannedRun(task("first"), RunMode.B, 2),
                 PlannedRun(task("second"), RunMode.B, 1),
             )
-        val end = runBlocking { batch.run(planned, mapOf(RunMode.B to runner())) }
+        val end = runBlocking { batch.run(planned, mapOf(RunMode.B to runner()), FREE) }
         assertEquals(BatchEnd(planned, emptyList(), null), end)
         assertEquals(listOf("first@b-1", "first@b-2", "second@b-1"), ran)
         for (dir in listOf("first/b-1", "first/b-2", "second/b-1").map(writer.root::resolve)) {
@@ -112,7 +112,7 @@ class LiveBatchTest {
         adb.answer(line(Getprop("ro.boot.qemu")), "1\n")
         adb.answer(line(Screencap), AdbOutput(0, byteArrayOf(1, 2), ""))
         val (batch, writer) = batch()
-        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner())) }
+        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner()), FREE) }
         val dir = writer.root.resolve("a/b-1")
         assertEquals("$APP_LINE\n", dir.resolve(LOGCAT).readText())
         assertArrayEquals(byteArrayOf(1, 2), dir.resolve(FINAL_SCREEN).readBytes())
@@ -126,7 +126,7 @@ class LiveBatchTest {
         ready()
         adb.answer(line(LogcatRecent), out("", exit = 1, stderr = "logcat failed"))
         val (batch, writer) = batch()
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner())) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner()), FREE) }
         assertEquals(BatchEnd(TWO, emptyList(), null), end)
         val dir = writer.root.resolve("a/b-1")
         assertFalse(dir.resolve(LOGCAT).exists())
@@ -140,7 +140,7 @@ class LiveBatchTest {
     fun `a probe has no budget and keeps no scene`() {
         ready()
         val (batch, writer) = batch(budget = null)
-        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner())) }
+        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner()), FREE) }
         val dir = writer.root.resolve("a/b-1")
         assertTrue(dir.resolve(RUN_RECORD).exists())
         assertFalse(dir.resolve(LOGCAT).exists())
@@ -156,7 +156,7 @@ class LiveBatchTest {
                 post("/post", "text=hi")
                 RunOutcome(record(RunMode.B, wallMs = 5), null)
             }
-        runBlocking { batch.run(TWO, mapOf(RunMode.B to posting)) }
+        runBlocking { batch.run(TWO, mapOf(RunMode.B to posting), FREE) }
         for (dir in listOf("a/b-1", "b/b-1").map(writer.root::resolve)) {
             assertEquals(1, EvidenceJson.webEventsOf(dir, dir.resolve(WEB_EVENTS).readText()).size, dir.toString())
         }
@@ -166,7 +166,7 @@ class LiveBatchTest {
     fun `a runner's stop ends the batch, and the runs after it are not run`() {
         ready()
         val (batch, writer) = batch()
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner(stopAt = "a"))) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner(stopAt = "a")), FREE) }
         assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), "limit"), end)
         assertFalse(writer.root.resolve("b").exists())
     }
@@ -175,7 +175,7 @@ class LiveBatchTest {
     fun `a device not ready leaves the run not set up, and stops the batch`() {
         ready(service = UNBOUND)
         val (batch, writer) = batch()
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner())) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner()), FREE) }
         assertEquals("a could not be set up: this app's accessibility service is not bound", end.stop)
         assertEquals(emptyList<String>(), ran)
         val dir = writer.root.resolve("a/b-1")
@@ -189,7 +189,7 @@ class LiveBatchTest {
     fun `a reset that leaves a setting makes the run not count and stops the batch`() {
         ready()
         val (batch, writer) = batch(BASELINE + (FONT to "1.0"))
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner())) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner()), FREE) }
         assertEquals("after a, the reset left: $FONT is , not 1.0", end.stop)
         assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), end.stop), end)
         val dir = writer.root.resolve("a/b-1")
@@ -203,7 +203,7 @@ class LiveBatchTest {
         ready()
         adb.answer(RAW_QUERY, out("", exit = 1, stderr = "error: device offline"))
         val (batch, writer) = batch()
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner())) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner()), FREE) }
         val dir = writer.root.resolve("a/b-1")
         val record = RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText())
         assertEquals(HarnessError.DEVICE_LOST, record.harnessInvalid?.code)
@@ -225,7 +225,7 @@ class LiveBatchTest {
         for (failure in failures) {
             ready()
             val (batch, writer) = batch()
-            val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to ModeRunner { _, _ -> throw failure })) }
+            val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to ModeRunner { _, _ -> throw failure }), FREE) }
             assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), "a lost the phone: ${failure.message}"), end)
             val dir = writer.root.resolve("a/b-1")
             val record = RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText())
@@ -239,7 +239,7 @@ class LiveBatchTest {
         ready()
         val (batch, writer) = batch()
         val lost = RunLostException(TaskId("t-phone"), TaskId("t-pc"), AdbException("adb: device offline"))
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to ModeRunner { _, _ -> throw lost })) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to ModeRunner { _, _ -> throw lost }), FREE) }
         assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), "a lost the phone: adb: device offline"), end)
         val dir = writer.root.resolve("a/b-1")
         val lostRun = HarnessInvalid(HarnessError.DEVICE_LOST, "a lost the phone: adb: device offline")
@@ -247,6 +247,29 @@ class LiveBatchTest {
             RunRecord(null, lostRun, TaskId("t-phone"), TaskId("t-pc")),
             RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()),
         )
+    }
+
+    @Test
+    fun `a run waits for the phone's task slot, given the last run's task, and a slot taken stops the batch`() {
+        ready()
+        val (batch, writer) = batch()
+        val asked = mutableListOf<TaskId?>()
+        val slot =
+            TaskSlot { last ->
+                asked += last
+                if (last != null) throw DeviceStateException("the phone's task ${last.value} is running")
+            }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner()), slot) }
+        val taken = "the phone's task slot is taken: the phone's task ${PHONE_TASK.value} is running"
+        assertEquals(BatchEnd(TWO, emptyList(), "b could not be set up: $taken"), end)
+        assertEquals(listOf(null, PHONE_TASK), asked)
+        assertEquals(listOf("a@b-1"), ran)
+        val dir = writer.root.resolve("b/b-1")
+        assertEquals(
+            RunRecord(null, HarnessInvalid(HarnessError.DEVICE_NOT_READY, taken), null, null),
+            RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()),
+        )
+        assertFalse(dir.resolve(DEVICE_BEFORE).exists())
     }
 
     @Test
@@ -260,7 +283,7 @@ class LiveBatchTest {
                 budget.spend(2)
                 RunOutcome(record(RunMode.B, wallMs = 5), null)
             }
-        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to spending)) }
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to spending), FREE) }
         assertEquals(BatchEnd(TWO.take(1), TWO.drop(1), "the batch's request budget (2) is spent"), end)
         assertEquals(listOf("a"), ran)
         assertFalse(writer.root.resolve("b").exists())
@@ -294,6 +317,7 @@ class LiveBatchTest {
 
         fun task(id: String): Task = appsTask("browser").copy(id = id)
 
+        val FREE = TaskSlot {}
         val TWO = listOf(PlannedRun(task("a"), RunMode.B, 1), PlannedRun(task("b"), RunMode.B, 1))
     }
 }

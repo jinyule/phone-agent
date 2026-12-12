@@ -76,12 +76,14 @@ class LiveRunTest {
         runBlocking {
             live().run(APK, DIGEST, plan) { port ->
                 runnersPort = port
-                RunMode.entries.associateWith { mode ->
-                    ModeRunner { task, _ ->
-                        ran += "${task.id}@$mode"
-                        RunOutcome(record(mode, wallMs = 5), null)
+                val modes =
+                    RunMode.entries.associateWith { mode ->
+                        ModeRunner { task, _ ->
+                            ran += "${task.id}@$mode"
+                            RunOutcome(record(mode, wallMs = 5), null)
+                        }
                     }
-                }
+                BatchRunners(modes) {}
             }
         }
 
@@ -243,7 +245,7 @@ class LiveRunTest {
             assertThrows<IllegalStateException> {
                 runBlocking {
                     live().run(APK, DIGEST, BOTH.take(1)) {
-                        mapOf(RunMode.A to ModeRunner { _, _ -> error("the runner broke") })
+                        BatchRunners(mapOf(RunMode.A to ModeRunner { _, _ -> error("the runner broke") })) {}
                     }
                 }
             }

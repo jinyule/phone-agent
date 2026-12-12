@@ -53,13 +53,13 @@ internal class LiveRun(
 
     /**
      * Runs [plan] after installing [apk] and pairing the tool server with the token [digest], each
-     * run by its mode's runner of those [runners] makes for the tool server's port.
+     * run by its mode's runner of those [runners] makes for the tool server's port, with its slot check.
      */
     suspend fun run(
         apk: Path,
         digest: String,
         plan: List<PlannedRun>,
-        runners: (Int) -> Map<RunMode, ModeRunner>,
+        runners: (Int) -> BatchRunners,
     ): LiveEnd {
         var checked: Pair<Int, Originals>? = null
         val unchecked = deviceFailure { checked = checked(apk) }
@@ -89,7 +89,8 @@ internal class LiveRun(
                     notRun(plan, "the batch could not be set up: $unprepared")
                 } else {
                     val batch = LiveBatch(device, phone.taskDevice, writer, web, gateway?.budget, baseline)
-                    batch.run(plan, runners(forwarded))
+                    val phoneSide = runners(forwarded)
+                    batch.run(plan, phoneSide.modes, phoneSide.slot)
                 }
             } finally {
                 left = server.stop() + device.tearDown(ports, originals)
@@ -122,6 +123,15 @@ internal class LiveRun(
         phone.model.configure(gateway.config, nonce())
     }
 }
+
+/**
+ * What a batch's runs use on the phone's tool server: each mode's runner ([modes]) and the check that
+ * the phone's task slot is free before each run ([slot]).
+ */
+internal class BatchRunners(
+    val modes: Map<RunMode, ModeRunner>,
+    val slot: TaskSlot,
+)
 
 /** The model gateway of a batch's runs ([config]), and the requests they may send to it ([budget]). */
 internal class BatchGateway(

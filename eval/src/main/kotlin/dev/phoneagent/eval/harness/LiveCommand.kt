@@ -111,20 +111,22 @@ internal class LiveCommand(
     }
 
     /**
-     * Each mode's runner, the phone's tool server at [port]: with no [gateway], the probe's for
-     * mode A only.
+     * Each mode's runner, the phone's tool server at [port], and the check of its task slot: with no
+     * [gateway], the probe's runner for mode A only.
      */
     private fun runners(
         port: Int,
         wiring: Wiring,
         gateway: BatchGateway?,
-    ): Map<RunMode, ModeRunner> {
+    ): BatchRunners {
         val endpoint = "http://127.0.0.1:$port/mcp".toHttpUrl()
         val client = McpClient(endpoint, token.secret, links.http, links.io)
         val tools = PhoneTasks(client)
         val writer = wiring.writer
+        val slot = PhoneTaskSlot(ToolServer(wiring.adb), tools)
         if (gateway == null) {
-            return mapOf(RunMode.A to ProbeRunner(client, tools.stopper(), writer, wiring.profile, wiring.webPort))
+            val probe = ProbeRunner(client, tools.stopper(), writer, wiring.profile, wiring.webPort)
+            return BatchRunners(mapOf(RunMode.A to probe), slot)
         }
         val config = gateway.config
         val adb = wiring.adb
@@ -153,10 +155,13 @@ internal class LiveCommand(
                         .run(task, log, this)
                 }
             }
-        return mapOf(
-            RunMode.A to ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
-            RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
-        )
+        val modes =
+            mapOf(
+                RunMode.A to
+                    ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
+                RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
+            )
+        return BatchRunners(modes, slot)
     }
 
     private fun profile(): DeviceProfile {

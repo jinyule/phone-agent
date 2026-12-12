@@ -20,18 +20,18 @@ import java.nio.file.Path
 
 /**
  * A live batch's runs on one prepared device, in order, while [budget] has a request left (without
- * one, the runs send no request). Before
- * each run the device must be as the preparation left it ([BatchDevice.checkBeforeTask]), the fake
- * server starts with no posts, and the task is set up; after it the device is snapshotted, reset to
+ * one, the runs send no request). Before each run the phone's task slot must be free ([TaskSlot]),
+ * the device as the preparation left it ([BatchDevice.checkBeforeTask]), the fake server starts with
+ * no posts, and the task is set up; after it the device is snapshotted, reset to
  * [baseline] and the reset checked. A batch with a [budget], which is judged, also writes what the
  * device shows of each run before that ([TaskDevice.scene]), kept for a run that goes wrong; a
  * scene that cannot be read is logged and the run goes on. A probe has no budget and keeps none.
  * Everything goes into [writer]'s run directory.
  *
  * The batch stops, and the runs after are not run and get no directory, once the budget is spent,
- * or after a run that could not be set up, whose device could not be read or reset (each makes the
- * runs after it untrustworthy, so they do not count), whose runner failed to reach the phone, or
- * whose runner says the batch must stop (a rate limit, a spent quota).
+ * or after a run that found the slot taken or could not be set up, whose device could not be read or
+ * reset (each makes the runs after it untrustworthy, so they do not count), whose runner failed to
+ * reach the phone, or whose runner says the batch must stop (a rate limit, a spent quota).
  *
  * @param taskDevice the device side of a task.
  */
@@ -43,10 +43,17 @@ internal class LiveBatch(
     private val budget: RequestBudget?,
     private val baseline: Map<SettingKey, String?>,
 ) {
-    /** Runs [runs] in order, each by its mode's runner of [runners], until the batch stops. */
+    /** The phone's task of the last run, for the next run's [TaskSlot.check]. */
+    private var last: TaskId? = null
+
+    /**
+     * Runs [runs] in order, each by its mode's runner of [runners] once [slot] found the phone's task
+     * slot free, until the batch stops.
+     */
     suspend fun run(
         runs: List<PlannedRun>,
         runners: Map<RunMode, ModeRunner>,
+        slot: TaskSlot,
     ): BatchEnd {
         var done = 0
         var stop: String? = null
@@ -55,7 +62,7 @@ internal class LiveBatch(
                 stop = "the batch's request budget (${budget.limit}) is spent"
             } else {
                 val planned = runs[done]
-                stop = runOne(planned, runners.getValue(planned.mode))
+                stop = runOne(planned, runners.getValue(planned.mode), slot)
                 done++
             }
         }
@@ -66,21 +73,23 @@ internal class LiveBatch(
     private suspend fun runOne(
         planned: PlannedRun,
         runner: ModeRunner,
+        slot: TaskSlot,
     ): String? {
         val task = planned.task
         val dir = writer.runDir(task.id, planned.mode, planned.n)
         val taskDevice = taskDevice(task)
         var before: DeviceSnapshot? = null
         val unready =
-            deviceFailure {
-                device.checkBeforeTask()
-                web.resetAll()
-                taskDevice.setUp()
-                before = taskDevice.snapshot(web.states())
-            }
+            taken(slot)?.let { HarnessInvalid(HarnessError.DEVICE_NOT_READY, "the phone's task slot is taken: $it") }
+                ?: deviceFailure {
+                    device.checkBeforeTask()
+                    web.resetAll()
+                    taskDevice.setUp()
+                    before = taskDevice.snapshot(web.states())
+                }?.let { HarnessInvalid(HarnessError.SETUP_FAILED, it) }
         if (unready != null) {
-            writer.record(dir, RunRecord(null, HarnessInvalid(HarnessError.SETUP_FAILED, unready), null, null))
-            return "${task.id} could not be set up: $unready"
+            writer.record(dir, RunRecord(null, unready, null, null))
+            return "${task.id} could not be set up: ${unready.detail}"
         }
         writer.snapshot(dir, DEVICE_BEFORE, checkNotNull(before))
         val outcome = ran(task, dir, runner)
@@ -99,7 +108,27 @@ internal class LiveBatch(
         val record =
             if (left == null || counted.harnessInvalid != null) counted else counted.copy(harnessInvalid = left)
         writer.record(dir, record)
+        last = record.phoneTaskId
         return outcome.stop ?: left?.let { "after ${task.id}, ${it.detail}" }
+    }
+
+    /** Why [slot] is not free for the next run, on one line, or `null` once it is. */
+    private suspend fun taken(slot: TaskSlot): String? {
+        val failure: Exception =
+            try {
+                slot.check(last)
+                return null
+            } catch (taken: DeviceStateException) {
+                // A task runs, or the tool server is paused: the run would not start from a free slot.
+                taken
+            } catch (unread: AdbException) {
+                // The slot cannot be read: it is not known to be free.
+                unread
+            } catch (unread: IOException) {
+                // As above, over the tool server.
+                unread
+            }
+        return oneLine(failure.message.orEmpty())
     }
 
     /**
@@ -190,6 +219,18 @@ internal data class BatchEnd(
     val notRun: List<PlannedRun>,
     val stop: String?,
 )
+
+/**
+ * The phone's one task slot, checked free before each run (design §5.5): no task of the batch's
+ * still runs, and the tool server is not paused.
+ */
+internal fun interface TaskSlot {
+    /**
+     * Checks the slot is free, [last] being the phone's task of the run before (`null`: none); a
+     * [DeviceStateException] when it is not, an [AdbException] or [IOException] when it cannot be read.
+     */
+    suspend fun check(last: TaskId?)
+}
 
 /** One run of a task in one mode, on a device set up for it. */
 internal fun interface ModeRunner {
