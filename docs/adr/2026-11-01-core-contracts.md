@@ -75,10 +75,12 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 - **格式版本**：
   - 第一行文件头 `{"format":"phoneagent.session","version":N,…}`；
   - `SessionMigration(fromVersion)` 在原始 envelope JSON 上把版本 v 迁到 v+1；迁移链必须连续到当前版本；
-  - **v1 格式的发布点（冻结点）是第一个 M1 PR。** 在那之前，
-    `core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务；
+  - **v1 格式的发布点（冻结点）是第一次公开发布 APK。** 在那之前，
+    `core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务，
+    加字段也不升版本：手机上只有开发和测试用的构建，它们写的日志不要求新构建读得出；
     从那之后永不改写。本 ADR 最初的契约合入前，第 9、11、12、13 节的变更各重新生成过一次。
     当时还没有任何代码在测试之外写过 v1 日志。之后的重新生成记录在各节里。
+    （原来定的冻结点是第一个 M1 PR；M1 的 PR 合入以后，各节照"v1 未发布"原地重新生成，2026-12-12 改成按发布算。）
   - **新增不升版本**：新增 enum 常量或事件类型，只在同一个提交里登记进 `format-names.txt`，不升版本，也不加迁移（`FormatNamesTest` 只对改名和删除要求新版本）。旧构建读新构建写出的日志不受支持：侧载不能降级安装，同一台手机上不会有旧构建去读它。改名、删除、加字段仍要升版本。
   - fixture 只由 `./gradlew :core:generateSessionFormatFixture` 生成（约定插件 `phoneagent.session-format`），它拒绝写入已经存在的版本目录；测试只读 fixture，没有写回开关。
 - **代码里写 `serializer<X>()`，不写 `X.serializer()`**：detekt 做类型解析时不跑 serialization 插件，后者在它看来是未解析的引用。
@@ -236,7 +238,7 @@ v1 仍未发布，fixture 和 `format-names.txt` 按新事件重新生成（生�
 
 ### 13. 停止与恢复、工具配对与模型投影
 
-v1 仍未发布（冻结点是第一个 M1 PR）。`session/resumed` 和 `policy/verdict` 改成不可忽略，fixture 和 `format-names.txt` 重新生成（先删旧的 v1 目录），不升版本。
+v1 仍未发布（冻结点是第一次公开发布 APK，第 5 节）。`session/resumed` 和 `policy/verdict` 改成不可忽略，fixture 和 `format-names.txt` 重新生成（先删旧的 v1 目录），不升版本。
 
 - **停止没有终态**（`docs/design/phase1-architecture.md` §1 决策 D14）：`USER`、`LIMIT`、
   `SHUTDOWN`、`ERROR` 都只结束当前这次运行，同一个 session 可以继续。新的不变量放在
@@ -293,7 +295,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 - 现在：交出失败记 FAILED（交出时抛别的 IOException 也记 FAILED，但交出没有落定，`handOff` 抛异常，调用方拿不到它）；收回失败记 `NOT_TAKEN_BACK`。`handoff/end` 两种都可以带 detail（`hand over failed: …`、`take back failed: …`）。
 - 调用方：hand_to_user 把两种结局分开告诉模型，卡片分别是 FAILED 和 UNKNOWN（`details.handoff` 是 `failed`、`not_taken_back`）。PolicyEngine 判的转交两种都按没有执行处理（`REFUSED` + `LoopTexts.handoffFailed`），和以前一样。
 - policy 不读 `HandoffResult`：`handoff/start`、`handoff/end` 不论结局都是作废边界，`operatedPackages` 和 `outwardConfirmedPackages` 都不看交接，所以加这个值不会让任何判定变松。
-- v1 未发布（第一个 M1 PR 才冻结），加枚举值不升版本；v1 fixture 里的 FAILED 样本照旧有效，`format-names.txt` 加上新值。
+- v1 未发布（第一次公开发布 APK 才冻结，第 5 节），加枚举值不升版本；v1 fixture 里的 FAILED 样本照旧有效，`format-names.txt` 加上新值。
 
 ### 16. 工具读到的屏先判定
 
@@ -313,7 +315,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 - `ToolResult.SCREEN`（`details.screen`）是契约："结果显示的那一屏"。runtime 按它认模型看过的屏、给扣下的屏追加提示。
 - `LoopTexts.screenWithheld`、`reasonWithheld`：扣下时的说明和替换端口自由文字的固定文字。
 
-v1 未发布（第一个 M1 PR 才冻结），以上都不升版本；v1 fixture 原地补字段和样本，`format-names.txt` 跟着加。
+v1 未发布（第一次公开发布 APK 才冻结，第 5 节），以上都不升版本；v1 fixture 原地补字段和样本，`format-names.txt` 跟着加。
 
 ### 17. 每次运行记下判定用的规则
 
