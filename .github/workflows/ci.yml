@@ -40,6 +40,8 @@ jobs:
           USB_START_SHELL="$mksh_path" bash scripts/test/usb-start-script-test.sh
       - name: protocol-base-ref.sh against throwaway git repositories
         run: bash scripts/test/protocol-base-ref-test.sh
+      - name: resolve-plugins.sh against a fake gradlew
+        run: bash scripts/test/resolve-plugins-test.sh
       - name: Secret scan
         env:
           GITLEAKS_VERSION: 8.30.1
