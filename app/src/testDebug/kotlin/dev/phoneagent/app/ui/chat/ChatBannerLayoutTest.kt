@@ -149,11 +149,14 @@ class ChatBannerLayoutTest {
         assertTrue("$main < $mark < $first", main < mark && mark < first)
     }
 
-    /** A long conversation under both banners still shows its latest entry. */
+    /**
+     * A long conversation under both banners still shows its latest entry: each entry before it is
+     * taller than the screen, so a scroll that lands on any other item hides it.
+     */
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun theLatestEntryIsShownUnderBothBanners() {
-        val long = "check the weather in every city of the list and tell me which one is warmest ".repeat(LINES)
+        val long = "check the weather in every city of the list and tell me which one is warmest ".repeat(REPEATS)
         val entries =
             (1..ENTRIES).map { ChatEntry.UserText("$it $long") } + ChatEntry.AssistantText("the latest answer")
         view = running(unattended = true, entries = entries)
@@ -169,7 +172,9 @@ class ChatBannerLayoutTest {
 private const val WIDTH = 360
 private const val TALLEST = 640
 private const val LARGE = 1.3f
-private const val LINES = 4
+
+/** Enough of the sentence for an entry taller than the screen. */
+private const val REPEATS = 16
 private const val ENTRIES = 6
 private val SCALES = listOf(1f, LARGE, 2f)
 private val HEIGHTS = listOf(TALLEST, 560, 480, 400, 340, 300, 260)
