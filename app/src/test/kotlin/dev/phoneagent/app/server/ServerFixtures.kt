@@ -192,7 +192,10 @@ internal class RecordingSlot : SharedTaskSlot {
         shown: TaskSession,
     ): Boolean = claims
 
-    override fun serve(tasks: ExternalTasks?): Job? {
+    override fun serve(
+        tasks: ExternalTasks?,
+        computer: Any?,
+    ): Job? {
         served = tasks
         if (tasks != null) servings.incrementAndGet()
         return null

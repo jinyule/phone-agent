@@ -82,14 +82,20 @@ internal interface ExternalTasks {
 internal interface SharedTaskSlot : TaskSlot {
     /**
      * Shares the slot with the computer's tasks of [tasks] from now on, no longer with those of the
-     * server before; `null` while the MCP server does not run. Called on the slot's thread. The
-     * latest run of the tasks before, until it has stopped, still holds the slot: no computer's
-     * task takes it, and a command on the phone waits for it.
+     * server before; `null` while the MCP server does not run. [computer] names the computer the
+     * server is for (compared by `equals`): a server that closes with [tasks] `null` and the same
+     * [computer] starts anew for it, and a task that computer started is kept for the next server
+     * served for it ([TaskController.serve]); `null` names none, and keeps nothing. Called on the
+     * slot's thread. The latest run of the tasks before, until it has stopped, still holds the slot:
+     * no computer's task takes it, and a command on the phone waits for it.
      *
-     * A server served until now closed: what that asks of the slot ([TaskController.serve]) is
-     * done by the job returned, `null` when there is nothing to do.
+     * A server served until now closed, or a task kept is not kept by this call: what that asks of
+     * the slot is done by the job returned, `null` when there is nothing to do.
      */
-    fun serve(tasks: ExternalTasks?): Job?
+    fun serve(
+        tasks: ExternalTasks?,
+        computer: Any? = null,
+    ): Job?
 
     /**
      * The server served starts closing, before its connections and its tasks are waited for: from

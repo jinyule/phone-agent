@@ -105,8 +105,11 @@ class ServerClosingFailureTest {
             val unserving = UnserveFailed()
             val slot =
                 object : SharedTaskSlot by controller {
-                    override fun serve(tasks: ExternalTasks?): Job? {
-                        val job = controller.serve(tasks)
+                    override fun serve(
+                        tasks: ExternalTasks?,
+                        computer: Any?,
+                    ): Job? {
+                        val job = controller.serve(tasks, computer)
                         if (tasks == null) throw unserving
                         return job
                     }

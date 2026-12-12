@@ -55,7 +55,14 @@ class ToolTaskOpeningTest {
             // The claim returns, and its caller waits before it goes on (as withContext may, cancelled).
             val slot =
                 object : SharedTaskSlot by controller {
-                    override fun serve(tasks: ExternalTasks?): Job? = controller.serve(tasks).also { served = tasks }
+                    override fun serve(
+                        tasks: ExternalTasks?,
+                        computer: Any?,
+                    ): Job? =
+                        controller.serve(tasks, computer).also {
+                            served =
+                                tasks
+                        }
 
                     override suspend fun claimForClient(
                         task: TaskId,

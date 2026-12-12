@@ -68,9 +68,12 @@ class ToolServerRunPauseTest {
     private var served: ServerTasks? = null
     private val seen =
         object : SharedTaskSlot by slot {
-            override fun serve(tasks: ExternalTasks?): Job? {
+            override fun serve(
+                tasks: ExternalTasks?,
+                computer: Any?,
+            ): Job? {
                 served = tasks as? ServerTasks
-                return slot.serve(tasks)
+                return slot.serve(tasks, computer)
             }
         }
 

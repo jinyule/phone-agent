@@ -50,7 +50,10 @@ class ServerDrainingTest {
             val bindings = mutableListOf<ExternalTasks?>()
             val slot =
                 object : SharedTaskSlot by RecordingSlot() {
-                    override fun serve(tasks: ExternalTasks?): Job? {
+                    override fun serve(
+                        tasks: ExternalTasks?,
+                        computer: Any?,
+                    ): Job? {
                         bindings += tasks
                         return null
                     }

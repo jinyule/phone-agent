@@ -76,9 +76,12 @@ class ToolServerPauseQueueTest {
     /** The slot as the server sees it, counting the computer's tool tasks that took it. */
     private val slot =
         object : SharedTaskSlot by controller {
-            override fun serve(tasks: ExternalTasks?): Job? {
+            override fun serve(
+                tasks: ExternalTasks?,
+                computer: Any?,
+            ): Job? {
                 served = tasks as? ServerTasks
-                return controller.serve(tasks)
+                return controller.serve(tasks, computer)
             }
 
             override suspend fun claimForClient(

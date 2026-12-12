@@ -310,7 +310,8 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * The computer's tasks end with the server that served them ([serve]): once it closes, the
  * computer finds none of them any more, and a task it started becomes the phone's own, its run
  * stopped ([StopCause.SERVER_CLOSED]) when it has work. A server started anew counts as closed, so
- * pairing another computer stops the task the first one started.
+ * pairing another computer stops the task the first one started; only one started anew for the same
+ * computer, which its owner names, keeps the task that computer started, for the next server.
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
@@ -348,6 +349,15 @@ internal class TaskController(
 
     /** The computer's tasks while the MCP server runs ([serve]). */
     private var served: ExternalTasks? = null
+
+    /** The computer the latest [serve] named; that of [served] while it is not `null`. */
+    private var servedFor: Any? = null
+
+    /**
+     * The computer a task it started is kept for while no server is served ([serve]): the server
+     * closed to start anew for it. `null` when none is kept.
+     */
+    private var heldFor: Any? = null
 
     /** Counts the servers that closed; a task [run] starts for one that closed meanwhile is not followed. */
     private var closings = 0
@@ -481,13 +491,22 @@ internal class TaskController(
      * the server stops it and refuses the computer's calls until the user allows them. The user's
      * stop of a task the computer started ([run]) pauses the computer too, as the stop is given:
      * the computer starts no task in its place until the user allows it again. A pause is asked
-     * for ([ExternalTasks.pauseRequests]) before this returns.
+     * for ([ExternalTasks.pauseRequests]) before this returns. While no server is served and such a
+     * task is kept for the next ([serve]), there is no computer to pause: the user's stop makes it
+     * the phone's own instead, which no computer finds again.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
         val running = showing.runtime
         val origin = current.value.origin
-        if (origin == TaskOrigin.RUN && cause == StopCause.USER) served?.let(::pause)
+        if (origin == TaskOrigin.RUN && cause == StopCause.USER) {
+            served?.let(::pause)
+            if (heldFor != null) {
+                heldFor = null
+                showing.untrack()
+                current.update { it.copy(origin = TaskOrigin.CHAT) }
+            }
+        }
         when {
             origin == TaskOrigin.COMPUTER -> {
                 served?.let(::pause)
@@ -570,49 +589,84 @@ internal class TaskController(
      * that holds the slot, and whether it has work, as [tasks] tell them. Called by the server's
      * owner, on the controller's thread.
      *
-     * When a server was served until now, it closed: from this call on, [find] gives none of the
-     * tasks the computer followed. Then, under the lock (after a [run] under way), a task the
-     * computer started becomes the phone's own ([TaskOrigin.CHAT]) and, when it has work, its run
-     * is stopped with [StopCause.SERVER_CLOSED]; the commands on their way are kept. Returns the job
-     * that does it, which ends once that stop is recorded ([Phase.Stopped]); `null` when no server
-     * was served.
+     * When a server was served until now, it closed. A task the computer started that it follows
+     * ([run]) is kept when the server was served for [computer] (not `null`, by `equals`): with
+     * [tasks] `null`, it stays the computer's, untouched, until the next call, which keeps it for
+     * good when it serves tasks for the same [computer]; the user's stop meanwhile ([stop]) makes it
+     * the phone's own. Otherwise, and also for a task kept that the next call does not keep, from
+     * this call on [find] gives none of the tasks the computer followed, and, under the lock (after
+     * a [run] under way), a task the computer started becomes the phone's own ([TaskOrigin.CHAT])
+     * and, when it has work, its run is stopped with [StopCause.SERVER_CLOSED]; the commands on
+     * their way are kept. Returns the job that does it, which ends once that stop is recorded
+     * ([Phase.Stopped]); `null` when no server was served and no task was kept, or the task is kept.
+     * The computer's tool task is never kept: it ends with its server.
      */
-    override fun serve(tasks: ExternalTasks?): Job? {
+    override fun serve(
+        tasks: ExternalTasks?,
+        computer: Any?,
+    ): Job? {
         observing?.cancel()
         draining = false
         val closed = served
+        val owner = if (closed != null) servedFor else heldFor
         closed?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
         served = tasks
+        servedFor = computer
+        heldFor = null
         if (current.value.origin == TaskOrigin.COMPUTER) {
             current.update { it.copy(working = tasks?.working?.value == true) }
         }
-        observing =
-            tasks?.let { serving ->
-                scope.launch {
-                    launch {
-                        serving.working.collect { working ->
-                            if (current.value.origin == TaskOrigin.COMPUTER) {
-                                current.update { it.copy(working = working) }
-                            }
-                        }
+        observing = tasks?.let(::observe)
+        if (closed != null) closings++
+        return if (closed == null && owner == null) null else closedFor(owner, tasks != null, computer)
+    }
+
+    /**
+     * Shows the runs of the computer's task that holds the slot, and whether it has work, as
+     * [tasks] tell them, until cancelled.
+     */
+    private fun observe(tasks: ExternalTasks): Job =
+        scope.launch {
+            launch {
+                tasks.working.collect { working ->
+                    if (current.value.origin == TaskOrigin.COMPUTER) {
+                        current.update { it.copy(working = working) }
                     }
-                    serving.latest.collect { run ->
-                        if (run != null) {
-                            lock.withLock {
-                                val task = showing.session
-                                if (run.id == showing.computer && run !== showing.runtime && task != null) {
-                                    showing.watch(task, run)
-                                }
-                            }
+                }
+            }
+            tasks.latest.collect { run ->
+                if (run != null) {
+                    lock.withLock {
+                        val task = showing.session
+                        if (run.id == showing.computer && run !== showing.runtime && task != null) {
+                            showing.watch(task, run)
                         }
                     }
                 }
             }
-        if (closed == null) return null
-        closings++
+        }
+
+    /**
+     * What [serve] does once the server before closed, or a task kept for [owner] is not served
+     * any more: keeps the task the computer started when [owner] is [computer], for the next server
+     * unless [served] already; otherwise lets the computer's tasks go, and returns the job that
+     * stops the one it started ([ShownTask.serverClosed]).
+     */
+    private fun closedFor(
+        owner: Any?,
+        served: Boolean,
+        computer: Any?,
+    ): Job? {
+        if (owner != null && owner == computer && keepable()) {
+            if (!served) heldFor = computer
+            return null
+        }
         showing.untrack()
         return scope.launch { lock.withLock { showing.serverClosed() }?.phase?.first { it is Phase.Stopped } }
     }
+
+    /** Whether the task shown is one the computer started ([run]) and follows, so a restart may keep it. */
+    private fun keepable(): Boolean = current.value.origin == TaskOrigin.RUN && showing.tracked.value != null
 
     /**
      * Takes the slot for the computer's task [task] unless the phone's task (or one the computer
