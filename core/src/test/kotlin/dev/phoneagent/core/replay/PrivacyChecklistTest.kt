@@ -311,6 +311,24 @@ class PrivacyChecklistTest {
     }
 
     @Test
+    fun `the screen after an action or a launch, cut off before its judgment, is a screen nobody judged`() {
+        val launch = LaunchTarget.App("com.example.chat")
+        val text =
+            text(
+                ScreenActed(call, null, tap, after(screen("s2", "李四"))),
+                ScreenLaunched(call, launch, after(screen("s3", "赵六"))),
+            )
+        assertEquals(
+            listOf(
+                "- [ ] seq 1: screen s2 of com.tencent.mm (screen/action of call-1): 李四",
+                "- [ ] seq 2: screen s3 of com.tencent.mm (screen/launch of call-1): 赵六",
+            ),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+        assertEquals(emptyList<String>(), section(TEXT_READ, text))
+    }
+
+    @Test
     fun `an app version is an item`() {
         val scenario = device(ReplaySamples.scenario.device.copy(packages = mapOf("com.tencent.mm" to "8.0.50")))
         assertItem("com.tencent.mm 8.0.50", text(scenario = scenario))

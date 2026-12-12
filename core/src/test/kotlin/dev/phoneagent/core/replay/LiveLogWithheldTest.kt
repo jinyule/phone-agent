@@ -1,15 +1,19 @@
 package dev.phoneagent.core.replay
 
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.session.JudgmentOutcome
+import dev.phoneagent.core.session.JudgmentPurpose
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.ScreenObserved
 import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
@@ -32,9 +36,10 @@ import kotlin.io.path.writeText
 /**
  * A live import of a log with a screen withheld from the model (`screen/judged` WITHHELD) is
  * refused: the phone logs that screen in full, and a fixture made from the log would keep its text,
- * the most sensitive screens there are (a bank app's balance, say). Each log is a session scripted
- * on the JVM, recorded as an authored fixture and pulled as the phone writes it ([pulledFixture]),
- * the withheld screen's text in it. The refusal names the judgment's seq, never the text, and comes
+ * the most sensitive screens there are (a bank app's balance, say). A log is a session scripted on
+ * the JVM, recorded as an authored fixture and pulled as the phone writes it ([pulledFixture]), the
+ * withheld screen's text in it, or, for the shapes of the judgments, a fixture's records with
+ * judgments appended. The refusal names each withheld judgment's seq, never the text, and comes
  * before the session runs on the JVM, so not even a staged copy of the fixture is written.
  */
 @Timeout(120)
@@ -110,8 +115,69 @@ class LiveLogWithheldTest {
         assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqs.single()}: $REASON", refusal(dir))
     }
 
+    private fun observeTap(): List<SessionRecord> =
+        SessionCodec()
+            .read(
+                Tokens
+                    .materializeSession(
+                        SnapshotMode.fixtures
+                            .resolve("observe-tap")
+                            .resolve(ReplayFiles.SESSION)
+                            .readText(),
+                    ).toByteArray(),
+            ).records
+
+    /** The records of observe-tap with [events] appended. */
+    private fun observeTapWith(vararg events: SessionEvent): List<SessionRecord> {
+        val records = observeTap()
+        return records + events.mapIndexed { i, event -> SessionRecord(records.size + 1L + i, 0, event) }
+    }
+
+    @Test
+    fun `every withheld judgment is refused at its seq, whatever its rule, purpose and what follows`() {
+        val first = observeTap().size + 1L
+        val call = observeTap().firstNotNullOf { (it.event as? ToolCallRecorded)?.call?.id }
+        val read = { id: String -> ScreenObserved(call, BANK.copy(id = SnapshotId(id))) }
+        val judged = { id: String, outcome: JudgmentOutcome, purpose: JudgmentPurpose, rule: String? ->
+            ScreenJudged(call, SnapshotId(id), purpose, outcome, rule, hint = null)
+        }
+        val withheld = { id: String, rule: String -> judged(id, JudgmentOutcome.WITHHELD, JudgmentPurpose.TOOL, rule) }
+        val shown = { id: String -> judged(id, JudgmentOutcome.SHOWN, JudgmentPurpose.TOOL, null) }
+        val refused = { seq: Long -> "seq $seq: $REASON" }
+        val cells =
+            mapOf(
+                "withheld by a refusing rule" to
+                    (observeTapWith(read("s91"), withheld("s91", FINANCE)) to listOf(refused(first + 1))),
+                "only the read before a frame withheld" to (
+                    observeTapWith(
+                        read("s91"),
+                        judged("s91", JudgmentOutcome.WITHHELD, JudgmentPurpose.FRAME_PRECHECK, FINANCE),
+                    ) to listOf(refused(first + 1))
+                ),
+                "withheld as a confirm" to
+                    (observeTapWith(read("s91"), withheld("s91", ScreenJudged.CONFIRM)) to listOf(refused(first + 1))),
+                "withheld as a hand-off" to
+                    (observeTapWith(read("s91"), withheld("s91", ScreenJudged.HAND_OFF)) to listOf(refused(first + 1))),
+                "withheld, then another screen shown" to (
+                    observeTapWith(read("s91"), withheld("s91", FINANCE), read("s92"), shown("s92")) to
+                        listOf(refused(first + 1))
+                ),
+                "one screen withheld, then shown" to
+                    (observeTapWith(read("s91"), withheld("s91", FINANCE), shown("s91")) to listOf(refused(first + 1))),
+                "one screen shown, then withheld" to
+                    (observeTapWith(read("s91"), shown("s91"), withheld("s91", FINANCE)) to listOf(refused(first + 2))),
+                "two withheld, both" to (
+                    observeTapWith(read("s91"), withheld("s91", FINANCE), read("s92"), withheld("s92", FINANCE)) to
+                        listOf(refused(first + 1), refused(first + 3))
+                ),
+                "only shown" to (observeTapWith(read("s91"), shown("s91")) to emptyList()),
+            )
+        assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })
+    }
+
     private companion object {
         const val NAME = "bank-balance"
+        const val FINANCE = "hard.finance_app"
         val KEYS = listOf("not-a-real-key")
 
         /** The text of the bank app's screen, synthetic. */
