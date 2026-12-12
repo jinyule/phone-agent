@@ -108,6 +108,24 @@ class ListRowBindingTest {
         show(text("分享给", Rect(100, 100, 900, 170)), list, draft(Rect(50, 1700, 950, 1800)))
     }
 
+    /**
+     * Forwarding: the chosen recipient [to] in a list of its own (one row, a name), the draft field
+     * and 发送 below it, outside the list.
+     */
+    private fun FakeHost.forward(to: String) {
+        val chosen =
+            node("androidx.recyclerview.widget.RecyclerView", Rect(0, 200, 1000, 400)) {
+                isScrollable = true
+                collectionInfo = AccessibilityNodeInfo.CollectionInfo(1, -1, false)
+            }.with(row(200, 400, text(to, Rect(20, 220, 380, 380))))
+        show(
+            text("转发给", Rect(100, 40, 600, 100)),
+            chosen,
+            draft(Rect(50, 1700, 800, 1800)),
+            button("发送", Rect(850, 1700, 990, 1800), viewId = "send"),
+        )
+    }
+
     private fun tap(planned: ScreenSnapshot): ToolCall {
         val at =
             planned.elements
@@ -309,6 +327,18 @@ class ListRowBindingTest {
                     assertEquals("$detail $read", 1, screen.lists?.get(recipient.ref)?.size)
                 }
             }
+        }
+
+    @Test
+    fun aChosenRecipientInAListOfItsOwnDoesNotBindTheSend() =
+        runTest(timeout = 90.seconds) {
+            // A known boundary (policy-rules §6.5): the list holds neither a field nor the send, so
+            // the re-check by point sees no change of recipient.
+            val asked =
+                SnapshotDetail.entries.map { detail ->
+                    rechecked({ changed -> forward(if (changed) "测试乙" else "测试甲") }, detail, true)
+                }
+            assertEquals(listOf("allow", "allow"), asked)
         }
 
     @Test
