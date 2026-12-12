@@ -302,4 +302,31 @@ class ActivityBindingTest {
                 screen.activities() to (verdictOf(screen, "连接") as? Verdict.Refuse)?.reason,
             )
         }
+
+    @Test
+    fun theActivityOfThePageUnderADialogIsFoundBehindSevenNewerChanges() =
+        runTest {
+            val accessibility = "Settings\$AccessibilitySettingsActivity"
+            settingsDialog(accessibility, "要允许“Demo”完全控制您的设备吗？", "允许", "拒绝")
+            // A display keeps its last eight changes; the page's own is the oldest of them. The
+            // newer ones name no activity of the settings app: the dialog's, its panes', and
+            // activities of another app.
+            host.windowStates =
+                listOf(
+                    state(DIALOG, 2, SETTINGS),
+                    state("android.widget.FrameLayout", 2, SETTINGS),
+                    state(MAIN, 3),
+                    state("android.widget.LinearLayout", 1, SETTINGS),
+                    state(DIALOG, 2, SETTINGS),
+                    state(SECOND, 4),
+                    state("android.view.View", 1, SETTINGS),
+                    state("$SETTINGS.$accessibility", 1, SETTINGS),
+                )
+            val screen = port().snapshot()
+
+            assertEquals(
+                (null to "$SETTINGS.$accessibility") to "hard.sensitive_settings",
+                screen.activities() to (verdictOf(screen, "允许") as? Verdict.Refuse)?.reason,
+            )
+        }
 }
