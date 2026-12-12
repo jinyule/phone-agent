@@ -40,6 +40,7 @@ import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ConfirmResult
+import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
@@ -332,7 +333,12 @@ object SessionSamples {
             PolicyRejudged(
                 call,
                 beforeStart.size.toLong(),
-                snapshot.copy(id = SnapshotId("s3"), packageActivity = "com.example.chat.ProfileActivity"),
+                snapshot.copy(
+                    id = SnapshotId("s3"),
+                    packageActivity = "com.example.chat.ProfileActivity",
+                    cut = mapOf(element.ref to CutText(name = "0f1e2d3c4b5a69788796a5b4c3d2e1f0")),
+                    partialWindows = setOf(7),
+                ),
                 TouchMatch.DIGITS_ONLY,
                 ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),
                 // A card whose send cannot be checked carries the mark; other cards leave it out.

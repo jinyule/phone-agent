@@ -1,0 +1,167 @@
+package dev.phoneagent.core.policy.rules
+
+import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.policy.rules.Fx.APP
+import dev.phoneagent.core.policy.rules.Fx.call
+import dev.phoneagent.core.policy.rules.Fx.ctx
+import dev.phoneagent.core.policy.rules.Fx.tap
+import dev.phoneagent.core.policy.rules.Sends.again
+import dev.phoneagent.core.policy.rules.Sends.approvedIn
+import dev.phoneagent.core.policy.rules.Sends.asked
+import dev.phoneagent.core.policy.rules.Sends.atExecution
+import dev.phoneagent.core.policy.rules.Sends.autonomous
+import dev.phoneagent.core.policy.rules.Sends.chat
+import dev.phoneagent.core.policy.rules.Sends.form
+import dev.phoneagent.core.policy.rules.Sends.judge
+import dev.phoneagent.core.ports.ConfirmCard
+import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.CutText
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.tool.ToolCall
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Test
+
+/**
+ * What the screen port cut binds a send by the digests it gave ([ScreenSnapshot.cut]), and a send
+ * whose window it read in part ([ScreenSnapshot.partialWindows]) cannot be bound
+ * (policy-rules.md §6.5). On each path: at execution without an approval (A), at execution with
+ * one (B), and on the re-check after approval (C).
+ */
+class CutBindingTest {
+    private val send = tap("e1")
+    private val changed = Refusal.CHANGED_AT_EXECUTION.verdict()
+
+    /** A draft as the port shows one it cut: its first 500 characters and an ellipsis. */
+    private val shown = "测试草稿".repeat(125) + "…"
+
+    /** [Sends.chat] with the draft [shown], its whole text digested as [value] (none: not cut). */
+    private fun cutChat(
+        value: String?,
+        id: String = "s1",
+        name: String? = null,
+    ): ScreenSnapshot {
+        val page = chat(shown, id)
+        val cut = if (value == null && name == null) emptyMap() else mapOf(ElementRef("e2") to CutText(name, value))
+        return page.copy(cut = cut)
+    }
+
+    /** [Sends.form] with a recipient row cut, its whole label digested as [name]. */
+    private fun cutForm(
+        name: String,
+        id: String = "s1",
+    ): ScreenSnapshot =
+        form("收件人 " + "测试甲".repeat(170) + "…", id).copy(
+            cut =
+                mapOf(ElementRef("t2") to CutText(name = name)),
+        )
+
+    /** [page] with every element in window 1 and the windows [partial] read in part. */
+    private fun windowed(
+        page: ScreenSnapshot,
+        partial: Set<Int>,
+        window: Int? = 1,
+    ): ScreenSnapshot = page.copy(elements = page.elements.map { it.copy(window = window) }, partialWindows = partial)
+
+    /** [call] allowed or approved on [before] and judged on [after], on the paths A, B and C. */
+    private fun paths(
+        before: ScreenSnapshot,
+        after: ScreenSnapshot,
+        call: ToolCall = send,
+    ): List<Verdict> =
+        listOf(
+            atExecution(call, autonomous(before), after),
+            atExecution(call, approvedIn(call, before, again(before, "s2")), after),
+            judge(call, approvedIn(call, before, after)),
+        )
+
+    /**
+     * The page went from [before] to [after] with the card the same: A refuses, B and C ask again.
+     * Read again unchanged, it goes through on every path.
+     */
+    private fun assertBound(
+        before: ScreenSnapshot,
+        after: ScreenSnapshot,
+        call: ToolCall = send,
+    ) {
+        val card = asked(call, before)
+        assertEquals(card, asked(call, again(after, "s1")), "the card shows no change")
+        val (a, b, c) = paths(before, after, call)
+        assertEquals(changed, a, "A")
+        assertEquals(Verdict.Confirm(card), b, "B")
+        assertEquals(Verdict.Confirm(card), c, "C")
+        assertEquals(List(3) { Verdict.Allow }, paths(before, again(before, "s3"), call))
+    }
+
+    private fun card(verdict: Verdict): ConfirmCard = assertInstanceOf(Verdict.Confirm::class.java, verdict).card
+
+    @Test
+    fun `a draft that differs only past the cut is another draft, and one with the same digest the same`() {
+        assertBound(cutChat("d1"), cutChat("d2", "s9"))
+        assertEquals(List(3) { Verdict.Allow }, paths(cutChat("d1"), cutChat("d1", "s9")))
+    }
+
+    @Test
+    fun `a draft cut on one screen and not on the other is another draft`() {
+        assertBound(cutChat("d1"), cutChat(null, "s9"))
+        assertBound(cutChat(null), cutChat("d1", "s9"))
+    }
+
+    @Test
+    fun `a recipient row whose label differs only past the cut is another recipient`() {
+        assertBound(cutForm("n1"), cutForm("n2", "s9"))
+    }
+
+    @Test
+    fun `a field's name cut binds the send as its value does`() {
+        assertBound(cutChat(null, name = "n1"), cutChat(null, "s9", name = "n2"))
+    }
+
+    @Test
+    fun `typing after a cut draft keeps its digest, typing over it keeps only its name's`() {
+        val append =
+            call(
+                "phone_type",
+                "screen" to "s1",
+                "ref" to "e2",
+                "text" to " 请回复",
+                "submit" to true,
+                "append" to true,
+            )
+        assertBound(cutChat("d1"), cutChat("d2", "s9"), append)
+        val over = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        assertEquals(List(3) { Verdict.Allow }, paths(cutChat("d1"), cutChat("d2", "s9"), over))
+        assertEquals(List(3) { Verdict.Allow }, paths(cutChat("d1"), cutChat(null, "s9"), over))
+        assertBound(cutChat("d1", name = "n1"), cutChat("d1", "s9", name = "n2"), over)
+    }
+
+    @Test
+    fun `a send whose window was read in part cannot be bound, and one in another window can`() {
+        val autonomous = { page: ScreenSnapshot ->
+            judge(send, ctx(SecurityLevel.AUTONOMOUS, page, operated = setOf(APP)))
+        }
+        val partial = windowed(chat("明天见"), setOf(1))
+        assertEquals(true to ConfirmReason.OUTWARD, card(autonomous(partial)).let { it.unverifiable to it.reason })
+        assertEquals(Verdict.Allow, autonomous(windowed(chat("明天见"), setOf(2))))
+        assertEquals(Verdict.Allow, autonomous(windowed(chat("明天见"), emptySet())))
+        // A send whose window is not known is bound by every window: any read in part.
+        assertEquals(true, card(autonomous(windowed(chat("明天见"), setOf(2), window = null))).unverifiable)
+        assertEquals(Verdict.Allow, autonomous(windowed(chat("明天见"), emptySet(), window = null)))
+    }
+
+    @Test
+    fun `a send allowed on a page read whole is not made, nor let through, once its window is read in part`() {
+        val whole = windowed(chat("明天见"), emptySet())
+        val partial = windowed(chat("明天见", "s9"), setOf(1))
+        val unverifiable = Verdict.Confirm(asked(send, again(partial, "s1")))
+        assertEquals(true, unverifiable.card.unverifiable)
+        assertEquals(listOf(unverifiable, unverifiable, unverifiable), paths(whole, partial))
+        // Approved where it could not be bound, it runs while both screens stay so.
+        val asked = again(partial, "s1")
+        val approved = approvedIn(send, asked, again(partial, "s2"))
+        assertEquals(Verdict.Allow, judge(send, approved))
+        assertEquals(Verdict.Allow, atExecution(send, approved, again(partial, "s3")))
+    }
+}

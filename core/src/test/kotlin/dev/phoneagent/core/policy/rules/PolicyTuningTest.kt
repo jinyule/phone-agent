@@ -46,10 +46,10 @@ class PolicyTuningTest {
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
-        // 13: a call that may send runs only bound to the draft and the page it was allowed or
-        // approved on. A change that can alter a verdict bumps this and updates the expected
-        // value here; one that does not bump it is stopped in review.
-        assertEquals(13, PolicyTuning.RULES_VERSION)
+        // 14: the binding of a send reads the digests of cut texts and the windows read in part.
+        // A change that can alter a verdict bumps this and updates the expected value here; one
+        // that does not bump it is stopped in review.
+        assertEquals(14, PolicyTuning.RULES_VERSION)
     }
 
     @Test

@@ -201,8 +201,13 @@ public data class PolicyTuning(
          * execution against the screen it was allowed on and on the re-check against the screen
          * its card was asked on (`PolicyContext.approvedOn`, policy-rules.md §6.5); a send on a
          * screen it cannot be bound on asks at every level, its card marked unverifiable.
+         * 14: the binding of a send reads the digests of the texts the screen port cut
+         * ([cut][dev.phoneagent.core.ports.ScreenSnapshot.cut]), so a draft or a recipient that
+         * differs only past the cut is another one, and the windows it read in part
+         * ([partialWindows][dev.phoneagent.core.ports.ScreenSnapshot.partialWindows]): a send
+         * whose anchor's window is one of them cannot be bound (policy-rules.md §6.5).
          */
-        public const val RULES_VERSION: Int = 13
+        public const val RULES_VERSION: Int = 14
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

@@ -1,6 +1,7 @@
 package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
@@ -35,7 +36,9 @@ internal sealed interface Binding {
 /**
  * One element as a binding compares it: its role, name, value, hint, whether it is secret (a
  * password field has no value: it is told by being secret, with its name and hint), checked or
- * selected. Not its ref, bounds or other states.
+ * selected, and the digests of its name and value where the port cut them ([nameCut], [valueCut]:
+ * [ScreenSnapshot.cut]; `null` where it did not), so that texts that differ only past the cut
+ * differ, and a cut one differs from one that was not cut. Not its ref, bounds or other states.
  */
 internal data class BoundElement(
     val role: ElementRole,
@@ -45,6 +48,8 @@ internal data class BoundElement(
     val secret: Boolean,
     val checked: Boolean,
     val selected: Boolean,
+    val nameCut: String? = null,
+    val valueCut: String? = null,
 )
 
 /**
@@ -76,9 +81,14 @@ internal fun sameSend(
  *   button, a clock change on their own, and the screen port pairs them for every action already.
  *   Lists that hold neither, a conversation's messages, a feed, are left out too.
  *
- * [Binding.Unknown] on a screen beyond the policy's limits ([Reading.readable]), and on one that
- * is not read well ([TreeQuality] other than GOOD) where no draft field is found: what is sent may
- * then be drawn where the tree does not reach.
+ * Texts the port cut are bound by the digests it gave of them ([ScreenSnapshot.cut]): a draft typed
+ * over replaces its old value, digest and all; one typed after it keeps it.
+ *
+ * [Binding.Unknown] on a screen beyond the policy's limits ([Reading.readable]); on one that is not
+ * read well ([TreeQuality] other than GOOD) where no draft field is found: what is sent may then
+ * be drawn where the tree does not reach; and on one whose anchor's window the port read in part
+ * ([ScreenSnapshot.partialWindows]; any window, when the anchor's is not known): the draft, or
+ * what says to whom, may be in what it did not read.
  */
 internal class SendBindings(
     private val reading: Reading,
@@ -91,9 +101,9 @@ internal class SendBindings(
         if (!reading.readable(screen)) return Binding.Unknown
         val typed = step as? Step.Type
         val draft = if (typed != null) intent.target else reading.fields.typingTarget(screen)
-        return if (draft == null &&
-            screen.quality != TreeQuality.GOOD
-        ) {
+        val window = (intent.target ?: draft)?.window
+        val partial = screen.partialWindows.let { if (window == null) it.isNotEmpty() else window in it }
+        return if (partial || (draft == null && screen.quality != TreeQuality.GOOD)) {
             Binding.Unknown
         } else {
             bound(intent, screen, draft, typed)
@@ -117,7 +127,18 @@ internal class SendBindings(
                 (window == null || element.window == window) && inScope(element, index, forms, rows)
             }
         val held = if (typed == null || draft == null) draft else draft.copy(value = typedValue(typed, draft))
-        return Binding.Bound(held?.let(::bound), scope.map { bound(held?.takeIf { h -> h.ref == it.ref } ?: it) })
+        // Typed over, the field's old value and its digest are gone; typed after, they are part of it.
+        val replaced = typed != null && !typed.append
+
+        fun boundOf(element: UiElement): BoundElement {
+            val cut = screen.cut[element.ref]
+            return if (held != null && element.ref == held.ref) {
+                bound(held, if (replaced) cut?.copy(value = null) else cut)
+            } else {
+                bound(element, cut)
+            }
+        }
+        return Binding.Bound(held?.let(::boundOf), scope.map(::boundOf))
     }
 
     /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */
@@ -175,7 +196,10 @@ internal class SendBindings(
         return rows
     }
 
-    private fun bound(element: UiElement): BoundElement =
+    private fun bound(
+        element: UiElement,
+        cut: CutText?,
+    ): BoundElement =
         BoundElement(
             role = element.role,
             name = element.name,
@@ -184,5 +208,7 @@ internal class SendBindings(
             secret = element.secret,
             checked = ElementState.CHECKED in element.states,
             selected = ElementState.SELECTED in element.states,
+            nameCut = cut?.name,
+            valueCut = cut?.value,
         )
 }

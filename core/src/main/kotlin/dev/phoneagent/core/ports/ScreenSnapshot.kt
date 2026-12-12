@@ -65,6 +65,20 @@ public enum class SurfaceKind {
  *   belong to. For the policy alone, which reads both: the screen format does not print it, the
  *   fingerprint does not digest it, and it is not in a model request. Left out of the encoding when
  *   `null`, so a log without it reads as `null`.
+ * @property cut for each element shown whose own label or value the port cut ([UiElement.name] and
+ *   [UiElement.value] keep at most 500 characters), by its ref, a digest of the whole text
+ *   ([CutText]), filled in by the port; a name an element borrows from its descendants is not
+ *   given one (each of them is an element of its own). So the policy tells apart two texts that
+ *   differ only past the cut (policy-rules §6.5).
+ * @property partialWindows ids of the windows ([UiElement.window]) the port read in part: some node
+ *   of theirs was not walked (deeper than it reads, past its node budget, or a child it could not
+ *   read), so what they hold may lack an element, the draft of a send among them. Filled in by the
+ *   port.
+ *
+ * [cut] and [partialWindows] are for the policy alone, as [packageActivity] is: the screen format
+ * does not print them, the fingerprint does not digest them, they are not in a model request, and
+ * a withheld copy clears them. Each is left out of the encoding when empty, so a log without it
+ * reads as empty.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -81,6 +95,8 @@ public data class ScreenSnapshot(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val detail: SnapshotDetail = SnapshotDetail.BRIEF,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val touch: TouchSurface? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val packageActivity: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val cut: Map<ElementRef, CutText> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val partialWindows: Set<Int> = emptySet(),
 ) {
     init {
         val duplicate =
@@ -92,6 +108,21 @@ public data class ScreenSnapshot(
         require(duplicate.isEmpty()) { "Snapshot $id has duplicate element refs: $duplicate" }
     }
 }
+
+/**
+ * Digests of the whole texts of one element the port cut ([ScreenSnapshot.cut]): each is keyed
+ * with a key the port holds in memory alone, one per port, so the same text has the same digest
+ * on every screen one port reads, and the part past the cut cannot be found from the digest and
+ * the logged start of the text. Compared only for equality, never shown.
+ *
+ * @property name digest of the element's whole label, `null` when it was not cut.
+ * @property value digest of the element's whole value, `null` when it was not cut.
+ */
+@Serializable
+public data class CutText(
+    val name: String? = null,
+    val value: String? = null,
+)
 
 /**
  * Handle of an element inside one snapshot, written without the `@` the screen format prints

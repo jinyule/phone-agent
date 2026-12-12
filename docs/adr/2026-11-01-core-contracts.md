@@ -417,6 +417,15 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - `ConfirmCard.unverifiable: Boolean`（默认 false，`@EncodeDefault(NEVER)`，false 时不写）：会发出东西的调用在这一屏上读不到发送绑定时为 true，读不到的发送没有批准时各档都问用户。它是卡的一个字段，卡相等时一起比。`approval/asked`、`policy/verdict`、`policy/rejudged` 里的卡带上它；按第 5 节 v1 未发布，不升版本，v1 fixture 原地重新生成，样本里加一张带记号的卡；`format-names.txt` 不变。
 - 执行前重新裁定（第 23 节）不用它：E 和放行那一屏（`execution.judged`，批准过的就是复核放行的 S′）比，S′ 已经和问用户的那一屏比过。
 
+### 26. 快照带上截掉的文字的摘要和读得不全的窗口
+
+端口给的名字和值最多 500 字，读屏还有深度和节点预算；第 25 节的发送绑定只比快照里有的东西，所以只在第 500 字以后改了的草稿、收件人，和读得不全的窗口里没读到的草稿，它都看不出来。
+
+- `ScreenSnapshot` 加 `cut: Map<ElementRef, CutText> = emptyMap()` 和 `partialWindows: Set<Int> = emptySet()`，接在 `packageActivity` 后面，由端口填写。`CutText(name, value)`：这个元素自己的名字、值被截掉时，整段文字的摘要，没截的一项是 null；键是这一屏显示的元素的编号。可点容器借子节点拼出来的名字不给（拼它的子节点各自是元素）。`partialWindows` 是端口没有走完的窗口：太深、超出节点预算、有读不出的子节点。
+- 摘要是 HMAC-SHA256 的前 128 位（十六进制），key 是每个端口实例一把、只在内存里的随机数，不写日志、不落盘、不出进程（`ScreenPort` 的 KDoc）。被截的那一段的开头在日志里是明文，只有尾巴未知、可能很短；不带 key 的哈希能离线穷举出尾巴，带进程内的 key 就不行。policy 只比两个摘要是否相等，不算摘要，回放读日志里记下的摘要，不需要 key。
+- 只给 policy 用：屏幕格式不打印，fingerprint 不算，不进模型请求；扣下的屏（`withheld()`）一起清掉。policy 读它们的办法见 policy-rules §6.5：截掉的文字按摘要比，锚点所在的窗口读得不全算读不到。同一张带这两个字段的快照，13 版和 14 版判的可能不同，`PolicyTuning.RULES_VERSION` 升到 14。
+- 两个字段都带 `@EncodeDefault(NEVER)`：空时不写进日志，没有它们的日志读出来是空。按第 5 节 v1 未发布，不升版本，v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上两个字段；`CutText` 不是多态、没有枚举，`format-names.txt` 不变。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -439,6 +448,8 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - **`ConfirmCard` 留在 `policy`，把 `UserInteraction` 放进新的 `interaction` 契约层**：要多加一层，而且 `IntentKind` 和 `Money` 仍要跟着下移。
 - **`ElementRisk` 带上"在当前级别下是否确认"**：格式化器拿不到安全级别和任务历史。要传进来，屏幕格式就得依赖 `PolicyContext`；而且同一屏的格式会随设置变化，回放和金样也要跟着分情况。
 - **快照不加字段，policy 把"设置 App 并且 activity 为 null"一律当敏感页**（第 24 节）：不加格式，也不会变松，但设置 App 里的普通对话框和下拉菜单都会被硬拒，变严太多。
+- **快照里直接放被截掉的整段原文**（第 26 节）：日志变大，超过 500 字的原文原样进日志，和"值最多 500 字"的约定冲突。
+- **摘要用不带 key 的哈希**（第 26 节）：回放和日志读者都不需要 key，但被截那一段的开头在日志里是明文，尾巴能离线穷举出来。
 - **v1 加了字段就升到 v2**：v1 还没有合入，也没有任何代码写过 v1 日志；升版本只会留下一个永远用不到的空迁移。
 - **给 `Tool` 加 `plan(call): PlannedEffect`，由工具自己申报效果**：要改每个工具和 fake，而且安全结论会依赖工具的申报（AGENTS.md §3.3）。所以改用 policy 里的 `IntentResolver`。
 - **`ScreenPort` 实现自带指纹和差分算法**：Android 侧和 core 会各有一套，回放和单测对不上。

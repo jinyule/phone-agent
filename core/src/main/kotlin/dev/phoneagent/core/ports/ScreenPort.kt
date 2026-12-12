@@ -18,6 +18,13 @@ import kotlinx.serialization.Serializable
  * calls into one port at once; a reply's first tool call runs, the others are skipped). A host
  * whose surfaces outlive a run, so that a call of a run given up at its stop deadline may still be
  * under way, keeps later calls out of that surface itself (the app leases each display).
+ *
+ * Every snapshot it gives, read back after an action or a launch and read for an action's check
+ * included, says which texts of its elements it cut, with a digest of each whole text
+ * ([ScreenSnapshot.cut]), and which windows it read in part ([ScreenSnapshot.partialWindows]). The
+ * digests are keyed with a key of the port's own, made with it and held in its memory alone: not
+ * logged, not written, not sent; equal texts have equal digests on the screens one port reads, and
+ * on another port's they differ.
  */
 public interface ScreenPort {
     /** The display this port drives. */
