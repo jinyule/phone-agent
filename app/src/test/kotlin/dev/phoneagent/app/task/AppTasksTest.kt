@@ -91,7 +91,7 @@ class AppTasksTest {
     /**
      * Core's tests share these names: the live import takes them for the ones a phone's policy judged
      * with, which its log does not say. A name or a translation changed in the resources is changed
-     * there too.
+     * there too. This pins the debug variant; `ReleaseProductOwnersTest` pins the release one.
      */
     @Test
     fun theProductKnowsThisAppByItsPackageAndEveryNameItIsShownUnderAsCoreTestsTakeThem() {
