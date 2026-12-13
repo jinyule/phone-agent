@@ -23,8 +23,11 @@ import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.StopCause
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -63,13 +66,19 @@ class ChatAnswerByTaskTest {
         val chat: ChatViewModel,
     )
 
-    private fun TestScope.rig(plan: SurfacePlan = SurfacePlan.Main(reason = null)): Rig {
+    /** The rig; its answers wait on [waits] when given, apart from the test's clock, else on it. */
+    private fun TestScope.rig(
+        plan: SurfacePlan = SurfacePlan.Main(reason = null),
+        waits: TestCoroutineScheduler? = null,
+    ): Rig {
         val a = FakeTask(plan = plan, id = TaskId("task-a"))
         val b = FakeTask(plan = plan, id = TaskId("task-b"))
         val next = ArrayDeque(listOf(a, b))
         val tasks = TaskController(backgroundScope) { _, _ -> next.removeFirst().started }
-        val returns = MainDisplayReturn(OWN_PACKAGE, ReturnTimings(), StandardTestDispatcher(testScheduler)) { shown }
-        val chat = ChatViewModel(tasks, returns = returns, scope = backgroundScope) {}
+        val clock = StandardTestDispatcher(waits ?: testScheduler)
+        val returns = MainDisplayReturn(OWN_PACKAGE, ReturnTimings(), clock) { shown }
+        val scope = if (waits == null) backgroundScope else CoroutineScope(clock + backgroundScope.coroutineContext.job)
+        val chat = ChatViewModel(tasks, returns = returns, scope = scope) {}
         chat.send("delete the note")
         runCurrent()
         return Rig(a, b, tasks, chat)
@@ -130,6 +139,28 @@ class ChatAnswerByTaskTest {
             shown = OTHER
             advanceTimeBy(1_000)
             assertEquals(listOf(prompt to UserReply.Approve), rig.b.run.answers)
+        }
+
+    @Test
+    fun aWaitThatSeesOnlyAnotherTasksPromptOfTheSameIdGivesItNothing() =
+        runTest {
+            // The wait runs on its own clock: it sees the chat only once task B already waits for a
+            // prompt of the id it waits for, none of the views in between.
+            val waits = TestCoroutineScheduler()
+            val rig = rig(waits = waits)
+            waits(rig.a, ApprovalAsked(prompt, seen, 1000))
+
+            rig.chat.answer(rig.chat.view.value.task, prompt, UserReply.Approve, ::leave)
+            waits.runCurrent()
+            assertEquals(1, leaves)
+            replaced(rig, ApprovalAsked(prompt, unseen, 1000))
+            shown = OTHER
+            waits.advanceTimeBy(1_000)
+            waits.runCurrent()
+            runCurrent()
+
+            assertEquals("task B, whose card the user never allowed", emptyList<Any>(), rig.b.run.answers)
+            assertEquals(emptyList<Any>(), rig.a.run.answers)
         }
 
     @Test
