@@ -30,19 +30,23 @@ jobs:
       # output for the line detekt prints then and fails the step (engineering-baseline §2). A detekt
       # task from the build cache or up to date prints nothing, so phoneagent.ci.freshDetekt makes
       # every detekt analysis run (the other tasks keep the cache), and the script fails on one that
-      # did not. The step exits with Gradle's status when Gradle failed, else with the script's.
+      # did not. The step exits with Gradle's status when Gradle failed, else with tee's when the log
+      # could not be written, else with the script's (scripts/test/ci-static-step-test.sh).
       - name: Format, detekt (with type resolution, no compiler errors), detekt canary, test fixtures wiring, regex portability, Kotlin only, CI runs the checks, Android lint
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/static-gradle.log"
-          gradle_status=0
-          ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:verifyKotlinOnly :privileged:verifyKotlinOnly verifyCiRunsChecks :app:lintDebug :privileged:lintDebug -Pphoneagent.ci.freshDetekt=true --continue --console=plain 2>&1 | tee "$log" || gradle_status=$?
+          statuses=(0 0) # Gradle's and tee's
+          ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:verifyKotlinOnly :privileged:verifyKotlinOnly verifyCiRunsChecks :app:lintDebug :privileged:lintDebug -Pphoneagent.ci.freshDetekt=true --continue --console=plain 2>&1 | tee "$log" || statuses=("${PIPESTATUS[@]}")
           scan_status=0
           bash scripts/ci/detekt-compiler-errors.sh "$log" || scan_status=$?
-          if [ "$gradle_status" -ne 0 ]; then exit "$gradle_status"; fi
-          exit "$scan_status"
+          for status in "${statuses[@]}" "$scan_status"; do
+            if [ "$status" -ne 0 ]; then exit "$status"; fi
+          done
       - name: detekt-compiler-errors.sh on made-up Gradle logs
         run: bash scripts/test/detekt-compiler-errors-test.sh
+      - name: The run block of the step above against a fake gradlew
+        run: bash scripts/test/ci-static-step-test.sh
       - name: start-helper.sh against a fake adb
         run: bash scripts/test/start-helper-test.sh
       - name: toolserver.sh against a fake adb
