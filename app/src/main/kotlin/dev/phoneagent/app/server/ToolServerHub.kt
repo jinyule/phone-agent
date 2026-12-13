@@ -206,12 +206,12 @@ internal class ToolServerHub(
                 {
                     store.stateLoaded(io)
                     while (true) {
-                        // A task kept for a start that does not come is stopped first, and the
-                        // store read again once its stop is recorded.
-                        if (planOf(store.state.value) is ServerPlan.Idle && handover.letGoKept()) continue
-                        // Read afresh each time round, once the start before has closed: a plan is
-                        // taken up and told only as the store says it now, and the wait below is
-                        // for a store that differs from it, whatever was saved meanwhile.
+                        // A task kept for a start that does not come is stopped first.
+                        if (planOf(store.state.value) is ServerPlan.Idle) handover.letGoKept()
+                        // Read afresh each time round, once the start before has closed and a task
+                        // kept was let go: a plan is taken up and told only as the store says it
+                        // now, and the wait below is for a store that differs from it, whatever was
+                        // saved meanwhile.
                         val plan = planOf(store.state.value)
                         acting = plan
                         when (plan) {
@@ -515,14 +515,9 @@ private class Handover(
         return stopping
     }
 
-    /**
-     * Lets go of a task kept for a start that does not come ([kept]), and waits for its stop;
-     * whether one was kept.
-     */
-    suspend fun letGoKept(): Boolean {
-        val held = kept
-        if (held) serve(null)
-        return held
+    /** Lets go of a task kept for a start that does not come ([kept]), and waits for its stop. */
+    suspend fun letGoKept() {
+        if (kept) serve(null)
     }
 
     /**
