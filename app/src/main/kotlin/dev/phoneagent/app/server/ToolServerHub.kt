@@ -78,8 +78,9 @@ import java.net.InetSocketAddress
  *   background. A closing that kept a task is over only once a start took the task up or it was
  *   let go and its stop waited for: till then it is told as closing, holds that lock and tells
  *   the store's state no further, so the server is not told off before that stop.
- * - once a start has closed, the store is read afresh: what is started and told next is what it
- *   says then, whatever was saved while the start closed.
+ * - once a start has closed, and once a task kept for a start that does not come was let go, the
+ *   store is read afresh: what is started and told next is what it says then, whatever was saved
+ *   meanwhile.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
  * and are [served][SharedTaskSlot.serve] while the server listens. The same server answers the
@@ -201,37 +202,43 @@ internal class ToolServerHub(
      */
     suspend fun serve() {
         serveLock.withLock {
-            try {
-                store.stateLoaded(io)
-                while (true) {
-                    // Read afresh each time round, once the start before has closed: a plan is
-                    // taken up and told only as the store says it now, and the wait below is for a
-                    // store that differs from it, whatever was saved meanwhile.
-                    val plan = planOf(store.state.value)
-                    acting = plan
-                    when (plan) {
-                        is ServerPlan.Idle -> {
-                            // A task kept for a start that does not come is stopped first.
-                            handover.letGoKept()
-                            shown.value = plan.state
-                            store.state.first { planOf(it) != plan }
-                        }
-
-                        is ServerPlan.Listen -> {
-                            coroutineScope {
-                                val listening = launch(start = CoroutineStart.UNDISPATCHED) { listen(plan) }
+            inTurn(
+                {
+                    store.stateLoaded(io)
+                    while (true) {
+                        // A task kept for a start that does not come is stopped first, and the
+                        // store read again once its stop is recorded.
+                        if (planOf(store.state.value) is ServerPlan.Idle && handover.letGoKept()) continue
+                        // Read afresh each time round, once the start before has closed: a plan is
+                        // taken up and told only as the store says it now, and the wait below is
+                        // for a store that differs from it, whatever was saved meanwhile.
+                        val plan = planOf(store.state.value)
+                        acting = plan
+                        when (plan) {
+                            is ServerPlan.Idle -> {
+                                shown.value = plan.state
                                 store.state.first { planOf(it) != plan }
-                                listening.cancelAndJoin()
+                            }
+
+                            is ServerPlan.Listen -> {
+                                coroutineScope {
+                                    val listening = launch(start = CoroutineStart.UNDISPATCHED) { listen(plan) }
+                                    store.state.first { planOf(it) != plan }
+                                    listening.cancelAndJoin()
+                                }
                             }
                         }
                     }
-                }
-            } finally {
+                },
                 // A task kept for a start that does not come, its service gone, is stopped too.
-                handover.letGoKept()
-                acting = null
-                shown.value = ServerState.Starting
-            }
+                { handover.letGoKept() },
+                // Also when the slot failed to let it go: that closing is over all the same.
+                {
+                    handover.giveUp()
+                    acting = null
+                    shown.value = ServerState.Starting
+                },
+            )
         }
     }
 
@@ -508,15 +515,23 @@ private class Handover(
         return stopping
     }
 
-    /** Lets go of a task kept for a start that does not come ([kept]), and waits for its stop. */
-    suspend fun letGoKept() {
-        if (kept) serve(null)
+    /**
+     * Lets go of a task kept for a start that does not come ([kept]), and waits for its stop;
+     * whether one was kept.
+     */
+    suspend fun letGoKept(): Boolean {
+        val held = kept
+        if (held) serve(null)
+        return held
     }
 
     /**
      * Serves the slot [tasks] for the computer [computer] gives, read on [main] (none by default),
      * and waits for the stop that asks for: a task kept for another computer, or by a closing
-     * when [tasks] is `null`. A closing that [kept] a task is over once this told the slot.
+     * when [tasks] is `null`. A closing that [kept] a task is over once the next start took it up,
+     * or once it was let go and its stop recorded (or waited for in vain). Should the slot fail,
+     * it was not told: a closing that kept a task goes on, for the caller to let it go again or
+     * [giveUp].
      */
     suspend fun serve(
         tasks: ExternalTasks?,
@@ -524,14 +539,22 @@ private class Handover(
     ): Unit =
         withContext(NonCancellable) {
             val held = kept
-            var stopping: Job? = null
-            try {
-                stopping = withContext(main) { slot.serve(tasks, computer()) }
-                kept = false
-            } finally {
-                if (held || stopping != null) settle(stopping)
-            }
+            val stopping = withContext(main) { slot.serve(tasks, computer()) }
+            kept = false
+            if (held || stopping != null) settle(stopping)
         }
+
+    /**
+     * Gives up a task kept for a start that does not come, the slot failing to let it go: the
+     * closing kept for it is over, its wake lock let go. The slot keeps the task until it is next
+     * told. Nothing when none is kept.
+     */
+    fun giveUp() {
+        if (!kept) return
+        kept = false
+        closing.value = false
+        awake.release()
+    }
 
     /** Waits for [stopping], when there is one, as a closing; the closing over then. */
     private suspend fun settle(stopping: Job?) {
