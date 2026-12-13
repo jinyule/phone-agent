@@ -54,7 +54,7 @@ class ChatViewModelTest {
             runCurrent()
 
             chat.send(" four ")
-            chat.answer(prompt, UserReply.Decline)
+            chat.answer(chat.view.value.task, prompt, UserReply.Decline)
             assertEquals(listOf(prompt to UserReply.Answer("four"), prompt to UserReply.Decline), task.run.answers)
             assertEquals(listOf("book a table"), task.run.followups)
             assertEquals(1, services)

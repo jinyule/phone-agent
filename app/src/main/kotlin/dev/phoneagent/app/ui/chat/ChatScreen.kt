@@ -40,6 +40,7 @@ import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
 import kotlinx.coroutines.delay
 
@@ -93,7 +94,7 @@ internal fun ChatScreen(
             itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { Prompt(it, view.mainDisplay != null, actions) }
+        chat?.waitingFor?.let { Prompt(view.task, it, view.mainDisplay != null, actions) }
         shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
@@ -166,9 +167,10 @@ private fun StepCardView(step: ChatEntry.Step) {
     }
 }
 
-/** The prompt the task waits for; [onMain]: the task runs on the main display. */
+/** The prompt [task] waits for, answered as [task]'s; [onMain]: the task runs on the main display. */
 @Composable
 private fun Prompt(
+    task: TaskId?,
     prompt: PendingPrompt,
     onMain: Boolean,
     actions: ChatActions,
@@ -179,9 +181,9 @@ private fun Prompt(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (prompt) {
-                is PendingPrompt.Confirm -> ConfirmPrompt(prompt, onMain, actions)
-                is PendingPrompt.Ask -> AskPrompt(prompt, actions)
-                is PendingPrompt.Handoff -> HandoffPrompt(prompt, onMain, actions)
+                is PendingPrompt.Confirm -> ConfirmPrompt(task, prompt, onMain, actions)
+                is PendingPrompt.Ask -> AskPrompt(task, prompt, actions)
+                is PendingPrompt.Handoff -> HandoffPrompt(task, prompt, onMain, actions)
             }
         }
     }
@@ -195,6 +197,7 @@ private fun Prompt(
  */
 @Composable
 private fun ConfirmPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Confirm,
     onMain: Boolean,
     actions: ChatActions,
@@ -220,10 +223,10 @@ private fun ConfirmPrompt(
     if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
-            onClick = { if (armed) actions.answer(prompt.id, UserReply.Approve) },
+            onClick = { if (armed) actions.answer(task, prompt.id, UserReply.Approve) },
         ) { Text(stringResource(R.string.confirm_approve)) }
         OutlinedButton(onClick = {
-            if (armed) actions.answer(prompt.id, UserReply.Reject)
+            if (armed) actions.answer(task, prompt.id, UserReply.Reject)
         }) { Text(stringResource(R.string.confirm_reject)) }
     }
 }
@@ -246,6 +249,7 @@ private fun confirmLines(card: ConfirmCard): List<Pair<Int, String>> {
 
 @Composable
 private fun AskPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Ask,
     actions: ChatActions,
 ) {
@@ -253,11 +257,13 @@ private fun AskPrompt(
     Text(prompt.question.text, style = MaterialTheme.typography.bodyLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         prompt.question.options.forEach { option ->
-            OutlinedButton(onClick = { actions.answer(prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
         }
     }
     Text(stringResource(R.string.ask_type_hint), style = MaterialTheme.typography.bodySmall)
-    TextButton(onClick = { actions.answer(prompt.id, UserReply.Decline) }) { Text(stringResource(R.string.ask_skip)) }
+    TextButton(
+        onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
+    ) { Text(stringResource(R.string.ask_skip)) }
 }
 
 /**
@@ -266,6 +272,7 @@ private fun AskPrompt(
  */
 @Composable
 private fun HandoffPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Handoff,
     onMain: Boolean,
     actions: ChatActions,
@@ -280,10 +287,10 @@ private fun HandoffPrompt(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
-            onClick = { actions.answer(prompt.id, UserReply.HandoffDone) },
+            onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
         ) { Text(stringResource(R.string.handoff_did_it)) }
         OutlinedButton(onClick = {
-            actions.answer(prompt.id, UserReply.Decline)
+            actions.answer(task, prompt.id, UserReply.Decline)
         }) { Text(stringResource(R.string.handoff_give_back)) }
     }
 }

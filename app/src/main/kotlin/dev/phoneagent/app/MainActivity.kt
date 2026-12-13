@@ -55,6 +55,7 @@ import dev.phoneagent.app.ui.setup.SetupDestination
 import dev.phoneagent.app.ui.setup.SetupViewModel
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -242,10 +243,11 @@ private fun ChatDestination(
         remember(viewModel, activity) {
             object : ChatActions by viewModel {
                 override fun answer(
+                    task: TaskId?,
                     id: PromptId,
                     reply: UserReply,
                 ) {
-                    viewModel.answer(id, reply) { activity?.moveTaskToBack(true) == true }
+                    viewModel.answer(task, id, reply) { activity?.moveTaskToBack(true) == true }
                 }
 
                 override fun send(text: String) {

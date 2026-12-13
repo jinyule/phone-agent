@@ -40,6 +40,9 @@ internal fun chatOf(
 internal class RecordingChatActions : ChatActions {
     val sent = mutableListOf<String>()
     val answers = mutableListOf<Pair<PromptId, UserReply>>()
+
+    /** The task each of [answers] was given for, in the same order. */
+    val answeredTasks = mutableListOf<TaskId?>()
     val startAnswers = mutableListOf<Pair<Long, StartOption>>()
     var stops = 0
     var newTasks = 0
@@ -53,10 +56,12 @@ internal class RecordingChatActions : ChatActions {
     }
 
     override fun answer(
+        task: TaskId?,
         id: PromptId,
         reply: UserReply,
     ) {
         answers += id to reply
+        answeredTasks += task
     }
 
     override fun answerStart(

@@ -51,7 +51,8 @@ import org.robolectric.Robolectric
  * handed-off step is done, go to the task only once the app left the display and another app
  * settled on top there (or the wait's limit passed), so that the task reads that app, not this
  * one, right after the answer. Other answers, and answers of a task on an agent display, go at once
- * and leave the app where it is. The wait outlives the activity's stop, not the view model.
+ * and leave the app where it is. Every answer goes to the task whose prompt the chat showed, and to
+ * no other task's prompt of the same id. The wait outlives the activity's stop, and its view model.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, advanceTimeBy, setMain
 @RunWith(AndroidJUnit4::class)
@@ -100,7 +101,7 @@ class ChatMainReturnTest {
             val task = FakeTask()
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             runCurrent()
             assertEquals("the app left at once", 1, leaves)
             advanceTimeBy(500)
@@ -130,7 +131,7 @@ class ChatMainReturnTest {
             val handoff = PromptId("prompt-2")
             handedOff(task, handoff)
 
-            chat.answer(handoff, UserReply.HandoffDone, ::leave)
+            chat.answer(chat.view.value.task, handoff, UserReply.HandoffDone, ::leave)
             runCurrent()
             assertEquals(1, leaves)
             // Read first at 50 ms, so the quiet time passes at 350 ms.
@@ -149,7 +150,7 @@ class ChatMainReturnTest {
             val handoff = PromptId("prompt-2")
             handedOff(task, handoff)
 
-            chat.answer(handoff, UserReply.Decline, ::leave)
+            chat.answer(chat.view.value.task, handoff, UserReply.Decline, ::leave)
             assertEquals(listOf(handoff to UserReply.Decline), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -161,7 +162,7 @@ class ChatMainReturnTest {
             val chat = chatOf(task)
 
             // A card takes no "done": the task refuses it, and the app stays.
-            chat.answer(prompt, UserReply.HandoffDone, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.HandoffDone, ::leave)
             assertEquals(listOf(prompt to UserReply.HandoffDone), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -172,7 +173,7 @@ class ChatMainReturnTest {
             val task = FakeTask()
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             advanceTimeBy(1_999)
             assertEquals(emptyList<Any>(), task.run.answers)
             advanceTimeBy(2)
@@ -185,7 +186,7 @@ class ChatMainReturnTest {
             val task = FakeTask()
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Approve) { false }
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve) { false }
             runCurrent()
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
         }
@@ -197,7 +198,7 @@ class ChatMainReturnTest {
             val tasks = TaskController(backgroundScope) { _, _ -> task.started }
             val chat = ChatViewModel(tasks, scope = backgroundScope) {}.also { started(it, task) }
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             runCurrent()
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
             assertEquals(0, leaves)
@@ -209,7 +210,7 @@ class ChatMainReturnTest {
             val task = FakeTask()
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Reject, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Reject, ::leave)
             assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -221,7 +222,7 @@ class ChatMainReturnTest {
             val chat = chatOf(task)
             val earlier = PromptId("prompt-0")
 
-            chat.answer(earlier, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, earlier, UserReply.Approve, ::leave)
             assertEquals(listOf(earlier to UserReply.Approve), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -237,7 +238,7 @@ class ChatMainReturnTest {
             runCurrent()
 
             // An approval is no answer to a question: the task refuses it, and the app stays.
-            chat.answer(question, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, question, UserReply.Approve, ::leave)
             assertEquals(listOf(question to UserReply.Approve), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -255,7 +256,7 @@ class ChatMainReturnTest {
             val task = FakeTask(plan = plan)
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
             assertEquals(0, leaves)
         }
@@ -266,9 +267,9 @@ class ChatMainReturnTest {
             val task = FakeTask()
             val chat = chatOf(task)
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             runCurrent()
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             runCurrent()
             shown = OTHER
             advanceTimeBy(1_000)
@@ -283,7 +284,7 @@ class ChatMainReturnTest {
             val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
             val chat = chatOf(task, scope)
 
-            chat.answer(prompt, UserReply.Approve, ::leave)
+            chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
             runCurrent()
             scope.cancel()
             shown = OTHER
@@ -293,7 +294,7 @@ class ChatMainReturnTest {
         }
 
     @Test
-    fun anApprovalGoesAfterTheActivityStoppedAndNotOnceItsViewModelIsCleared() {
+    fun anApprovalGoesAfterTheActivityStoppedOrWasDestroyed() {
         val main = StandardTestDispatcher()
         Dispatchers.setMain(main)
         try {
@@ -305,12 +306,14 @@ class ChatMainReturnTest {
                 advanceTimeBy(1_000)
                 assertEquals(listOf(prompt to UserReply.Approve), stopped.task.run.answers)
 
-                // Destroyed for good: its view model is cleared, and the wait with it.
+                // Destroyed for good (the system took the stopped activity back): its view model is
+                // cleared, the wait goes on, and the answer goes to the card the user allowed.
                 shown = OWN
                 val gone = activityChat(FakeTask()) { controller -> controller.pause().stop().destroy() }
+                assertEquals(Lifecycle.State.DESTROYED, gone.lifecycle)
                 shown = OTHER
-                advanceTimeBy(3_000)
-                assertEquals(emptyList<Any>(), gone.task.run.answers)
+                advanceTimeBy(1_000)
+                assertEquals(listOf(prompt to UserReply.Approve), gone.task.run.answers)
             }
         } finally {
             Dispatchers.resetMain()
@@ -335,10 +338,11 @@ class ChatMainReturnTest {
         val activity = controller.get()
         val tasks = TaskController(backgroundScope) { _, _ -> task.started }
         val returns = returns()
-        val factory = viewModelFactory { initializer { ChatViewModel(tasks, returns = returns) {} } }
+        val factory =
+            viewModelFactory { initializer { ChatViewModel(tasks, returns = returns, scope = backgroundScope) {} } }
         val chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
         started(chat, task)
-        chat.answer(prompt, UserReply.Approve) {
+        chat.answer(chat.view.value.task, prompt, UserReply.Approve) {
             leaving(controller)
             true
         }

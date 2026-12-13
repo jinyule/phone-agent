@@ -24,6 +24,10 @@ internal object Tasks {
     @Volatile
     private var instance: Pair<Context, TaskController>? = null
 
+    /** The scope [instance]'s controller was made with; set before it. */
+    @Volatile
+    private var instanceScope: CoroutineScope? = null
+
     private var watching: Job? = null
 
     /** The process-wide controller (one per application object, so tests get fresh ones). */
@@ -34,6 +38,15 @@ internal object Tasks {
                 instance?.takeIf { it.first === app }?.second
                     ?: controller(app)
             }
+    }
+
+    /**
+     * Where [of]'s controller runs: the process's scope, on the main thread, for work that must
+     * outlive a screen (an answer waiting for the app to give the main display back).
+     */
+    fun scopeOf(context: Context): CoroutineScope {
+        of(context)
+        return checkNotNull(instanceScope)
     }
 
     /** Makes [controller] the controller of [context]'s application. */
@@ -66,6 +79,7 @@ internal object Tasks {
     ) {
         watching?.cancel()
         watching = scope.launch(start = CoroutineStart.UNDISPATCHED) { ModelFailureNotice(app).watch(controller.view) }
+        instanceScope = scope
         instance = app to controller
     }
 

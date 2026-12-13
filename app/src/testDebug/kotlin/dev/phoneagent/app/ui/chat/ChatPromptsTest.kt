@@ -17,6 +17,7 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
@@ -46,6 +47,7 @@ class ChatPromptsTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val prompt = PromptId("prompt-1")
+    private val task = TaskId("task-a")
     private val actions = RecordingChatActions()
 
     private fun text(id: Int): String = context.getString(id)
@@ -71,6 +73,7 @@ class ChatPromptsTest {
                     null,
                     ApprovalAsked(prompt, card, expiresAt = Long.MAX_VALUE),
                 ),
+                task = task,
             ),
         )
 
@@ -88,18 +91,20 @@ class ChatPromptsTest {
         compose.onNodeWithText(text(R.string.confirm_approve)).performClick()
         compose.onNodeWithText(text(R.string.confirm_reject)).performClick()
         assertEquals(listOf(prompt to UserReply.Approve, prompt to UserReply.Reject), actions.answers)
+        assertEquals("answered as the shown task's", listOf(task, task), actions.answeredTasks)
     }
 
     @Test
     fun aQuestionIsAnsweredByAnOptionTheComposerOrSkipped() {
         val asked = QuestionAsked(prompt, ToolCallId("call-1"), Question("how many?", listOf("two", "four")))
-        show(TaskView(chatOf(Phase.Waiting(WaitReason.USER, prompt), null, asked)))
+        show(TaskView(chatOf(Phase.Waiting(WaitReason.USER, prompt), null, asked), task = task))
 
         compose.onNodeWithText("how many?").assertExists()
         compose.onNodeWithText("four").performClick()
         compose.onNodeWithText(text(R.string.ask_skip)).performClick()
         compose.onNodeWithText(text(R.string.chat_answer_hint)).assertExists()
         assertEquals(listOf(prompt to UserReply.Answer("four"), prompt to UserReply.Decline), actions.answers)
+        assertEquals(listOf(task, task), actions.answeredTasks)
     }
 
     @Test
@@ -111,6 +116,7 @@ class ChatPromptsTest {
                     null,
                     HandoffStarted(prompt, HandoffKind.PAYMENT, "pay the bill"),
                 ),
+                task = task,
             ),
         )
         compose.onNodeWithText(text(R.string.handoff_kind_payment)).assertExists()
@@ -118,6 +124,7 @@ class ChatPromptsTest {
         compose.onNodeWithText(text(R.string.handoff_did_it)).performClick()
         compose.onNodeWithText(text(R.string.handoff_give_back)).performClick()
         assertEquals(listOf(prompt to UserReply.HandoffDone, prompt to UserReply.Decline), actions.answers)
+        assertEquals(listOf(task, task), actions.answeredTasks)
     }
 
     @Test
