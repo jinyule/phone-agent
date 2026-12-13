@@ -473,7 +473,16 @@ class KeptRunTaskHandoverTest {
         assertFalse("turned off", tokens.verify(TOKEN))
         store.save(NEUTRAL)
         assertFalse("turned off and on again", tokens.verify(TOKEN))
-        assertTrue("the next start's", verifierFor(store, planOf(store.state.value) as ServerPlan.Listen).verify(TOKEN))
+        val next = planOf(store.state.value) as ServerPlan.Listen
+        val nextTokens = verifierFor(store, next)
+        assertTrue("the next start's", nextTokens.verify(TOKEN))
+
+        // A start made after the setting was turned off once: turned off a second time is another computer too.
+        store.save(NEUTRAL.copy(enabled = false))
+        store.save(NEUTRAL)
+        assertFalse("turned off and on a second time", nextTokens.verify(TOKEN))
+        assertNull("no start anew for it", restartFor(next, store.state.value))
+        assertNull("not taken up", next.computerIn(store.state.value))
     }
 
     @Test
