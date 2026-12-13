@@ -494,7 +494,9 @@ internal class TaskController(
      * for ([ExternalTasks.pauseRequests]) before this returns. Once the server served starts
      * closing ([closing]), and while no server is served and such a task is kept for the next
      * ([serve]), there is no computer left to pause: the user's stop makes it the phone's own as
-     * well, which no computer finds again.
+     * well, which no computer finds again. While a server closes, that is as soon as the stop is
+     * given for following it, and once that server is let go for the rest ([serve]), so its
+     * closing still waits for the stop to be recorded.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
@@ -502,10 +504,13 @@ internal class TaskController(
         val origin = current.value.origin
         if (origin == TaskOrigin.RUN && cause == StopCause.USER) {
             served?.let(::pause)
-            if (heldFor != null || draining) {
+            if (heldFor != null) {
                 heldFor = null
                 showing.untrack()
                 current.update { it.copy(origin = TaskOrigin.CHAT) }
+            } else if (draining) {
+                // Not kept then, its server's closing makes it the phone's own and waits for this stop.
+                showing.untrack()
             }
         }
         when {

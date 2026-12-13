@@ -22,6 +22,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -70,6 +71,9 @@ class KeptRunTaskHandoverTest {
     /** What the hub's [ToolServerHub.serve] failed with. */
     private var thrown: SlotFailure? = null
 
+    /** What the server's service is told: [ToolServerHub.state] with [ToolServerHub.settling], as either changes. */
+    private val told = mutableListOf<Pair<ServerState, Boolean>>()
+
     /** The slot failing. */
     private class SlotFailure : RuntimeException("test: the slot failed")
 
@@ -80,7 +84,10 @@ class KeptRunTaskHandoverTest {
         /** What the closing does once its server closed, once. */
         var whileClosing: () -> Unit = {}
 
-        override fun closingAwake(context: Context): KeepAwake = RecordedAwake()
+        /** The closing's wake lock. */
+        val awake = RecordedAwake()
+
+        override fun closingAwake(context: Context): KeepAwake = awake
 
         override suspend fun closed(server: ToolServer) {
             closedGate?.await()
@@ -130,6 +137,12 @@ class KeptRunTaskHandoverTest {
                 }
             }
         hub = ToolServerHub(context, store, slot(), lane, main, parts)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.settling.collect { told += hub.state.value to it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.state.collect { told += it to hub.settling.value }
+        }
         val serving =
             backgroundScope.launch(lane) {
                 try {
@@ -288,18 +301,41 @@ class KeptRunTaskHandoverTest {
     fun theUsersStopAsTheServerClosesMakesTheTaskThePhonesOwn() =
         runTest(timeout = TIMEOUT) {
             val serving = serving()
-            parts.whileClosing = {
-                tasks.stop()
-                computer.run.phase.value = Phase.Stopped(StopCause.USER)
-            }
+            parts.whileClosing = { tasks.stop() }
 
             store.save(NEUTRAL)
             runCurrent()
             assertEquals(listOf(StopCause.USER), computer.run.stops)
-            assertEquals("listening again", 2, parts.starts)
             assertNull("the next server does not find it", tasks.find(RUN))
+            assertEquals("not listening before the stop", 1, parts.starts)
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertEquals("listening again", 2, parts.starts)
+            assertNull(tasks.find(RUN))
             assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
             ended(serving)
+        }
+
+    @Test
+    fun theUsersStopAsTheServerIsTurnedOffIsWaitedForBeforeTheServerIsOff() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            parts.whileClosing = { tasks.stop() }
+
+            store.save(ON.copy(enabled = false))
+            runCurrent()
+            assertEquals(listOf(StopCause.USER), computer.run.stops)
+            assertNull("found no more", tasks.find(RUN))
+            assertTrue("waiting for its stop", hub.settling.value)
+            assertTrue("held awake meanwhile", parts.awake.held)
+            assertFalse("never off and settled before the stop: $told", ServerState.Off to false in told)
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertEquals(ServerState.Off, hub.state.value)
+            assertFalse(hub.settling.value)
+            assertFalse("let go", parts.awake.held)
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+            serving.cancel()
         }
 
     @Test
