@@ -176,7 +176,7 @@ private fun Prompt(
             when (prompt) {
                 is PendingPrompt.Confirm -> ConfirmPrompt(prompt, onMain, actions)
                 is PendingPrompt.Ask -> AskPrompt(prompt, actions)
-                is PendingPrompt.Handoff -> HandoffPrompt(prompt, actions)
+                is PendingPrompt.Handoff -> HandoffPrompt(prompt, onMain, actions)
             }
         }
     }
@@ -248,13 +248,24 @@ private fun AskPrompt(
     TextButton(onClick = { actions.answer(prompt.id, UserReply.Decline) }) { Text(stringResource(R.string.ask_skip)) }
 }
 
+/**
+ * A step to do by hand. For a task on the main display it says what "done" does there: the app
+ * moves to the back and the task goes on with what shows under it ([ChatViewModel.answer]).
+ */
 @Composable
 private fun HandoffPrompt(
     prompt: PendingPrompt.Handoff,
+    onMain: Boolean,
     actions: ChatActions,
 ) {
     Text(stringResource(kindText(prompt.kind)), style = MaterialTheme.typography.titleSmall)
     Text(prompt.reason, style = MaterialTheme.typography.bodyLarge)
+    if (onMain) {
+        Text(
+            stringResource(R.string.handoff_main_returns, stringResource(R.string.handoff_did_it)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = { actions.answer(prompt.id, UserReply.HandoffDone) },

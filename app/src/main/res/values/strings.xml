@@ -296,6 +296,7 @@
     <string name="handoff_kind_other">Your turn</string>
     <string name="handoff_did_it">I\'m done</string>
     <string name="handoff_give_back">Not doing it</string>
+    <string name="handoff_main_returns">When you tap “%1$s”, this app moves to the back and the task goes on with what shows under it: the app you came from, or the home screen if you opened this app from there.</string>
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>

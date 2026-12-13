@@ -23,8 +23,10 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Question
 import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.QuestionAsked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,11 +47,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 
 /**
- * The chat's approval of a card a task on the main display waits for goes to the task only once
- * the app left the display and another app settled on top there (or the wait's limit passed), so
- * that the task reads that app, not this one, right after the answer. Other answers, and answers
- * of a task on an agent display, go at once and leave the app where it is. The wait outlives the
- * activity's stop, not the view model.
+ * The chat's approval of a card a task on the main display waits for, and its word that a
+ * handed-off step is done, go to the task only once the app left the display and another app
+ * settled on top there (or the wait's limit passed), so that the task reads that app, not this
+ * one, right after the answer. Other answers, and answers of a task on an agent display, go at once
+ * and leave the app where it is. The wait outlives the activity's stop, not the view model.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, advanceTimeBy, setMain
 @RunWith(AndroidJUnit4::class)
@@ -108,6 +110,60 @@ class ChatMainReturnTest {
             assertEquals("no answer before the quiet time passed", emptyList<Any>(), task.run.answers)
             advanceTimeBy(100)
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    /** Has [task] wait for the handoff [handoff] instead. */
+    private fun TestScope.handedOff(
+        task: FakeTask,
+        handoff: PromptId,
+    ) {
+        task.append(HandoffStarted(handoff, HandoffKind.LOGIN, "sign in to 测试账号", ToolCallId("call-2")))
+        task.run.phase.value = Phase.Waiting(WaitReason.HANDOFF, handoff)
+        runCurrent()
+    }
+
+    @Test
+    fun aHandoffDoneOnTheMainDisplayGoesOnceAnotherAppSettledOnTopAfterTheAppLeft() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+            val handoff = PromptId("prompt-2")
+            handedOff(task, handoff)
+
+            chat.answer(handoff, UserReply.HandoffDone, ::leave)
+            runCurrent()
+            assertEquals(1, leaves)
+            // Read first at 50 ms, so the quiet time passes at 350 ms.
+            shown = OTHER
+            advanceTimeBy(300)
+            assertEquals("no answer before the quiet time passed", emptyList<Any>(), task.run.answers)
+            advanceTimeBy(100)
+            assertEquals(listOf(handoff to UserReply.HandoffDone), task.run.answers)
+        }
+
+    @Test
+    fun aHandoffGivenBackGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+            val handoff = PromptId("prompt-2")
+            handedOff(task, handoff)
+
+            chat.answer(handoff, UserReply.Decline, ::leave)
+            assertEquals(listOf(handoff to UserReply.Decline), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
+    fun aHandoffDoneToACardGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            // A card takes no "done": the task refuses it, and the app stays.
+            chat.answer(prompt, UserReply.HandoffDone, ::leave)
+            assertEquals(listOf(prompt to UserReply.HandoffDone), task.run.answers)
+            assertEquals(0, leaves)
         }
 
     @Test

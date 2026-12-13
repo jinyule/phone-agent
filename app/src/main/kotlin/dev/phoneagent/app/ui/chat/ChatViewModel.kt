@@ -97,9 +97,10 @@ internal class ChatViewModel(
     }
 
     /**
-     * Answers prompt [id] with [reply], as the user gave it in the app. An approval of the card a
-     * task on the main display waits for lets the task act on the phone again, on the screen it
-     * reads right after the answer: the app first leaves the display ([leave]: the activity moves
+     * Answers prompt [id] with [reply], as the user gave it in the app. An approval of the card, or
+     * the user's word that they did the handed-off step, a task on the main display waits for lets
+     * the task act on the phone again, on the screen it reads right after the answer: the app first
+     * leaves the display ([leave]: the activity moves
      * its task to the back, `false` when it did not move), and the answer goes once another app
      * settled on top, or [MainDisplayReturn]'s limit passed. The wait runs in the view model's
      * scope, so it goes on once the activity stopped; should the view model be cleared meanwhile,
@@ -160,8 +161,10 @@ internal class ChatViewModel(
     }
 }
 
-/** Whether [reply] to [prompt] lets the task act on the phone again: an approval of a card. */
+/** Whether [reply] to [prompt] lets the task act on the phone again: an approval of a card, a handoff done. */
 private fun letsAct(
     prompt: PendingPrompt,
     reply: UserReply,
-): Boolean = prompt is PendingPrompt.Confirm && reply == UserReply.Approve
+): Boolean =
+    (prompt is PendingPrompt.Confirm && reply == UserReply.Approve) ||
+        (prompt is PendingPrompt.Handoff && reply == UserReply.HandoffDone)

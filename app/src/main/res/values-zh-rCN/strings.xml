@@ -294,6 +294,7 @@
     <string name="handoff_kind_other">轮到你了</string>
     <string name="handoff_did_it">我做完了</string>
     <string name="handoff_give_back">我不做了</string>
+    <string name="handoff_main_returns">点“%1$s”以后，本 App 会退到后面，任务在下面露出来的画面上接着做：一般是你刚才在用的 App；如果你是从桌面打开本 App 的，露出来的就是桌面。</string>
 
     <!-- Task service notification -->
     <string name="task_channel">正在运行的任务</string>

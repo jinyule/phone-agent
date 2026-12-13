@@ -17,7 +17,9 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.HandoffStarted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -33,8 +35,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * In the app, allowing the card a task on the main display waits for moves the app's task to the
- * back, so the task acts on what shows under it; not allowing it leaves the app in front.
+ * In the app, allowing the card a task on the main display waits for, or saying a handed-off step
+ * is done, moves the app's task to the back, so the task acts on what shows under it; not allowing
+ * it leaves the app in front.
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityApprovalTest {
@@ -50,16 +53,32 @@ class MainActivityApprovalTest {
     @After
     fun cancel() = scope.cancel()
 
-    /** The task, on the main display, waits for the approval of a card. */
-    private fun waiting() {
+    /** The task, on the main display, waits for the approval of a card, or for a handoff when [handoff]. */
+    private fun waiting(handoff: Boolean = false) {
         val tasks = TaskController(scope) { _, _ -> task.started }
         Tasks.install(context, tasks)
         tasks.send("delete the note")
         scheduler.runCurrent()
-        val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note")
-        task.append(ApprovalAsked(prompt, card, 1000))
-        task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+        if (handoff) {
+            task.append(HandoffStarted(prompt, HandoffKind.LOGIN, "sign in to 测试账号", ToolCallId("call-1")))
+            task.run.phase.value = Phase.Waiting(WaitReason.HANDOFF, prompt)
+        } else {
+            val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note")
+            task.append(ApprovalAsked(prompt, card, 1000))
+            task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+        }
         scheduler.runCurrent()
+    }
+
+    @Test
+    fun sayingAHandoffIsDoneMovesTheAppToTheBack() {
+        waiting(handoff = true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.handoff_did_it)).performClick()
+            compose.waitForIdle()
+            scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals("not answered before the main display settled", emptyList<Any>(), task.run.answers)
+        }
     }
 
     @Test

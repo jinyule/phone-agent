@@ -2,12 +2,16 @@ package dev.phoneagent.app.ui.chat
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.SurfacePlan
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
@@ -27,7 +31,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The prompts the task waits for: a confirmation, a question, a hand-off, and their answers. */
+/**
+ * The prompts the task waits for: a confirmation, a question, a hand-off, and their answers; a
+ * hand-off of a task on the main display says what "done" does there.
+ */
 @RunWith(AndroidJUnit4::class)
 class ChatPromptsTest {
     @get:Rule
@@ -105,5 +112,24 @@ class ChatPromptsTest {
         compose.onNodeWithText(text(R.string.handoff_did_it)).performClick()
         compose.onNodeWithText(text(R.string.handoff_give_back)).performClick()
         assertEquals(listOf(prompt to UserReply.HandoffDone, prompt to UserReply.Decline), actions.answers)
+    }
+
+    @Test
+    fun aHandOffOfATaskOnTheMainDisplaySaysDoneMovesTheAppToTheBackAndOneElsewhereDoesNot() {
+        val waiting =
+            chatOf(
+                Phase.Waiting(WaitReason.HANDOFF, prompt),
+                null,
+                HandoffStarted(prompt, HandoffKind.LOGIN, "sign in"),
+            )
+        var view by mutableStateOf(TaskView(waiting, mainDisplay = SurfacePlan.Main(reason = null)))
+        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
+        val note = context.getString(R.string.handoff_main_returns, text(R.string.handoff_did_it))
+
+        compose.onNodeWithText(note).assertExists()
+        view = view.copy(mainDisplay = null)
+        compose.waitForIdle()
+        compose.onNodeWithText("sign in").assertExists()
+        compose.onNodeWithText(note).assertDoesNotExist()
     }
 }

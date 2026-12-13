@@ -218,8 +218,8 @@ private fun AppRoot(
  * phone does not let the helper mute apps. The first command asks for the notification permission
  * (API 33+) where it is not granted: the task's notification is how the user reaches it, Stop
  * included, while the agent drives the screen. The task runs whatever the answer. An answer may
- * move the app's task to the back first ([ChatViewModel.answer]: the approval of a task on the
- * main display, which acts there next).
+ * move the app's task to the back first ([ChatViewModel.answer]: an approval, or a handoff the
+ * user says is done, of a task on the main display, which acts there next).
  */
 @Composable
 private fun ChatDestination(
