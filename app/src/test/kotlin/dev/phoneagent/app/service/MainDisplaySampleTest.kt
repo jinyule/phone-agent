@@ -109,6 +109,14 @@ class MainDisplaySampleTest {
             assertEquals(ActionOutcome.Status.Failed(SAMPLED_SLOWER), outcome.status)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), fake.gestures)
             assertEquals("the screen read after it", IntentKind.DELETE to ConfirmReason.DELETE, decide(outcome.after))
+            assertEquals(
+                "its diff, against the planned screen",
+                planned.id to true,
+                outcome.diff?.let {
+                    it.base to
+                        it.isEmpty
+                },
+            )
         }
 
     /**

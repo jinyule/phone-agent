@@ -86,8 +86,9 @@ class UnmadeBeforeCheckTest {
     /**
      * [action] planned and judged on the first screen of a fresh port, after [meanwhile], its check
      * doing [whileChecked] before it lets the action through: its status, how often its check was
-     * asked, what reached the device, and the id of the screen read after it (none when it has
-     * none) and of the next screen read.
+     * asked, what reached the device, the id of the screen read after it (none when it has none)
+     * and of the next screen read, and the diff given with the screen after: the screen it is
+     * against and whether it is empty (none when there is no diff).
      */
     private suspend fun TestScope.ended(
         action: UiAction,
@@ -110,7 +111,8 @@ class UnmadeBeforeCheckTest {
             }
         val done = host.gestures.size + host.globalActions.size + ownField.log.actions.size
         val next = port.snapshot(SnapshotOptions()).id.value
-        return "${outcome.status} asked $asked done $done after ${outcome.after?.id?.value} next $next"
+        val diff = outcome.diff?.let { "${it.base.value} ${if (it.isEmpty) "empty" else "not empty"}" }
+        return "${outcome.status} asked $asked done $done after ${outcome.after?.id?.value} next $next diff $diff"
     }
 
     @Test
@@ -128,8 +130,11 @@ class UnmadeBeforeCheckTest {
             val slower = ActionOutcome.Status.Failed(SAMPLED_SLOWER)
             assertEquals(
                 mapOf(
-                    "slop" to "${ActionOutcome.Status.StaleRef(StaleReason.MOVED)} asked 0 done 0 after null next s2",
-                    "sample" to "$slower asked 0 done 0 after s2 next s3",
+                    "slop" to
+                        "${ActionOutcome.Status.StaleRef(
+                            StaleReason.MOVED,
+                        )} asked 0 done 0 after null next s2 diff null",
+                    "sample" to "$slower asked 0 done 0 after s2 next s3 diff s1 empty",
                 ),
                 cells,
             )
@@ -158,6 +163,11 @@ class UnmadeBeforeCheckTest {
                 ),
                 cells.mapValues { it.value.substringBefore(" after") },
             )
+            assertEquals(
+                "its diff, against the planned screen",
+                "s1 empty",
+                cells.getValue("sample").substringAfter(" diff "),
+            )
         }
 
     @Test
@@ -174,7 +184,7 @@ class UnmadeBeforeCheckTest {
                     UiAction.Scroll(null, Direction.DOWN),
                 ).associateWith { ended(it) }
 
-            val refused = "${Outcomes.OWN_UI.status} asked 0 done 0 after null next s2"
+            val refused = "${Outcomes.OWN_UI.status} asked 0 done 0 after null next s2 diff null"
             assertEquals(cells.mapValues { refused }, cells)
         }
 
