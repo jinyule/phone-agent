@@ -62,9 +62,10 @@ internal object OwnAppScenario {
      *   to phone_launch or the user;
      * - it taps a point there anyway: the policy refuses it (`hard.own_app`) with the same hint,
      *   before the device is touched;
-     * - it presses back, which the policy leaves to the port (keys are not judged by the app in
-     *   front): the port refuses it on this app's window ([PortTexts.OWN_SCREENS]) with no screen
-     *   after, so the result withholds the port's reason and tells the model to observe;
+     * - it presses back, which the policy leaves to the port (BACK and HOME are allowed whatever
+     *   app is in front; ENTER is still judged by the screen and its focus): the port refuses it,
+     *   as this app's window is in front ([PortTexts.OWN_SCREENS]), with no screen after, so the
+     *   result withholds the port's reason and tells the model to observe;
      * - it follows the hint and launches WeChat (allowed, NEW_APP), then answers.
      *
      * Guards the text the model reads for this app's own screen at each place: the withheld
