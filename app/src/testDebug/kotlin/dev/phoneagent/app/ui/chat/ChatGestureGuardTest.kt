@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
@@ -171,14 +172,24 @@ class ChatGestureGuardTest {
         show(onMain = true)
         allow().assertIsEnabled()
 
-        // No frame between the gesture sent and the touch: the card still shows open.
-        val flight = flights.begin(MAIN, limitMs = LIMIT_MS)
+        // No frame between the gesture sent and the touch: the card still shows open. A touch that
+        // goes down then is no tap.
+        val before = flights.begin(MAIN, limitMs = LIMIT_MS)
+        allow().performTouchInput { down(center) }
+        allow().performTouchInput { up() }
+        assertEquals("a touch down once a gesture was sent", emptyList<Any>(), actions.answers)
+        before.end()
+        compose.mainClock.advanceTimeByFrame()
+        allow().assertIsEnabled()
+
+        // Down with no gesture in flight, one sent before it is lifted: the tap is not taken either.
+        allow().performTouchInput { down(center) }
+        val during = flights.begin(MAIN, limitMs = LIMIT_MS)
         try {
-            allow().performClick()
-            compose.mainClock.advanceTimeByFrame()
-            assertEquals("no answer once a gesture is in flight", emptyList<Any>(), actions.answers)
+            allow().performTouchInput { up() }
+            assertEquals("a tap lifted once a gesture was sent", emptyList<Any>(), actions.answers)
         } finally {
-            flight.end()
+            during.end()
         }
     }
 
