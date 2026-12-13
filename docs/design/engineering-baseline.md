@@ -187,7 +187,7 @@ core/src/test/resources/sessions/<scenario>/
 - `stable-after-withholding`（Chat Completions）：`phone_wait` 等画面稳定，先读到被扣下的一屏（`hard.finance_app`，WITHHELD），快到期时才出来可以显示的一屏，来不及确认稳定；结果是 ERROR，说期间有画面不能显示、恢复后没来得及确认稳定，并给出可以显示的那一屏。
 - `send-unverifiable-approved`（Chat Completions，自主档）：在辅助功能读不进去的聊天页上发送（页面稀疏、没有草稿框），绑定不了发出去的内容（`docs/design/policy-rules.md` §6.5）。自主档本来不问发送，这里照样问，卡片标明核对不了；用户批准，重读的 S′ 同样绑定不了、卡片相同（Allow），端口点按前的读屏也一样。守护 `policy/verdict` 和 `approval/asked` 里的标记，以及批准了的不可核对发送会执行。
 - `own-app-refused`（Chat Completions，主屏）：任务从本 App 自己的聊天页开始。observe 时整屏被扣下，结果给 `hard.own_app` 的提示（用 phone_launch 打开别的 App，或者请用户离开）；在这一屏按坐标点按，policy 以 `hard.own_app` 拒绝，设备没动；按返回，policy 放行、端口在本 App 的窗口上拒绝，没有读回，结果扣下端口的原因、让模型 phone_observe；模型按提示用 phone_launch 打开微信。守护这三处模型读到的文字；端口的原因只在日志里，和 app 端口的文字由 core 测试共享件里的 `PortTexts` 和 app 测试一起对住。
-- `swipe-sampled-slower`（OpenAI Responses，主屏）：主屏现在发送滑动各点的采样比读屏时慢，端口不做这次滑动（`Failed`，固定原因，带没有变化的读回）；读回被显示，所以原因进了下一个请求；模型再滑一次，做成了。原因的文字同样由 `PortTexts` 和 app 测试对住。
+- `swipe-sampled-slower`（OpenAI Responses，主屏）：翻照片要滑动；计划时主屏每 16 ms 发一个滑动的点，执行时变成 66 ms，端口不做这次滑动（`Failed`，固定原因，读回内容不变、带更慢的采样、差分为空）；读回被显示，所以原因和"没有可见变化"进了下一个请求；模型按读回再滑一次，做成了。原因的文字同样由 `PortTexts` 和 app 测试对住。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
 - 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者 ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。

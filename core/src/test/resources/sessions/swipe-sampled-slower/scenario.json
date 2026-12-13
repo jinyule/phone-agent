@@ -1,7 +1,7 @@
 {
     "format": 1,
     "recording": "authored",
-    "description": "A swipe up the list of chats on the main display is not made: the display samples it more slowly than when read. Swiped again, it is made.",
+    "description": "A swipe to the next photo on the main display is not made: the display samples it more slowly than when read. Swiped again on the read back, it is made.",
     "model": {
         "provider": "test-openai",
         "model": "gpt-test",
@@ -69,8 +69,8 @@
         "packages": {},
         "apps": [
             {
-                "packageName": "com.tencent.mm",
-                "label": "微信",
+                "packageName": "com.example.gallery",
+                "label": "相册",
                 "launchable": true
             }
         ]
