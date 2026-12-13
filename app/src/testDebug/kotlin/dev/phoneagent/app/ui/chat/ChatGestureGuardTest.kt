@@ -173,12 +173,17 @@ class ChatGestureGuardTest {
         allow().assertIsEnabled()
 
         // No frame between the gesture sent and the touch: the card still shows open. A touch that
-        // goes down then is no tap.
+        // goes down then is no tap, even when the gesture's answer is seen before it is lifted.
+        val frame = compose.mainClock.currentTime
         val before = flights.begin(MAIN, limitMs = LIMIT_MS)
         allow().performTouchInput { down(center) }
-        allow().performTouchInput { up() }
-        assertEquals("a touch down once a gesture was sent", emptyList<Any>(), actions.answers)
         before.end()
+        allow().performTouchInput { up() }
+        assertEquals("no frame during the touch", frame, compose.mainClock.currentTime)
+        assertEquals("a touch down once a gesture was sent", emptyList<Any>(), actions.answers)
+        allow().performTouchInput { down(center) }
+        allow().performTouchInput { up() }
+        assertEquals("a touch with no gesture sent", listOf(prompt to UserReply.Approve), actions.answers)
         compose.mainClock.advanceTimeByFrame()
         allow().assertIsEnabled()
 
@@ -187,7 +192,7 @@ class ChatGestureGuardTest {
         val during = flights.begin(MAIN, limitMs = LIMIT_MS)
         try {
             allow().performTouchInput { up() }
-            assertEquals("a tap lifted once a gesture was sent", emptyList<Any>(), actions.answers)
+            assertEquals("a tap lifted once a gesture was sent", listOf(prompt to UserReply.Approve), actions.answers)
         } finally {
             during.end()
         }
