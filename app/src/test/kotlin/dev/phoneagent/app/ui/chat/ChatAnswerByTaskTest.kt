@@ -49,8 +49,9 @@ class ChatAnswerByTaskTest {
     private val seen = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note", target = "测试笔记")
     private val unseen = ConfirmCard(ToolCallId("call-1"), ConfirmReason.SPEND, "pay", target = "测试收款方")
 
-    /** What the main display shows on top. */
+    /** What the main display shows on top; each read is counted. */
     private var shown: MainFront? = OWN
+    private var reads = 0
     private var leaves = 0
 
     private fun leave(): Boolean {
@@ -76,7 +77,11 @@ class ChatAnswerByTaskTest {
         val next = ArrayDeque(listOf(a, b))
         val tasks = TaskController(backgroundScope) { _, _ -> next.removeFirst().started }
         val clock = StandardTestDispatcher(waits ?: testScheduler)
-        val returns = MainDisplayReturn(OWN_PACKAGE, ReturnTimings(), clock) { shown }
+        val returns =
+            MainDisplayReturn(OWN_PACKAGE, ReturnTimings(), clock) {
+                reads++
+                shown
+            }
         val scope = if (waits == null) backgroundScope else CoroutineScope(clock + backgroundScope.coroutineContext.job)
         val chat = ChatViewModel(tasks, returns = returns, scope = scope) {}
         chat.send("delete the note")
@@ -154,6 +159,7 @@ class ChatAnswerByTaskTest {
             waits.runCurrent()
             assertEquals(1, leaves)
             replaced(rig, ApprovalAsked(prompt, unseen, 1000))
+            val readsBefore = reads
             shown = OTHER
             waits.advanceTimeBy(1_000)
             waits.runCurrent()
@@ -161,6 +167,7 @@ class ChatAnswerByTaskTest {
 
             assertEquals("task B, whose card the user never allowed", emptyList<Any>(), rig.b.run.answers)
             assertEquals(emptyList<Any>(), rig.a.run.answers)
+            assertEquals("the wait ended once it saw A's card gone, reading no more", readsBefore, reads)
         }
 
     @Test
