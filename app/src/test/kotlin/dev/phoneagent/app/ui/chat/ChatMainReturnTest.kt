@@ -191,6 +191,19 @@ class ChatMainReturnTest {
         }
 
     @Test
+    fun withoutAWayToGiveTheDisplayBackAnApprovalGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+            val chat = ChatViewModel(tasks, scope = backgroundScope) {}.also { started(it, task) }
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
     fun aRejectionGoesAtOnceAndTheAppStays() =
         runTest {
             val task = FakeTask()
