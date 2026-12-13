@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -112,6 +113,58 @@ class MainDisplayReturnTest {
             assertFalse(waited.await())
             assertEquals(0, reads)
         }
+
+    @Test
+    fun thisAppBackOnTopInBetweenStartsTheQuietTimeAnew() =
+        runTest {
+            shown = OTHER
+            var ended = -1L
+            backgroundScope.launch {
+                returns().leave { true }
+                ended = testScheduler.currentTime
+            }
+            // Another app read at 0, 50, 100 and 150; this app at 200; the other one again from 250.
+            advanceTimeBy(175)
+            shown = OWN
+            advanceTimeBy(50)
+            shown = OTHER
+            advanceTimeBy(2_000)
+            assertEquals("quiet from the read at 250 on", 550L, ended)
+        }
+
+    @Test
+    fun nothingReadableOnTopInBetweenStartsTheQuietTimeAnew() =
+        runTest {
+            shown = OTHER
+            var ended = -1L
+            backgroundScope.launch {
+                returns().leave { true }
+                ended = testScheduler.currentTime
+            }
+            advanceTimeBy(175)
+            shown = null
+            advanceTimeBy(50)
+            shown = OTHER
+            advanceTimeBy(2_000)
+            assertEquals("quiet from the read at 250 on", 550L, ended)
+        }
+
+    @Test
+    fun withNoQuietTimeThisAppOnTopStillDoesNotCount() =
+        runTest {
+            val returns =
+                MainDisplayReturn(OWN_PACKAGE, timings.copy(quietMs = 0), StandardTestDispatcher(testScheduler)) { OWN }
+            val waited = async { returns.leave { true } }
+            advanceTimeBy(1_999)
+            assertFalse("not settled while this app is on top", waited.isCompleted)
+            advanceTimeBy(2)
+            assertFalse(waited.await())
+        }
+
+    @Test
+    fun theDefaultTimingsAreTheDocumentedOnes() {
+        assertEquals(ReturnTimings(limitMs = 2_000, quietMs = 300, pollMs = 50), ReturnTimings())
+    }
 
     @Test
     fun theReturnOfAScopeIsOneForAllItsWaitsAndIsClosedWithIt() {
