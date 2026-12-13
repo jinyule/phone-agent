@@ -196,7 +196,7 @@ private fun Prompt(
 
 /**
  * A card to approve. For a task on the main display it says what an approval does there: the app
- * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]). Its buttons
+ * moves to the back, and a step that needs the screen checks what shows then ([ChatViewModel.answer]). Its buttons
  * are disabled for the first [CARD_ARMING_MS] each time it shows (phase1 §6), so a tap meant for
  * what was there before, and a touch that began then, is not taken for an answer: when it first
  * shows, a card of another task or prompt included, and each time the screen comes back to the
@@ -289,7 +289,7 @@ private fun AskPrompt(
 
 /**
  * A step to do by hand. For a task on the main display it says what "done" does there: the app
- * moves to the back and the task goes on with what shows under it ([ChatViewModel.answer]).
+ * goes to the task, and the app tries to move to the back first ([ChatViewModel.answer]).
  */
 @Composable
 private fun HandoffPrompt(
