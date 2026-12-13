@@ -142,7 +142,7 @@ internal object SurfaceScreenChecks {
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
      * chosen field (its ref) in that window, else nothing is typed or read back. Nothing is read
      * back either when the port did not type ([ActionOutcome.Status.StaleRef] or
-     * [ActionOutcome.Status.Refused]); an [ActionOutcome.Status.Failed] or
+     * [ActionOutcome.Status.OwnApp]); an [ActionOutcome.Status.Failed] or
      * [ActionOutcome.Status.Ok] typing is, an Ok one also when the port typed nothing as the field
      * showed the text already ([typeInto]). The read back is the field typed into, in that window
      * ([SearchPages.readBack]), and only when it has a view id and no other field of the window had
@@ -194,7 +194,7 @@ internal object SurfaceScreenChecks {
      * window: the outcome and its description, with the field as that read found it, the one to
      * read back; else no outcome, no field (nothing is read back) and a line naming that read.
      * When the port did not type ([ActionOutcome.Status.StaleRef] or
-     * [ActionOutcome.Status.Refused]: nothing was done on the device), there is no field either. A
+     * [ActionOutcome.Status.OwnApp]: nothing was done on the device), there is no field either. A
      * [ActionOutcome.Status.Failed] typing may have put some of the text in, so its field is read
      * back. An [ActionOutcome.Status.Ok] typing is read back too, though the port answers that
      * without typing when the field already showed [text]: the read back confirms what the field
@@ -218,7 +218,7 @@ internal object SurfaceScreenChecks {
                 judged = null,
                 check = ActionCheck.UNCHECKED,
             )
-        val notTyped = typed.status is ActionOutcome.Status.StaleRef || typed.status is ActionOutcome.Status.Refused
+        val notTyped = typed.status is ActionOutcome.Status.StaleRef || typed.status == ActionOutcome.Status.OwnApp
         return Typing(typed, describeOutcome(typed), checked.takeUnless { notTyped })
     }
 

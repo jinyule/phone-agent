@@ -382,7 +382,7 @@ class AndroidScreenTest {
 
             for (outcome in listOf(byRef, byPoint, typing)) {
                 assertEquals(
-                    ActionOutcome.Status.Refused("PhoneAgent does not operate its own screens"),
+                    ActionOutcome.Status.OwnApp,
                     outcome.status,
                 )
             }
@@ -690,7 +690,7 @@ class AndroidScreenTest {
             val screen = screen()
 
             assertEquals(
-                ActionOutcome.Status.Refused("PhoneAgent does not operate its own screens"),
+                ActionOutcome.Status.OwnApp,
                 screen.launch(LaunchTarget.App(OWN)).status,
             )
             assertTrue(system.started.isEmpty())

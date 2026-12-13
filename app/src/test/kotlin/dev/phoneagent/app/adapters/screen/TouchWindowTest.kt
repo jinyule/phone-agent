@@ -156,7 +156,7 @@ class TouchWindowTest {
                     layer = 9,
                     type = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
                 ).also { shadowOf(it).setBoundsInScreen(bounds) }
-            val refused = ActionOutcome.Status.Refused("PhoneAgent does not operate its own screens")
+            val refused = ActionOutcome.Status.OwnApp
             val seen =
                 listOf(Rect(450, 480, 550, 560), Rect()).map { bounds ->
                     host.gestures.clear()

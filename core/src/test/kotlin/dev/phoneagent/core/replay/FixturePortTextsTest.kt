@@ -29,7 +29,7 @@ class FixturePortTextsTest {
 
         assertEquals(
             mapOf(
-                "own-app-refused" to listOf("Key ${ActionOutcome.Status.Refused(PortTexts.OWN_SCREENS)}"),
+                "own-app-refused" to listOf("Key ${ActionOutcome.Status.OwnApp}"),
                 "swipe-sampled-slower" to
                     listOf(
                         "Swipe ${ActionOutcome.Status.Failed(PortTexts.SAMPLED_SLOWER)}",

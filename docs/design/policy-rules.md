@@ -330,7 +330,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 
 | reason | 什么时候 | 提示的意思 |
 |---|---|---|
-| `hard.own_app` | 本 App | `phone_launch` 打开别的 App，在那里继续，或者请用户离开当前界面；不提按键：本 App 的窗口在最上面时，端口拒绝所有按键 |
+| `hard.own_app` | 本 App | `phone_launch` 打开别的 App，在那里继续，或者请用户离开当前界面；不提按键：本 App 的窗口在最上面时，端口拒绝所有按键。端口的同类拒绝（`OwnApp`）给模型同一句指引 |
 | `hard.finance_app` | 银行、券商、支付 App | 不要绕道进入；告诉用户这一步要用户自己完成，或者 `end_not_done` |
 | `hard.system_app` | 系统界面 | back，或者 `phone_launch` 换一个 App 继续，或者告诉用户 |
 | `hard.sensitive_settings` | 敏感设置页 | 返回换一种方式，或者请用户自己改这项设置 |
@@ -378,7 +378,7 @@ policy 只判定，下面这些由 runtime 做，集成测试覆盖这部分契�
 - **工具读到的每一屏**（observe、wait 的读屏，动作和启动之后的回读屏，截图前后的两屏）：先合成一次 `phone_observe`（`SCREEN_JUDGMENT_TOOL`，没有参数）在这一屏上判定，只有 Allow 才给模型看（这一条兜住 https App Link 打开的金融 App，§2）。policy 保证对名单 App、本 App、敏感设置页和超过读取上限的屏（§8），读屏一定拒绝。实现在 core.agent 的 `RecordingScreen` 和 `ScreenGate`，runtime 固定做，不用装拦截器（phase1 §3.8"屏幕判定"）。
   - 非 Allow 一律扣下：Confirm、HandOff 不问人，`screen/judged.rule` 记 `confirm`、`hand_off`；Refuse 记规则名，模型看到 runtime 的固定说明加上 hint（§6.2，不泄露名单）。
   - 扣下时模型只看到这一屏的定位元数据：屏幕 id、surface、包名、详细度，标 `WITHHELD`；元素、OCR、activity、别的 flag 和真实指纹都不给。日志里留完整屏，下一个调用照样在完整屏上判。
-  - 端口的自由文字（`Failed`、`Refused` 的 reason，`ScreenUnavailableException` 的 message）只跟着本调用里新读、判过放行的屏给模型，否则换成固定文字；差分只在基准是模型最近看到的那一屏时给（phase1 §3.8"屏幕判定"）。
+  - 端口的自由文字（`Failed`、`Refused` 的 reason，`ScreenUnavailableException` 的 message）只跟着本调用里新读、判过放行的屏给模型，否则换成固定文字；端口因为会落在本 App 界面上而拒绝（`OwnApp`）不带 reason，工具结果是带 `hard.own_app` 指引的固定文字；差分只在基准是模型最近看到的那一屏时给（phase1 §3.8"屏幕判定"）。
   - 带图的观察给模型看截图之后读的屏 S2；截图只在 S 放行、S2 放行、同包（带编号框时元素编号和位置也一致）时随 S2 返回。
 - `operatedPackages` 只从已经执行的非 READ 调用推导（最终放行并有 `tool/started`；被拒绝、转交、
   确认被拒、没有执行的都不算，null 不算），`outwardConfirmedPackages` 只认执行实际依据的那次批准：
