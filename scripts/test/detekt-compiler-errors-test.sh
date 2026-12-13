@@ -153,6 +153,7 @@ check "an Android module's detektMain and detektTest up to date stand for its va
 > Task :app:detektMain UP-TO-DATE
 > Task :app:detektDebugUnitTest
 > Task :app:detektTest UP-TO-DATE
+> Task :privileged:detektDebug
 > Task :privileged:detektDebugAndroidTest NO-SOURCE
 > Task :privileged:detektDebugUnitTest
 > Task :privileged:detektTest UP-TO-DATE
@@ -186,6 +187,39 @@ check "a detektMain from the build cache fails even beside variant tasks" 3 "> T
 > Task :app:detektMain FROM-CACHE
 "
 has "::error:::app:detektMain did not analyze in this run (FROM-CACHE)"
+
+check "a skipped analysis fails, named" 3 "> Task :app:detektDebug SKIPPED
+> Task :app:detektRelease
+"
+has "::error:::app:detektDebug did not analyze in this run (SKIPPED)"
+
+check "an outcome Gradle may add later counts as not analyzed" 3 "> Task :core:detektMain A NEW OUTCOME
+"
+has "::error:::core:detektMain did not analyze in this run (A NEW OUTCOME)"
+
+check "a failed analysis did analyze: only its compiler errors count" 0 "> Task :core:detektMain FAILED
+"
+lacks "::error::"
+
+check "a JVM module's other source set does not make its detektMain stand for it" 3 "> Task :core:detektIntegrationTest
+> Task :core:detektMain UP-TO-DATE
+"
+has "::error:::core:detektMain did not analyze in this run (UP-TO-DATE)"
+
+check "a baseline task does not make a detektMain stand for it" 3 "> Task :core:detektBaselineMain
+> Task :core:detektMain UP-TO-DATE
+"
+has "::error:::core:detektMain did not analyze in this run (UP-TO-DATE)"
+
+check "unit test variants alone do not make a detektTest stand for them" 3 "> Task :privileged:detektDebugUnitTest
+> Task :privileged:detektTest UP-TO-DATE
+"
+has "::error:::privileged:detektTest did not analyze in this run (UP-TO-DATE)"
+
+check "detektRelease alone makes detektMain stand for the variant tasks" 0 "> Task :app:detektRelease
+> Task :app:detektMain UP-TO-DATE
+"
+lacks "::error::"
 
 check "a task without sources to analyze passes" 0 "> Task :core:detektMain
 > Task :privileged:detektDebugAndroidTest NO-SOURCE

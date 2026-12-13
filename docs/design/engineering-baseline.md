@@ -76,7 +76,7 @@ detekt 的类型解析自己建分析环境，不加载 Kotlin serialization 编
 
 detekt 的分析遇到编译错误时不失败：它只打一行 `There were N compiler errors found during analysis. This affects accuracy of reporting.`，接着做不完整的分析，Gradle 照样成功；detekt 2.0.0-alpha.6 没有让它失败的开关。CI 的 static 把 detekt 那一步的 Gradle 输出（`--console=plain`）交给 `scripts/ci/detekt-compiler-errors.sh`，N ≥ 1 的这一行出现就让这一步失败，打印这一行和它前面最近的 `> Task` 所在的任务；反例是 `scripts/test/detekt-compiler-errors-test.sh` 的合成日志。
 - 从 build cache 取出（FROM-CACHE）或 UP-TO-DATE 的 detekt 任务这次没做分析，不打这一行，有错也看不到；`Detekt` 任务是可缓存的，main 上一次带编译错误的运行会把结果存进缓存。所以这一步传 `-Pphoneagent.ci.freshDetekt=true`：约定插件（`FreshDetekt.kt`）让每个 `Detekt` 任务（模块的 detektMain/detektTest/detektTestFixtures 和 Android 变体任务、两个 canary）不读也不存 build cache、不算 up to date，别的任务照样用缓存；这个属性只认 `true`、`false` 或不设，别的值配置时失败。本地不传，detekt 照旧可缓存。
-- 脚本对日志里 FROM-CACHE 或 UP-TO-DATE 的 detekt 任务也报错（开关失效时不会悄悄放行）；NO-SOURCE 不算，Android 模块的 `detektMain`、`detektTest` 只是聚合任务，日志里有同模块的变体任务时它们的 UP-TO-DATE 也不算。
+- 脚本对日志里任务头带标记的 detekt 任务也报错（FROM-CACHE、UP-TO-DATE、SKIPPED，以及以后 Gradle 新加的标记；开关失效时不会悄悄放行）；NO-SOURCE（没东西可分析）和 FAILED（分析做了，Gradle 本身会让这一步失败）不算。Android 模块的 `detektMain`、`detektTest` 只是聚合任务，日志里有同模块的 `detektDebug` 或 `detektRelease` 时，它们的 UP-TO-DATE 也不算。
 
 已知限制：
 - 只认这一版的整行文案，Kotlin 自己的 `e:`、`w:` 和规则的发现都不看；**升级 detekt 时要核对这句文案**，变了以后脚本会静默放行；
