@@ -281,7 +281,7 @@
     <string name="confirm_amount">%1$s %2$s</string>
     <string name="confirm_approve">允许</string>
     <string name="confirm_reject">不允许</string>
-    <string name="confirm_main_returns">点允许以后，本 App 会退到后面。一般会回到你刚才在用的 App，也可能是桌面。需要当前画面的操作会重新核对，可能再问你一次。</string>
+    <string name="confirm_main_returns">点允许以后，本 App 会尽量退到后面。一般会回到你刚才在用的 App，也可能是桌面。需要当前画面的操作会重新核对，可能再问你一次。</string>
     <string name="ask_title">有个问题问你</string>
     <string name="ask_type_hint">也可以在下面输入你的回答。</string>
     <string name="ask_skip">跳过</string>

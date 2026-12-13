@@ -283,7 +283,7 @@
     <string name="confirm_amount">%1$s %2$s</string>
     <string name="confirm_approve">Allow</string>
     <string name="confirm_reject">Don\'t allow</string>
-    <string name="confirm_main_returns">When you allow, this app moves to the back. Usually the app you were just using shows again; it may also be the home screen. A step that needs what is on the screen checks it again first, and you may be asked again.</string>
+    <string name="confirm_main_returns">When you allow, this app tries to move to the back. Usually the app you were just using shows again; it may also be the home screen. A step that needs what is on the screen checks it again first, and you may be asked again.</string>
     <string name="ask_title">A question for you</string>
     <string name="ask_type_hint">Or type your own answer below.</string>
     <string name="ask_skip">Skip</string>
