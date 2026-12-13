@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +34,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.PendingPrompt
@@ -42,9 +46,10 @@ import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
-/** How long after a confirmation card shows taps on it are ignored (phase1 §6). */
+/** How long a confirmation card's buttons stay disabled each time it shows (phase1 §6). */
 internal const val CARD_ARMING_MS: Long = 400
 
 /**
@@ -191,9 +196,11 @@ private fun Prompt(
 
 /**
  * A card to approve. For a task on the main display it says what an approval does there: the app
- * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]). Taps on its
- * buttons in the first [CARD_ARMING_MS] after it shows are ignored (phase1 §6): a tap meant for
- * what was there before it is not taken for an answer. A card shown again counts anew.
+ * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]). Its buttons
+ * are disabled for the first [CARD_ARMING_MS] each time it shows (phase1 §6), so a tap meant for
+ * what was there before, and a touch that began then, is not taken for an answer: when it first
+ * shows, a card of another task or prompt included, and each time the screen comes back to the
+ * front (the activity starts again).
  */
 @Composable
 private fun ConfirmPrompt(
@@ -202,10 +209,18 @@ private fun ConfirmPrompt(
     onMain: Boolean,
     actions: ChatActions,
 ) {
-    var armed by remember(prompt.id) { mutableStateOf(false) }
-    LaunchedEffect(prompt.id) {
-        delay(CARD_ARMING_MS)
-        armed = true
+    var armed by remember(task, prompt.id) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(task, prompt.id, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                delay(CARD_ARMING_MS)
+                armed = true
+                awaitCancellation()
+            } finally {
+                armed = false
+            }
+        }
     }
     val card = prompt.card
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
@@ -222,12 +237,18 @@ private fun ConfirmPrompt(
     }
     if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val isArmed by rememberUpdatedState(armed)
+        val early = Modifier.dropTouchesBegunWhile { !isArmed }
         Button(
-            onClick = { if (armed) actions.answer(task, prompt.id, UserReply.Approve) },
+            onClick = { if (isArmed) actions.answer(task, prompt.id, UserReply.Approve) },
+            modifier = early,
+            enabled = armed,
         ) { Text(stringResource(R.string.confirm_approve)) }
-        OutlinedButton(onClick = {
-            if (armed) actions.answer(task, prompt.id, UserReply.Reject)
-        }) { Text(stringResource(R.string.confirm_reject)) }
+        OutlinedButton(
+            onClick = { if (isArmed) actions.answer(task, prompt.id, UserReply.Reject) },
+            modifier = early,
+            enabled = armed,
+        ) { Text(stringResource(R.string.confirm_reject)) }
     }
 }
 

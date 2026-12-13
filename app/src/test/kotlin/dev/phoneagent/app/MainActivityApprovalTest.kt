@@ -1,16 +1,18 @@
 package dev.phoneagent.app
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.Tasks
-import dev.phoneagent.app.ui.chat.CARD_ARMING_MS
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
@@ -35,10 +37,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
+/** Past the card's first 400 ms (phase1 §6), with room for the frames. */
+private const val ARMED_AFTER_MS = 500L
+
 /**
  * In the app, allowing the card a task on the main display waits for, or saying a handed-off step
  * is done, moves the app's task to the back, so the task acts on what shows under it; not allowing
- * it leaves the app in front.
+ * it leaves the app in front. A card shown again as the app comes back to the front takes no tap
+ * in its first moments, as when it first showed.
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityApprovalTest {
@@ -86,7 +92,7 @@ class MainActivityApprovalTest {
     fun allowingMovesTheAppToTheBack() {
         waiting()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.mainClock.advanceTimeBy(CARD_ARMING_MS)
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
             compose.onNodeWithText(context.getString(R.string.confirm_approve)).performClick()
             compose.waitForIdle()
             scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
@@ -98,10 +104,35 @@ class MainActivityApprovalTest {
     fun notAllowingLeavesTheAppInFront() {
         waiting()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.mainClock.advanceTimeBy(CARD_ARMING_MS)
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
             compose.onNodeWithText(context.getString(R.string.confirm_reject)).performClick()
             compose.waitForIdle()
             scenario.onActivity { assertFalse("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+        }
+    }
+
+    @Test
+    fun aCardShownAgainAsTheAppComesBackToTheFrontTakesNoTapAtOnce() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val reject = compose.onNodeWithText(context.getString(R.string.confirm_reject))
+            reject.assertIsEnabled()
+
+            // The user went elsewhere (the activity stopped) and comes back.
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeByFrame()
+            reject.assertIsNotEnabled()
+            reject.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("answered at once on coming back", emptyList<Any>(), task.run.answers)
+
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            reject.assertIsEnabled().performClick()
+            compose.mainClock.advanceTimeByFrame()
             assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
         }
     }
