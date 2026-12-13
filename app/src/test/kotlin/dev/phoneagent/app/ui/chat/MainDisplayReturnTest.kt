@@ -112,12 +112,19 @@ class MainDisplayReturnTest {
     fun theTimingsAreCheckedAsTheyAreBuilt() {
         ReturnTimings(limitMs = 1, quietMs = 0, pollMs = 1)
         ReturnTimings(limitMs = 10_000, quietMs = 10_000, pollMs = 10_000)
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 0, quietMs = 0, pollMs = 1) }
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 10_001) }
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 100, quietMs = 101) }
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(quietMs = -1) }
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 100, pollMs = 101) }
-        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(pollMs = 0) }
+        // Each is refused by the check of the field it gets wrong, not by another one.
+        val refusedBy =
+            listOf(
+                { ReturnTimings(limitMs = 0, quietMs = 0, pollMs = 1) },
+                { ReturnTimings(limitMs = 10_001) },
+                { ReturnTimings(limitMs = 100, quietMs = 101) },
+                { ReturnTimings(quietMs = -1) },
+                { ReturnTimings(limitMs = 100, quietMs = 0, pollMs = 101) },
+                { ReturnTimings(pollMs = 0) },
+            ).map { build ->
+                assertThrows(IllegalArgumentException::class.java) { build() }.message?.substringBefore(" ")
+            }
+        assertEquals(listOf("limitMs", "limitMs", "quietMs", "quietMs", "pollMs", "pollMs"), refusedBy)
     }
 
     private companion object {
