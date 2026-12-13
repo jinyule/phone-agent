@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.GestureFlights
+import dev.phoneagent.app.adapters.screen.processGestureFlights
 import dev.phoneagent.app.task.SurfacePlan
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.Phase
@@ -57,8 +58,11 @@ class ChatGestureGuardTest {
 
     private fun allow() = compose.onNodeWithText(context.getString(R.string.confirm_approve))
 
-    /** Shows a card waiting, of a task on the main display or not, past its cool-down. */
-    private fun show(onMain: Boolean) {
+    /** Shows a card waiting, of a task on the main display or not, past its cool-down; on [gestures] when given. */
+    private fun show(
+        onMain: Boolean,
+        gestures: GestureFlights? = flights,
+    ) {
         val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note")
         val view =
             TaskView(
@@ -70,7 +74,15 @@ class ChatGestureGuardTest {
                 mainDisplay = if (onMain) SurfacePlan.Main(reason = null) else null,
                 task = TaskId("task-a"),
             )
-        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels, gestures = flights) } }
+        compose.setContent {
+            MaterialTheme {
+                if (gestures == null) {
+                    ChatScreen(view, actions, actions::openModels)
+                } else {
+                    ChatScreen(view, actions, actions::openModels, gestures = gestures)
+                }
+            }
+        }
         compose.mainClock.advanceTimeBy(PAST_ARMING_MS)
         compose.waitForIdle()
     }
@@ -105,6 +117,19 @@ class ChatGestureGuardTest {
         allow().assertIsNotEnabled()
         clock.scheduler.advanceTimeBy(2)
         clock.scheduler.runCurrent()
+        compose.waitForIdle()
+        allow().assertIsEnabled()
+    }
+
+    @Test
+    fun theAppsChatScreenLooksAtTheGesturesTheProcessSends() {
+        val flight = processGestureFlights.begin(MAIN, limitMs = LIMIT_MS)
+        try {
+            show(onMain = true, gestures = null)
+            allow().assertIsNotEnabled()
+        } finally {
+            flight.end()
+        }
         compose.waitForIdle()
         allow().assertIsEnabled()
     }
