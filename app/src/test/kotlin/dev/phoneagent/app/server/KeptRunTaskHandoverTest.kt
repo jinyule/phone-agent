@@ -63,6 +63,15 @@ class KeptRunTaskHandoverTest {
     /** The test's thread, the hub's too. */
     private lateinit var lane: CoroutineDispatcher
 
+    /** Whether the slot's next call that names no computer and serves nothing fails, before it is told. */
+    private var failNext = false
+
+    /** What the hub's [ToolServerHub.serve] failed with. */
+    private var thrown: SlotFailure? = null
+
+    /** The slot failing. */
+    private class SlotFailure : RuntimeException("test: the slot failed")
+
     private inner class Parts : FakeParts() {
         /** Holds the closing until completed, after its tasks were closed. */
         var closedGate: CompletableDeferred<Unit>? = null
@@ -84,11 +93,16 @@ class KeptRunTaskHandoverTest {
             override fun serve(
                 tasks: ExternalTasks?,
                 computer: Any?,
-            ): Job? =
-                this@KeptRunTaskHandoverTest.tasks.serve(tasks, computer).also {
+            ): Job? {
+                if (failNext && tasks == null && computer == null) {
+                    failNext = false
+                    throw SlotFailure()
+                }
+                return this@KeptRunTaskHandoverTest.tasks.serve(tasks, computer).also {
                     if (tasks == null && computer != null) onKept()
                     if (tasks != null) onServed()
                 }
+            }
         }
 
     /**
@@ -115,7 +129,15 @@ class KeptRunTaskHandoverTest {
                 }
             }
         hub = ToolServerHub(context, store, slot(), lane, main, parts)
-        val serving = backgroundScope.launch(lane) { hub.serve() }
+        val serving =
+            backgroundScope.launch(lane) {
+                try {
+                    hub.serve()
+                } catch (failure: SlotFailure) {
+                    // Told by the cell that makes the slot fail.
+                    thrown = failure
+                }
+            }
         runCurrent()
         assertEquals("listening", 1, parts.starts)
         val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
@@ -237,6 +259,27 @@ class KeptRunTaskHandoverTest {
             computer.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
             runCurrent()
             assertTrue("served no more", serving.isCompleted)
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+        }
+
+    @Test
+    fun aKeptTaskTheSlotFailsToLetGoIsLetGoAsTheHubEnds() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            onKept = {
+                store.save(NEUTRAL.copy(enabled = false))
+                failNext = true
+            }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            assertEquals(listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+            assertNull("found no more", tasks.find(RUN))
+            assertTrue("waiting for its stop", hub.settling.value)
+            computer.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+            runCurrent()
+            assertTrue("served no more", serving.isCompleted)
+            assertNotNull("the failure went on", thrown)
             assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
         }
 

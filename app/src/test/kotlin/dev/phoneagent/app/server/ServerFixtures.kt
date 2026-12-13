@@ -244,10 +244,11 @@ internal open class FakeParts(
     override fun close(server: ToolServer) = Unit
 }
 
-/** The closing's lock as a test sees it: the timeouts it was held for, and whether it is. */
+/** The closing's lock as a test sees it: the timeouts it was held for, whether it is, and how often it was let go. */
 internal class RecordedAwake : KeepAwake {
     val holds = mutableListOf<Long>()
     var held = false
+    var releases = 0
 
     override fun hold(timeoutMs: Long) {
         holds += timeoutMs
@@ -256,6 +257,7 @@ internal class RecordedAwake : KeepAwake {
 
     override fun release() {
         held = false
+        releases++
     }
 }
 

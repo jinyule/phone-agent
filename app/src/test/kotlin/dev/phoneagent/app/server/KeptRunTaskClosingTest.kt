@@ -197,6 +197,7 @@ class KeptRunTaskClosingTest {
             runCurrent()
             assertTrue("waiting for its stop", hub.settling.value)
             assertTrue("held awake meanwhile", parts.awake.held)
+            assertEquals("not let go since the closing", 0, parts.awake.releases)
             assertEquals("for the closing's time", SHUTDOWN_MS, parts.awake.holds.last())
             assertNotEquals("not told off before the stop", ServerState.Off, hub.state.value)
             assertFalse("never off and settled before the stop: $told", ServerState.Off to false in told)
@@ -233,7 +234,11 @@ class KeptRunTaskClosingTest {
             restart()
             runCurrent()
             assertNotEquals("not told before the stop", ServerState.PortTaken(FAKE_PORT), hub.state.value)
+            assertTrue("waiting for its stop", hub.settling.value)
+            assertTrue("held awake meanwhile", parts.awake.held)
             stoppedAsClosed()
+            assertFalse(hub.settling.value)
+            assertFalse("let go", parts.awake.held)
             assertEquals(ServerState.PortTaken(FAKE_PORT), hub.state.value)
             serving.cancel()
         }
@@ -260,6 +265,8 @@ class KeptRunTaskClosingTest {
             assertTrue("listening again", listening())
             assertEquals(emptyList<StopCause>(), computer.run.stops)
             assertEquals(RUN, tasks.find(RUN)?.id)
+            assertFalse("the closing is over once the task is taken up", hub.settling.value)
+            assertFalse("let go", parts.awake.held)
 
             store.save(ToolServerSettings(enabled = false, screenshots = false))
             runCurrent()
