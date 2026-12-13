@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -107,7 +108,11 @@ internal fun ChatScreen(
             itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { Prompt(view.task, it, view.mainDisplay != null, gestures, actions) }
+        chat?.waitingFor?.let { prompt ->
+            // Each task's prompt is a card of its own: one taking another's place is built anew, so
+            // a touch begun on the card before ends with it and answers neither.
+            key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
+        }
         shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
