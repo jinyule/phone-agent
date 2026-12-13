@@ -3,6 +3,7 @@ package dev.phoneagent.app.ui.chat
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -314,6 +315,46 @@ class ChatMainReturnTest {
             advanceTimeBy(1_000)
             assertEquals(1, leaves)
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun aViewModelMadeAnewDoesNotLeaveAgainForTheApprovalThatWaits() =
+        runTest {
+            // The activity was destroyed and made again while the approval waited: the process's
+            // wait and return are the same, the view model is new.
+            val task = FakeTask()
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+            val returns = returns()
+            val factory =
+                viewModelFactory { initializer { ChatViewModel(tasks, returns = returns, scope = backgroundScope) {} } }
+            val first = ViewModelStore()
+            val second = ViewModelStore()
+            try {
+                val before = ViewModelProvider.create(first, factory)[ChatViewModel::class]
+                started(before, task)
+                before.answer(before.view.value.task, prompt, UserReply.Approve, ::leave)
+                runCurrent()
+                first.clear()
+                advanceTimeBy(500)
+
+                val after = ViewModelProvider.create(second, factory)[ChatViewModel::class]
+                var leftAgain = 0
+                after.answer(after.view.value.task, prompt, UserReply.Approve) {
+                    leftAgain++
+                    false
+                }
+                runCurrent()
+                assertEquals("the app left once", 0, leftAgain)
+                assertEquals("the first wait still waits", emptyList<Any>(), task.run.answers)
+
+                shown = OTHER
+                advanceTimeBy(400)
+                assertEquals(1, leaves)
+                assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+            } finally {
+                first.clear()
+                second.clear()
+            }
         }
 
     @Test

@@ -15,7 +15,6 @@ import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -23,7 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
 /** What the chat screen can ask for. */
@@ -90,9 +88,6 @@ internal class ChatViewModel(
         require(returns == null || scope != null) { "a way to give the display back needs a scope to wait in" }
     }
 
-    /** The prompt whose answer waits for the app to leave the main display ([answer] with `leave`), if any. */
-    private var leaving: Pair<ShownPrompt, Job>? = null
-
     override fun send(text: String) {
         if (text.isBlank()) return
         val shown = view.value
@@ -123,7 +118,8 @@ internal class ChatViewModel(
      * runs in [scope], so it goes on once the activity stopped or was destroyed; it ends at once,
      * the answer not given, once the chat no longer shows [task] waiting for [id] (another task
      * took its place, the prompt was answered elsewhere or expired). While one such answer waits,
-     * another tap on the same prompt does nothing; one on another prompt ends that wait. Any other
+     * another tap on the same prompt does nothing, also on a view model made anew since (the
+     * activity destroyed and made again); one on another prompt ends that wait. Any other
      * answer, and any answer of a task elsewhere, goes at once, the app left where it is.
      */
     fun answer(
@@ -141,18 +137,15 @@ internal class ChatViewModel(
     }
 
     /**
-     * Starts the wait for [prompt]'s [reply] ([answerOnceBack]), unless one for it runs; one for
-     * another prompt ends.
+     * Starts the wait for [prompt]'s [reply] ([answerOnceBack]), unless one for it runs, also one a
+     * view model before this one started; one for another prompt ends ([MainDisplayReturn.waitOnce]).
      */
     private fun leaveThenAnswer(
         prompt: ShownPrompt,
         reply: UserReply,
         leave: () -> Boolean,
     ) {
-        val before = leaving?.takeIf { it.second.isActive }
-        if (before?.first == prompt) return
-        before?.second?.cancel()
-        leaving = prompt to checkNotNull(scope).launch { answerOnceBack(prompt, reply, leave) }
+        checkNotNull(returns).waitOnce(prompt, checkNotNull(scope)) { answerOnceBack(prompt, reply, leave) }
     }
 
     /** Gives [reply] to [prompt] once the app left the main display, unless the chat stopped showing [prompt] first. */

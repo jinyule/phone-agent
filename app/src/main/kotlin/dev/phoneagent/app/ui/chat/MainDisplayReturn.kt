@@ -6,9 +6,14 @@ import dev.phoneagent.app.adapters.screen.ScreenReader
 import dev.phoneagent.app.service.AgentAccessibility
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -46,18 +51,26 @@ internal data class MainFront(
  * approval, so this decides nothing of what runs.
  *
  * [front] reads the main display's top-most application window, `null` when it cannot (no
- * accessibility service, its root not readable); a blocking call, made on [io] apart from the
+ * accessibility service, its root not readable); blocking calls, made on [io] apart from the
  * wait ([IsolatedReads]): the wait ends at its limit even while a read blocks, a read given up
- * holds the next one until it returns, and what it read then is dropped. [ownPackage] is this
- * app's. Once [close]d, reads are made in the caller.
+ * holds the next one until it returns, makes no call after the one it is blocked in, and what it
+ * read then is dropped. [ownPackage] is this app's. Once [close]d, reads are made in the caller.
+ *
+ * It also keeps the one answer that waits for the display ([waitOnce]): the process has one of
+ * these for all its waits ([mainDisplayReturnIn]), so every screen of the chat sees the same.
  */
 internal class MainDisplayReturn(
     private val ownPackage: String,
     private val timings: ReturnTimings = ReturnTimings(),
     io: CoroutineDispatcher = Dispatchers.IO,
-    private val front: () -> MainFront? = ::mainFront,
+    private val front: suspend () -> MainFront? = ::mainFront,
 ) : AutoCloseable {
     private val reads = IsolatedReads(io)
+
+    private val waitLock = Any()
+
+    /** The prompt whose answer waits ([waitOnce]) and its wait, until the wait ended. */
+    private var waiting: Pair<ShownPrompt, Job>? = null
 
     /** Whether [close] was called. */
     val closed: Boolean get() = reads.closed
@@ -67,6 +80,29 @@ internal class MainDisplayReturn(
      * moved, waits as the class says. Returns whether another app's window settled on top in time.
      */
     suspend fun leave(leave: () -> Boolean): Boolean = leave() && settled()
+
+    /**
+     * Starts [wait], the wait of [prompt]'s answer, in [scope], unless the one of [prompt] started
+     * here still runs: a chat screen made anew (its activity destroyed and made again) does not
+     * give the display back a second time for the card that waits. A wait for another prompt is
+     * cancelled first. A wait that ended, however it ended (the card no longer shown included), is
+     * forgotten.
+     */
+    fun waitOnce(
+        prompt: ShownPrompt,
+        scope: CoroutineScope,
+        wait: suspend () -> Unit,
+    ) {
+        val job =
+            synchronized(waitLock) {
+                val before = waiting?.takeIf { it.second.isActive }
+                if (before?.first == prompt) return
+                before?.second?.cancel()
+                scope.launch(start = CoroutineStart.LAZY) { wait() }.also { waiting = prompt to it }
+            }
+        job.invokeOnCompletion { synchronized(waitLock) { if (waiting?.second === job) waiting = null } }
+        job.start()
+    }
 
     private suspend fun settled(): Boolean =
         withTimeoutOrNull(timings.limitMs) {
@@ -113,11 +149,12 @@ internal fun mainDisplayReturnIn(
 
 /**
  * The main display's top-most application window, from the accessibility service: `null` when its
- * package cannot be read, not a window under it whose package can.
+ * package cannot be read, not a window under it whose package can. Cancelled while the query of
+ * the windows blocked, it queries no root once that returns.
  */
-private fun mainFront(): MainFront? {
+private suspend fun mainFront(): MainFront? {
     val host = AgentAccessibility.host.value ?: return null
-    return ScreenReader.topApplication(host.windowsOn(Display.DEFAULT_DISPLAY))?.let { (window, pkg) ->
-        MainFront(window.id, pkg)
-    }
+    val windows = host.windowsOn(Display.DEFAULT_DISPLAY)
+    currentCoroutineContext().ensureActive()
+    return ScreenReader.topApplication(windows)?.let { (window, pkg) -> MainFront(window.id, pkg) }
 }
