@@ -35,10 +35,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Where a task the computer started is handed from a start of the server to the next, on virtual
- * time with no socket: kept only for a start anew for the same pairing with the setting not
- * turned off meanwhile, also when on again; else let go, its stop waited for before the next
- * start listens, whatever cancels the hub as it does; made the phone's own by the user's stop
- * while the server closes.
+ * time with no socket: kept only for a start anew for the same pairing (not the same token
+ * paired again) with the setting not turned off meanwhile, also when on again, and not taken up
+ * once the store asks for another; else let go, its stop waited for before the next start
+ * listens, whatever cancels the hub as it does; made the phone's own by the user's stop while
+ * the server closes.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -55,6 +56,12 @@ class KeptRunTaskHandoverTest {
 
     /** What is done on the next dispatch to the main thread, once, before it runs. */
     private var beforeMain: (() -> Unit)? = null
+
+    /** What a start does once it served the slot its tasks. */
+    private var onServed: () -> Unit = {}
+
+    /** The test's thread, the hub's too. */
+    private lateinit var lane: CoroutineDispatcher
 
     private inner class Parts : FakeParts() {
         /** Holds the closing until completed, after its tasks were closed. */
@@ -80,6 +87,7 @@ class KeptRunTaskHandoverTest {
             ): Job? =
                 this@KeptRunTaskHandoverTest.tasks.serve(tasks, computer).also {
                     if (tasks == null && computer != null) onKept()
+                    if (tasks != null) onServed()
                 }
         }
 
@@ -91,7 +99,7 @@ class KeptRunTaskHandoverTest {
         store.save(ON)
         store.pair(digestOf(TOKEN))
         tasks = TaskController(backgroundScope) { _, _ -> computer.started }
-        val lane = StandardTestDispatcher(testScheduler)
+        lane = StandardTestDispatcher(testScheduler)
         val main =
             if (!ownMain) {
                 lane
@@ -172,14 +180,43 @@ class KeptRunTaskHandoverTest {
         }
 
     @Test
-    fun turnedOffAsTheNextStartTakesTheTaskUpItIsStoppedBeforeThatStartListens() =
+    fun turnedOffAsTheNextStartTakesTheTaskUpItIsNotTakenUp() =
         runTest(timeout = TIMEOUT) {
             val serving = serving(ownMain = true)
-            onKept = { beforeMain = { store.save(NEUTRAL.copy(enabled = false)) } }
+            val found = mutableListOf<TaskId?>()
+            onServed = { found += tasks.find(RUN)?.id }
+            // Saved after the hub waits for the store to change, before the start serves the slot.
+            onKept = { beforeMain = { launch(lane) { store.save(NEUTRAL.copy(enabled = false)) } } }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            assertEquals("served once, finding nothing", listOf<TaskId?>(null), found)
+            stoppedBeforeTheNextListens()
+            ended(serving)
+        }
+
+    @Test
+    fun theSameTokenPairedAgainAsTheTaskIsKeptStopsItBeforeTheNextListens() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            onKept = { store.pair(digestOf(TOKEN)) }
 
             store.save(NEUTRAL)
             runCurrent()
             stoppedBeforeTheNextListens()
+            assertEquals("listening again", 2, parts.starts)
+            ended(serving)
+        }
+
+    @Test
+    fun theSameTokenPairedAgainStopsTheTask() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+
+            store.pair(digestOf(TOKEN))
+            runCurrent()
+            stoppedBeforeTheNextListens()
+            assertEquals("listening again", 2, parts.starts)
             ended(serving)
         }
 
