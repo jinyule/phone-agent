@@ -369,6 +369,13 @@ class KeptRunTaskHandoverTest {
             assertFalse("let go", parts.awake.held)
             assertEquals("the first failure goes on", 1, thrown?.number)
             assertEquals("the later one added to it", listOf(2), thrown?.suppressed?.map { (it as SlotFailure).number })
+            // Served again while off: the closing given up is not held, nor its task let go, anew.
+            val again = backgroundScope.launch(lane) { hub.serve() }
+            runCurrent()
+            assertEquals("not let go again", emptyList<StopCause>(), computer.run.stops)
+            assertFalse("no closing held anew", hub.settling.value)
+            assertFalse(parts.awake.held)
+            again.cancel()
             ended(serving)
         }
 
