@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -45,6 +46,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The chat's approval of a card a task on the main display waits for, and its word that a
@@ -111,6 +115,41 @@ class ChatMainReturnTest {
             assertEquals("no answer before the quiet time passed", emptyList<Any>(), task.run.answers)
             advanceTimeBy(100)
             assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun anApprovalGoesAtTheLimitWhileAReadOfTheMainDisplayStillBlocks() =
+        runTest {
+            val io = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+            val reading = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            try {
+                val returns =
+                    MainDisplayReturn(OWN_PACKAGE, timings, io) {
+                        reading.countDown()
+                        if (release.await(READ_BOUND_S, TimeUnit.SECONDS)) OTHER else null
+                    }
+                val task = FakeTask()
+                val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+                val chat =
+                    ChatViewModel(
+                        tasks,
+                        returns = returns,
+                        scope = backgroundScope,
+                    ) {}.also { started(it, task) }
+
+                chat.answer(chat.view.value.task, prompt, UserReply.Approve, ::leave)
+                runCurrent()
+                assertTrue("the read began", reading.await(READ_BOUND_S, TimeUnit.SECONDS))
+                advanceTimeBy(1_999)
+                assertEquals("no answer before the limit", emptyList<Any>(), task.run.answers)
+                advanceTimeBy(2)
+                assertEquals("the answer went at the limit", listOf(prompt to UserReply.Approve), task.run.answers)
+                assertEquals("while the read still blocked", 1L, release.count)
+            } finally {
+                release.countDown()
+                io.close()
+            }
         }
 
     /** Has [task] wait for the handoff [handoff] instead. */
@@ -352,6 +391,9 @@ class ChatMainReturnTest {
 
     private companion object {
         const val OWN_PACKAGE = "dev.phoneagent"
+
+        /** How long a read held up by a test blocks at most, in seconds. */
+        const val READ_BOUND_S = 5L
         val OWN = MainFront(window = 3, pkg = OWN_PACKAGE)
         val OTHER = MainFront(window = 7, pkg = "com.example.notes")
     }

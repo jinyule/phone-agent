@@ -1,7 +1,10 @@
 package dev.phoneagent.app.ui.chat
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -9,6 +12,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,6 +112,19 @@ class MainDisplayReturnTest {
             assertFalse(waited.await())
             assertEquals(0, reads)
         }
+
+    @Test
+    fun theReturnOfAScopeIsOneForAllItsWaitsAndIsClosedWithIt() {
+        val scope = CoroutineScope(Job())
+        val returns = mainDisplayReturnIn(scope, OWN_PACKAGE)
+        assertSame(returns, mainDisplayReturnIn(scope, OWN_PACKAGE))
+        assertFalse(returns.closed)
+        val other = CoroutineScope(Job())
+        assertNotSame("another scope has its own", returns, mainDisplayReturnIn(other, OWN_PACKAGE))
+        scope.cancel()
+        assertTrue("closed once its scope ended", returns.closed)
+        other.cancel()
+    }
 
     @Test
     fun theTimingsAreCheckedAsTheyAreBuilt() {

@@ -196,11 +196,12 @@ internal class ChatViewModel(
             viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                    val scope = Tasks.scopeOf(app)
                     ChatViewModel(
                         Tasks.of(app),
                         mutedApps(AppSurfaces.of(app), AppNames(app)),
-                        MainDisplayReturn(app.packageName),
-                        Tasks.scopeOf(app),
+                        mainDisplayReturnIn(scope, app.packageName),
+                        scope,
                     ) { TaskService.start(app) }
                 }
             }

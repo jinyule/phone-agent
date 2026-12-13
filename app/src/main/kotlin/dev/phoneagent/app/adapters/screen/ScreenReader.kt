@@ -367,8 +367,19 @@ internal object ScreenReader {
      * its package cannot be read. An app under that window is not taken for the one on top: a
      * launch is confirmed by this, as by [TreeRead.topApplication].
      */
-    fun topPackage(windows: List<AccessibilityWindowInfo>): String? =
-        topApplicationWindow(contentWindows(windows))?.root?.packageName?.toString()
+    fun topPackage(windows: List<AccessibilityWindowInfo>): String? = topApplication(windows)?.second
+
+    /**
+     * The top-most application window on the display with its package, or `null` when there is
+     * none or its package cannot be read: as [topPackage], not a window under it ([topApp]).
+     */
+    fun topApplication(windows: List<AccessibilityWindowInfo>): Pair<AccessibilityWindowInfo, String>? =
+        topApplicationWindow(contentWindows(windows))?.let { window ->
+            window.root
+                ?.packageName
+                ?.toString()
+                ?.let { window to it }
+        }
 
     /** The first application window of [content], top-most first. */
     private fun topApplicationWindow(content: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? =

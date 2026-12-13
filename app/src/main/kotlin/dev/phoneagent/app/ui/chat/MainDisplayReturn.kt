@@ -1,12 +1,14 @@
 package dev.phoneagent.app.ui.chat
 
 import android.view.Display
+import dev.phoneagent.app.adapters.screen.IsolatedReads
 import dev.phoneagent.app.adapters.screen.ScreenReader
 import dev.phoneagent.app.service.AgentAccessibility
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -44,15 +46,22 @@ internal data class MainFront(
  * approval, so this decides nothing of what runs.
  *
  * [front] reads the main display's top-most application window, `null` when it cannot (no
- * accessibility service, no readable window); a blocking call, made on [io]. [ownPackage] is this
- * app's.
+ * accessibility service, its root not readable); a blocking call, made on [io] apart from the
+ * wait ([IsolatedReads]): the wait ends at its limit even while a read blocks, a read given up
+ * holds the next one until it returns, and what it read then is dropped. [ownPackage] is this
+ * app's. Once [close]d, reads are made in the caller.
  */
 internal class MainDisplayReturn(
     private val ownPackage: String,
     private val timings: ReturnTimings = ReturnTimings(),
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    io: CoroutineDispatcher = Dispatchers.IO,
     private val front: () -> MainFront? = ::mainFront,
-) {
+) : AutoCloseable {
+    private val reads = IsolatedReads(io)
+
+    /** Whether [close] was called. */
+    val closed: Boolean get() = reads.closed
+
     /**
      * Calls [leave] (moving the app's task to the back; `false` when it did not move) and, when it
      * moved, waits as the class says. Returns whether another app's window settled on top in time.
@@ -64,7 +73,7 @@ internal class MainDisplayReturn(
             var last: MainFront? = null
             var quiet = 0L
             while (true) {
-                val now = withContext(io) { front() }
+                val now = reads.read { front() }
                 val other = now != null && now.pkg != ownPackage
                 quiet = if (other && now == last) quiet + timings.pollMs else 0
                 if (other && quiet >= timings.quietMs) break
@@ -73,12 +82,42 @@ internal class MainDisplayReturn(
             }
             true
         } ?: false
+
+    override fun close() {
+        reads.close()
+    }
 }
 
-/** The main display's top-most application window whose package can be read, from the accessibility service. */
+/** The one [MainDisplayReturn] whose waits run in a scope, with that scope. */
+@Volatile
+private var inScope: Pair<CoroutineScope, MainDisplayReturn>? = null
+
+private val inScopeLock = Any()
+
+/**
+ * The [MainDisplayReturn] of the waits made in [scope] (the process's, [dev.phoneagent.app.task.Tasks.scopeOf]):
+ * one for all of them, closed once [scope] ends.
+ */
+internal fun mainDisplayReturnIn(
+    scope: CoroutineScope,
+    ownPackage: String,
+): MainDisplayReturn =
+    inScope?.takeIf { it.first === scope }?.second
+        ?: synchronized(inScopeLock) {
+            inScope?.takeIf { it.first === scope }?.second
+                ?: MainDisplayReturn(ownPackage).also { returns ->
+                    scope.coroutineContext.job.invokeOnCompletion { returns.close() }
+                    inScope = scope to returns
+                }
+        }
+
+/**
+ * The main display's top-most application window, from the accessibility service: `null` when its
+ * package cannot be read, not a window under it whose package can.
+ */
 private fun mainFront(): MainFront? {
     val host = AgentAccessibility.host.value ?: return null
-    return ScreenReader.topApp(host.windowsOn(Display.DEFAULT_DISPLAY))?.let { (window, pkg) ->
+    return ScreenReader.topApplication(host.windowsOn(Display.DEFAULT_DISPLAY))?.let { (window, pkg) ->
         MainFront(window.id, pkg)
     }
 }
