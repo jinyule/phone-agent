@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.serializer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URISyntaxException
@@ -119,7 +120,7 @@ private data class SavedProfile(
 
 /** Writes and reads a [ProviderProfile] as its [SavedProfile]. */
 internal object ProviderProfileSerializer : KSerializer<ProviderProfile> {
-    override val descriptor: SerialDescriptor = SavedProfile.serializer().descriptor
+    override val descriptor: SerialDescriptor = serializer<SavedProfile>().descriptor
 
     override fun serialize(
         encoder: Encoder,
@@ -137,11 +138,11 @@ internal object ProviderProfileSerializer : KSerializer<ProviderProfile> {
                 value.echoReasoning,
                 value.preset,
             )
-        encoder.encodeSerializableValue(SavedProfile.serializer(), saved)
+        encoder.encodeSerializableValue(serializer<SavedProfile>(), saved)
     }
 
     override fun deserialize(decoder: Decoder): ProviderProfile {
-        val saved = decoder.decodeSerializableValue(SavedProfile.serializer())
+        val saved = decoder.decodeSerializableValue(serializer<SavedProfile>())
         return ProviderProfile(
             saved.id,
             saved.displayName,

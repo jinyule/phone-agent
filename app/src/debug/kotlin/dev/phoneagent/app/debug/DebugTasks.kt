@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 
 /**
  * What the shell reads and answers of the app's task through [DebugTaskProvider]: the prompt the
@@ -30,7 +31,7 @@ internal object DebugTasks {
                 val view = Tasks.of(context).view.value
                 PromptReport(view.task, view.chat?.waitingFor?.let(ShownPrompt::of))
             }
-        return WIRE.encodeToString(PromptReport.serializer(), report)
+        return WIRE.encodeToString(serializer<PromptReport>(), report)
     }
 
     /**
@@ -53,7 +54,7 @@ internal object DebugTasks {
     /** The apps the task's tools see (`AppCatalog.apps`), as an [AppsReport]. */
     fun apps(context: Context): String {
         val apps = runBlocking { AndroidAppCatalog(context).apps() }
-        return WIRE.encodeToString(AppsReport.serializer(), AppsReport(apps))
+        return WIRE.encodeToString(serializer<AppsReport>(), AppsReport(apps))
     }
 
     private fun <T> onMain(block: () -> T): T = runBlocking(Dispatchers.Main.immediate) { block() }
@@ -144,7 +145,7 @@ internal data class AnswerRequest(
         fun decode(request: String?): AnswerRequest? {
             if (request == null || request.length > MAX_REQUEST_CHARS) return null
             return try {
-                WIRE.decodeFromString(serializer(), request)
+                WIRE.decodeFromString(serializer<AnswerRequest>(), request)
             } catch (ignoredBroken: IllegalArgumentException) {
                 // Not JSON, not this shape, or a blank id: the outcome says broken.
                 null

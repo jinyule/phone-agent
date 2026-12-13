@@ -72,6 +72,8 @@ phone-agent/
 - 没写接收者的 `java.lang.String.matches(p)`（`with(s) { matches(p) }`），以及对它的引用（`::matches`、`s::matches`、`java.lang.String::matches`）。Kotlin 自己的 `String` 没有 `matches(String)`，这种写法要把类型显式写成 `java.lang.String`，还要压掉 `PLATFORM_CLASS_MAPPED_TO_KOTLIN` 才能编译，很少见。写出接收者的 `s.matches("…")` 照样检查；
 - 没写接收者、同一个文件又声明了同名 `fun`、模式又读不出的调用：可能是那个 `fun` 的调用，所以不报 unresolved。例如同一个文件里有 `fun next(…)` 时的 `with(scanner) { next(p) }`，或者在 Scanner 上实现 Iterator 时的 `override fun next() = next(p)`，p 是参数。模式读得出来的（`next(SEP)`）照样检查。字符串模板 `${…}` 的代码里声明的 `fun` 不算这个文件声明的：同名的调用照样按 Scanner 的模式读，读不出就报 unresolved，例如 `"${run { fun next(s: String): String { return s }; next(input) }}"` 里的 `next(input)`。这是误报，碰到了就改名，或者在 `exceptions.txt` 里写一条例外。
 
+detekt 的类型解析自己建分析环境，不加载 Kotlin serialization 编译器插件，看不到插件给同一源码集里 `@Serializable` 类型生成的成员：这种类型的序列化器写 `serializer<T>()`（`kotlinx.serialization.serializer`），不写 `T.serializer()`，否则 detekt 报编译错误，涉及的代码分析不准。别的模块编译好的类型不受影响。
+
 ---
 
 ## 3. 测试体系
