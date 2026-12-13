@@ -763,5 +763,6 @@ object AuthoredScenarios {
             RejudgedScenario.REJUDGED_BEFORE_TAP,
             WaitScenario.STABLE_AFTER_WITHHOLDING,
             UnverifiableSendScenario.SEND_UNVERIFIABLE_APPROVED,
+            OwnAppScenario.OWN_APP_REFUSED,
         )
 }

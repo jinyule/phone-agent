@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.testing.PortTexts
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -44,7 +45,7 @@ class FocusShadow : ShadowAccessibilityNodeInfo() {
 @Config(shadows = [FocusShadow::class])
 class OwnUiGuardTest {
     private val host = FakeHost()
-    private val refused = ActionOutcome.Status.Refused("PhoneAgent does not operate its own screens")
+    private val refused = ActionOutcome.Status.Refused(PortTexts.OWN_SCREENS)
 
     private val field =
         node("android.widget.EditText", Rect(0, 200, 1000, 300), pkg = OWN) {
