@@ -43,6 +43,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.testing.PortTexts.SAMPLED_SLOWER
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
 import kotlinx.coroutines.flow.Flow
@@ -315,8 +316,3 @@ private const val MAIN_DISPLAY = Display.DEFAULT_DISPLAY
 
 /** A background display the helper injects into, which the service does not know. */
 private const val HELPER_DISPLAY = 11
-
-/** The port's reason for a swipe it did not make because the display now samples more slowly. */
-private const val SAMPLED_SLOWER =
-    "the display now sends the moves of a swipe more slowly than when the screen was read, so " +
-        "the swipe was not made"

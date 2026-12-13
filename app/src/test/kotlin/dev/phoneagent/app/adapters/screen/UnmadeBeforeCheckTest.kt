@@ -15,6 +15,7 @@ import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.testing.PortTexts.SAMPLED_SLOWER
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -207,8 +208,3 @@ class UnmadeBeforeCheckTest {
             assertEquals(emptyList<Int>(), ownField.log.ids + theirs.log.ids)
         }
 }
-
-/** The port's reason for a swipe it did not make because the display now samples more slowly. */
-private const val SAMPLED_SLOWER =
-    "the display now sends the moves of a swipe more slowly than when the screen was read, so the " +
-        "swipe was not made"
