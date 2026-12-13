@@ -19,9 +19,10 @@ import org.junit.jupiter.api.Test
 /**
  * [analyzeAfresh] on a cacheable stand-in for detekt's task, and how [freshDetekt] reads
  * [FRESH_DETEKT_PROPERTY]. What the task's outputs say about caching and being up to date is read
- * from Gradle's internal view of them, the one its execution asks. That the real detekt tasks of
- * the build run every time with the property set, from the build cache and up to date without it,
- * is shown by running the build (engineering-baseline §2).
+ * from Gradle's internal view of them, the one its execution asks. Real builds that read the
+ * property are in [FreshDetektBuildTest]; that the real detekt tasks of the build run every time
+ * with the property set, from the build cache and up to date without it, is shown by running the
+ * build (engineering-baseline §2).
  */
 class FreshDetektTest {
     @CacheableTask

@@ -22,7 +22,16 @@ private const val FRESH_DETEKT_REASON = "$FRESH_DETEKT_PROPERTY is true: detekt 
  * an input of the configuration cache.
  */
 internal fun Project.detektAnalyzesAfreshWhenAsked() {
-    analyzeAfresh(Detekt::class.java, freshDetekt(providers.gradleProperty(FRESH_DETEKT_PROPERTY).orNull))
+    analyzeAfreshWhenAsked(Detekt::class.java)
+}
+
+/**
+ * Every task of [type] in this project always runs ([analyzeAfresh]) when [FRESH_DETEKT_PROPERTY]
+ * is `true`, read while the project is configured ([freshDetekt]). [detektAnalyzesAfreshWhenAsked]
+ * with detekt's task type; tests give a stand-in.
+ */
+internal fun <T : Task> Project.analyzeAfreshWhenAsked(type: Class<T>) {
+    analyzeAfresh(type, freshDetekt(providers.gradleProperty(FRESH_DETEKT_PROPERTY).orNull))
 }
 
 /** Whether [value] of [FRESH_DETEKT_PROPERTY] asks for it: unset or `false` is no, `true` yes; anything else fails. */
