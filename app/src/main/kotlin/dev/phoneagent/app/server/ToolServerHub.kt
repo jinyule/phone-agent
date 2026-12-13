@@ -51,10 +51,11 @@ import java.net.InetSocketAddress
  *   (only the port or the screenshots changed, [restartFor]): it goes on, and the computer finds it
  *   by its id on the next start ([SharedTaskSlot.serve]). Anything else stops it when it still
  *   works and no computer finds it again: another pairing (so pairing another computer, or the same
- *   token again, stops the task the first one started), an unpairing, the setting turned off, the
- *   service gone. So does a start anew that does not take it up: the store saved again meanwhile
- *   with any of those, or the new port taken; that stop is waited for, as a closing's, before the
- *   next start listens, the port taken is told, or the server is off or gone;
+ *   token again, stops the task the first one started), an unpairing, the setting turned off (also
+ *   when on again by the next start), the service gone. So does a start anew that does not take it
+ *   up: the store saved again meanwhile with any of those, or the new port taken; that stop is
+ *   waited for, as a closing's, before the next start listens, the port taken is told, or the
+ *   server is off or gone;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]);
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
@@ -256,8 +257,9 @@ internal class ToolServerHub(
             ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
         val served = ServerTasks(running)
         try {
-            // A task kept for another computer is stopped before this one's server listens.
-            awake.letGo(withContext(main) { slot.serve(served, plan.pairing) }, closing)
+            // A task kept for another computer is stopped before this one's server listens; so is
+            // one kept for this, should the store ask for another meanwhile.
+            awake.letGo(withContext(main) { slot.serve(served, plan.computerIn(store.state.value)) }, closing)
             val address = parts.bound(server, work, io)
             if (address == null) {
                 // No server for the computer to find a task kept for it: stopped.
@@ -413,12 +415,28 @@ internal sealed interface ServerPlan {
     /**
      * To listen for [pairing] with [settings]: the saved port and screenshots, the rest the
      * defaults. The confirmation setting is read as each task opens, so a change of it alone
-     * leaves a listening server as it is.
+     * leaves a listening server as it is. [switchOffs] is the store's count of the setting turned
+     * off ([ToolServerState.Loaded.switchOffs]), so turned off and on again it is another plan.
      */
     data class Listen(
         val settings: ToolServerSettings,
         val pairing: Pairing.Paired,
-    ) : ServerPlan
+        val switchOffs: Long = 0,
+    ) : ServerPlan {
+        /**
+         * The computer it listens for, as the task slot is told it ([SharedTaskSlot.serve]):
+         * [pairing], with the setting not turned off since ([switchOffs]); equal for plans that
+         * differ only in their port or screenshots.
+         */
+        val computer: Any get() = pairing to switchOffs
+
+        /**
+         * The computer a start for this plan serves its tasks for ([SharedTaskSlot.serve]),
+         * taking up a task kept for it: [computer] while the store's state [now] still asks to
+         * listen for it; `null` once it asks for anything else, so a task kept is let go.
+         */
+        fun computerIn(now: ToolServerState): Any? = computer.takeIf { it == (planOf(now) as? Listen)?.computer }
+    }
 }
 
 /**
@@ -441,21 +459,25 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         settings == null -> ServerPlan.Idle(ServerState.SettingsBroken)
         !settings.enabled -> ServerPlan.Idle(ServerState.Off)
         paired == null -> ServerPlan.Idle(ServerState.Unpaired)
-        else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
+        else -> ServerPlan.Listen(settings.listened(), paired, loaded.switchOffs)
     }
 }
 
+/** What of these settings a server listens with ([ServerPlan.Listen.settings]): the port and screenshots. */
+private fun ToolServerSettings.listened() = ToolServerSettings(port = port, screenshots = screenshots)
+
 /**
- * The computer [plan] is for, when the store's state [now] asks to start anew for it: the same
- * pairing, only the port or the screenshots changed. A task that computer started is then kept for
- * the next start ([SharedTaskSlot.serve]); `null` keeps nothing.
+ * The computer [plan] is for ([ServerPlan.Listen.computer]), when the store's state [now] asks to
+ * start anew for it: the same pairing, the setting not turned off meanwhile (also when on again),
+ * only the port or the screenshots changed. A task that computer started is then kept for the next
+ * start ([SharedTaskSlot.serve]); `null` keeps nothing.
  */
 internal fun restartFor(
     plan: ServerPlan.Listen,
     now: ToolServerState,
-): Pairing.Paired? {
+): Any? {
     val next = planOf(now)
-    return plan.pairing.takeIf { next != plan && next is ServerPlan.Listen && next.pairing == plan.pairing }
+    return plan.computer.takeIf { next != plan && next is ServerPlan.Listen && next.computer == it }
 }
 
 /**

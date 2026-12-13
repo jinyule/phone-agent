@@ -1,0 +1,207 @@
+package dev.phoneagent.app.server
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.ExternalTasks
+import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.RunStart
+import dev.phoneagent.app.task.SharedTaskSlot
+import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOptions
+import dev.phoneagent.app.task.TaskOrigin
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.protocol.http.ToolServer
+import dev.phoneagent.core.session.StopCause
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Where a task the computer started is handed from a start of the server to the next, on virtual
+ * time with no socket: kept only for a start anew for the same pairing with the setting not
+ * turned off meanwhile, also when on again; else let go, its stop waited for before the next
+ * start listens.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class KeptRunTaskHandoverTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val store = ToolServerStore(context.filesDir, context.noBackupFilesDir)
+    private val computer = FakeTask(id = RUN)
+    private val parts = Parts()
+    private lateinit var tasks: TaskController
+    private lateinit var hub: ToolServerHub
+
+    /** What the closing start does as it keeps the task for the next ([SharedTaskSlot.serve] naming a computer). */
+    private var onKept: () -> Unit = {}
+
+    /** What is done on the next dispatch to the main thread, once, before it runs. */
+    private var beforeMain: (() -> Unit)? = null
+
+    private inner class Parts : FakeParts() {
+        /** Holds the closing until completed, after its tasks were closed. */
+        var closedGate: CompletableDeferred<Unit>? = null
+
+        /** What the closing does once its server closed, once. */
+        var whileClosing: () -> Unit = {}
+
+        override fun closingAwake(context: Context): KeepAwake = RecordedAwake()
+
+        override suspend fun closed(server: ToolServer) {
+            closedGate?.await()
+            whileClosing().also { whileClosing = {} }
+        }
+    }
+
+    /** [tasks] as the hub's slot, telling [onKept] as a closing start keeps the task. */
+    private fun slot(): SharedTaskSlot =
+        object : SharedTaskSlot by tasks {
+            override fun serve(
+                tasks: ExternalTasks?,
+                computer: Any?,
+            ): Job? =
+                this@KeptRunTaskHandoverTest.tasks.serve(tasks, computer).also {
+                    if (tasks == null && computer != null) onKept()
+                }
+        }
+
+    /**
+     * Serves a paired server, a task the computer started at work; the main thread is a dispatcher
+     * of its own when [ownMain] says so, which [beforeMain] runs ahead of. The caller cancels it.
+     */
+    private fun TestScope.serving(ownMain: Boolean = false): Job {
+        store.save(ON)
+        store.pair(digestOf(TOKEN))
+        tasks = TaskController(backgroundScope) { _, _ -> computer.started }
+        val lane = StandardTestDispatcher(testScheduler)
+        val main =
+            if (!ownMain) {
+                lane
+            } else {
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        beforeMain?.also { beforeMain = null }?.invoke()
+                        lane.dispatch(context, block)
+                    }
+                }
+            }
+        hub = ToolServerHub(context, store, slot(), lane, main, parts)
+        val serving = backgroundScope.launch(lane) { hub.serve() }
+        runCurrent()
+        assertEquals("listening", 1, parts.starts)
+        val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+        runCurrent()
+        assertTrue(call.getCompleted() is RunStart.Started)
+        assertTrue("at work", tasks.view.value.busy)
+        return serving
+    }
+
+    /**
+     * Asserts the task's run was told to stop as the server closed, the computer finding it no
+     * more, before the next start listened; and lets it record that stop.
+     */
+    private fun TestScope.stoppedBeforeTheNextListens() {
+        assertEquals(listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+        assertNull("found no more", tasks.find(RUN))
+        assertEquals("not listening before the stop", 1, parts.starts)
+        computer.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+        runCurrent()
+        assertEquals("the phone's own", TaskOrigin.CHAT, tasks.view.value.origin)
+    }
+
+    private fun TestScope.ended(serving: Job) {
+        computer.run.phase.value = Phase.Stopped(StopCause.USER)
+        runCurrent()
+        serving.cancel()
+        runCurrent()
+        assertTrue("served no more", serving.isCompleted)
+    }
+
+    @Test
+    fun turnedOffAndOnAgainAsTheServerClosesTheTaskIsStopped() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            parts.closedGate = CompletableDeferred()
+
+            store.save(ON.copy(enabled = false))
+            runCurrent()
+            assertTrue("closing", hub.settling.value)
+            store.save(NEUTRAL)
+            parts.closedGate?.complete(Unit)
+            runCurrent()
+            stoppedBeforeTheNextListens()
+            assertEquals("listening again", 2, parts.starts)
+            ended(serving)
+        }
+
+    @Test
+    fun turnedOffAndOnAgainOnceTheTaskIsKeptItIsStopped() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            onKept = {
+                store.save(NEUTRAL.copy(enabled = false))
+                store.save(NEUTRAL)
+            }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            stoppedBeforeTheNextListens()
+            assertEquals("listening again", 2, parts.starts)
+            ended(serving)
+        }
+
+    @Test
+    fun turnedOffAsTheNextStartTakesTheTaskUpItIsStoppedBeforeThatStartListens() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving(ownMain = true)
+            onKept = { beforeMain = { store.save(NEUTRAL.copy(enabled = false)) } }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            stoppedBeforeTheNextListens()
+            ended(serving)
+        }
+
+    @Test
+    fun aStartAnewIsForTheSameComputerOnlyWhileItsPairingAndTheSettingStay() {
+        store.save(ON)
+        store.pair(digestOf(TOKEN))
+        val plan = planOf(store.state.value) as ServerPlan.Listen
+        store.save(NEUTRAL)
+        assertNotNull("screenshots changed", restartFor(plan, store.state.value))
+
+        store.pair(digestOf(TOKEN))
+        assertNull("the same token paired again", restartFor(plan, store.state.value))
+
+        store.save(ON)
+        val again = planOf(store.state.value) as ServerPlan.Listen
+        store.save(NEUTRAL.copy(enabled = false))
+        store.save(NEUTRAL)
+        assertNull("turned off and on again", restartFor(again, store.state.value))
+    }
+}
+
+private val ON = ToolServerSettings(enabled = true)
+private val NEUTRAL = ON.copy(screenshots = false)
+private val RUN = TaskId("run-1")
+private val TIMEOUT = 10.seconds
