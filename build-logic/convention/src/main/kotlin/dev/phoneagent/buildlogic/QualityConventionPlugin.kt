@@ -12,13 +12,15 @@ import org.gradle.kotlin.dsl.configure
  * `check` runs the type-resolution tasks (`detektMain`, `detektTest`, and `detektTestFixtures`
  * in a module with test fixtures, [TestFixturesConventionPlugin]): rules such as
  * `SuspendFunSwallowedCancellation` and `ElseCaseInsteadOfExhaustiveWhen` are silently
- * skipped by the plain `detekt` task. The module's detekt tasks hold [InJvmIntellijLock].
+ * skipped by the plain `detekt` task. The module's detekt tasks hold [InJvmIntellijLock], and
+ * always run when CI asks for it ([detektAnalyzesAfreshWhenAsked]).
  */
 class QualityConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
         with(target) {
             pluginManager.apply("dev.detekt")
             detektHoldsInJvmIntellijLock()
+            detektAnalyzesAfreshWhenAsked()
             val rootDir = isolated.rootProject.projectDirectory
             extensions.configure<DetektExtension> {
                 toolVersion.set(libs.versionOf("detekt"))

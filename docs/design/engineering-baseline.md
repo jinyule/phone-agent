@@ -74,9 +74,12 @@ phone-agent/
 
 detekt 的类型解析自己建分析环境，不加载 Kotlin serialization 编译器插件，看不到插件给同一源码集里 `@Serializable` 类型生成的成员：这种类型的序列化器写 `serializer<T>()`（`kotlinx.serialization.serializer`），不写 `T.serializer()`，否则 detekt 报编译错误，涉及的代码分析不准。别的模块编译好的类型不受影响。
 
-detekt 的分析遇到编译错误时不失败：它只打一行 `There were N compiler errors found during analysis. This affects accuracy of reporting.`，接着做不完整的分析，Gradle 照样成功；detekt 2.0.0-alpha.6 没有让它失败的开关。CI 的 static 把 detekt 那一步的 Gradle 输出（`--console=plain`）交给 `scripts/ci/detekt-compiler-errors.sh`，N ≥ 1 的这一行出现就让这一步失败，打印这一行和它前面最近的 `> Task` 所在的任务；反例是 `scripts/test/detekt-compiler-errors-test.sh` 的合成日志。已知限制：
+detekt 的分析遇到编译错误时不失败：它只打一行 `There were N compiler errors found during analysis. This affects accuracy of reporting.`，接着做不完整的分析，Gradle 照样成功；detekt 2.0.0-alpha.6 没有让它失败的开关。CI 的 static 把 detekt 那一步的 Gradle 输出（`--console=plain`）交给 `scripts/ci/detekt-compiler-errors.sh`，N ≥ 1 的这一行出现就让这一步失败，打印这一行和它前面最近的 `> Task` 所在的任务；反例是 `scripts/test/detekt-compiler-errors-test.sh` 的合成日志。
+- 从 build cache 取出（FROM-CACHE）或 UP-TO-DATE 的 detekt 任务这次没做分析，不打这一行，有错也看不到；`Detekt` 任务是可缓存的，main 上一次带编译错误的运行会把结果存进缓存。所以这一步传 `-Pphoneagent.ci.freshDetekt=true`：约定插件（`FreshDetekt.kt`）让每个 `Detekt` 任务（模块的 detektMain/detektTest/detektTestFixtures 和 Android 变体任务、两个 canary）不读也不存 build cache、不算 up to date，别的任务照样用缓存；这个属性只认 `true`、`false` 或不设，别的值配置时失败。本地不传，detekt 照旧可缓存。
+- 脚本对日志里 FROM-CACHE 或 UP-TO-DATE 的 detekt 任务也报错（开关失效时不会悄悄放行）；NO-SOURCE 不算，Android 模块的 `detektMain`、`detektTest` 只是聚合任务，日志里有同模块的变体任务时它们的 UP-TO-DATE 也不算。
+
+已知限制：
 - 只认这一版的整行文案，Kotlin 自己的 `e:`、`w:` 和规则的发现都不看；**升级 detekt 时要核对这句文案**，变了以后脚本会静默放行；
-- 从 build cache 取出的任务不打印这一行，不查；
 - 本地的 `check` 不查。本地看到这一行，给该任务设 `debug = true`（`detekt { debug = true }`）就能看到每条诊断。
 
 ---
@@ -231,7 +234,7 @@ core/src/test/resources/sessions/<scenario>/
 
 | Workflow | 触发 | Job | 优先级 |
 |---|---|---|---|
-| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures（输出交给 `scripts/ci/detekt-compiler-errors.sh`，分析报了编译错误这一步就失败，见 §2；脚本自己由 `scripts/test/detekt-compiler-errors-test.sh` 用合成日志测）、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、app 和 privileged 的 `verifyKotlinOnly`（没有 Java 源文件）、`verifyCiRunsChecks`（任何模块的 `check` 直接依赖的 verify 任务，都要在 `all-checks-passed` 等着的 job 里有一条 run 命令点名）、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries` + 两个变体的写设置检查 `verify<Variant>SettingsWriters`，含链进来的模块）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
+| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures（带 `-Pphoneagent.ci.freshDetekt=true`，detekt 的分析每次都真跑、不用缓存；输出交给 `scripts/ci/detekt-compiler-errors.sh`，分析报了编译错误、或者有 detekt 任务没真跑，这一步就失败，见 §2；脚本自己由 `scripts/test/detekt-compiler-errors-test.sh` 用合成日志测）、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、app 和 privileged 的 `verifyKotlinOnly`（没有 Java 源文件）、`verifyCiRunsChecks`（任何模块的 `check` 直接依赖的 verify 任务，都要在 `all-checks-passed` 等着的 job 里有一条 run 命令点名）、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries` + 两个变体的写设置检查 `verify<Variant>SettingsWriters`，含链进来的模块）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
 | `main.yml` | push main | ci.yml 的全部内容 + 模拟器端口契约测试（API 34/35/36，`reactivecircus/android-emulator-runner`）+ 构建未签名的 release 包 | P1 |
 | `e2e.yml` | 每日定时 + 手动 | 真实模型 API 测试；secret 为空时直接判红 | P1 |
 | `eval.yml` | 每日定时 + 手动 | 自建 runner 接 USB 真机跑保留池，产出 `summary.md` 和 `metrics.json`；成功率下降超过阈值就标红 | P1 |

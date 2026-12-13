@@ -72,6 +72,7 @@ class RootConventionPlugin : Plugin<Project> {
     private fun Project.configureDetektCanary() {
         pluginManager.apply("dev.detekt")
         detektHoldsInJvmIntellijLock()
+        detektAnalyzesAfreshWhenAsked()
         val canaryClasspath =
             configurations.register("detektCanaryClasspath") {
                 isCanBeConsumed = false

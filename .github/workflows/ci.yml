@@ -27,14 +27,16 @@ jobs:
       # verifyKotlinOnly reads the source tree only. verifyCiRunsChecks fails when a verify task that
       # some module's check depends on is named by no run command here. detekt goes on when its
       # analysis meets compiler errors, and Gradle succeeds: detekt-compiler-errors.sh reads Gradle's
-      # output for the line detekt prints then and fails the step (engineering-baseline §2). The step
-      # exits with Gradle's status when Gradle failed, else with the script's.
+      # output for the line detekt prints then and fails the step (engineering-baseline §2). A detekt
+      # task from the build cache or up to date prints nothing, so phoneagent.ci.freshDetekt makes
+      # every detekt analysis run (the other tasks keep the cache), and the script fails on one that
+      # did not. The step exits with Gradle's status when Gradle failed, else with the script's.
       - name: Format, detekt (with type resolution, no compiler errors), detekt canary, test fixtures wiring, regex portability, Kotlin only, CI runs the checks, Android lint
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/static-gradle.log"
           gradle_status=0
-          ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:verifyKotlinOnly :privileged:verifyKotlinOnly verifyCiRunsChecks :app:lintDebug :privileged:lintDebug --continue --console=plain 2>&1 | tee "$log" || gradle_status=$?
+          ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:verifyKotlinOnly :privileged:verifyKotlinOnly verifyCiRunsChecks :app:lintDebug :privileged:lintDebug -Pphoneagent.ci.freshDetekt=true --continue --console=plain 2>&1 | tee "$log" || gradle_status=$?
           scan_status=0
           bash scripts/ci/detekt-compiler-errors.sh "$log" || scan_status=$?
           if [ "$gradle_status" -ne 0 ]; then exit "$gradle_status"; fi

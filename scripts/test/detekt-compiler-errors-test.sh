@@ -54,7 +54,7 @@ BUILD SUCCESSFUL in 1m 2s
 '
 
 check "a run without compiler errors passes" 0 "$clean"
-has "no detekt task met compiler errors"
+has "no detekt task met compiler errors, and each analyzed in this run"
 lacks "::error::"
 
 check "one compiler error fails, with the line and its task" 1 "> Task :core:compileKotlin
@@ -121,6 +121,89 @@ There were 3 compiler errors found during analysis. This affects accuracy of rep
   There were 3 compiler errors found during analysis. This affects accuracy of reporting.
 There were 3 warnings found during analysis. This affects accuracy of reporting.
 There were three compiler errors found during analysis. This affects accuracy of reporting.
+"
+lacks "::error::"
+
+not_run_hint="the run is to pass -Pphoneagent.ci.freshDetekt=true"
+
+check "an analysis taken from the build cache fails, named" 3 "> Task :core:detektMain FROM-CACHE
+> Task :eval:detektMain
+"
+has "::error:::core:detektMain did not analyze in this run (FROM-CACHE)"
+has "$not_run_hint"
+has "1 detekt task(s) did not analyze in this run"
+lacks ":eval:detektMain did not"
+
+check "an analysis left up to date fails, named, also the canary and test fixtures" 3 "> Task :core:detektMain UP-TO-DATE
+> Task :core:detektTest UP-TO-DATE
+> Task :core:detektTestFixtures UP-TO-DATE
+> Task :detektCanary UP-TO-DATE
+> Task :privileged:detektDebug
+> Task :privileged:detektCanary UP-TO-DATE
+"
+has "::error:::core:detektMain did not analyze in this run (UP-TO-DATE)"
+has "::error:::core:detektTest did not analyze in this run (UP-TO-DATE)"
+has "::error:::core:detektTestFixtures did not analyze in this run (UP-TO-DATE)"
+has "::error:::detektCanary did not analyze in this run (UP-TO-DATE)"
+has "::error:::privileged:detektCanary did not analyze in this run (UP-TO-DATE)"
+has "5 detekt task(s) did not analyze in this run"
+
+check "an Android module's detektMain and detektTest up to date stand for its variant tasks, which pass" 0 "> Task :app:detektDebug
+> Task :app:detektRelease
+> Task :app:detektMain UP-TO-DATE
+> Task :app:detektDebugUnitTest
+> Task :app:detektTest UP-TO-DATE
+> Task :privileged:detektDebugAndroidTest NO-SOURCE
+> Task :privileged:detektDebugUnitTest
+> Task :privileged:detektTest UP-TO-DATE
+"
+has "each analyzed in this run"
+lacks "::error::"
+
+check "a run where every detekt task is up to date names the variant tasks, not what stands for them" 3 "> Task :core:detektMain UP-TO-DATE
+> Task :app:detektDebug UP-TO-DATE
+> Task :app:detektRelease UP-TO-DATE
+> Task :app:detektMain UP-TO-DATE
+> Task :app:detektDebugUnitTest UP-TO-DATE
+> Task :app:detektTest UP-TO-DATE
+"
+has "::error:::core:detektMain did not"
+has "::error:::app:detektDebug did not"
+has "::error:::app:detektRelease did not"
+has "::error:::app:detektDebugUnitTest did not"
+lacks ":app:detektMain did not"
+lacks ":app:detektTest did not"
+has "4 detekt task(s) did not analyze in this run"
+
+check "another module's variant tasks, the canary or test fixtures do not make a detektMain stand for them" 3 "> Task :core:detektMain UP-TO-DATE
+> Task :core:detektTestFixtures
+> Task :core:detektCanary
+> Task :app:detektDebug
+"
+has "::error:::core:detektMain did not analyze in this run (UP-TO-DATE)"
+
+check "a detektMain from the build cache fails even beside variant tasks" 3 "> Task :app:detektDebug
+> Task :app:detektMain FROM-CACHE
+"
+has "::error:::app:detektMain did not analyze in this run (FROM-CACHE)"
+
+check "a task without sources to analyze passes" 0 "> Task :core:detektMain
+> Task :privileged:detektDebugAndroidTest NO-SOURCE
+> Task :detekt NO-SOURCE
+"
+lacks "::error::"
+
+check "compiler errors beside an analysis not run fail as compiler errors, both named" 1 "> Task :core:detektMain
+$(summary 2)
+> Task :eval:detektMain UP-TO-DATE
+"
+has "::error:::core:detektMain: $(summary 2)"
+has "::error:::eval:detektMain did not analyze in this run (UP-TO-DATE)"
+
+check "other tasks up to date or from the cache pass" 0 "> Task :core:compileKotlin UP-TO-DATE
+> Task :app:lintDebug FROM-CACHE
+> Task :spotlessKotlin UP-TO-DATE
+> Task :core:detektMain
 "
 lacks "::error::"
 
