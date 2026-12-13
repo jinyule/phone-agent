@@ -56,7 +56,10 @@ import java.net.InetSocketAddress
  *   when on again by the next start), the service gone. So does a start anew that does not take it
  *   up: the store saved again meanwhile with any of those, or the new port taken; that stop is
  *   waited for, as a closing's, before the next start listens, the port taken is told, or the
- *   server is off or gone;
+ *   server is off or gone. Should the slot fail to let a kept task go (twice: in the loop, then
+ *   as [serve] ends; once when the service goes, as it ends), it is given up: the closing is over,
+ *   and the task stays in the slot, so the next start for the same computer takes it up as if kept
+ *   for it, and one for any other lets it go, its stop waited for, before it listens;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]); turned on
  *   again, it is taken by the next start alone;
@@ -236,9 +239,11 @@ internal class ToolServerHub(
                         }
                     }
                 },
-                // A task kept for a start that does not come, its service gone, is stopped too.
+                // A task kept for a start that does not come, its service gone, is stopped too; let
+                // go once more when the slot failed to let it go in the loop.
                 { handover.letGoKept() },
-                // Also when the slot failed to let it go: that closing is over all the same.
+                // Also when the slot failed to let it go here: that closing is over all the same,
+                // the task given up to the slot ([Handover.giveUp]).
                 {
                     handover.giveUp()
                     acting = null
@@ -547,8 +552,11 @@ private class Handover(
 
     /**
      * Gives up a task kept for a start that does not come, the slot failing to let it go: the
-     * closing kept for it is over, its wake lock let go. The slot keeps the task until it is next
-     * told. Nothing when none is kept.
+     * closing kept for it is over, its wake lock let go. The slot keeps the task, still for the
+     * computer it was kept for, until it is next told: a later start for that computer takes it up
+     * ([SharedTaskSlot.serve]) with nothing stopped; a start for another (another pairing, or the
+     * setting turned off meanwhile) lets it go and waits for its stop before it listens. Nothing
+     * when none is kept.
      */
     fun giveUp() {
         if (!kept) return
