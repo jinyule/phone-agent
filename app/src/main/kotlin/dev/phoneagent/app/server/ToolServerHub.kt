@@ -3,6 +3,7 @@ package dev.phoneagent.app.server
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import dev.phoneagent.app.task.ExternalTasks
 import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.protocol.ClientTasks
@@ -73,7 +74,9 @@ import java.net.InetSocketAddress
  *   still let go, the audit closed and the start's work ended before the failure goes on. A
  *   closing holds a wake lock of its own, for [SHUTDOWN_MS] at most, let go once it is over: when
  *   the service goes away, its own lock goes with it, and the stops are still waited for in the
- *   background.
+ *   background. A closing that kept a task is over only once a start took the task up or it was
+ *   let go and its stop waited for: till then it is told as closing, holds that lock and tells
+ *   the store's state no further, so the server is not told off before that stop.
  * - once a start has closed, the store is read afresh: what is started and told next is what it
  *   says then, whatever was saved while the start closed.
  *
@@ -102,19 +105,14 @@ internal class ToolServerHub(
     /** Held while a start closes, so the closing (the stops it waits for) is not put to sleep. */
     private val awake = parts.closingAwake(context)
 
+    /** The slot handed from each start to the next, with a task kept for it. */
+    private val handover = Handover(slot, main, awake, closing)
+
     @Volatile
     private var tasks: ServerTasks? = null
 
     @Volatile
     private var bound: Int? = null
-
-    /**
-     * Whether the closing of the start before kept a task for the next one ([restartFor]): set by
-     * each closing that gets to letting the slot go, cleared once it is let go ([serve]). A start
-     * served for the same computer has taken the task up meanwhile, and letting go of it then stops
-     * nothing. Read and written by [serve] alone.
-     */
-    private var kept = false
 
     /** What the store asked of the server when [serve] last took it up; `null` while it does not run. */
     @Volatile
@@ -141,8 +139,9 @@ internal class ToolServerHub(
 
     /**
      * Whether a start of the server is closing: from its close until its task has ended (or was
-     * left behind), the slot let go and its audit closed; also while the stop of a task kept for a
-     * start that does not take it up is waited for. The service stays until then.
+     * left behind), the slot let go and its audit closed; when that closing kept a task for the
+     * next start, until a start took it up or it was let go, its stop waited for. The service stays
+     * until then.
      */
     val settling: StateFlow<Boolean> = closing.asStateFlow()
 
@@ -195,16 +194,11 @@ internal class ToolServerHub(
 
     /**
      * Runs the server by [store] until cancelled, and closes it then. Reads the store first if it
-     * was not. One at a time: a second call waits until the first has closed its server.
+     * was not. One at a time: a second call waits until the first has closed its server. Called on
+     * any dispatcher: the slot is told on [main] alone, and what it is told, and the stop that asks
+     * for, is not given up when this is cancelled meanwhile.
      */
     suspend fun serve() {
-        // Stops a task the closing before kept for the next start ([restartFor]), unless a start
-        // took it up since.
-        suspend fun letGoKept() {
-            if (!kept) return
-            kept = false
-            awake.letGo(withContext(main) { slot.serve(null) }, closing)
-        }
         serveLock.withLock {
             try {
                 store.stateLoaded(io)
@@ -217,7 +211,7 @@ internal class ToolServerHub(
                     when (plan) {
                         is ServerPlan.Idle -> {
                             // A task kept for a start that does not come is stopped first.
-                            letGoKept()
+                            handover.letGoKept()
                             shown.value = plan.state
                             store.state.first { planOf(it) != plan }
                         }
@@ -233,7 +227,7 @@ internal class ToolServerHub(
                 }
             } finally {
                 // A task kept for a start that does not come, its service gone, is stopped too.
-                withContext(NonCancellable) { letGoKept() }
+                handover.letGoKept()
                 acting = null
                 shown.value = ServerState.Starting
             }
@@ -259,11 +253,11 @@ internal class ToolServerHub(
         try {
             // A task kept for another computer is stopped before this one's server listens; so is
             // one kept for this, should the store ask for another meanwhile.
-            awake.letGo(withContext(main) { slot.serve(served, plan.computerIn(store.state.value)) }, closing)
+            handover.serve(served) { plan.computerIn(store.state.value) }
             val address = parts.bound(server, work, io)
             if (address == null) {
                 // No server for the computer to find a task kept for it: stopped.
-                awake.letGo(withContext(main) { slot.serve(null) }, closing)
+                handover.serve(null)
                 shown.value = ServerState.PortTaken(settings.port)
                 awaitCancellation()
             }
@@ -293,9 +287,7 @@ internal class ToolServerHub(
                             withTimeoutOrNull(SHUTDOWN_MS) {
                                 parts.closed(server)
                                 running.awaitClosed()
-                                val restart = restartFor(plan, store.state.value)
-                                kept = restart != null
-                                val stopping = withContext(main) { slot.serve(null, restart) }
+                                val stopping = handover.closed(restartFor(plan, store.state.value))
                                 unserved = true
                                 stopping?.join()
                             }
@@ -312,7 +304,9 @@ internal class ToolServerHub(
     /**
      * The last of a start's closing, each step also when one before failed ([inTurn]): the slot
      * told, unless [unserved] says it was (cut short before: told now, its stops not waited for);
-     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
+     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go, and the
+     * store's state told, unless a task was kept for the next start ([Handover.kept]): the closing
+     * goes on until a start takes it up or it is let go.
      */
     private suspend fun released(
         unserved: Boolean,
@@ -324,9 +318,11 @@ internal class ToolServerHub(
             { audit.close() },
             {
                 work.cancel()
-                shown.value = unservedState(store.state.value)
-                closing.value = false
-                awake.release()
+                if (!handover.kept) {
+                    shown.value = unservedState(store.state.value)
+                    closing.value = false
+                    awake.release()
+                }
             },
         )
 
@@ -481,25 +477,72 @@ internal fun restartFor(
 }
 
 /**
- * Waits, up to [SHUTDOWN_MS], for [stopping], the stop of a task kept for a start that does not
- * take it up ([SharedTaskSlot.serve]); told as closing ([closing] `true`) and held awake by this
- * meanwhile. Nothing when there is no such stop.
+ * Hands the task slot from a start of the server to the next ([SharedTaskSlot.serve]), on [main],
+ * whatever cancels the caller meanwhile: what the slot is told is not lost, and a stop it asks
+ * for is waited for, up to [SHUTDOWN_MS], told as closing ([closing] `true`) and held awake by
+ * [awake] meanwhile. A closing that keeps a task for the next start leaves both so ([kept]) until a
+ * start takes the task up or it is let go.
  */
-private suspend fun KeepAwake.letGo(
-    stopping: Job?,
-    closing: MutableStateFlow<Boolean>,
+private class Handover(
+    private val slot: SharedTaskSlot,
+    private val main: CoroutineDispatcher,
+    private val awake: KeepAwake,
+    private val closing: MutableStateFlow<Boolean>,
 ) {
-    if (stopping == null) return
-    withContext(NonCancellable) {
-        hold(SHUTDOWN_MS)
+    /**
+     * Whether the closing before kept a task for the next start ([closed]) that no start took up
+     * and nothing let go since: that closing is not over. Read and written by one caller at a time.
+     */
+    var kept = false
+        private set
+
+    /**
+     * A start's closing, once its connections and tasks ended (told and held awake already): the
+     * slot serves no tasks, a task the computer started kept for [restart] unless it is `null`
+     * ([restartFor]). Returns the stop to wait for; `null` for none, a task kept say.
+     */
+    suspend fun closed(restart: Any?): Job? {
+        val stopping = withContext(main) { slot.serve(null, restart) }
+        kept = restart != null && stopping == null
+        return stopping
+    }
+
+    /** Lets go of a task kept for a start that does not come ([kept]), and waits for its stop. */
+    suspend fun letGoKept() {
+        if (kept) serve(null)
+    }
+
+    /**
+     * Serves the slot [tasks] for the computer [computer] gives, read on [main] (none by default),
+     * and waits for the stop that asks for: a task kept for another computer, or by a closing
+     * when [tasks] is `null`. A closing that [kept] a task is over once this told the slot.
+     */
+    suspend fun serve(
+        tasks: ExternalTasks?,
+        computer: () -> Any? = { null },
+    ): Unit =
+        withContext(NonCancellable) {
+            val held = kept
+            var stopping: Job? = null
+            try {
+                stopping = withContext(main) { slot.serve(tasks, computer()) }
+                kept = false
+            } finally {
+                if (held || stopping != null) settle(stopping)
+            }
+        }
+
+    /** Waits for [stopping], when there is one, as a closing; the closing over then. */
+    private suspend fun settle(stopping: Job?) {
+        awake.hold(SHUTDOWN_MS)
         closing.value = true
         try {
-            if (withTimeoutOrNull(SHUTDOWN_MS) { stopping.join() } == null) {
+            if (stopping != null && withTimeoutOrNull(SHUTDOWN_MS) { stopping.join() } == null) {
                 Log.w(TAG, "the kept task did not stop within $SHUTDOWN_MS ms; left behind")
             }
         } finally {
             closing.value = false
-            release()
+            awake.release()
         }
     }
 }

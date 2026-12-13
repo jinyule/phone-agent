@@ -62,6 +62,9 @@ class KeptRunTaskClosingTest {
     /** Whether the closing was told, each time it changed ([ToolServerHub.settling]), from the first. */
     private val settling = mutableListOf<Boolean>()
 
+    /** What the server's service is told: [ToolServerHub.state] with [ToolServerHub.settling], as either changes. */
+    private val told = mutableListOf<Pair<ServerState, Boolean>>()
+
     private inner class Parts : FakeParts() {
         /** Whether binding fails, as for a port another app holds. */
         var taken = false
@@ -104,7 +107,15 @@ class KeptRunTaskClosingTest {
             }
         val lane = StandardTestDispatcher(testScheduler)
         hub = ToolServerHub(context, store, slot(), lane, lane, parts)
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { hub.settling.collect { settling += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.settling.collect {
+                settling += it
+                told += hub.state.value to it
+            }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.state.collect { told += it to hub.settling.value }
+        }
         val serving = launch(lane) { hub.serve() }
         runCurrent()
         assertTrue(listening())
@@ -187,6 +198,8 @@ class KeptRunTaskClosingTest {
             assertTrue("waiting for its stop", hub.settling.value)
             assertTrue("held awake meanwhile", parts.awake.held)
             assertEquals("for the closing's time", SHUTDOWN_MS, parts.awake.holds.last())
+            assertNotEquals("not told off before the stop", ServerState.Off, hub.state.value)
+            assertFalse("never off and settled before the stop: $told", ServerState.Off to false in told)
             stoppedAsClosed()
             assertFalse(hub.settling.value)
             assertFalse("let go", parts.awake.held)
