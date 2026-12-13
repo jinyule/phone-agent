@@ -1,6 +1,10 @@
 package dev.phoneagent.app
 
 import android.content.Context
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -44,7 +48,8 @@ private const val ARMED_AFTER_MS = 500L
  * In the app, allowing the card a task on the main display waits for, or saying a handed-off step
  * is done, moves the app's task to the back, so the task acts on what shows under it; not allowing
  * it leaves the app in front. A card shown again as the app comes back to the front, or out from
- * under something that only paused it, takes no tap in its first moments, as when it first showed.
+ * under something that only paused it, takes no tap in its first moments, as when it first showed:
+ * from the moment the page pauses, also for a touch that comes before the card is drawn again.
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityApprovalTest {
@@ -159,6 +164,118 @@ class MainActivityApprovalTest {
             reject.assertIsEnabled().performClick()
             compose.mainClock.advanceTimeByFrame()
             assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+        }
+    }
+
+    @Test
+    fun aRawTouchOnTheOpenCardAnswersWithNoFrameInBetween() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val at = centerOf(R.string.confirm_reject)
+            val frame = compose.mainClock.currentTime
+
+            scenario.onActivity { tap(it, at) }
+            assertEquals("no frame during the touch", frame, compose.mainClock.currentTime)
+            assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+        }
+    }
+
+    @Test
+    fun aRawTouchAsThePageComesBackBeforeTheCardIsDrawnAgainDoesNotSayNo() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val at = centerOf(R.string.confirm_reject)
+            val frame = compose.mainClock.currentTime
+
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { tap(it, at) }
+            assertEquals("no frame since the pause", frame, compose.mainClock.currentTime)
+            assertEquals("answered before the card was drawn again", emptyList<Any>(), task.run.answers)
+        }
+    }
+
+    @Test
+    fun aRawTouchAsThePageComesBackBeforeTheCardIsDrawnAgainDoesNotAllow() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val at = centerOf(R.string.confirm_approve)
+            val frame = compose.mainClock.currentTime
+
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { tap(it, at) }
+            assertEquals("no frame since the pause", frame, compose.mainClock.currentTime)
+            scenario.onActivity { assertFalse("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals(emptyList<Any>(), task.run.answers)
+
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val again = centerOf(R.string.confirm_approve)
+            scenario.onActivity { tap(it, again) }
+            scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
+        }
+    }
+
+    @Test
+    fun aTouchDownAsThePageComesBackIsNoTapEvenIfLiftedAfterTheCoolDown() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val at = centerOf(R.string.confirm_reject)
+            val frame = compose.mainClock.currentTime
+
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            val down = SystemClock.uptimeMillis()
+            scenario.onActivity { touch(it, at, MotionEvent.ACTION_DOWN, down) }
+            assertEquals("no frame since the pause", frame, compose.mainClock.currentTime)
+            compose.mainClock.advanceTimeByFrame()
+            reject().assertIsNotEnabled()
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            reject().assertIsEnabled()
+            scenario.onActivity { touch(it, at, MotionEvent.ACTION_UP, down) }
+            assertEquals("the touch went down as the page came back", emptyList<Any>(), task.run.answers)
+        }
+    }
+
+    private fun reject() = compose.onNodeWithText(context.getString(R.string.confirm_reject))
+
+    private fun centerOf(label: Int): Offset =
+        compose
+            .onNodeWithText(context.getString(label))
+            .assertIsEnabled()
+            .fetchSemanticsNode()
+            .boundsInWindow.center
+
+    /** A touch sent to the activity as the system would, with no frame of the test clock around it. */
+    private fun tap(
+        activity: MainActivity,
+        at: Offset,
+    ) {
+        val down = SystemClock.uptimeMillis()
+        touch(activity, at, MotionEvent.ACTION_DOWN, down)
+        touch(activity, at, MotionEvent.ACTION_UP, down)
+    }
+
+    private fun touch(
+        activity: MainActivity,
+        at: Offset,
+        action: Int,
+        down: Long,
+    ) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            activity.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
         }
     }
 }

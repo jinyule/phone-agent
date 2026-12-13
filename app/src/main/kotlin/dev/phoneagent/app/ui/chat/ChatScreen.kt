@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.phoneagent.app.R
@@ -213,9 +215,10 @@ private fun Prompt(
  * tries to move to the back, and a step that needs the screen checks what shows then
  * ([ChatViewModel.answer]). Its buttons are disabled for the first [CARD_ARMING_MS] each time it
  * shows (phase1 §6), so a tap meant for what was there before, and a touch that began then, is not
- * taken for an answer: when it first
- * shows, a card of another task or prompt included, and each time the screen comes back to the
- * front (the activity resumes, also out from under something translucent that only paused it).
+ * taken for an answer: when it first shows, a card of another task or prompt included, and each
+ * time the screen comes back to the front (the activity resumes, also out from under something
+ * translucent that only paused it); then they are closed from the moment it paused, a touch that
+ * comes before the card is drawn again included.
  * They are disabled as well while an accessibility gesture sent to the main display, where the
  * chat shows the card, may still be under way ([GestureFlights]), whichever display the task acts
  * on: it could land on the card. A touch that began while they were disabled is no tap, nor is one
@@ -231,6 +234,13 @@ private fun ConfirmPrompt(
 ) {
     var armed by remember(task, prompt.id) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Closed as the page pauses, not when the cool-down's coroutine gets to end: a touch that comes
+    // as the page is back, before a frame, must find it closed.
+    DisposableEffect(task, prompt.id, lifecycle) {
+        val pauses = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) armed = false }
+        lifecycle.addObserver(pauses)
+        onDispose { lifecycle.removeObserver(pauses) }
+    }
     LaunchedEffect(task, prompt.id, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
@@ -264,7 +274,9 @@ private fun ConfirmPrompt(
         val isOpen by rememberUpdatedState(open)
 
         // Read as the touch goes down and as it is taken, not as last drawn.
-        fun takesTouch() = isOpen && !gestures.isBusy(Display.DEFAULT_DISPLAY)
+        fun takesTouch() =
+            isOpen && armed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                !gestures.isBusy(Display.DEFAULT_DISPLAY)
         val early = Modifier.dropTouchesBegunWhile { !takesTouch() }
         Button(
             onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
