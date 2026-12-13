@@ -100,6 +100,8 @@ internal class FakeHost(
     val gestures = ArrayList<Pair<Int, List<Stroke>>>()
     val globalActions = ArrayList<Int>()
 
+    override var gestureFlights: GestureFlights = processGestureFlights
+
     /** How the system answers a gesture, after [gestureAnswerMs]. */
     var gestureAnswer = GestureAnswer.COMPLETED
 

@@ -1,5 +1,6 @@
 package dev.phoneagent.app.ui.chat
 
+import android.view.Display
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +40,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.phoneagent.app.R
+import dev.phoneagent.app.adapters.screen.GestureFlights
+import dev.phoneagent.app.adapters.screen.processGestureFlights
 import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskOrigin
@@ -48,6 +52,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 
 /** How long a confirmation card's buttons stay disabled each time it shows (phase1 §6). */
 internal const val CARD_ARMING_MS: Long = 400
@@ -70,6 +75,8 @@ internal const val CARD_ARMING_MS: Long = 400
  * task; once the task's agent display is lost the problem of the loss says so, and stays shown above
  * another problem shown after it ([shownProblems]) until a new task starts, but for while the next
  * message is on its way.
+ *
+ * @param gestures the gestures in flight, which keep a main-display task's confirmation card closed.
  */
 @Composable
 internal fun ChatScreen(
@@ -77,6 +84,7 @@ internal fun ChatScreen(
     actions: ChatActions,
     onModels: () -> Unit,
     modifier: Modifier = Modifier,
+    gestures: GestureFlights = processGestureFlights,
 ) {
     val chat = view.chat
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -99,7 +107,7 @@ internal fun ChatScreen(
             itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { Prompt(view.task, it, view.mainDisplay != null, actions) }
+        chat?.waitingFor?.let { Prompt(view.task, it, view.mainDisplay != null, gestures, actions) }
         shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
@@ -178,6 +186,7 @@ private fun Prompt(
     task: TaskId?,
     prompt: PendingPrompt,
     onMain: Boolean,
+    gestures: GestureFlights,
     actions: ChatActions,
 ) {
     Card(
@@ -186,7 +195,7 @@ private fun Prompt(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (prompt) {
-                is PendingPrompt.Confirm -> ConfirmPrompt(task, prompt, onMain, actions)
+                is PendingPrompt.Confirm -> ConfirmPrompt(task, prompt, onMain, gestures, actions)
                 is PendingPrompt.Ask -> AskPrompt(task, prompt, actions)
                 is PendingPrompt.Handoff -> HandoffPrompt(task, prompt, onMain, actions)
             }
@@ -196,17 +205,21 @@ private fun Prompt(
 
 /**
  * A card to approve. For a task on the main display it says what an approval does there: the app
- * moves to the back, and a step that needs the screen checks what shows then ([ChatViewModel.answer]). Its buttons
- * are disabled for the first [CARD_ARMING_MS] each time it shows (phase1 §6), so a tap meant for
- * what was there before, and a touch that began then, is not taken for an answer: when it first
+ * moves to the back, and a step that needs the screen checks what shows then
+ * ([ChatViewModel.answer]). Its buttons are disabled for the first [CARD_ARMING_MS] each time it
+ * shows (phase1 §6), so a tap meant for what was there before, and a touch that began then, is not
+ * taken for an answer: when it first
  * shows, a card of another task or prompt included, and each time the screen comes back to the
- * front (the activity starts again).
+ * front (the activity starts again). For a task on the main display they are disabled as well
+ * while an accessibility gesture sent there may still be under way ([GestureFlights]): it could
+ * land on the card. A touch that began while they were disabled is no tap.
  */
 @Composable
 private fun ConfirmPrompt(
     task: TaskId?,
     prompt: PendingPrompt.Confirm,
     onMain: Boolean,
+    gestures: GestureFlights,
     actions: ChatActions,
 ) {
     var armed by remember(task, prompt.id) { mutableStateOf(false) }
@@ -222,6 +235,10 @@ private fun ConfirmPrompt(
             }
         }
     }
+    // On the main display, a gesture the system may still be making there could land on the card.
+    val gestureOn by remember(onMain, gestures) {
+        if (onMain) gestures.busy(Display.DEFAULT_DISPLAY) else flowOf(false)
+    }.collectAsState(initial = onMain && gestures.isBusy(Display.DEFAULT_DISPLAY))
     val card = prompt.card
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(card.reason)), style = MaterialTheme.typography.labelLarge)
@@ -237,17 +254,18 @@ private fun ConfirmPrompt(
     }
     if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val isArmed by rememberUpdatedState(armed)
-        val early = Modifier.dropTouchesBegunWhile { !isArmed }
+        val open = armed && !gestureOn
+        val isOpen by rememberUpdatedState(open)
+        val early = Modifier.dropTouchesBegunWhile { !isOpen }
         Button(
-            onClick = { if (isArmed) actions.answer(task, prompt.id, UserReply.Approve) },
+            onClick = { if (isOpen) actions.answer(task, prompt.id, UserReply.Approve) },
             modifier = early,
-            enabled = armed,
+            enabled = open,
         ) { Text(stringResource(R.string.confirm_approve)) }
         OutlinedButton(
-            onClick = { if (isArmed) actions.answer(task, prompt.id, UserReply.Reject) },
+            onClick = { if (isOpen) actions.answer(task, prompt.id, UserReply.Reject) },
             modifier = early,
-            enabled = armed,
+            enabled = open,
         ) { Text(stringResource(R.string.confirm_reject)) }
     }
 }
