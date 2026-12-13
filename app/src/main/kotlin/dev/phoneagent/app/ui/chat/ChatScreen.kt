@@ -53,7 +53,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flowOf
 
 /** How long a confirmation card's buttons stay disabled each time it shows (phase1 §6). */
 internal const val CARD_ARMING_MS: Long = 400
@@ -77,7 +76,8 @@ internal const val CARD_ARMING_MS: Long = 400
  * another problem shown after it ([shownProblems]) until a new task starts, but for while the next
  * message is on its way.
  *
- * @param gestures the gestures in flight, which keep a main-display task's confirmation card closed.
+ * @param gestures the gestures in flight, which keep a confirmation card closed while one sent to the
+ *   main display, where the chat is, may be under way.
  */
 @Composable
 internal fun ChatScreen(
@@ -215,9 +215,10 @@ private fun Prompt(
  * shows (phase1 §6), so a tap meant for what was there before, and a touch that began then, is not
  * taken for an answer: when it first
  * shows, a card of another task or prompt included, and each time the screen comes back to the
- * front (the activity starts again). For a task on the main display they are disabled as well
- * while an accessibility gesture sent there may still be under way ([GestureFlights]): it could
- * land on the card. A touch that began while they were disabled is no tap.
+ * front (the activity starts again). They are disabled as well while an accessibility gesture sent
+ * to the main display, where the chat shows the card, may still be under way ([GestureFlights]),
+ * whichever display the task acts on: it could land on the card. A touch that began while they
+ * were disabled is no tap, nor is one while such a gesture is under way, the card not yet redrawn.
  */
 @Composable
 private fun ConfirmPrompt(
@@ -240,10 +241,9 @@ private fun ConfirmPrompt(
             }
         }
     }
-    // On the main display, a gesture the system may still be making there could land on the card.
-    val gestureOn by remember(onMain, gestures) {
-        if (onMain) gestures.busy(Display.DEFAULT_DISPLAY) else flowOf(false)
-    }.collectAsState(initial = onMain && gestures.isBusy(Display.DEFAULT_DISPLAY))
+    // The chat is on the main display: a gesture the system may still be making there could land on the card.
+    val gestureOn by remember(gestures) { gestures.busy(Display.DEFAULT_DISPLAY) }
+        .collectAsState(initial = gestures.isBusy(Display.DEFAULT_DISPLAY))
     val card = prompt.card
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(card.reason)), style = MaterialTheme.typography.labelLarge)
@@ -261,14 +261,17 @@ private fun ConfirmPrompt(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val open = armed && !gestureOn
         val isOpen by rememberUpdatedState(open)
-        val early = Modifier.dropTouchesBegunWhile { !isOpen }
+
+        // Read as the touch goes down and as it is taken, not as last drawn.
+        fun takesTouch() = isOpen && !gestures.isBusy(Display.DEFAULT_DISPLAY)
+        val early = Modifier.dropTouchesBegunWhile { !takesTouch() }
         Button(
-            onClick = { if (isOpen) actions.answer(task, prompt.id, UserReply.Approve) },
+            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
             modifier = early,
             enabled = open,
         ) { Text(stringResource(R.string.confirm_approve)) }
         OutlinedButton(
-            onClick = { if (isOpen) actions.answer(task, prompt.id, UserReply.Reject) },
+            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
             modifier = early,
             enabled = open,
         ) { Text(stringResource(R.string.confirm_reject)) }

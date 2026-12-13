@@ -36,13 +36,16 @@ private const val PAST_ARMING_MS = 500L
 /** The main display's id. */
 private const val MAIN = 0
 
+/** A display other than the main one, as an agent display's id. */
+private const val OTHER_DISPLAY = 7
+
 /** The limit of the gestures sent here. */
 private const val LIMIT_MS = 5_000L
 
 /**
- * A confirmation card of a task on the main display is closed while an accessibility gesture sent
- * there may still be under way: until its answer was seen, or its limit passed. A card of a task
- * on an agent display is not.
+ * A confirmation card is closed while an accessibility gesture sent to the main display, where the
+ * chat shows it, may still be under way: until its answer was seen, or its limit passed; whichever
+ * display its task acts on. A gesture sent to another display does not close it.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // StandardTestDispatcher's scheduler
 @RunWith(AndroidJUnit4::class)
@@ -135,11 +138,48 @@ class ChatGestureGuardTest {
     }
 
     @Test
-    fun aGestureOnTheMainDisplayDoesNotCloseACardOfATaskOnAnAgentDisplay() {
+    fun aGestureOnTheMainDisplayClosesTheCardOfATaskOnAnAgentDisplayToo() {
+        // The chat shows every card on the main display, a task's elsewhere included: a gesture
+        // still under way there (a main-display call stopped before) could land on it.
         val flight = flights.begin(MAIN, limitMs = LIMIT_MS)
         show(onMain = false)
-        allow().assertIsEnabled()
+        allow().assertIsNotEnabled()
+        allow().performClick()
+        assertEquals("no answer while it is in flight", emptyList<Any>(), actions.answers)
+
         flight.end()
+        compose.waitForIdle()
+        allow().assertIsEnabled()
+        allow().performClick()
+        assertEquals(listOf(prompt to UserReply.Approve), actions.answers)
+    }
+
+    @Test
+    fun aGestureOnAnotherDisplayDoesNotCloseTheCard() {
+        show(onMain = true)
+        val flight = flights.begin(OTHER_DISPLAY, limitMs = LIMIT_MS)
+        compose.waitForIdle()
+        allow().assertIsEnabled()
+        allow().performClick()
+        assertEquals(listOf(prompt to UserReply.Approve), actions.answers)
+        flight.end()
+    }
+
+    @Test
+    fun aTouchIsNotTakenOnceAGestureWasSentEvenBeforeTheCardShowsIt() {
+        compose.mainClock.autoAdvance = false
+        show(onMain = true)
+        allow().assertIsEnabled()
+
+        // No frame between the gesture sent and the touch: the card still shows open.
+        val flight = flights.begin(MAIN, limitMs = LIMIT_MS)
+        try {
+            allow().performClick()
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("no answer once a gesture is in flight", emptyList<Any>(), actions.answers)
+        } finally {
+            flight.end()
+        }
     }
 
     @Test
