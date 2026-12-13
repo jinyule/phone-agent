@@ -1,0 +1,128 @@
+package dev.phoneagent.app.ui.chat
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The app gives the main display back: it leaves, then waits until another app's window stayed on
+ * top for the quiet time, at most the limit; it does not wait when it did not leave.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent, advanceTimeBy
+class MainDisplayReturnTest {
+    private val timings = ReturnTimings(limitMs = 2_000, quietMs = 300, pollMs = 50)
+
+    /** What the main display shows on top; each read is counted. */
+    private var shown: MainFront? = OWN
+    private var reads = 0
+
+    private fun TestScope.returns(): MainDisplayReturn =
+        MainDisplayReturn(OWN_PACKAGE, timings, StandardTestDispatcher(testScheduler)) {
+            reads++
+            shown
+        }
+
+    @Test
+    fun itLeavesFirstThenWaitsUntilAnotherAppsWindowStayedOnTopForTheQuietTime() =
+        runTest {
+            var readsWhenLeft = -1
+            val waited = async { returns().leave { true.also { readsWhenLeft = reads } } }
+            runCurrent()
+            assertEquals("left before the display was read", 0, readsWhenLeft)
+            advanceTimeBy(500)
+            shown = OTHER
+            advanceTimeBy(250)
+            assertFalse("settled before the quiet time passed", waited.isCompleted)
+            advanceTimeBy(100)
+            assertTrue("settled once the quiet time passed", waited.isCompleted)
+            assertTrue(waited.await())
+        }
+
+    @Test
+    fun anotherWindowOnTopStartsTheQuietTimeAnew() =
+        runTest {
+            shown = OTHER
+            val waited = async { returns().leave { true } }
+            advanceTimeBy(200)
+            shown = OTHER.copy(window = 8)
+            advanceTimeBy(250)
+            assertFalse("the new window's quiet time had not passed", waited.isCompleted)
+            advanceTimeBy(100)
+            assertTrue(waited.isCompleted)
+        }
+
+    @Test
+    fun withThisAppStillOnTopItGivesUpAtTheLimit() =
+        runTest {
+            val waited = async { returns().leave { true } }
+            advanceTimeBy(1_999)
+            assertFalse(waited.isCompleted)
+            advanceTimeBy(2)
+            assertTrue(waited.isCompleted)
+            assertFalse(waited.await())
+        }
+
+    @Test
+    fun withNothingReadableOnTopItGivesUpAtTheLimit() =
+        runTest {
+            shown = null
+            val waited = async { returns().leave { true } }
+            advanceTimeBy(1_999)
+            assertFalse(waited.isCompleted)
+            advanceTimeBy(2)
+            assertFalse(waited.await())
+        }
+
+    @Test
+    fun withNoQuietTimeTheFirstReadOfAnotherAppIsEnough() =
+        runTest {
+            shown = OTHER
+            val returns =
+                MainDisplayReturn(
+                    OWN_PACKAGE,
+                    timings.copy(quietMs = 0),
+                    StandardTestDispatcher(testScheduler),
+                ) { OTHER }
+            val waited = async { returns.leave { true } }
+            runCurrent()
+            assertTrue(waited.isCompleted)
+            assertTrue(waited.await())
+        }
+
+    @Test
+    fun anAppThatDidNotLeaveDoesNotWait() =
+        runTest {
+            val waited = async { returns().leave { false } }
+            runCurrent()
+            assertTrue(waited.isCompleted)
+            assertFalse(waited.await())
+            assertEquals(0, reads)
+        }
+
+    @Test
+    fun theTimingsAreCheckedAsTheyAreBuilt() {
+        ReturnTimings(limitMs = 1, quietMs = 0, pollMs = 1)
+        ReturnTimings(limitMs = 10_000, quietMs = 10_000, pollMs = 10_000)
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 0, quietMs = 0, pollMs = 1) }
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 10_001) }
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 100, quietMs = 101) }
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(quietMs = -1) }
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(limitMs = 100, pollMs = 101) }
+        assertThrows(IllegalArgumentException::class.java) { ReturnTimings(pollMs = 0) }
+    }
+
+    private companion object {
+        const val OWN_PACKAGE = "dev.phoneagent"
+        val OWN = MainFront(window = 3, pkg = OWN_PACKAGE)
+        val OTHER = MainFront(window = 7, pkg = "com.example.notes")
+    }
+}

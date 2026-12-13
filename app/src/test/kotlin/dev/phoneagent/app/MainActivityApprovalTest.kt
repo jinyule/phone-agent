@@ -1,0 +1,86 @@
+package dev.phoneagent.app
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.ports.ConfirmCard
+import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.session.ApprovalAsked
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * In the app, allowing the card a task on the main display waits for moves the app's task to the
+ * back, so the task acts on what shows under it; not allowing it leaves the app in front.
+ */
+@RunWith(AndroidJUnit4::class)
+class MainActivityApprovalTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val scheduler = TestCoroutineScheduler()
+    private val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
+    private val task = FakeTask()
+    private val prompt = PromptId("prompt-1")
+
+    @After
+    fun cancel() = scope.cancel()
+
+    /** The task, on the main display, waits for the approval of a card. */
+    private fun waiting() {
+        val tasks = TaskController(scope) { _, _ -> task.started }
+        Tasks.install(context, tasks)
+        tasks.send("delete the note")
+        scheduler.runCurrent()
+        val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note")
+        task.append(ApprovalAsked(prompt, card, 1000))
+        task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+        scheduler.runCurrent()
+    }
+
+    @Test
+    fun allowingMovesTheAppToTheBack() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.confirm_approve)).performClick()
+            compose.waitForIdle()
+            scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals("not answered before the main display settled", emptyList<Any>(), task.run.answers)
+        }
+    }
+
+    @Test
+    fun notAllowingLeavesTheAppInFront() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.confirm_reject)).performClick()
+            compose.waitForIdle()
+            scenario.onActivity { assertFalse("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+        }
+    }
+}

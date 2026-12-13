@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -52,6 +53,8 @@ import dev.phoneagent.app.ui.settings.ModelSettingsViewModel
 import dev.phoneagent.app.ui.setup.SetupBanner
 import dev.phoneagent.app.ui.setup.SetupDestination
 import dev.phoneagent.app.ui.setup.SetupViewModel
+import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.ids.PromptId
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -214,7 +217,9 @@ private fun AppRoot(
  * The chat, under a line naming the apps an agent display may have left muted, and saying when this
  * phone does not let the helper mute apps. The first command asks for the notification permission
  * (API 33+) where it is not granted: the task's notification is how the user reaches it, Stop
- * included, while the agent drives the screen. The task runs whatever the answer.
+ * included, while the agent drives the screen. The task runs whatever the answer. An answer may
+ * move the app's task to the back first ([ChatViewModel.answer]: the approval of a task on the
+ * main display, which acts there next).
  */
 @Composable
 private fun ChatDestination(
@@ -224,6 +229,7 @@ private fun ChatDestination(
     val view by viewModel.view.collectAsStateWithLifecycle()
     val muted by viewModel.muted.collectAsStateWithLifecycle(MuteHint())
     val context = LocalContext.current
+    val activity = LocalActivity.current
     // What is sent waits for the answer to the notification permission, so the dialog is gone before
     // the task looks at the screen; granted or not, it then goes.
     var waiting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -233,8 +239,15 @@ private fun ChatDestination(
             waiting = null
         }
     val actions =
-        remember(viewModel) {
+        remember(viewModel, activity) {
             object : ChatActions by viewModel {
+                override fun answer(
+                    id: PromptId,
+                    reply: UserReply,
+                ) {
+                    viewModel.answer(id, reply) { activity?.moveTaskToBack(true) == true }
+                }
+
                 override fun send(text: String) {
                     val ask =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

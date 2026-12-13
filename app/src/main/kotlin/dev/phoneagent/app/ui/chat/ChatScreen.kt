@@ -88,7 +88,7 @@ internal fun ChatScreen(
             itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { Prompt(it, actions) }
+        chat?.waitingFor?.let { Prompt(it, view.mainDisplay != null, actions) }
         shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
@@ -161,9 +161,11 @@ private fun StepCardView(step: ChatEntry.Step) {
     }
 }
 
+/** The prompt the task waits for; [onMain]: the task runs on the main display. */
 @Composable
 private fun Prompt(
     prompt: PendingPrompt,
+    onMain: Boolean,
     actions: ChatActions,
 ) {
     Card(
@@ -172,7 +174,7 @@ private fun Prompt(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (prompt) {
-                is PendingPrompt.Confirm -> ConfirmPrompt(prompt, actions)
+                is PendingPrompt.Confirm -> ConfirmPrompt(prompt, onMain, actions)
                 is PendingPrompt.Ask -> AskPrompt(prompt, actions)
                 is PendingPrompt.Handoff -> HandoffPrompt(prompt, actions)
             }
@@ -180,9 +182,14 @@ private fun Prompt(
     }
 }
 
+/**
+ * A card to approve. For a task on the main display it says what an approval does there: the app
+ * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]).
+ */
 @Composable
 private fun ConfirmPrompt(
     prompt: PendingPrompt.Confirm,
+    onMain: Boolean,
     actions: ChatActions,
 ) {
     val card = prompt.card
@@ -198,6 +205,7 @@ private fun ConfirmPrompt(
             style = MaterialTheme.typography.bodyMedium,
         )
     }
+    if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = { actions.answer(prompt.id, UserReply.Approve) },

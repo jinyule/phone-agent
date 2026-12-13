@@ -1,0 +1,285 @@
+package dev.phoneagent.app.ui.chat
+
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.surface.FakeDevice
+import dev.phoneagent.app.adapters.surface.FakeSource
+import dev.phoneagent.app.adapters.surface.SurfaceConfig
+import dev.phoneagent.app.adapters.surface.helperSurfaces
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.task.DisplayPlanner
+import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.SurfacePlan
+import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.ports.ConfirmCard
+import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.Question
+import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.QuestionAsked
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+
+/**
+ * The chat's approval of a card a task on the main display waits for goes to the task only once
+ * the app left the display and another app settled on top there (or the wait's limit passed), so
+ * that the task reads that app, not this one, right after the answer. Other answers, and answers
+ * of a task on an agent display, go at once and leave the app where it is. The wait outlives the
+ * activity's stop, not the view model.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent, advanceTimeBy, setMain
+@RunWith(AndroidJUnit4::class)
+class ChatMainReturnTest {
+    private val prompt = PromptId("prompt-1")
+    private val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note", target = "测试笔记")
+    private val timings = ReturnTimings(limitMs = 2_000, quietMs = 300, pollMs = 50)
+
+    /** What the main display shows on top. */
+    private var shown: MainFront? = OWN
+    private var leaves = 0
+
+    private fun TestScope.returns(): MainDisplayReturn =
+        MainDisplayReturn(OWN_PACKAGE, timings, StandardTestDispatcher(testScheduler)) { shown }
+
+    /** The app leaving the display: counted, and moved. */
+    private fun leave(): Boolean {
+        leaves++
+        return true
+    }
+
+    /** The chat of [task], waiting in [scope] (the test's background scope unless given). */
+    private fun TestScope.chatOf(
+        task: FakeTask,
+        scope: CoroutineScope = backgroundScope,
+    ): ChatViewModel {
+        val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+        return ChatViewModel(tasks, returns = returns(), scope = scope) {}.also { started(it, task) }
+    }
+
+    /** Sends a command to [task] through [chat] and has the task wait for the approval of [card]. */
+    private fun TestScope.started(
+        chat: ChatViewModel,
+        task: FakeTask,
+    ) {
+        chat.send("delete the note")
+        runCurrent()
+        task.append(ApprovalAsked(prompt, card, 1000))
+        task.run.phase.value = Phase.Waiting(WaitReason.USER, prompt)
+        runCurrent()
+    }
+
+    @Test
+    fun anApprovalOnTheMainDisplayGoesOnceAnotherAppSettledOnTopAfterTheAppLeft() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            assertEquals("the app left at once", 1, leaves)
+            advanceTimeBy(500)
+            assertEquals("no answer while this app is on top", emptyList<Any>(), task.run.answers)
+            shown = OTHER
+            advanceTimeBy(250)
+            assertEquals("no answer before the quiet time passed", emptyList<Any>(), task.run.answers)
+            advanceTimeBy(100)
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun anApprovalGoesAtTheLimitWhenThisAppStaysOnTop() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            advanceTimeBy(1_999)
+            assertEquals(emptyList<Any>(), task.run.answers)
+            advanceTimeBy(2)
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun anApprovalGoesAtOnceWhenTheAppDidNotLeave() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Approve) { false }
+            runCurrent()
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun aRejectionGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Reject, ::leave)
+            assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
+    fun anApprovalOfAPromptTheTaskNoLongerWaitsForGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+            val earlier = PromptId("prompt-0")
+
+            chat.answer(earlier, UserReply.Approve, ::leave)
+            assertEquals(listOf(earlier to UserReply.Approve), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
+    fun anAnswerToAQuestionGoesAtOnceAndTheAppStays() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+            val question = PromptId("prompt-2")
+            task.append(QuestionAsked(question, ToolCallId("call-2"), Question("which note?")))
+            task.run.phase.value = Phase.Waiting(WaitReason.USER, question)
+            runCurrent()
+
+            // An approval is no answer to a question: the task refuses it, and the app stays.
+            chat.answer(question, UserReply.Approve, ::leave)
+            assertEquals(listOf(question to UserReply.Approve), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
+    fun anApprovalOnAnAgentDisplayGoesAtOnceAndTheAppStays() =
+        runTest {
+            val source = FakeSource()
+            val io = StandardTestDispatcher(testScheduler)
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), io)
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            val plan = DisplayPlanner(surfaces, io = io).plan(TaskId("t2"))
+            assertTrue(plan is SurfacePlan.Agent)
+            val task = FakeTask(plan = plan)
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+            assertEquals(0, leaves)
+        }
+
+    @Test
+    fun aSecondTapWhileTheApprovalWaitsDoesNothing() =
+        runTest {
+            val task = FakeTask()
+            val chat = chatOf(task)
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            shown = OTHER
+            advanceTimeBy(1_000)
+            assertEquals(1, leaves)
+            assertEquals(listOf(prompt to UserReply.Approve), task.run.answers)
+        }
+
+    @Test
+    fun anApprovalWhoseWaitIsCancelledDoesNotGo() =
+        runTest {
+            val task = FakeTask()
+            val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+            val chat = chatOf(task, scope)
+
+            chat.answer(prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            scope.cancel()
+            shown = OTHER
+            advanceTimeBy(3_000)
+            assertEquals(1, leaves)
+            assertEquals(emptyList<Any>(), task.run.answers)
+        }
+
+    @Test
+    fun anApprovalGoesAfterTheActivityStoppedAndNotOnceItsViewModelIsCleared() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        try {
+            runTest(main) {
+                // Stopped: the app moved to the back, as leaving does.
+                val stopped = activityChat(FakeTask()) { controller -> controller.pause().stop() }
+                assertEquals(Lifecycle.State.CREATED, stopped.lifecycle)
+                shown = OTHER
+                advanceTimeBy(1_000)
+                assertEquals(listOf(prompt to UserReply.Approve), stopped.task.run.answers)
+
+                // Destroyed for good: its view model is cleared, and the wait with it.
+                shown = OWN
+                val gone = activityChat(FakeTask()) { controller -> controller.pause().stop().destroy() }
+                shown = OTHER
+                advanceTimeBy(3_000)
+                assertEquals(emptyList<Any>(), gone.task.run.answers)
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    /** A task whose chat lives in an activity's view model (its own scope), as the app's does. */
+    private class ActivityChat(
+        val task: FakeTask,
+        val lifecycle: Lifecycle.State,
+    )
+
+    /**
+     * Opens an activity, has its chat's task wait for the approval and approves it, leaving with
+     * [leaving] done to the activity; the activity's state once that ran.
+     */
+    private fun TestScope.activityChat(
+        task: FakeTask,
+        leaving: (org.robolectric.android.controller.ActivityController<ComponentActivity>) -> Unit,
+    ): ActivityChat {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+        val returns = returns()
+        val factory = viewModelFactory { initializer { ChatViewModel(tasks, returns = returns) {} } }
+        val chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+        started(chat, task)
+        chat.answer(prompt, UserReply.Approve) {
+            leaving(controller)
+            true
+        }
+        runCurrent()
+        return ActivityChat(task, activity.lifecycle.currentState)
+    }
+
+    private companion object {
+        const val OWN_PACKAGE = "dev.phoneagent"
+        val OWN = MainFront(window = 3, pkg = OWN_PACKAGE)
+        val OTHER = MainFront(window = 7, pkg = "com.example.notes")
+    }
+}
