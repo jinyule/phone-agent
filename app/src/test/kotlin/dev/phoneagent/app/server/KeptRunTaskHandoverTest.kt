@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -233,6 +234,51 @@ class KeptRunTaskHandoverTest {
             runCurrent()
             assertEquals("served once, finding nothing", listOf<TaskId?>(null), found)
             stoppedBeforeTheNextListens()
+            ended(serving)
+        }
+
+    @Test
+    fun turnedOffAndOnAgainAsTheNextStartTakesTheTaskUpItIsNotTakenUp() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving(ownMain = true)
+            val found = mutableListOf<TaskId?>()
+            onServed = { found += tasks.find(RUN)?.id }
+            // Saved after the hub waits for the store to change, before the start serves the slot.
+            onKept = {
+                beforeMain = {
+                    launch(lane) {
+                        store.save(NEUTRAL.copy(enabled = false))
+                        store.save(NEUTRAL)
+                    }
+                }
+            }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            assertEquals("served once, finding nothing", listOf<TaskId?>(null), found)
+            stoppedBeforeTheNextListens()
+            ended(serving)
+        }
+
+    @Test
+    fun aKeptTaskLetGoThatDoesNotStopIsLeftBehindInTheClosingsTime() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            onKept = { store.save(NEUTRAL.copy(enabled = false)) }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            assertEquals(listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+            assertTrue("waiting for its stop", hub.settling.value)
+            advanceTimeBy(SHUTDOWN_MS - 1)
+            runCurrent()
+            assertTrue("still waiting", hub.settling.value)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(ServerState.Off, hub.state.value)
+            assertFalse("left behind", hub.settling.value)
+            assertFalse("let go", parts.awake.held)
+            assertFalse("not recorded", computer.run.phase.value is Phase.Stopped)
             ended(serving)
         }
 
