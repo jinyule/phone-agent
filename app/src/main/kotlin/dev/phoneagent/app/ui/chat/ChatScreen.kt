@@ -215,10 +215,11 @@ private fun Prompt(
  * shows (phase1 §6), so a tap meant for what was there before, and a touch that began then, is not
  * taken for an answer: when it first
  * shows, a card of another task or prompt included, and each time the screen comes back to the
- * front (the activity starts again). They are disabled as well while an accessibility gesture sent
- * to the main display, where the chat shows the card, may still be under way ([GestureFlights]),
- * whichever display the task acts on: it could land on the card. A touch that began while they
- * were disabled is no tap, nor is one while such a gesture is under way, the card not yet redrawn.
+ * front (the activity resumes, also out from under something translucent that only paused it).
+ * They are disabled as well while an accessibility gesture sent to the main display, where the
+ * chat shows the card, may still be under way ([GestureFlights]), whichever display the task acts
+ * on: it could land on the card. A touch that began while they were disabled is no tap, nor is one
+ * while such a gesture is under way, the card not yet redrawn.
  */
 @Composable
 private fun ConfirmPrompt(
@@ -231,7 +232,7 @@ private fun ConfirmPrompt(
     var armed by remember(task, prompt.id) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(task, prompt.id, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 delay(CARD_ARMING_MS)
                 armed = true

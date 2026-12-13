@@ -43,8 +43,8 @@ private const val ARMED_AFTER_MS = 500L
 /**
  * In the app, allowing the card a task on the main display waits for, or saying a handed-off step
  * is done, moves the app's task to the back, so the task acts on what shows under it; not allowing
- * it leaves the app in front. A card shown again as the app comes back to the front takes no tap
- * in its first moments, as when it first showed.
+ * it leaves the app in front. A card shown again as the app comes back to the front, or out from
+ * under something that only paused it, takes no tap in its first moments, as when it first showed.
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityApprovalTest {
@@ -129,6 +129,31 @@ class MainActivityApprovalTest {
             reject.performClick()
             compose.mainClock.advanceTimeByFrame()
             assertEquals("answered at once on coming back", emptyList<Any>(), task.run.answers)
+
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            reject.assertIsEnabled().performClick()
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(listOf(prompt to UserReply.Reject), task.run.answers)
+        }
+    }
+
+    @Test
+    fun aCardShownAgainAfterTheAppWasOnlyPausedTakesNoTapAtOnce() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            val reject = compose.onNodeWithText(context.getString(R.string.confirm_reject))
+            reject.assertIsEnabled()
+
+            // Something translucent came on top (the activity paused, not stopped) and went away.
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeByFrame()
+            reject.assertIsNotEnabled()
+            reject.performClick()
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("answered at once after a pause", emptyList<Any>(), task.run.answers)
 
             compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
             reject.assertIsEnabled().performClick()
