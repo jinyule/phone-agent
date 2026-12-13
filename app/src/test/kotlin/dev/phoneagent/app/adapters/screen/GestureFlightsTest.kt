@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,6 +98,18 @@ class GestureFlightsTest {
             second.end()
             assertFalse(flights.isBusy(0))
         }
+
+    @Test
+    fun aHostSendsThroughTheProcesssRecordUnlessItKeepsItsOwn() {
+        assertSame(processGestureFlights, DefaultHost(host).gestureFlights)
+    }
+
+    /** A host that keeps the interface's record of gestures in flight, as the app's does. */
+    private class DefaultHost(
+        fake: FakeHost,
+    ) : ScreenHost by fake {
+        override val gestureFlights: GestureFlights get() = super.gestureFlights
+    }
 
     /** A display that never changes, on a clock that stands still. */
     private object Still : ClickProbe {
