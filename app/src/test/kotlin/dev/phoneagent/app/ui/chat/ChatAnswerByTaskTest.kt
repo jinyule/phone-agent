@@ -207,6 +207,23 @@ class ChatAnswerByTaskTest {
         }
 
     @Test
+    fun anApprovalOfACardNoLongerShownLeavesTheAppWhereItIs() =
+        runTest {
+            val rig = rig()
+            waits(rig.a, ApprovalAsked(prompt, seen, 1000))
+            val a = rig.chat.view.value.task
+            replaced(rig, ApprovalAsked(prompt, unseen, 1000))
+
+            // Allowed on A's card as it was shown, handled once B's card of the same id took its place.
+            rig.chat.answer(a, prompt, UserReply.Approve, ::leave)
+            runCurrent()
+            shown = OTHER
+            advanceTimeBy(1_000)
+            assertEquals("the card allowed is not the one shown: the app stays", 0, leaves)
+            assertEquals(emptyList<Any>(), rig.b.run.answers)
+        }
+
+    @Test
     fun anApprovalOfATaskOnAnAgentDisplayGoesOnlyToTheTaskWhosePromptWasShown() =
         runTest {
             val source = FakeSource()
