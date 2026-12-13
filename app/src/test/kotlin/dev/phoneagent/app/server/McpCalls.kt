@@ -16,13 +16,9 @@ internal fun mcpResult(
     bearer: String,
     body: String,
 ): JsonObject {
-    val request =
-        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $bearer\r\n" +
-            "Content-Type: application/json\r\nMCP-Protocol-Version: 2025-11-25\r\nConnection: close\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
     val written =
         connect(port).use { socket ->
-            socket.getOutputStream().write(request.toByteArray())
+            socket.getOutputStream().write(request(port, bearer, body).toByteArray())
             val until = System.nanoTime() + EXCHANGE_NS
             val read = ByteArrayOutputStream()
             val chunk = ByteArray(CHUNK)
@@ -49,12 +45,38 @@ internal fun toolCall(
     bearer: String,
     tool: String,
     arguments: String,
-): JsonObject =
-    mcpResult(
-        port,
-        bearer,
-        """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$tool","arguments":$arguments}}""",
-    )
+): JsonObject = mcpResult(port, bearer, toolCallBody(tool, arguments))
+
+/**
+ * The HTTP status the server on 127.0.0.1:[port] answers `tools/call` of [tool] with [arguments]
+ * sent with [bearer]: 401 when it does not take the token. `null` when the connection closes first.
+ */
+internal fun toolCallStatus(
+    port: Int,
+    bearer: String,
+    tool: String,
+    arguments: String,
+): Int? =
+    connect(port).use { socket ->
+        socket.getOutputStream().write(request(port, bearer, toolCallBody(tool, arguments)).toByteArray())
+        statusOf(socket)
+    }
+
+/** A JSON-RPC `tools/call` of [tool] with [arguments]. */
+private fun toolCallBody(
+    tool: String,
+    arguments: String,
+): String = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$tool","arguments":$arguments}}"""
+
+/** The HTTP request posting [body] with [bearer] to 127.0.0.1:[port], the connection closed after. */
+private fun request(
+    port: Int,
+    bearer: String,
+    body: String,
+): String =
+    "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $bearer\r\n" +
+        "Content-Type: application/json\r\nMCP-Protocol-Version: 2025-11-25\r\nConnection: close\r\n" +
+        "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
 
 /** Whether a tool's result is an error. */
 internal fun JsonObject.isError(): Boolean = this["isError"]?.jsonPrimitive?.content == "true"

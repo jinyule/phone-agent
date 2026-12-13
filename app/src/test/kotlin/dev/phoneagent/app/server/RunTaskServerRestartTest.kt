@@ -81,6 +81,13 @@ class RunTaskServerRestartTest {
         }
     }
 
+    /** What [call] returns, made on another thread while this one runs the main looper. */
+    private fun <T> answered(call: () -> T): T {
+        val answer = calls.submit<T> { call() }
+        awaitUntil("answered") { answer.isDone }
+        return answer.get()
+    }
+
     private fun listeningOn(port: Int) = hub.state.value == ServerState.Listening(port, paused = false)
 
     /** Starts the server anew with [settings] and waits until it listens on [on], the task kept at work. */
@@ -132,6 +139,22 @@ class RunTaskServerRestartTest {
         val report = cancel.get(CALL_S, TimeUnit.SECONDS)
         assertEquals(RUN, report.taskId)
         assertEquals(TaskReport.Stop.USER, report.stopCause)
+    }
+
+    @Test
+    fun turnedOffAndOnAgainTheServerBeforeTurnsTheComputerAway() {
+        serving.hold().use {
+            store.save(ToolServerSettings(enabled = false, port = port))
+            store.save(ToolServerSettings(enabled = true, port = port))
+            assertEquals("task_status", 401, answered { toolCallStatus(port, TOKEN, TaskTools.STATUS, ID) })
+            assertEquals("task_cancel", 401, answered { toolCallStatus(port, TOKEN, TaskTools.CANCEL, ID) })
+            assertEquals("not stopped by the computer", emptyList<StopCause>(), computer.run.stops)
+        }
+        awaitUntil("a stop asked") { computer.run.stops.isNotEmpty() }
+        assertEquals(listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+        assertNull(tasks.find(RUN))
+        computer.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+        awaitUntil("listening again") { listeningOn(port) }
     }
 
     @Test

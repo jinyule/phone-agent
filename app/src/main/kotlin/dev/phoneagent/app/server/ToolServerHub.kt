@@ -58,7 +58,8 @@ import java.net.InetSocketAddress
  *   waited for, as a closing's, before the next start listens, the port taken is told, or the
  *   server is off or gone;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
- *   turned off is saved, before the server is closed or started anew ([verifierFor]);
+ *   turned off is saved, before the server is closed or started anew ([verifierFor]); turned on
+ *   again, it is taken by the next start alone;
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
  *   at a time), its own tasks and its own server. Its tasks are served to the slot before it
  *   listens, so no call comes before;
@@ -245,7 +246,7 @@ internal class ToolServerHub(
         val assembly = launcher.assembly
         val listed = assembly.listed + TaskTools.listed(settings.client())
         val dispatcher = McpDispatcher(listed, assembly.instructions, implementation(context))
-        val tokens = verifierFor(store, plan.pairing)
+        val tokens = verifierFor(store, plan)
         val phoneTasks = AppPhoneTasks(slot, unattended)
         val server =
             ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
@@ -598,21 +599,20 @@ private fun implementation(context: Context): Implementation {
 }
 
 /**
- * The tokens a server listening for [pairing] takes: [pairing]'s, and only while [store] still has
- * [pairing] and the setting on. A revocation, a new pairing or the setting turned off takes effect
- * on the next request once it is saved, before the server is closed or started anew. A pairing is
- * the one saved, not its token: the same token paired again is a new pairing, served only by the
- * start made for it, so no call lands on a start about to close.
+ * The tokens a start for [plan] takes: its pairing's, and only while [store] still asks to listen
+ * for the same computer ([ServerPlan.Listen.computerIn]): that pairing, the setting on and not
+ * turned off since, also when on again. A revocation, a new pairing or the setting turned off
+ * takes effect on the next request once it is saved, before the server is closed or started anew;
+ * a change of the port or of screenshots alone does not. A pairing is the one saved, not its
+ * token: the same token paired again is a new pairing, served only by the start made for it, so
+ * no call lands on a start about to close.
  */
 internal fun verifierFor(
     store: ToolServerStore,
-    pairing: Pairing.Paired,
+    plan: ServerPlan.Listen,
 ): TokenVerifier {
-    val digest = pairing.verifier()
-    return TokenVerifier { token ->
-        val now = store.state.value as? ToolServerState.Loaded
-        digest.verify(token) && now?.pairing == pairing && now.settings?.enabled == true
-    }
+    val digest = plan.pairing.verifier()
+    return TokenVerifier { token -> digest.verify(token) && plan.computerIn(store.state.value) != null }
 }
 
 /**

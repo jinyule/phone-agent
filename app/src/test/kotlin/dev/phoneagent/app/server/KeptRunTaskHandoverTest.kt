@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -300,6 +301,26 @@ class KeptRunTaskHandoverTest {
             assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
             ended(serving)
         }
+
+    @Test
+    fun aStartTakesTheTokenOnlyWhileItsPairingAndTheSettingStay() {
+        store.save(ON)
+        store.pair(digestOf(TOKEN))
+        val plan = planOf(store.state.value) as ServerPlan.Listen
+        val tokens = verifierFor(store, plan)
+        assertTrue(tokens.verify(TOKEN))
+        assertFalse("another token", tokens.verify(OTHER))
+        store.save(NEUTRAL)
+        assertTrue("screenshots changed", tokens.verify(TOKEN))
+        store.save(NEUTRAL.copy(port = NEUTRAL.port + 1))
+        assertTrue("the port changed", tokens.verify(TOKEN))
+
+        store.save(NEUTRAL.copy(enabled = false))
+        assertFalse("turned off", tokens.verify(TOKEN))
+        store.save(NEUTRAL)
+        assertFalse("turned off and on again", tokens.verify(TOKEN))
+        assertTrue("the next start's", verifierFor(store, planOf(store.state.value) as ServerPlan.Listen).verify(TOKEN))
+    }
 
     @Test
     fun aStartAnewIsForTheSameComputerOnlyWhileItsPairingAndTheSettingStay() {
