@@ -37,7 +37,8 @@ import kotlin.time.Duration.Companion.seconds
  * Where a task the computer started is handed from a start of the server to the next, on virtual
  * time with no socket: kept only for a start anew for the same pairing with the setting not
  * turned off meanwhile, also when on again; else let go, its stop waited for before the next
- * start listens, whatever cancels the hub as it does.
+ * start listens, whatever cancels the hub as it does; made the phone's own by the user's stop
+ * while the server closes.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -200,6 +201,24 @@ class KeptRunTaskHandoverTest {
             runCurrent()
             assertTrue("served no more", serving.isCompleted)
             assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+        }
+
+    @Test
+    fun theUsersStopAsTheServerClosesMakesTheTaskThePhonesOwn() =
+        runTest(timeout = TIMEOUT) {
+            val serving = serving()
+            parts.whileClosing = {
+                tasks.stop()
+                computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            }
+
+            store.save(NEUTRAL)
+            runCurrent()
+            assertEquals(listOf(StopCause.USER), computer.run.stops)
+            assertEquals("listening again", 2, parts.starts)
+            assertNull("the next server does not find it", tasks.find(RUN))
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+            ended(serving)
         }
 
     @Test

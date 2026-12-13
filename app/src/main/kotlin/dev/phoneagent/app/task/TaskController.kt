@@ -491,9 +491,10 @@ internal class TaskController(
      * the server stops it and refuses the computer's calls until the user allows them. The user's
      * stop of a task the computer started ([run]) pauses the computer too, as the stop is given:
      * the computer starts no task in its place until the user allows it again. A pause is asked
-     * for ([ExternalTasks.pauseRequests]) before this returns. While no server is served and such a
-     * task is kept for the next ([serve]), there is no computer to pause: the user's stop makes it
-     * the phone's own instead, which no computer finds again.
+     * for ([ExternalTasks.pauseRequests]) before this returns. Once the server served starts
+     * closing ([closing]), and while no server is served and such a task is kept for the next
+     * ([serve]), there is no computer left to pause: the user's stop makes it the phone's own as
+     * well, which no computer finds again.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
@@ -501,7 +502,7 @@ internal class TaskController(
         val origin = current.value.origin
         if (origin == TaskOrigin.RUN && cause == StopCause.USER) {
             served?.let(::pause)
-            if (heldFor != null) {
+            if (heldFor != null || draining) {
                 heldFor = null
                 showing.untrack()
                 current.update { it.copy(origin = TaskOrigin.CHAT) }
@@ -940,7 +941,11 @@ internal class TaskController(
     /**
      * The task [id] when the computer follows it ([run]'s, or the computer's tool task) and the chat
      * shows it; `null` for a task of the phone's own, once another task took the slot or the user
-     * opened a new task, and once the server that served it closed ([serve]). Called on any thread.
+     * opened a new task, and once the server that served it closed ([serve]). A task [run] started
+     * that is kept across a start anew for the same computer is still followed meanwhile, with no
+     * server to find it by, until the next one is served for that computer; the user's stop from
+     * the server's closing on ([stop]) makes it the phone's own, found no more. Called on any
+     * thread.
      */
     override fun find(id: TaskId): TrackedTask? = showing.tracked.value?.takeIf { it.id == id }
 
