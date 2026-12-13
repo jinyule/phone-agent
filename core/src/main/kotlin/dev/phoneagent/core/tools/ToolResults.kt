@@ -110,6 +110,10 @@ internal object ToolResults {
                         "手机拒绝了这个动作：${presenter.mask(result.reason)}。不要重试同一个动作，换个办法，或者 end_not_done。"
                 }
 
+                ActionOutcome.Status.OwnApp -> {
+                    ToolStatus.REFUSED to OWN_APP_LINE
+                }
+
                 is ActionOutcome.Status.StaleRef -> {
                     return stale(result.reason, outcome, presenter, aimed ?: REF_AIMED)
                 }
@@ -269,6 +273,7 @@ internal object ToolResults {
                     ActionOutcome.Status.Ok -> "ok"
                     is ActionOutcome.Status.Failed -> "failed"
                     is ActionOutcome.Status.Refused -> "refused"
+                    ActionOutcome.Status.OwnApp -> "own_app"
                     is ActionOutcome.Status.StaleRef -> "stale_ref"
                 },
             )
@@ -316,6 +321,14 @@ internal class Aimed(
     val next: String,
     val byIt: String,
 )
+
+/**
+ * What the model is told when the port refused an action on this app's own UI. It quotes nothing
+ * of the screen; its guidance is the policy's for the own app (`hard.own_app`), word for word.
+ */
+internal const val OWN_APP_LINE: String =
+    "手机拒绝了这个动作：它会作用在本 App 自己的界面上。" +
+        "智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。"
 
 /** An element by ref, touched at its center when it is not pressed by accessibility; its text gives the hint. */
 private val REF_AIMED = Aimed("这个元素的中心", "点下去", "点", "", "再用新的 screen 和编号", "用它的 screen 和编号")

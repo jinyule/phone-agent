@@ -55,7 +55,7 @@ sealed model.ContextEditPolicy: client, server
 sealed model.Credential: api_key, chatgpt_plan, none
 sealed model.Part: image, reasoning, text, tool_call, tool_result
 sealed policy.Verdict: allow, confirm, hand_off, refuse
-sealed ports.ActionOutcome.Status: failed, ok, refused, stale_ref
+sealed ports.ActionOutcome.Status: failed, ok, own_app, refused, stale_ref
 sealed ports.AskResult: answered, declined, expired, unavailable
 sealed ports.LaunchTarget: app, link, system
 sealed ports.Target: point, ref

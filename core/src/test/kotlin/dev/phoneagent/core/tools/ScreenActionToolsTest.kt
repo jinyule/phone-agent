@@ -1,6 +1,7 @@
 package dev.phoneagent.core.tools
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.policy.rules.Refusal
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
@@ -398,6 +399,7 @@ class ScreenActionToolsTest {
                 Status.Ok,
                 Status.Failed("x"),
                 Status.Refused("y"),
+                Status.OwnApp,
                 Status.StaleRef(StaleReason.MOVED),
             )) {
                 val result =
@@ -417,6 +419,32 @@ class ScreenActionToolsTest {
                 assertTrue(result.text().contains("screen s13"), "$status: ${result.text()}")
                 assertEquals("s13", result.detail("screen"), "$status")
             }
+        }
+
+    @Test
+    fun `a refusal on the app's own UI says so in a fixed text that points to phone_launch`() =
+        runTest {
+            val args = """{"screen":"s12","ref":"e10"}"""
+            val blind =
+                run(
+                    "phone_tap",
+                    args,
+                    FakeScreen().apply {
+                        onAct =
+                            { _, _ -> ActionOutcome(Status.OwnApp, Effect.UNKNOWN) }
+                    },
+                )
+            assertEquals(ToolStatus.REFUSED, blind.status)
+            assertEquals(
+                "手机拒绝了这个动作：它会作用在本 App 自己的界面上。" +
+                    "智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。\n" +
+                    "（动作后没能读到屏幕，用 phone_observe 查看当前画面）",
+                blind.text(),
+            )
+            assertEquals("own_app", blind.detail("outcome"))
+            assertEquals("UNKNOWN", blind.detail("effect"))
+            // The policy's guidance for the own app, word for word, so the model is told one thing.
+            assertTrue(OWN_APP_LINE.endsWith(Refusal.OWN_APP.hint), OWN_APP_LINE)
         }
 
     @Test

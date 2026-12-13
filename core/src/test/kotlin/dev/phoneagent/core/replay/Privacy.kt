@@ -247,8 +247,9 @@ object PrivacyChecklist {
 
                 is ActionOutcome.Status.Refused -> "refused" to status.reason
 
-                // A stale ref's reason is a fixed hint that quotes nothing.
-                ActionOutcome.Status.Ok, is ActionOutcome.Status.StaleRef -> null
+                // A stale ref's reason is a fixed hint, and the own app's refusal a fixed text: they
+                // quote nothing.
+                ActionOutcome.Status.Ok, ActionOutcome.Status.OwnApp, is ActionOutcome.Status.StaleRef -> null
             } ?: return null
         val after = outcome.after
         val seen =

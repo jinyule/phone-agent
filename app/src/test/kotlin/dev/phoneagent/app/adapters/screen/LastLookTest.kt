@@ -150,6 +150,7 @@ class LastLookTest {
             ActionOutcome.Status.Ok -> "ok"
             is ActionOutcome.Status.Failed -> "failed: ${status.reason}"
             is ActionOutcome.Status.Refused -> "refused: ${status.reason}"
+            ActionOutcome.Status.OwnApp -> "own app"
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason}"
         }
 

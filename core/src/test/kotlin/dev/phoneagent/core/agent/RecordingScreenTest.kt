@@ -273,6 +273,7 @@ class RecordingScreenTest {
                     Status.Ok to Status.Ok,
                     Status.Failed("MARK_FAILED") to Status.Failed(WITHHELD_TEXT),
                     Status.Refused("MARK_REFUSED") to Status.Refused(WITHHELD_TEXT),
+                    Status.OwnApp to Status.OwnApp,
                     Status.StaleRef(
                         ActionOutcome.StaleReason.MOVED,
                     ) to Status.StaleRef(ActionOutcome.StaleReason.MOVED),
@@ -319,6 +320,7 @@ class RecordingScreenTest {
             for ((status, shown) in listOf(
                 Status.Failed("MARK_FAILED") to Status.Failed(WITHHELD_TEXT),
                 Status.Refused("MARK_REFUSED") to Status.Refused(WITHHELD_TEXT),
+                Status.OwnApp to Status.OwnApp,
                 Status.Ok to Status.Ok,
             )) {
                 val outcome = ActionOutcome(status, Effect.UNKNOWN, after = null)

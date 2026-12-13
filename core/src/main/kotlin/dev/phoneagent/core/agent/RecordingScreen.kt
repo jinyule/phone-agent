@@ -252,7 +252,7 @@ private fun ActionOutcome.Status.withheld(reasonWithheld: String): ActionOutcome
     when (this) {
         is Failed -> Failed(reasonWithheld)
         is ActionOutcome.Status.Refused -> ActionOutcome.Status.Refused(reasonWithheld)
-        ActionOutcome.Status.Ok, is ActionOutcome.Status.StaleRef -> this
+        ActionOutcome.Status.Ok, ActionOutcome.Status.OwnApp, is ActionOutcome.Status.StaleRef -> this
     }
 
 /**
