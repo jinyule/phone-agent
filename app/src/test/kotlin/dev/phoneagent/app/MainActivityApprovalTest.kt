@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.app.ui.chat.CARD_ARMING_MS
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
@@ -85,6 +86,7 @@ class MainActivityApprovalTest {
     fun allowingMovesTheAppToTheBack() {
         waiting()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.advanceTimeBy(CARD_ARMING_MS)
             compose.onNodeWithText(context.getString(R.string.confirm_approve)).performClick()
             compose.waitForIdle()
             scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
@@ -96,6 +98,7 @@ class MainActivityApprovalTest {
     fun notAllowingLeavesTheAppInFront() {
         waiting()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.mainClock.advanceTimeBy(CARD_ARMING_MS)
             compose.onNodeWithText(context.getString(R.string.confirm_reject)).performClick()
             compose.waitForIdle()
             scenario.onActivity { assertFalse("moved to the back", shadowOf(it).isTaskMovedToBack) }

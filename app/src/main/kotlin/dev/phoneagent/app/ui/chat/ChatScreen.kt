@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +41,10 @@ import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ports.ConfirmCard
+import kotlinx.coroutines.delay
+
+/** How long after a confirmation card shows taps on it are ignored (phase1 §6). */
+internal const val CARD_ARMING_MS: Long = 400
 
 /**
  * The chat with the app's task: the conversation and its steps, the prompt the task waits for
@@ -184,7 +189,9 @@ private fun Prompt(
 
 /**
  * A card to approve. For a task on the main display it says what an approval does there: the app
- * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]).
+ * moves to the back and the step runs on what shows under it ([ChatViewModel.answer]). Taps on its
+ * buttons in the first [CARD_ARMING_MS] after it shows are ignored (phase1 §6): a tap meant for
+ * what was there before it is not taken for an answer. A card shown again counts anew.
  */
 @Composable
 private fun ConfirmPrompt(
@@ -192,6 +199,11 @@ private fun ConfirmPrompt(
     onMain: Boolean,
     actions: ChatActions,
 ) {
+    var armed by remember(prompt.id) { mutableStateOf(false) }
+    LaunchedEffect(prompt.id) {
+        delay(CARD_ARMING_MS)
+        armed = true
+    }
     val card = prompt.card
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(card.reason)), style = MaterialTheme.typography.labelLarge)
@@ -208,10 +220,10 @@ private fun ConfirmPrompt(
     if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
-            onClick = { actions.answer(prompt.id, UserReply.Approve) },
+            onClick = { if (armed) actions.answer(prompt.id, UserReply.Approve) },
         ) { Text(stringResource(R.string.confirm_approve)) }
         OutlinedButton(onClick = {
-            actions.answer(prompt.id, UserReply.Reject)
+            if (armed) actions.answer(prompt.id, UserReply.Reject)
         }) { Text(stringResource(R.string.confirm_reject)) }
     }
 }

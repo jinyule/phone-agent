@@ -31,9 +31,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** How far from a card's first 400 ms the arming test taps: a click moves the clock on too. */
+private const val TAP_MARGIN_MS = 150L
+
 /**
  * The prompts the task waits for: a confirmation, a question, a hand-off, and their answers; a
- * hand-off of a task on the main display says what "done" does there.
+ * hand-off of a task on the main display says what "done" does there. Taps on a confirmation card
+ * in its first moments are ignored, anew for each card.
  */
 @RunWith(AndroidJUnit4::class)
 class ChatPromptsTest {
@@ -79,6 +83,8 @@ class ChatPromptsTest {
             .onNodeWithText(
                 context.getString(R.string.detail_line, text(R.string.detail_amount), "CNY 123.45"),
             ).assertExists()
+        // Armed only once it has shown for a while (the next test).
+        compose.mainClock.advanceTimeBy(CARD_ARMING_MS)
         compose.onNodeWithText(text(R.string.confirm_approve)).performClick()
         compose.onNodeWithText(text(R.string.confirm_reject)).performClick()
         assertEquals(listOf(prompt to UserReply.Approve, prompt to UserReply.Reject), actions.answers)
@@ -131,5 +137,40 @@ class ChatPromptsTest {
         compose.waitForIdle()
         compose.onNodeWithText("sign in").assertExists()
         compose.onNodeWithText(note).assertDoesNotExist()
+    }
+
+    @Test
+    fun tapsOnAConfirmationCardInItsFirst400MsAreIgnoredAnewForEachCard() {
+        compose.mainClock.autoAdvance = false
+        val card = ConfirmCard(ToolCallId("call-1"), ConfirmReason.DELETE, "delete the note")
+        val second = PromptId("prompt-2")
+
+        fun waitingFor(id: PromptId) =
+            TaskView(
+                chatOf(Phase.Waiting(WaitReason.USER, id), null, ApprovalAsked(id, card, expiresAt = Long.MAX_VALUE)),
+            )
+        var view by mutableStateOf(waitingFor(prompt))
+        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
+        val allow = compose.onNodeWithText(text(R.string.confirm_approve))
+        val reject = compose.onNodeWithText(text(R.string.confirm_reject))
+
+        compose.mainClock.advanceTimeByFrame()
+        allow.performClick()
+        compose.mainClock.advanceTimeBy(CARD_ARMING_MS - TAP_MARGIN_MS)
+        reject.performClick()
+        assertEquals("tapped before the card was armed", emptyList<Any>(), actions.answers)
+
+        compose.mainClock.advanceTimeBy(TAP_MARGIN_MS)
+        allow.performClick()
+        assertEquals(listOf(prompt to UserReply.Approve), actions.answers)
+
+        // The card shown again, for the call's next approval: its first moments count anew.
+        view = waitingFor(second)
+        compose.mainClock.advanceTimeByFrame()
+        allow.performClick()
+        assertEquals(listOf(prompt to UserReply.Approve), actions.answers)
+        compose.mainClock.advanceTimeBy(CARD_ARMING_MS + TAP_MARGIN_MS)
+        reject.performClick()
+        assertEquals(listOf(prompt to UserReply.Approve, second to UserReply.Reject), actions.answers)
     }
 }
