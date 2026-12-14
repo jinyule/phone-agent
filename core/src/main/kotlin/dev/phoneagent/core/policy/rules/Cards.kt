@@ -2,7 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.IntentKind
-import dev.phoneagent.core.policy.JudgedRead
+import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -72,34 +72,39 @@ internal class Cards(
     }
 
     /**
-     * The card the re-check asks again with ([card], built on the fresh [screen]), as the user is
-     * shown it. A call by ref names an element of the screen it was planned on; the screen port
-     * numbers an element anew when what pairs it changed (a label outside the lists of its window,
-     * phase1 §3.3), so the ref may not be on [screen], and [card] then names nothing the call acts
-     * on: no recipient, no draft. Then the element the ref named on the screen [card]'s approval
-     * was asked on ([asked], [JudgedRead.screen]) is paired on [screen] ([Elements.paired]), and the
-     * card is the one the call would get naming that element instead, with [card]'s reason; when
-     * none pairs, [card] marked unverifiable if the call sent there ([binding]: the recipient and
-     * the draft are not known). [card] otherwise, also without [asked]. Only what the user is shown
-     * changes: the call still names a ref [screen] does not hold ([lost]), so the re-check asks
-     * again whatever the card, also on the next screen once this one is approved.
+     * The card the re-check in [ctx] asks again with ([card], built on the fresh screen,
+     * [PolicyContext.screen]), as the user is shown it. A call by ref names an element of the
+     * screen it was planned on; the screen port numbers an element anew when what pairs it changed
+     * (a label outside the lists of its window, phase1 §3.3), so the ref may not be on the fresh
+     * screen, and [card] then names nothing the call acts on: no recipient, no draft. Then the
+     * element the ref named on the screen [card]'s approval was asked on
+     * ([PolicyContext.approvedOn]) is paired on the fresh screen ([Elements.paired]), and the card
+     * is the one the call would get naming that element instead, at least of the kind of [intent]
+     * (the call's on the fresh screen, raised to its tool's risk class: [raised]), with [card]'s
+     * reason; when none pairs, [card] marked unverifiable if the call sent there ([binding]: the
+     * recipient and the draft are not known). [card] otherwise, also without that screen. Only
+     * what the user is shown changes: the call still names a ref the fresh screen does not hold
+     * ([lost]), so the re-check asks again whatever the card, also on the next screen once this
+     * one is approved.
      */
     fun again(
         card: ConfirmCard,
         call: ToolCall,
         step: Step,
-        screen: ScreenSnapshot?,
-        asked: JudgedRead?,
+        intent: ActionIntent,
+        ctx: PolicyContext,
     ): ConfirmCard {
         val planned = step as? PlannedStep
         val ref = planned?.ref?.ref
+        val screen = ctx.screen
+        val asked = ctx.approvedOn
         if (planned == null || ref == null || screen == null) return card
         return if (asked == null || Elements.byRef(screen, ref) != null) {
             card
         } else {
             val paired = asked.screen?.let { Elements.byRef(it, ref) }?.let { Elements.paired(it, screen) }
             when {
-                paired != null -> rebuilt(card, call, planned.aimedAt(paired.ref), screen)
+                paired != null -> rebuilt(card, call, planned.aimedAt(paired.ref), intent, screen)
                 binding(step, asked.intent, asked.screen) != Binding.None -> card.copy(unverifiable = true)
                 else -> card
             }
@@ -115,14 +120,18 @@ internal class Cards(
         return ref != null && screen != null && Elements.byRef(screen, ref) == null
     }
 
-    /** [card] built again for [step] on [screen], as the call would be resolved there, with [card]'s reason. */
+    /**
+     * [card] built again for [step] on [screen], as the call would be resolved there at least of the
+     * kind of [floor], with [card]'s reason.
+     */
     private fun rebuilt(
         card: ConfirmCard,
         call: ToolCall,
         step: PlannedStep,
+        floor: ActionIntent,
         screen: ScreenSnapshot,
     ): ConfirmCard {
-        val resolved = intents.resolve(step, screen)
+        val resolved = raised(intents.resolve(step, screen), floor.kind)
         val intent = resolved.copy(amount = reading.price(step, resolved, screen).money)
         return forCall(call, step, intent, card.reason, screen)
     }

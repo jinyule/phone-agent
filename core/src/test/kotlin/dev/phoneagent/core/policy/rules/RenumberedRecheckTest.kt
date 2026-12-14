@@ -296,14 +296,16 @@ class RenumberedRecheckTest {
         val asked = JudgedRead(planned, intentOf(send, planned))
         val built = ConfirmCard(send.id, ConfirmReason.OUTWARD, send.reason)
         val tapped = Steps.parse(send)
-        assertSame(built, cards.again(built, send, tapped, null, asked))
+        val intent = asked.intent
+        val on = { screen: ScreenSnapshot? -> ctx(SecurityLevel.STANDARD, screen).copy(approvedOn = asked) }
+        assertSame(built, cards.again(built, send, tapped, intent, on(null)))
         val enter = call("phone_key", "key" to "enter")
         val fresh = chat("正在输入…", "e9", "s2")
-        assertSame(built, cards.again(built, enter, Steps.parse(enter), fresh, asked))
+        assertSame(built, cards.again(built, enter, Steps.parse(enter), intent, on(fresh)))
         val byPoint = call("phone_tap", "screen" to "s1", "x" to 900, "y" to 930)
-        assertSame(built, cards.again(built, byPoint, Steps.parse(byPoint), fresh, asked))
+        assertSame(built, cards.again(built, byPoint, Steps.parse(byPoint), intent, on(fresh)))
         // The ref is on the fresh screen: the card is the one built there.
-        assertSame(built, cards.again(built, send, tapped, planned, asked))
+        assertSame(built, cards.again(built, send, tapped, intent, on(planned)))
     }
 
     @Test

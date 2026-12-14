@@ -148,7 +148,7 @@ internal class RulesEngine(
                 verdict
             }
         return if (held is Verdict.Confirm) {
-            Verdict.Confirm(cards.again(held.card, call, step, ctx.screen, ctx.approvedOn))
+            Verdict.Confirm(cards.again(held.card, call, step, intent, ctx))
         } else {
             held
         }

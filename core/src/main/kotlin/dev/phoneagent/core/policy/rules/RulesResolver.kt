@@ -104,9 +104,20 @@ internal class RulesResolver(
         risk: RiskClass,
     ): ActionIntent {
         val minimum = FLOORS[risk] ?: return intent
-        val raise = intent.fieldClass !in Fields.HAND_OFF && severity(intent.kind) < severity(minimum)
-        return if (raise) intent.copy(kind = minimum, fieldClass = null) else intent
+        return raised(intent, minimum)
     }
+}
+
+/**
+ * [intent] at least of the kind [minimum] (a tool's declared risk class, [RulesResolver]): raised
+ * to it when less severe, unless typing into a field that is handed off.
+ */
+internal fun raised(
+    intent: ActionIntent,
+    minimum: IntentKind,
+): ActionIntent {
+    val raise = intent.fieldClass !in Fields.HAND_OFF && severity(intent.kind) < severity(minimum)
+    return if (raise) intent.copy(kind = minimum, fieldClass = null) else intent
 }
 
 /** Typing that submits, or Enter: what may send when the screen cannot be read. */
