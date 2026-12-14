@@ -57,7 +57,7 @@ internal class KeystoreCipher(
     ): ByteArray {
         val key =
             keystore { slot.key() }
-                ?: throw CipherUnreadable(null, permanent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                ?: throw CipherUnreadable(null, permanent = !missingKeyMayBeUnreached(Build.VERSION.SDK_INT))
         return keystore { decrypt(key, sealed, aad) }
     }
 
@@ -70,7 +70,7 @@ internal class KeystoreCipher(
     private fun created(): SecretKey =
         synchronized(creationLock(alias)) {
             slot.key() ?: run {
-                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R && sealedRecords()) {
+                if (missingKeyMayBeUnreached(Build.VERSION.SDK_INT) && sealedRecords()) {
                     throw ProviderException(KEY_NOT_REACHED)
                 }
                 slot.create()
@@ -193,6 +193,13 @@ private inline fun <T> writing(call: () -> T): T =
         // The same before API 35; any other NullPointerException is a bug and passes on.
         throw if (isServiceMissing(nullService)) ProviderException(SERVICE_NOT_RUNNING, nullService) else nullService
     }
+
+/**
+ * Whether a key the Keystore reports as missing on API [sdk] may still be there: API 30's Keystore
+ * also reports a key it failed to reach as missing; from API 31 keystore2 reports only a key that is
+ * not there. [KeystoreCipher.open] and [KeystoreCipher.seal] both decide by it.
+ */
+internal fun missingKeyMayBeUnreached(sdk: Int): Boolean = sdk <= Build.VERSION_CODES.R
 
 /** Whether [npe] is a Keystore service that is not registered, on this device's API. */
 private fun isServiceMissing(npe: NullPointerException): Boolean =

@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
@@ -369,6 +370,41 @@ class KeystoreCipherTest {
         assertEquals(Result.success(Unit), stored)
         assertEquals(2, slot.creates)
         assertEquals(newer, loadedText())
+    }
+
+    /**
+     * API 31 is the first on which a missing key is gone for good: a record whose key is missing is
+     * lost, and a seal makes a new key though records are stored. Robolectric has no API 31, so the
+     * reported API is 31 only while the record is read and stored.
+     */
+    @Test
+    @Config(sdk = [32])
+    fun onApi31AMissingKeyIsGoneForGood() {
+        store()
+        slot.delete()
+        val newer = "newer"
+        val sdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.S)
+        val outcome =
+            try {
+                listOf(
+                    runCatching { vault.load(ref) is VaultRead.Lost },
+                    runCatching { vault.store(ref, newer.toByteArray()) },
+                )
+            } finally {
+                ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+            }
+
+        assertEquals(listOf(Result.success(true), Result.success(Unit)), outcome)
+        assertEquals(2, slot.creates)
+        assertEquals(newer, loadedText())
+    }
+
+    @Test
+    fun aMissingKeyMayOnlyBeUnreachedUpToApi30() {
+        val apis = listOf(Build.VERSION_CODES.R, Build.VERSION_CODES.S, Build.VERSION_CODES.S_V2)
+
+        assertEquals(listOf(true, false, false), apis.map(::missingKeyMayBeUnreached))
     }
 
     @Test
