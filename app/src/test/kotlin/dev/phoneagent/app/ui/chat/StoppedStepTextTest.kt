@@ -10,6 +10,12 @@ import dev.phoneagent.app.task.call
 import dev.phoneagent.app.task.records
 import dev.phoneagent.core.agent.LoopTexts
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.ports.HandoffResult
+import dev.phoneagent.core.session.HandoffEnded
+import dev.phoneagent.core.session.HandoffStarted
+import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -25,7 +31,8 @@ import org.robolectric.annotation.Config
 /**
  * What the chat says of a call the task was stopped on, folded from its log: whether the log has
  * its `tool/started` tells a call that never ran from one that may have taken effect, as the
- * model is told.
+ * model is told; whether a hand-off started for it was still open tells whether its app stayed
+ * with the user.
  */
 @RunWith(AndroidJUnit4::class)
 class StoppedStepTextTest {
@@ -34,6 +41,8 @@ class StoppedStepTextTest {
     private val tap = call("call-1", "phone_tap", "ref" to "e3")
     private val laterTap = call("call-2", "phone_tap", "ref" to "e4")
     private val observe = call("call-1", "phone_observe")
+    private val handToUser = call("call-1", "hand_to_user", "kind" to "login")
+    private val handOff = PromptId("prompt-1")
     private val stoppedBefore = ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedBeforeRun)
     private val stoppedWhile =
         ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedWhileRunning + texts.mayHaveTakenEffect)
@@ -114,5 +123,78 @@ class StoppedStepTextTest {
                 ToolResultRecorded(tap.id, tap.name, stoppedBefore),
             )
         assertEquals(listOf("Did not run", "Result uncertain, it may have taken effect"), shown)
+    }
+
+    /**
+     * The words on the step of [call] and where they say its app is, stopped after a hand-off started
+     * for it: still open (the stop withdraws its prompt, no `handoff/end`), or ended with [ended].
+     * hand_to_user runs to hand off; a call the policy handed off never started.
+     */
+    private fun stoppedAfterHandOff(
+        call: ToolCall,
+        ended: HandoffResult?,
+    ): String {
+        val ran = call.name == handToUser.name
+        val events =
+            listOfNotNull(
+                ToolCallRecorded(call),
+                ToolStarted(call.id, 1).takeIf { ran },
+                HandoffStarted(handOff, HandoffKind.LOGIN, "log in", call.id),
+                ended?.let { HandoffEnded(handOff, it) } ?: PromptWithdrawn(handOff),
+                ToolResultRecorded(call.id, call.name, if (ran) stoppedWhile else stoppedBefore),
+            )
+        val step =
+            ChatState
+                .of(records(*events.toTypedArray()), Phase.Idle, PRODUCT_CARDS)
+                .entries
+                .filterIsInstance<ChatEntry.Step>()
+                .single()
+        val place = step.place?.let { context.getString(placeText(it)) }
+        return "${context.getString(stepStateText(step))} | $place"
+    }
+
+    @Test
+    fun aCallStoppedWhileThePolicyHadHandedItOffDidNotRunAndLeftTheAppWithTheUser() {
+        assertEquals(
+            "Did not run | Stopped during the hand-over: the app stays with you.",
+            stoppedAfterHandOff(tap, ended = null),
+        )
+    }
+
+    @Test
+    fun aCallStoppedAfterThePolicysHandOffEndedWithTheAppTakenBackDidNotRun() {
+        assertEquals("Did not run | null", stoppedAfterHandOff(tap, HandoffResult.DONE))
+    }
+
+    @Test
+    fun aCallStoppedAfterThePolicysHandOffEndedWithoutTheAppTakenBackSaysItIsWithTheUser() {
+        assertEquals(
+            "Did not run | The app is on your screen now.",
+            stoppedAfterHandOff(tap, HandoffResult.NOT_TAKEN_BACK),
+        )
+    }
+
+    @Test
+    fun aHandToUserStoppedDuringItsHandOffLeftTheAppWithTheUser() {
+        assertEquals(
+            "Result uncertain, it may have taken effect | Stopped during the hand-over: the app stays with you.",
+            stoppedAfterHandOff(handToUser, ended = null),
+        )
+    }
+
+    @Test
+    fun aHandToUserStoppedAfterItsHandOffEndedWithTheAppTakenBackSaysNothingOfThePlace() {
+        assertEquals(
+            "Result uncertain, it may have taken effect | null",
+            stoppedAfterHandOff(handToUser, HandoffResult.DONE),
+        )
+    }
+
+    @Test
+    fun aHandToUserStoppedAfterItsHandOffEndedWithoutTheAppTakenBackSaysItIsWithTheUser() {
+        assertEquals(
+            "Result uncertain, it may have taken effect | The app is on your screen now.",
+            stoppedAfterHandOff(handToUser, HandoffResult.NOT_TAKEN_BACK),
+        )
     }
 }

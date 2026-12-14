@@ -166,11 +166,11 @@ private fun ChatState.closed(event: SessionEvent): ChatState =
 private fun ChatState.without(id: PromptId): ChatState = copy(prompts = prompts - id)
 
 /**
- * [this] after a hand-off ended: closed, and its call's app with the user when it could not be
- * taken back ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display, `handoff/end`).
+ * [this] after a hand-off ended: closed and no longer open, and its call's app with the user when it
+ * could not be taken back ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display, `handoff/end`).
  */
 private fun ChatState.handoffEnded(event: HandoffEnded): ChatState {
-    val left = without(event.promptId)
+    val left = without(event.promptId).copy(endedHandoffs = endedHandoffs + event.promptId)
     val callId = handoffCalls[event.promptId] ?: return left
     val notTakenBack = event.result == HandoffResult.NOT_TAKEN_BACK
     return if (notTakenBack) left.updated(callId) { it.copy(place = AppPlace.WITH_USER) } else left

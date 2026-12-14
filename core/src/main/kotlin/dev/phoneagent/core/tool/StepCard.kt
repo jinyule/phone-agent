@@ -69,7 +69,8 @@ public enum class StepState {
     /**
      * Stopped before it ran: CANCELLED of a call that can change the phone (see [UNKNOWN]) whose log
      * has no `tool/started`, so it never reached `Tool.execute` (it waited for the policy or for the
-     * user's approval, say) and changed nothing. A call that cannot change the phone shows [FAILED]
+     * user's approval, say): the call itself did nothing, though a hand-off the policy started for it
+     * may have left the app with the user. A call that cannot change the phone shows [FAILED]
      * whether it started or not.
      */
     NOT_RUN,

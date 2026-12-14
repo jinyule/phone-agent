@@ -67,6 +67,8 @@ internal fun interface StepCards {
  * @property openTurn whether the log has a `turn/start` not yet followed by its `turn/end`.
  * @property cards the cards of the task's tools.
  * @property handoffCalls the tool call each hand-off started for a call was asked by.
+ * @property endedHandoffs every hand-off with its `handoff/end`; one without it is still open, or was
+ *   withdrawn (a stop leaves its app with the user).
  * @property failedAttempt the kind of the open turn's last failed model request when no retry or
  *   reply followed it yet: what a `turn/end` FAILED next says the turn ended on.
  * @property retrying whether the open turn's last failed model request is being retried: a
@@ -84,6 +86,7 @@ internal data class ChatState(
     val openTurn: Boolean = false,
     val cards: StepCards = StepCards.NONE,
     val handoffCalls: Map<PromptId, ToolCallId> = emptyMap(),
+    val endedHandoffs: Set<PromptId> = emptySet(),
     val failedAttempt: ModelErrorKind? = null,
     val retrying: Boolean = false,
     val turnFailure: TurnFailure? = null,

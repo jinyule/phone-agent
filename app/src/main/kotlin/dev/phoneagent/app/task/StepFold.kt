@@ -56,22 +56,30 @@ private fun ChatState.finished(
     )
 
 /**
- * Where the app of a hand_to_user call is after [result], once its handoff started: an ERROR or
- * TIMEOUT that says the screen is unknown after a lost screen leaves it unknown, a stop leaves it
- * with the user; a handoff that ended without the app taken back already said so (`handoff/end`
- * NOT_TAKEN_BACK). Every other result says nothing: the app is on the agent's screen, or was never
- * moved.
+ * Where the app of [step]'s call is after [result], once a hand-off started for the call (by
+ * hand_to_user, or by the policy for a call it handed off): a stop (CANCELLED) while that hand-off
+ * is open, with no `handoff/end`, leaves the app with the user, whether or not the call itself ran;
+ * a stop after it ended changes nothing (one that ended without the app taken back already said
+ * so, `handoff/end` NOT_TAKEN_BACK). An ERROR or TIMEOUT of hand_to_user that says the screen is
+ * unknown after a lost screen leaves it unknown. Every other result says nothing: the app is on
+ * the agent's screen, or was never moved.
  */
 private fun ChatState.placeOf(
     step: ChatEntry.Step,
     result: ToolResult,
 ): AppPlace? {
-    if (step.tool != HAND_TO_USER || step.callId !in handoffCalls.values) return step.place
-    val text = textOf(result.content)
-    val failed = result.status == ToolStatus.ERROR || result.status == ToolStatus.TIMEOUT
+    val handoffs = handoffCalls.filterValues { it == step.callId }.keys
     return when {
-        result.status == ToolStatus.CANCELLED -> AppPlace.LEFT_WITH_USER
-        failed && SCREEN_LOST in text && SCREEN_UNKNOWN in text -> AppPlace.MAYBE_WITH_USER
+        handoffs.isEmpty() -> step.place
+        result.status == ToolStatus.CANCELLED && handoffs.any { it !in endedHandoffs } -> AppPlace.LEFT_WITH_USER
+        step.tool == HAND_TO_USER && screenLost(result) -> AppPlace.MAYBE_WITH_USER
         else -> step.place
     }
+}
+
+/** Whether [result] is an ERROR or TIMEOUT that says the screen is unknown after a lost screen. */
+private fun screenLost(result: ToolResult): Boolean {
+    val text = textOf(result.content)
+    val failed = result.status == ToolStatus.ERROR || result.status == ToolStatus.TIMEOUT
+    return failed && SCREEN_LOST in text && SCREEN_UNKNOWN in text
 }
