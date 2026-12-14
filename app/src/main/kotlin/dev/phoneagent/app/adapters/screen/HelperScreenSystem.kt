@@ -94,7 +94,14 @@ internal class HelperScreenSystem(
 
 private const val START_FAILED = "opening it failed on this device"
 
-/** The status line of each refusal the helper answers a start with; any other code is [START_FAILED]. */
+/** What the model can do instead when the helper may not open a page for PhoneAgent. */
+private const val FROM_THE_APP = "open the app with phone_launch app=… and go to the page from there"
+
+/**
+ * The status line of each refusal the helper answers a start with; any other code is [START_FAILED].
+ * A page PhoneAgent could not open itself is told by its category only: which page, permission or
+ * app op it was is another app's business and goes to logcat on the helper's side.
+ */
 private val REFUSALS =
     mapOf(
         HelperStart.IN_USE_ON_MAIN to
@@ -106,8 +113,17 @@ private val REFUSALS =
             "ask the user (ask_user) to swipe the app away in their recent apps, which closes it there, " +
             "then try phone_launch again; if they cannot, end_not_done(cause=blocked) with a summary of why",
         HelperStart.LOCKED to "the phone is locked; nothing is opened while the user is away",
+        HelperStart.NOT_EXPORTED to
+            "that page is internal to its app, which does not let other apps open it; $FROM_THE_APP",
+        HelperStart.PERMISSION_NOT_HELD to
+            "its app lets only apps holding a certain permission open that page, and PhoneAgent does not hold it; " +
+            FROM_THE_APP,
+        HelperStart.APP_OP_DENIED to
+            "a permission PhoneAgent needs to open it is not allowed for PhoneAgent on this phone; $FROM_THE_APP",
+        HelperStart.ACTION_PERMISSION_NOT_HELD to
+            "it needs a permission that PhoneAgent asks for and the user has not granted; $FROM_THE_APP",
         HelperStart.REFUSED to
-            "the helper refused to open it (an internal page of the app, a permission the app lacks, " +
-            "or data that cannot be passed)",
+            "the helper refused to open it (data that cannot be passed, several pages of the app that could " +
+            "open it, or an app name it does not take)",
         HelperStart.ERROR to START_FAILED,
     )

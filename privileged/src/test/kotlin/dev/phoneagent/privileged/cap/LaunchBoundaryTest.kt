@@ -107,14 +107,17 @@ class LaunchBoundaryTest(
         return helper.core.startActivity(display, intent, userId, path.cold)
     }
 
-    /** [intent] is refused for [reason]: nothing starts and nothing is force-stopped. */
+    /**
+     * [intent] is refused for [reason], with the answer the app reads for it ([ANSWERS]): nothing
+     * starts and nothing is force-stopped.
+     */
     private fun assertRefused(
         what: String,
         intent: Intent,
         reason: LaunchRefusal,
         userId: Int = 0,
     ) {
-        assertEquals(what, reason.result, start(intent, userId))
+        assertEquals("$what: the answer", ANSWERS.getValue(reason), start(intent, userId))
         assertEquals(
             "$what: nothing reached the activity manager",
             emptyList<Pair<Intent, Int>>(),
@@ -495,3 +498,20 @@ class LaunchBoundaryTest(
             )
     }
 }
+
+/**
+ * The answer the app reads for each reason. An activity the app could not start itself has its own
+ * for each reason, so the model can be told which; the other refusals share [StartResult.REFUSED].
+ */
+private val ANSWERS: Map<LaunchRefusal, Int> =
+    mapOf(
+        LaunchRefusal.BAD_REQUEST to StartResult.REFUSED,
+        LaunchRefusal.NESTED_INTENT to StartResult.REFUSED,
+        LaunchRefusal.NOT_FOUND to StartResult.NOT_FOUND,
+        LaunchRefusal.SEVERAL_HANDLERS to StartResult.REFUSED,
+        LaunchRefusal.BAD_PACKAGE_NAME to StartResult.REFUSED,
+        LaunchRefusal.NOT_EXPORTED to StartResult.NOT_EXPORTED,
+        LaunchRefusal.PERMISSION_NOT_HELD to StartResult.PERMISSION_NOT_HELD,
+        LaunchRefusal.APP_OP_DENIED to StartResult.APP_OP_DENIED,
+        LaunchRefusal.ACTION_PERMISSION_NOT_HELD to StartResult.ACTION_PERMISSION_NOT_HELD,
+    )

@@ -31,16 +31,16 @@ internal enum class LaunchRefusal(
     BAD_PACKAGE_NAME(StartResult.REFUSED),
 
     /** Another app's activity that is not exported. */
-    NOT_EXPORTED(StartResult.REFUSED),
+    NOT_EXPORTED(StartResult.NOT_EXPORTED),
 
     /** The activity requires a permission the app's uid does not hold. */
-    PERMISSION_NOT_HELD(StartResult.REFUSED),
+    PERMISSION_NOT_HELD(StartResult.PERMISSION_NOT_HELD),
 
     /** The app op of a permission the start needs is not allowed for the app, or cannot be read. */
-    APP_OP_DENIED(StartResult.REFUSED),
+    APP_OP_DENIED(StartResult.APP_OP_DENIED),
 
     /** The action needs a runtime permission the app requests but does not hold. */
-    ACTION_PERMISSION_NOT_HELD(StartResult.REFUSED),
+    ACTION_PERMISSION_NOT_HELD(StartResult.ACTION_PERMISSION_NOT_HELD),
 }
 
 /**

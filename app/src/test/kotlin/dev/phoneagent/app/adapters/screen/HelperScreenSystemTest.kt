@@ -118,8 +118,26 @@ class HelperScreenSystemTest {
                     StartResult.Refused("the phone is locked; nothing is opened while the user is away"),
                 HelperStart.REFUSED to
                     StartResult.Refused(
-                        "the helper refused to open it (an internal page of the app, a permission the app lacks, " +
-                            "or data that cannot be passed)",
+                        "the helper refused to open it (data that cannot be passed, several pages of the app " +
+                            "that could open it, or an app name it does not take)",
+                    ),
+                HelperStart.NOT_EXPORTED to
+                    StartResult.Refused(
+                        "that page is internal to its app, which does not let other apps open it; $FROM_THE_APP",
+                    ),
+                HelperStart.PERMISSION_NOT_HELD to
+                    StartResult.Refused(
+                        "its app lets only apps holding a certain permission open that page, " +
+                            "and PhoneAgent does not hold it; $FROM_THE_APP",
+                    ),
+                HelperStart.APP_OP_DENIED to
+                    StartResult.Refused(
+                        "a permission PhoneAgent needs to open it is not allowed for PhoneAgent on this phone; " +
+                            FROM_THE_APP,
+                    ),
+                HelperStart.ACTION_PERMISSION_NOT_HELD to
+                    StartResult.Refused(
+                        "it needs a permission that PhoneAgent asks for and the user has not granted; $FROM_THE_APP",
                     ),
                 HelperStart.ERROR to StartResult.Refused("opening it failed on this device"),
                 99 to StartResult.Refused("opening it failed on this device"),
@@ -148,3 +166,6 @@ class HelperScreenSystemTest {
         assertEquals(emptyList<String>(), started)
     }
 }
+
+/** What each refusal of a page PhoneAgent could not open itself tells the model to do instead. */
+private const val FROM_THE_APP = "open the app with phone_launch app=… and go to the page from there"
