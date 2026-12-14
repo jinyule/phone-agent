@@ -28,9 +28,9 @@ import javax.crypto.spec.GCMParameterSpec
  * while [sealedRecords] says records sealed under [alias] may be stored: making one would replace a
  * key that may still be there and lose those records for good. It throws [SealingKeyMissing], a
  * [ProviderException], instead: a later seal tries again, and if the key is gone for good, only
- * deleting those records lets a seal make a new one. [seal] and [delete]
- * throw a [ProviderException] for a service that is not running, as for any other
- * Keystore-internal failure.
+ * deleting those records lets a seal make a new one (for the API keys, `ModelServices.clearKeys`).
+ * [seal] and [delete] throw a [ProviderException] for a service that is not running, as for any
+ * other Keystore-internal failure.
  *
  * Callers seal a secret and write the record that holds it as one step: no other seal or deletion
  * under [alias] in between. [sealedRecords] cannot see a record sealed and not yet written, so on API

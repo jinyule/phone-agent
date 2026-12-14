@@ -25,7 +25,10 @@ import java.security.MessageDigest
  * settings live in `filesDir`: the manifest turns backup and device transfer off, but if settings
  * ever arrive without their keys (a restore, a cleared Keystore), every key reads as
  * [CredentialStatus.UNREADABLE] or [CredentialStatus.MISSING] and the UI asks for it again. A key
- * never becomes an empty secret.
+ * never becomes an empty secret. On API 30, while keys are stored and the Keystore key that sealed
+ * them reads as missing, a key entered again is not stored ([SealingKeyMissing]): that Keystore key
+ * may only have failed to be reached. If it is gone for good, clearing the saved keys
+ * (`ModelServices.clearKeys`) lets the next one be stored.
  *
  * File format: one version byte (1), the 12-byte IV, then the ciphertext with its 16-byte tag.
  * The AAD is `phoneagent-credential-v1:` plus the ref, so a file copied under another ref does not
