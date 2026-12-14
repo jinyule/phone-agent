@@ -1,5 +1,6 @@
 package dev.phoneagent.app.ui.settings
 
+import androidx.activity.ComponentDialog
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Clearing the saved API keys from the settings screen: offered after a key failed to be stored
@@ -99,6 +101,20 @@ class ClearKeysOfferTest {
         asked += listOf(count(text(R.string.settings_clear_keys_confirm)), screen.clears)
 
         assertEquals(listOf(1, 0, 0, 0, 0, 1), asked)
+    }
+
+    @Test
+    fun backingOutOfTheConfirmationClearsNothing() {
+        val screen =
+            FakeSettingsScreen(compose, ProviderForm.start(null), run = notSaved(SaveFailure.SEALING_KEY_MISSING))
+
+        click(text(R.string.settings_clear_keys))
+        val asked = count(text(R.string.settings_clear_keys_confirm))
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog() as? ComponentDialog) { "the confirmation" }
+        compose.runOnIdle { dialog.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+
+        assertEquals(listOf(1, 0, 0), listOf(asked, count(text(R.string.settings_clear_keys_confirm)), screen.clears))
     }
 
     @Test

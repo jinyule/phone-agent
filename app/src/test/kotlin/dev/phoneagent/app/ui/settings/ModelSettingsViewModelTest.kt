@@ -42,6 +42,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 /** The screen's "test and save" always ends in a state the screen shows, and keeps what it saved. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -201,6 +202,29 @@ class ModelSettingsViewModelTest {
                 loaded.settings,
                 model.run.value.javaClass.simpleName,
             ),
+        )
+    }
+
+    @Test
+    fun aClearThatCouldNotDeleteTheKeysSaysKeysAreLeft() {
+        val (saved, model) = run(form)
+        check((saved as? RunState.Done)?.outcome is SetupOutcome.Saved) { "saved first: $saved" }
+        val keys = File(temp.root, "no_backup/credentials").toPath()
+        val before = Files.getPosixFilePermissions(keys)
+        // Listed, but neither written nor searched: no key in it can be deleted.
+        Files.setPosixFilePermissions(keys, setOf(PosixFilePermission.OWNER_READ))
+        val left =
+            try {
+                model.clearKeys()
+                model.run.value
+            } finally {
+                Files.setPosixFilePermissions(keys, before)
+            }
+        model.clearKeys()
+
+        assertEquals(
+            listOf(RunState.KeysCleared(setOf(ResetLeftover.KEYS)), RunState.KeysCleared(emptySet())),
+            listOf(left, model.run.value),
         )
     }
 
