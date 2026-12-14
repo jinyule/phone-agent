@@ -9,6 +9,7 @@ import dev.phoneagent.app.model.credential.SoftwareSlot
 import dev.phoneagent.app.model.credential.storedKeysIn
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -144,6 +145,40 @@ class ModelServicesClearKeysTest {
         assertEquals(
             listOf(setOf(ResetLeftover.KEYS), 1, emptySet<ResetLeftover>(), 0),
             listOf(stuck.left, leftThen, again.left, keyFiles().size),
+        )
+    }
+
+    /**
+     * The holds go with the keys: a key an open task held, which a clear could not delete and the
+     * settings no longer name, goes with the next load.
+     */
+    @Test
+    fun aKeyAnOpenTaskHeldThatAClearLeftGoesWithTheNextLoad() {
+        val services = withSavedKey(ModelServices(files, noBackup, SoftwareCipher()))
+        val held = checkNotNull(runBlocking { services.takeTaskSettings() }?.key)
+        val next = SecretRef("api-key/deepseek/next")
+        val nextProvider =
+            SettingsFixtures.provider(SettingsFixtures.profile.copy(credential = Credential.ApiKey(next)))
+        settingsFile.writeText(ModelSettingsFile.encode(SettingsFixtures.settings(listOf(nextProvider))))
+        services.credentials.put(next, NEW_KEY)
+        runBlocking { services.reload() }
+        val path = keyDir.toPath()
+        val before = Files.getPosixFilePermissions(path)
+        Files.setPosixFilePermissions(path, setOf(PosixFilePermission.OWNER_READ))
+        val stuck =
+            try {
+                runBlocking { services.clearKeys() }
+            } finally {
+                Files.setPosixFilePermissions(path, before)
+            }
+
+        runBlocking { services.reload() }
+        val heldKey = services.credentials.status(SettingsFixtures.REF)
+        runBlocking { held.release() }
+
+        assertEquals(
+            listOf(setOf(ResetLeftover.KEYS), CredentialStatus.MISSING, CredentialStatus.PRESENT),
+            listOf(stuck.left, heldKey, services.credentials.status(next)),
         )
     }
 
