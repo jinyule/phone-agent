@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
@@ -32,6 +33,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The settings page asks for the main model's context window while the one saved for it is the
@@ -48,9 +50,11 @@ class WindowReminderTest {
 
     private val provider = FakeProvider()
 
+    private val files by lazy { temp.newFolder("files") }
+
     private val services by lazy {
         ModelServices(
-            temp.newFolder("files"),
+            files,
             temp.newFolder("no_backup"),
             SoftwareCipher(),
             io = UnconfinedTestDispatcher(),
@@ -177,6 +181,24 @@ class WindowReminderTest {
             listOf(form.providerId.value, form.mainModel, form.contextTokens),
         )
         assertEquals(listOf(1, 0), listOf(sameProvider, model.shows(ASKS)))
+    }
+
+    /**
+     * A settings file written before windows had a source keeps its window: the form starts with it,
+     * and the page does not ask for one even once the field is cleared.
+     */
+    @Test
+    fun aWindowSavedBeforeWindowsHadASourceIsKeptAndNeverAskedFor() {
+        val old = checkNotNull(javaClass.getResource("/model-settings/written-before-anthropic.json")).readText()
+        File(files, ModelSettingsFile.NAME).writeText(old)
+        val model = newModel()
+        val form = model.form.value
+        val opened = model.shows(ASKS)
+        model.edited { copy(contextTokens = null) }
+        assertEquals(
+            listOf("deepseek-chat", 64_000, 0, 0),
+            listOf(form.mainModel, form.contextTokens, opened, model.shows(ASKS)),
+        )
     }
 
     @Test
