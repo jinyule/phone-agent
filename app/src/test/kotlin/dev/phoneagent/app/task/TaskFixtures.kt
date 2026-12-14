@@ -114,6 +114,9 @@ internal class FakeRuntime(
     val followups = mutableListOf<String>()
     val stops = mutableListOf<StopCause>()
     val answers = mutableListOf<Pair<PromptId, UserReply>>()
+
+    /** The thread of each answer, in [answers]' order. */
+    val answerThreads = mutableListOf<Thread>()
     var answerTaken: Boolean = true
 
     override fun followup(input: UserInput) {
@@ -135,6 +138,7 @@ internal class FakeRuntime(
         reply: UserReply,
     ): Boolean {
         answers += promptId to reply
+        answerThreads += Thread.currentThread()
         return answerTaken
     }
 }

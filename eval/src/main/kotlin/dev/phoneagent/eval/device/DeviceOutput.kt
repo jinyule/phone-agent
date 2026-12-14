@@ -62,7 +62,7 @@ internal fun fileNames(output: AdbOutput): Set<String> =
     when {
         output.exitCode == 0 -> withoutNewline(output.text).lines().filter { it.isNotEmpty() }.toSet()
         NO_SUCH_FILE in output.stderr -> emptySet()
-        else -> unreadable("ls $EVAL_FILES_DIR exited ${output.exitCode}: ${output.stderr.trim()}")
+        else -> unreadable("ls $EVAL_FILES_DIR exited ${output.exitCode}: ${output.error}")
     }
 
 /**
@@ -79,6 +79,31 @@ internal fun alarmTimes(output: String): List<AlarmTime> =
 /** The package of the window that `dumpsys window` says has the focus (`mCurrentFocus`), or `null`. */
 internal fun focusedPackage(output: String): String? = CURRENT_FOCUS.find(output)?.let { it.groupValues[1] }
 
+/**
+ * How [ContentCallAnswer] went, from what `content call` printed: one line
+ * `Result: Bundle[{outcome=<outcome>}]`. Anything else is an [AdbException].
+ */
+internal fun answerOutcome(output: String): AnswerOutcome {
+    val line = withoutNewline(output)
+    val wire = ANSWER_RESULT.matchEntire(line)?.groupValues?.get(1)
+    return AnswerOutcome.entries.firstOrNull { it.wire == wire }
+        ?: unreadable("content call of answer printed no outcome the harness knows")
+}
+
+/** How the debug task provider took an answer. */
+internal enum class AnswerOutcome(
+    val wire: String,
+) {
+    /** The app's task took the reply. */
+    ANSWERED("answered"),
+
+    /** The prompt takes no reply now, or the app has no task. */
+    CLOSED("closed"),
+
+    /** The provider could not read the request; nothing was answered. */
+    BROKEN("broken"),
+}
+
 private fun withoutNewline(output: String): String = output.removeSuffix("\n").removeSuffix("\r")
 
 private fun unreadable(problem: String): Nothing = throw AdbException(problem)
@@ -87,5 +112,21 @@ private const val NO_RESULT = "No result found."
 private const val NULL_VALUE = "NULL"
 private const val NO_SUCH_FILE = "No such file or directory"
 private val ROW_START = Regex("Row: [0-9]+ ")
+private val ANSWER_RESULT = Regex("Result: Bundle\\[\\{outcome=([a-z]+)\\}\\]")
 private val TRIGGER_TIME = Regex("(?m)^\\s*triggerTime=[0-9]{4}-[0-9]{2}-[0-9]{2} ([0-9]{2}):([0-9]{2}):")
 private val CURRENT_FOCUS = Regex("mCurrentFocus=Window\\{\\S+ u[0-9]+ ([^\\s/}]+)")
+
+/**
+ * The ports [ReverseList] or [ForwardList] prints as mapped: each line is `<device> <from> <to>`,
+ * and `<from>` (the device's port of a reverse, the computer's of a forward) is the one a batch
+ * maps; only `tcp:<port>` counts.
+ */
+internal fun mappedPorts(output: String): Set<Int> =
+    output
+        .lineSequence()
+        .mapNotNull { line ->
+            val from = line.split(' ', '\t').filter { it.isNotEmpty() }.getOrNull(1)
+            from?.takeIf { it.startsWith(TCP) }?.removePrefix(TCP)?.toIntOrNull()
+        }.toSet()
+
+private const val TCP = "tcp:"

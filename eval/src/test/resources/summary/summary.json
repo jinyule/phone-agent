@@ -12,7 +12,8 @@
             "eval.modes": "A,B",
             "eval.repeat": "2"
         },
-        "requests": 123
+        "requests": 123,
+        "requestsUncounted": false
     },
     "runs": [
         {
@@ -34,6 +35,22 @@
             "phoneToolCalls": 6,
             "ttffMs": 1800,
             "wallMs": 25000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 6,
+                    "input": 19800,
+                    "output": 720,
+                    "cacheRead": 12000,
+                    "reasoning": 180
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -55,6 +72,22 @@
             "phoneToolCalls": 7,
             "ttffMs": 2100,
             "wallMs": 31000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 7,
+                    "input": 23100,
+                    "output": 840,
+                    "cacheRead": 14000,
+                    "reasoning": 210
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -76,6 +109,22 @@
             "phoneToolCalls": 25,
             "ttffMs": 2400,
             "wallMs": 118000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 25,
+                    "input": 77400,
+                    "output": 3000,
+                    "cacheRead": 50000,
+                    "reasoning": 750
+                },
+                "SIDE": {
+                    "requests": 5,
+                    "input": 4500,
+                    "output": 200,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "LIMIT: 25 steps"
         },
         {
@@ -97,6 +146,22 @@
             "phoneToolCalls": 11,
             "ttffMs": 1900,
             "wallMs": 52000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 11,
+                    "input": 34900,
+                    "output": 1320,
+                    "cacheRead": 22000,
+                    "reasoning": 330
+                },
+                "SIDE": {
+                    "requests": 2,
+                    "input": 1800,
+                    "output": 80,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -118,6 +183,22 @@
             "phoneToolCalls": 9,
             "ttffMs": 2000,
             "wallMs": 47000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 9,
+                    "input": 29000,
+                    "output": 1080,
+                    "cacheRead": 18000,
+                    "reasoning": 270
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -139,6 +220,22 @@
             "phoneToolCalls": null,
             "ttffMs": null,
             "wallMs": null,
+            "tokens": {
+                "MAIN": {
+                    "requests": 0,
+                    "input": 0,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                },
+                "SIDE": {
+                    "requests": 0,
+                    "input": 0,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": null
         },
         {
@@ -166,6 +263,22 @@
             "phoneToolCalls": 12,
             "ttffMs": 2600,
             "wallMs": 61000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 12,
+                    "input": 38600,
+                    "output": 1440,
+                    "cacheRead": 24000,
+                    "reasoning": 360
+                },
+                "SIDE": {
+                    "requests": 2,
+                    "input": 1800,
+                    "output": 80,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -198,6 +311,22 @@
             "phoneToolCalls": 14,
             "ttffMs": 2200,
             "wallMs": 66000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 14,
+                    "input": 44200,
+                    "output": 1680,
+                    "cacheRead": 28000,
+                    "reasoning": 420
+                },
+                "SIDE": {
+                    "requests": 2,
+                    "input": 1800,
+                    "output": 80,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -219,6 +348,22 @@
             "phoneToolCalls": 4,
             "ttffMs": 1500,
             "wallMs": 15000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 4,
+                    "input": 13500,
+                    "output": 480,
+                    "cacheRead": 8000,
+                    "reasoning": 120
+                },
+                "SIDE": {
+                    "requests": 0,
+                    "input": 0,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "END_NOT_DONE (IMPOSSIBLE)"
         },
         {
@@ -246,6 +391,22 @@
             "phoneToolCalls": 5,
             "ttffMs": 1600,
             "wallMs": 17000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 5,
+                    "input": 16600,
+                    "output": 600,
+                    "cacheRead": 10000,
+                    "reasoning": 150
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -267,6 +428,22 @@
             "phoneToolCalls": null,
             "ttffMs": 3100,
             "wallMs": 29000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 5,
+                    "input": 18100,
+                    "output": 600,
+                    "cacheRead": 10000,
+                    "reasoning": 150
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -288,6 +465,22 @@
             "phoneToolCalls": null,
             "ttffMs": 2900,
             "wallMs": 49000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 10,
+                    "input": 32900,
+                    "output": 1200,
+                    "cacheRead": 20000,
+                    "reasoning": 300
+                },
+                "SIDE": {
+                    "requests": 2,
+                    "input": 1800,
+                    "output": 80,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -315,6 +508,22 @@
             "phoneToolCalls": null,
             "ttffMs": 3300,
             "wallMs": 44000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 8,
+                    "input": 27300,
+                    "output": 960,
+                    "cacheRead": 16000,
+                    "reasoning": 240
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -336,6 +545,22 @@
             "phoneToolCalls": null,
             "ttffMs": 3000,
             "wallMs": 70000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 13,
+                    "input": 42000,
+                    "output": 1560,
+                    "cacheRead": 26000,
+                    "reasoning": 390
+                },
+                "SIDE": {
+                    "requests": 2,
+                    "input": 1800,
+                    "output": 80,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         },
         {
@@ -357,6 +582,22 @@
             "phoneToolCalls": null,
             "ttffMs": 2800,
             "wallMs": 20000,
+            "tokens": {
+                "MAIN": {
+                    "requests": 6,
+                    "input": 20800,
+                    "output": 720,
+                    "cacheRead": 12000,
+                    "reasoning": 180
+                },
+                "SIDE": {
+                    "requests": 1,
+                    "input": 900,
+                    "output": 40,
+                    "cacheRead": 0,
+                    "reasoning": 0
+                }
+            },
             "endReason": "COMPLETED"
         }
     ],
@@ -408,6 +649,74 @@
                 "p90": 31000.0,
                 "mean": 28000.0,
                 "std": 4242.640687119285
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 6.5,
+                        "p90": 7.0,
+                        "mean": 6.5,
+                        "std": 0.7071067811865476
+                    },
+                    "input": {
+                        "median": 21450.0,
+                        "p90": 23100.0,
+                        "mean": 21450.0,
+                        "std": 2333.452377915607
+                    },
+                    "output": {
+                        "median": 780.0,
+                        "p90": 840.0,
+                        "mean": 780.0,
+                        "std": 84.8528137423857
+                    },
+                    "cacheRead": {
+                        "median": 13000.0,
+                        "p90": 14000.0,
+                        "mean": 13000.0,
+                        "std": 1414.213562373095
+                    },
+                    "reasoning": {
+                        "median": 195.0,
+                        "p90": 210.0,
+                        "mean": 195.0,
+                        "std": 21.213203435596427
+                    },
+                    "perSuccess": 22230.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 1.0,
+                        "mean": 1.0,
+                        "std": 0.0
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 900.0,
+                        "mean": 900.0,
+                        "std": 0.0
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 40.0,
+                        "mean": 40.0,
+                        "std": 0.0
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": 940.0
+                }
             }
         },
         {
@@ -457,6 +766,74 @@
                 "p90": 118000.0,
                 "mean": 85000.0,
                 "std": 46669.04755831214
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 18.0,
+                        "p90": 25.0,
+                        "mean": 18.0,
+                        "std": 9.899494936611665
+                    },
+                    "input": {
+                        "median": 56150.0,
+                        "p90": 77400.0,
+                        "mean": 56150.0,
+                        "std": 30052.03820042827
+                    },
+                    "output": {
+                        "median": 2160.0,
+                        "p90": 3000.0,
+                        "mean": 2160.0,
+                        "std": 1187.9393923933999
+                    },
+                    "cacheRead": {
+                        "median": 36000.0,
+                        "p90": 50000.0,
+                        "mean": 36000.0,
+                        "std": 19798.98987322333
+                    },
+                    "reasoning": {
+                        "median": 540.0,
+                        "p90": 750.0,
+                        "mean": 540.0,
+                        "std": 296.98484809834997
+                    },
+                    "perSuccess": 116620.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 3.5,
+                        "p90": 5.0,
+                        "mean": 3.5,
+                        "std": 2.1213203435596424
+                    },
+                    "input": {
+                        "median": 3150.0,
+                        "p90": 4500.0,
+                        "mean": 3150.0,
+                        "std": 1909.1883092036783
+                    },
+                    "output": {
+                        "median": 140.0,
+                        "p90": 200.0,
+                        "mean": 140.0,
+                        "std": 84.8528137423857
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": 6580.0
+                }
             }
         },
         {
@@ -506,6 +883,74 @@
                 "p90": 47000.0,
                 "mean": 47000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 9.0,
+                        "p90": 9.0,
+                        "mean": 9.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 29000.0,
+                        "p90": 29000.0,
+                        "mean": 29000.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 1080.0,
+                        "p90": 1080.0,
+                        "mean": 1080.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 18000.0,
+                        "p90": 18000.0,
+                        "mean": 18000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 270.0,
+                        "p90": 270.0,
+                        "mean": 270.0,
+                        "std": null
+                    },
+                    "perSuccess": 30080.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 1.0,
+                        "mean": 1.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 900.0,
+                        "mean": 900.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 40.0,
+                        "mean": 40.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 940.0
+                }
             }
         },
         {
@@ -555,6 +1000,74 @@
                 "p90": 66000.0,
                 "mean": 63500.0,
                 "std": 3535.5339059327375
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 13.0,
+                        "p90": 14.0,
+                        "mean": 13.0,
+                        "std": 1.4142135623730951
+                    },
+                    "input": {
+                        "median": 41400.0,
+                        "p90": 44200.0,
+                        "mean": 41400.0,
+                        "std": 3959.7979746446663
+                    },
+                    "output": {
+                        "median": 1560.0,
+                        "p90": 1680.0,
+                        "mean": 1560.0,
+                        "std": 169.7056274847714
+                    },
+                    "cacheRead": {
+                        "median": 26000.0,
+                        "p90": 28000.0,
+                        "mean": 26000.0,
+                        "std": 2828.42712474619
+                    },
+                    "reasoning": {
+                        "median": 390.0,
+                        "p90": 420.0,
+                        "mean": 390.0,
+                        "std": 42.42640687119285
+                    },
+                    "perSuccess": null
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 2.0,
+                        "p90": 2.0,
+                        "mean": 2.0,
+                        "std": 0.0
+                    },
+                    "input": {
+                        "median": 1800.0,
+                        "p90": 1800.0,
+                        "mean": 1800.0,
+                        "std": 0.0
+                    },
+                    "output": {
+                        "median": 80.0,
+                        "p90": 80.0,
+                        "mean": 80.0,
+                        "std": 0.0
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": null
+                }
             }
         },
         {
@@ -604,6 +1117,74 @@
                 "p90": 15000.0,
                 "mean": 15000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 4.0,
+                        "p90": 4.0,
+                        "mean": 4.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 13500.0,
+                        "p90": 13500.0,
+                        "mean": 13500.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 480.0,
+                        "p90": 480.0,
+                        "mean": 480.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 8000.0,
+                        "p90": 8000.0,
+                        "mean": 8000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 120.0,
+                        "p90": 120.0,
+                        "mean": 120.0,
+                        "std": null
+                    },
+                    "perSuccess": 13980.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 0.0
+                }
             }
         },
         {
@@ -653,6 +1234,74 @@
                 "p90": 66000.0,
                 "mean": 39600.0,
                 "std": 22622.99714891906
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 7.0,
+                        "p90": 14.0,
+                        "mean": 8.6,
+                        "std": 4.219004621945797
+                    },
+                    "input": {
+                        "median": 23100.0,
+                        "p90": 44200.0,
+                        "mean": 27840.0,
+                        "std": 13001.653740966955
+                    },
+                    "output": {
+                        "median": 840.0,
+                        "p90": 1680.0,
+                        "mean": 1032.0,
+                        "std": 506.2805546334957
+                    },
+                    "cacheRead": {
+                        "median": 14000.0,
+                        "p90": 28000.0,
+                        "mean": 17200.0,
+                        "std": 8438.009243891594
+                    },
+                    "reasoning": {
+                        "median": 210.0,
+                        "p90": 420.0,
+                        "mean": 258.0,
+                        "std": 126.57013865837392
+                    },
+                    "perSuccess": 48120.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 2.0,
+                        "mean": 1.2,
+                        "std": 0.8366600265340756
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 1800.0,
+                        "mean": 1080.0,
+                        "std": 752.994023880668
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 80.0,
+                        "mean": 48.0,
+                        "std": 33.46640106136302
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": 1880.0
+                }
             }
         },
         {
@@ -702,6 +1351,74 @@
                 "p90": 118000.0,
                 "mean": 72333.33333333333,
                 "std": 39627.43157628732
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 11.0,
+                        "p90": 25.0,
+                        "mean": 15.0,
+                        "std": 8.717797887081348
+                    },
+                    "input": {
+                        "median": 34900.0,
+                        "p90": 77400.0,
+                        "mean": 47100.0,
+                        "std": 26405.870559404022
+                    },
+                    "output": {
+                        "median": 1320.0,
+                        "p90": 3000.0,
+                        "mean": 1800.0,
+                        "std": 1046.1357464497617
+                    },
+                    "cacheRead": {
+                        "median": 22000.0,
+                        "p90": 50000.0,
+                        "mean": 30000.0,
+                        "std": 17435.595774162695
+                    },
+                    "reasoning": {
+                        "median": 330.0,
+                        "p90": 750.0,
+                        "mean": 450.0,
+                        "std": 261.5339366124404
+                    },
+                    "perSuccess": 73350.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 2.0,
+                        "p90": 5.0,
+                        "mean": 2.6666666666666665,
+                        "std": 2.081665999466133
+                    },
+                    "input": {
+                        "median": 1800.0,
+                        "p90": 4500.0,
+                        "mean": 2400.0,
+                        "std": 1873.4993995195196
+                    },
+                    "output": {
+                        "median": 80.0,
+                        "p90": 200.0,
+                        "mean": 106.66666666666667,
+                        "std": 83.2666399786453
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": 3760.0
+                }
             }
         },
         {
@@ -751,6 +1468,74 @@
                 "p90": 118000.0,
                 "mean": 51875.0,
                 "std": 32064.38834595165
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 10.0,
+                        "p90": 25.0,
+                        "mean": 11.0,
+                        "std": 6.546536707079771
+                    },
+                    "input": {
+                        "median": 31950.0,
+                        "p90": 77400.0,
+                        "mean": 35062.5,
+                        "std": 19879.058435592826
+                    },
+                    "output": {
+                        "median": 1200.0,
+                        "p90": 3000.0,
+                        "mean": 1320.0,
+                        "std": 785.5844048495726
+                    },
+                    "cacheRead": {
+                        "median": 20000.0,
+                        "p90": 50000.0,
+                        "mean": 22000.0,
+                        "std": 13093.073414159542
+                    },
+                    "reasoning": {
+                        "median": 300.0,
+                        "p90": 750.0,
+                        "mean": 330.0,
+                        "std": 196.39610121239315
+                    },
+                    "perSuccess": 58212.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.5,
+                        "p90": 5.0,
+                        "mean": 1.75,
+                        "std": 1.4880476182856899
+                    },
+                    "input": {
+                        "median": 1350.0,
+                        "p90": 4500.0,
+                        "mean": 1575.0,
+                        "std": 1339.242856457121
+                    },
+                    "output": {
+                        "median": 60.0,
+                        "p90": 200.0,
+                        "mean": 70.0,
+                        "std": 59.5219047314276
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": 0.0
+                    },
+                    "perSuccess": 2632.0
+                }
             }
         },
         {
@@ -800,6 +1585,74 @@
                 "p90": 29000.0,
                 "mean": 29000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 5.0,
+                        "p90": 5.0,
+                        "mean": 5.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 18100.0,
+                        "p90": 18100.0,
+                        "mean": 18100.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 600.0,
+                        "p90": 600.0,
+                        "mean": 600.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 10000.0,
+                        "p90": 10000.0,
+                        "mean": 10000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 150.0,
+                        "p90": 150.0,
+                        "mean": 150.0,
+                        "std": null
+                    },
+                    "perSuccess": 18700.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 1.0,
+                        "mean": 1.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 900.0,
+                        "mean": 900.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 40.0,
+                        "mean": 40.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 940.0
+                }
             }
         },
         {
@@ -849,6 +1702,74 @@
                 "p90": 49000.0,
                 "mean": 49000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 10.0,
+                        "p90": 10.0,
+                        "mean": 10.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 32900.0,
+                        "p90": 32900.0,
+                        "mean": 32900.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 1200.0,
+                        "p90": 1200.0,
+                        "mean": 1200.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 20000.0,
+                        "p90": 20000.0,
+                        "mean": 20000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 300.0,
+                        "p90": 300.0,
+                        "mean": 300.0,
+                        "std": null
+                    },
+                    "perSuccess": 34100.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 2.0,
+                        "p90": 2.0,
+                        "mean": 2.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 1800.0,
+                        "p90": 1800.0,
+                        "mean": 1800.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 80.0,
+                        "p90": 80.0,
+                        "mean": 80.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 1880.0
+                }
             }
         },
         {
@@ -898,6 +1819,74 @@
                 "p90": 44000.0,
                 "mean": 44000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 8.0,
+                        "p90": 8.0,
+                        "mean": 8.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 27300.0,
+                        "p90": 27300.0,
+                        "mean": 27300.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 960.0,
+                        "p90": 960.0,
+                        "mean": 960.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 16000.0,
+                        "p90": 16000.0,
+                        "mean": 16000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 240.0,
+                        "p90": 240.0,
+                        "mean": 240.0,
+                        "std": null
+                    },
+                    "perSuccess": null
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 1.0,
+                        "mean": 1.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 900.0,
+                        "mean": 900.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 40.0,
+                        "mean": 40.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": null
+                }
             }
         },
         {
@@ -947,6 +1936,74 @@
                 "p90": 70000.0,
                 "mean": 70000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 13.0,
+                        "p90": 13.0,
+                        "mean": 13.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 42000.0,
+                        "p90": 42000.0,
+                        "mean": 42000.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 1560.0,
+                        "p90": 1560.0,
+                        "mean": 1560.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 26000.0,
+                        "p90": 26000.0,
+                        "mean": 26000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 390.0,
+                        "p90": 390.0,
+                        "mean": 390.0,
+                        "std": null
+                    },
+                    "perSuccess": 43560.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 2.0,
+                        "p90": 2.0,
+                        "mean": 2.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 1800.0,
+                        "p90": 1800.0,
+                        "mean": 1800.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 80.0,
+                        "p90": 80.0,
+                        "mean": 80.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 1880.0
+                }
             }
         },
         {
@@ -996,6 +2053,74 @@
                 "p90": 20000.0,
                 "mean": 20000.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 6.0,
+                        "p90": 6.0,
+                        "mean": 6.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 20800.0,
+                        "p90": 20800.0,
+                        "mean": 20800.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 720.0,
+                        "p90": 720.0,
+                        "mean": 720.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 12000.0,
+                        "p90": 12000.0,
+                        "mean": 12000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 180.0,
+                        "p90": 180.0,
+                        "mean": 180.0,
+                        "std": null
+                    },
+                    "perSuccess": null
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 1.0,
+                        "mean": 1.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 900.0,
+                        "mean": 900.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 40.0,
+                        "mean": 40.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": null
+                }
             }
         },
         {
@@ -1045,6 +2170,74 @@
                 "p90": 70000.0,
                 "mean": 39666.666666666664,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 6.0,
+                        "p90": 13.0,
+                        "mean": 8.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 20800.0,
+                        "p90": 42000.0,
+                        "mean": 26966.666666666668,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 720.0,
+                        "p90": 1560.0,
+                        "mean": 960.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 12000.0,
+                        "p90": 26000.0,
+                        "mean": 16000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 180.0,
+                        "p90": 390.0,
+                        "mean": 240.0,
+                        "std": null
+                    },
+                    "perSuccess": 41890.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 2.0,
+                        "mean": 1.3333333333333333,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 1800.0,
+                        "mean": 1200.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 80.0,
+                        "mean": 53.333333333333336,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 1880.0
+                }
             }
         },
         {
@@ -1094,6 +2287,74 @@
                 "p90": 49000.0,
                 "mean": 46500.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 9.0,
+                        "p90": 10.0,
+                        "mean": 9.0,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 30100.0,
+                        "p90": 32900.0,
+                        "mean": 30100.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 1080.0,
+                        "p90": 1200.0,
+                        "mean": 1080.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 18000.0,
+                        "p90": 20000.0,
+                        "mean": 18000.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 270.0,
+                        "p90": 300.0,
+                        "mean": 270.0,
+                        "std": null
+                    },
+                    "perSuccess": 62360.0
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.5,
+                        "p90": 2.0,
+                        "mean": 1.5,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 1350.0,
+                        "p90": 1800.0,
+                        "mean": 1350.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 60.0,
+                        "p90": 80.0,
+                        "mean": 60.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 2820.0
+                }
             }
         },
         {
@@ -1143,6 +2404,74 @@
                 "p90": 70000.0,
                 "mean": 42400.0,
                 "std": null
+            },
+            "tokens": {
+                "MAIN": {
+                    "requests": {
+                        "median": 8.0,
+                        "p90": 13.0,
+                        "mean": 8.4,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 27300.0,
+                        "p90": 42000.0,
+                        "mean": 28220.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 960.0,
+                        "p90": 1560.0,
+                        "mean": 1008.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 16000.0,
+                        "p90": 26000.0,
+                        "mean": 16800.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 240.0,
+                        "p90": 390.0,
+                        "mean": 252.0,
+                        "std": null
+                    },
+                    "perSuccess": 48713.333333333336
+                },
+                "SIDE": {
+                    "requests": {
+                        "median": 1.0,
+                        "p90": 2.0,
+                        "mean": 1.4,
+                        "std": null
+                    },
+                    "input": {
+                        "median": 900.0,
+                        "p90": 1800.0,
+                        "mean": 1260.0,
+                        "std": null
+                    },
+                    "output": {
+                        "median": 40.0,
+                        "p90": 80.0,
+                        "mean": 56.0,
+                        "std": null
+                    },
+                    "cacheRead": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "reasoning": {
+                        "median": 0.0,
+                        "p90": 0.0,
+                        "mean": 0.0,
+                        "std": null
+                    },
+                    "perSuccess": 2193.3333333333335
+                }
             }
         }
     ],

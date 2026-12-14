@@ -55,6 +55,14 @@ class RunJsonTest {
     }
 
     @Test
+    fun aManifestWhoseRequestsAreNotAllCountedSaysSoAndIsReadBack() {
+        val manifest = MANIFEST_SAMPLE.copy(requests = 3, requestsUncounted = true)
+        val text = RunJson.manifest(manifest)
+        assertTrue(text.endsWith("    \"requests\": 3,\n    \"requestsUncounted\": true\n}\n"), text)
+        assertEquals(manifest, RunJson.manifestOf(file, text))
+    }
+
+    @Test
     fun aManifestWithAFieldTheHarnessDoesNotWriteIsRefused() {
         val text = RunJson.manifest(MANIFEST_SAMPLE).replace("\"requests\": 0", "\"requests\": 0, \"key\": \"x\"")
         val failure = assertThrows<HarnessException> { RunJson.manifestOf(file, text) }
@@ -65,10 +73,12 @@ class RunJsonTest {
     fun aRunRecordRoundTripsWithAndWithoutItsValues() {
         val records =
             listOf(
-                RunRecord(42_000, null, TaskId("t-phone-1"), TaskId("t-pc-1")),
+                RunRecord(42_000, null, TaskId("t-phone-1"), TaskId("t-pc-1"), null),
+                RunRecord(42_000, null, TaskId("t-phone-1"), null, HarnessStop.WALL_CLOCK),
                 RunRecord(
                     null,
                     HarnessInvalid(HarnessError.PORT_TAKEN, "the tool server's port 27311 is taken"),
+                    null,
                     null,
                     null,
                 ),
@@ -80,17 +90,18 @@ class RunJsonTest {
                 "wallMs": 42000,
                 "harnessInvalid": null,
                 "phoneTaskId": "t-phone-1",
-                "pcTaskId": null
+                "pcTaskId": null,
+                "harnessStop": null
             }
 
             """.trimIndent(),
-            RunJson.runRecord(RunRecord(42_000, null, TaskId("t-phone-1"), null)),
+            RunJson.runRecord(RunRecord(42_000, null, TaskId("t-phone-1"), null, null)),
         )
     }
 
     @Test
     fun everyHarnessErrorIsWrittenAsItsCodeWithItsDetailAndReadBack() {
-        val records = HarnessError.entries.map { RunRecord(1, HarnessInvalid(it, "why: ${it.name}"), null, null) }
+        val records = HarnessError.entries.map { RunRecord(1, HarnessInvalid(it, "why: ${it.name}"), null, null, null) }
         assertEquals(records, records.map { RunJson.runRecordOf(file, RunJson.runRecord(it)) })
         val written = records.map { RunJson.runRecord(it) }
         assertEquals(
@@ -98,6 +109,23 @@ class RunJsonTest {
             HarnessError.entries.zip(written).map { (error, text) -> "\"code\": \"${error.code}\"" in text },
             written.joinToString("\n"),
         )
+    }
+
+    @Test
+    fun everyHarnessStopIsWrittenAsItsNameAndReadBack() {
+        val names =
+            mapOf(
+                HarnessStop.STEPS to "steps",
+                HarnessStop.WALL_CLOCK to "wall-clock",
+                HarnessStop.REQUESTS to "requests",
+                HarnessStop.UNLOCK to "unlock",
+            )
+        assertEquals(HarnessStop.entries.toSet(), names.keys)
+        for ((stop, name) in names) {
+            val text = RunJson.runRecord(RunRecord(1, null, TaskId("p"), null, stop))
+            assertTrue("\"harnessStop\": \"$name\"" in text, text)
+            assertEquals(stop, RunJson.runRecordOf(file, text).harnessStop)
+        }
     }
 
     @Test
@@ -117,7 +145,9 @@ class RunJsonTest {
             )
         val refused =
             reasons.map { reason ->
-                val text = "{\"wallMs\": 1, \"harnessInvalid\": $reason, \"phoneTaskId\": null, \"pcTaskId\": null}"
+                val text =
+                    "{\"wallMs\": 1, \"harnessInvalid\": $reason, \"phoneTaskId\": null, \"pcTaskId\": null, " +
+                        "\"harnessStop\": null}"
                 runCatching { RunJson.runRecordOf(file, text) }
                     .exceptionOrNull()
                     ?.message
@@ -129,7 +159,7 @@ class RunJsonTest {
 
     @Test
     fun aNegativeWallClockOrRequestCountIsRefused() {
-        val record = RunJson.runRecord(RunRecord(-1, null, null, null))
+        val record = RunJson.runRecord(RunRecord(-1, null, null, null, null))
         val manifest = RunJson.manifest(MANIFEST_SAMPLE).replace("\"requests\": 0", "\"requests\": -1")
         val failures =
             listOf(
@@ -140,12 +170,19 @@ class RunJsonTest {
             listOf("$file has the wall clock -1 ms, below 0", "$file counts -1 gateway requests, below 0"),
             failures,
         )
-        assertEquals(0L, RunJson.runRecordOf(file, RunJson.runRecord(RunRecord(0, null, null, null))).wallMs)
+        assertEquals(0L, RunJson.runRecordOf(file, RunJson.runRecord(RunRecord(0, null, null, null, null))).wallMs)
     }
 
     @Test
     fun aRunRecordMissingAFieldIsRefused() {
-        val fields = listOf("\"wallMs\": 1", "\"harnessInvalid\": null", "\"phoneTaskId\": \"p\"", "\"pcTaskId\": null")
+        val fields =
+            listOf(
+                "\"wallMs\": 1",
+                "\"harnessInvalid\": null",
+                "\"phoneTaskId\": \"p\"",
+                "\"pcTaskId\": null",
+                "\"harnessStop\": null",
+            )
         RunJson.runRecordOf(file, fields.joinToString(", ", "{", "}"))
         val missing =
             fields.map { field ->
@@ -155,7 +192,7 @@ class RunJsonTest {
                     .orEmpty()
                     .startsWith("$file is not what the harness writes: ")
             }
-        assertEquals(listOf(true, true, true, true), missing)
+        assertEquals(fields.map { true }, missing)
     }
 
     @Test
@@ -166,7 +203,8 @@ class RunJsonTest {
             cells.map { (id, field) ->
                 val other = if (field == "pcTaskId") "phoneTaskId" else "pcTaskId"
                 val quoted = Json.encodeToString(String.serializer(), id)
-                val text = "{\"wallMs\": 1, \"harnessInvalid\": null, \"$field\": $quoted, \"$other\": null}"
+                val text =
+                    "{\"wallMs\": 1, \"harnessInvalid\": null, \"$field\": $quoted, \"$other\": null, \"harnessStop\": null}"
                 val message = runCatching { RunJson.runRecordOf(file, text) }.exceptionOrNull()?.message.orEmpty()
                 val why = if (id.isBlank()) "be blank" else "contain control characters"
                 message.startsWith("$file is not what the harness writes: ") &&

@@ -12,10 +12,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Mode A runs whose phone log is missing, read from run directories on disk: the PC's log, when it is
- * there, must still name the task run.json gives as `pcTaskId` and be a log, before the harness's
- * reason makes the run not count. Ids of logs that are missing are accepted with a reason: the task
- * was made and its log could not be fetched.
+ * Mode A runs whose phone log is missing, read from run directories on disk. With the harness's
+ * reason the run does not count and its PC log is not read, whatever task it names or whether it is
+ * a log at all; ids of logs that are missing are accepted then too: the task was made and its log
+ * could not be fetched. Without a reason a missing phone log is a broken run directory.
  */
 class MissingPhoneLogTest {
     @TempDir
@@ -24,7 +24,7 @@ class MissingPhoneLogTest {
     private val judge = OfflineJudge(TASKS, DEVICES, POLICY_RULES)
 
     @Test
-    fun aPcLogLeftAloneIsCheckedAsWhenThePhoneLogIsThere() {
+    fun aPcLogLeftAloneIsNotReadWhenTheHarnessGivesAReason() {
         val cells =
             mapOf(
                 "pc-only-ids-match" to Cell(),
@@ -34,22 +34,7 @@ class MissingPhoneLogTest {
                 "pc-only-not-a-log" to Cell(pcText = "not a session log\n"),
             )
         val outcomes = cells.mapValues { (name, cell) -> judged(name, cell) }
-        // What each broken run directory says after the PC log's path.
-        val broken =
-            listOf(
-                "pc-only-pc-id-wrong" to " is the log of task 't-pc-1', not of the pcTaskId 't-pc-other' in run.json",
-                "pc-only-pc-id-null" to " is a log, yet run.json gives no pcTaskId",
-                "pc-only-header-is-phone-task" to
-                    " is the log of task 't-phone-1', not of the pcTaskId 't-pc-1' in run.json",
-                "pc-only-not-a-log" to ": session log line 1",
-            ).associate { (name, problem) -> name to "${pcLogOf(name)}$problem" }
-        assertEquals(
-            mapOf("pc-only-ids-match" to "INVALID device-lost") + broken,
-            outcomes.mapValues { (name, outcome) ->
-                // What the JSON parser says after core's "not JSON" is its own.
-                if (name == "pc-only-not-a-log") outcome.substringBefore(": not JSON") else outcome
-            },
-        )
+        assertEquals(cells.mapValues { "INVALID device-lost" }, outcomes)
     }
 
     @Test
@@ -91,13 +76,6 @@ class MissingPhoneLogTest {
             broken.message.orEmpty()
         }
     }
-
-    private fun pcLogOf(name: String): Path =
-        root
-            .resolve(name)
-            .resolve(RUN)
-            .resolve(PC_SESSION)
-            .resolve(SessionFiles.LOG_FILE)
 
     /**
      * A mode A run with no phone log: its [record], and a PC log when [pc], with header [pcHeader] or

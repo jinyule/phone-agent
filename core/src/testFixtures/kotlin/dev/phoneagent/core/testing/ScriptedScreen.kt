@@ -22,8 +22,8 @@ import dev.phoneagent.core.ports.UiElement
  * A [ScreenPort] that plays a script: [snapshot] returns the queued snapshots in order and then
  * keeps returning the last one, each with the detail it was asked for (`ScreenSnapshot.detail`);
  * actions and launches are recorded and answered with the queued outcomes, else "performed,
- * changed" with the next snapshot, as queued, as `after`. Shared by all core tests; the replay
- * screen of the regression harness builds on it.
+ * changed" with the next snapshot, as queued, as `after`. Shared by all core tests and by eval's
+ * (the phone behind a JVM ToolServer); the replay screen of the regression harness builds on it.
  *
  * An action about to be made (its outcome, queued or not, is [ActionOutcome.Status.Ok]) first asks
  * `act`'s check, as a port must, on the next of [reads], else on the latest screen this port
@@ -134,7 +134,9 @@ class ScriptedScreen(
         return if (snapshots.size > 1) snapshots.removeFirst() else snapshots.first()
     }
 
+    /** The surface a scripted screen is on by default, and snapshots to script it with. */
     companion object {
+        /** The surface of a [ScriptedScreen] given none. */
         val SURFACE = SurfaceRef(7, SurfaceKind.AGENT)
 
         /** A minimal snapshot [id] of [pkg]. */

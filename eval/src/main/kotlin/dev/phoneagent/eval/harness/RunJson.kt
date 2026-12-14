@@ -33,7 +33,18 @@ internal object RunJson {
             serializer<ManifestFile>(),
             with(manifest) {
                 val params = params.toSortedMap()
-                ManifestFile(gitCommit, dirty, apkSha256, device, buildFingerprint, model, protocol, params, requests)
+                ManifestFile(
+                    gitCommit,
+                    dirty,
+                    apkSha256,
+                    device,
+                    buildFingerprint,
+                    model,
+                    protocol,
+                    params,
+                    requests,
+                    requestsUncounted,
+                )
             },
         ) + "\n"
 
@@ -44,7 +55,18 @@ internal object RunJson {
     ): Manifest =
         with(decode(file, text, serializer<ManifestFile>())) {
             if (requests < 0) badFile(file, "counts $requests gateway requests, below 0")
-            Manifest(gitCommit, dirty, apkSha256, device, buildFingerprint, model, protocol, params, requests)
+            Manifest(
+                gitCommit,
+                dirty,
+                apkSha256,
+                device,
+                buildFingerprint,
+                model,
+                protocol,
+                params,
+                requests,
+                requestsUncounted,
+            )
         }
 
     /** [record] as pretty-printed JSON, ending with a newline. */
@@ -124,6 +146,8 @@ internal object RunJson {
  *   tool result in mode A), `null` when the phone ran none. The phone log's header must name it.
  * @property pcTaskId in mode A, the PC's task as core made it; always `null` in mode B. The PC log's
  *   header must name it, and it is never [phoneTaskId], so logs put in each other's place show.
+ * @property harnessStop in mode B, why the harness cancelled the phone's task, which its log only
+ *   tells was stopped; `null` when it ended by itself, and always in mode A.
  */
 @Serializable
 internal data class RunRecord(
@@ -131,6 +155,7 @@ internal data class RunRecord(
     val harnessInvalid: HarnessInvalid?,
     val phoneTaskId: TaskId?,
     val pcTaskId: TaskId?,
+    val harnessStop: HarnessStop?,
 )
 
 @Serializable
@@ -144,4 +169,6 @@ private data class ManifestFile(
     val protocol: String?,
     val params: Map<String, String>,
     val requests: Int,
+    /** Written only when `true`, so a manifest from before it reads the same. */
+    val requestsUncounted: Boolean = false,
 )

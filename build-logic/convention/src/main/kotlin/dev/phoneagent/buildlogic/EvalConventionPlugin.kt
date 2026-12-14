@@ -18,7 +18,9 @@ import org.gradle.process.CommandLineArgumentProvider
  * `:eval` only, the PC evaluation harness (phase1 §2.1): applies the coverage conventions with the
  * module's own critical packages ([EVAL_CRITICAL_PACKAGES]), gives the `test` task the files
  * outside `src/test` that its tests check ([EVAL_TEST_FILES]), as inputs and as system properties
- * holding their paths, and registers `evalJudge` ([registerEvalJudge]) with `-Peval.runDir`.
+ * holding their paths, and registers `evalJudge` ([registerEvalJudge]) with `-Peval.runDir` and
+ * `evalRun` ([registerEvalRun]) with the other `-Peval.*` values and the checkout's git commit and
+ * state, which git tells only when `evalRun` runs.
  */
 class EvalConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -39,12 +41,25 @@ class EvalConventionPlugin : Plugin<Project> {
                     jvmArgumentProviders.add(arguments)
                 }
                 registerEvalJudge(target, providers.gradleProperty("eval.runDir"))
+                val git = root.asFile.path
+                registerEvalRun(
+                    target,
+                    providers.gradlePropertiesPrefixedBy("eval."),
+                    providers.exec { commandLine("git", "-C", git, "rev-parse", "HEAD") }.standardOutput.asText,
+                    providers
+                        .exec { commandLine("git", "-C", git, "status", "--porcelain") }
+                        .standardOutput.asText
+                        .map { it.isNotBlank() },
+                )
             }
         }
 }
 
-/** Packages of `:eval` that need 100 % branch coverage (design §1.3). */
-internal val EVAL_CRITICAL_PACKAGES: List<String> = listOf("dev.phoneagent.eval.judge")
+/**
+ * Packages of `:eval` that need 100 % branch coverage: the judge, whose errors are the
+ * metrics' errors, and the remote tools, whose pass-through policy is the only PolicyEngine outside core.
+ */
+internal val EVAL_CRITICAL_PACKAGES: List<String> = listOf("dev.phoneagent.eval.judge", "dev.phoneagent.eval.remote")
 
 /** Files eval's tests read, by system property, relative to the repository root. */
 internal val EVAL_TEST_FILES: Map<String, String> =

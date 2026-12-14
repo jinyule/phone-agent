@@ -1,6 +1,8 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.task.Category
 import dev.phoneagent.eval.task.Limits
 import dev.phoneagent.eval.task.Namespace
@@ -43,6 +45,34 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `debug task commands have one shape each, an answer's request in one word`() {
+        val answer = sh("content", "call", "--uri", TASKS, "--method", "answer", "--arg")
+        assertShapes(
+            ContentReadPrompt to sh("content", "read", "--uri", "$TASKS/prompt"),
+            ContentReadApps to sh("content", "read", "--uri", "$TASKS/apps"),
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"approve\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.REJECT) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"reject\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"decline\"}'",
+            ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DONE) to
+                "$answer '{\"task\":\"task-1\",\"id\":\"prompt-1\",\"reply\":\"done\"}'",
+            ContentCallAnswer(TaskId("t'1"), PromptId("p'1"), AnswerKind.ANSWER, "M, it's \"fine\"") to
+                "$answer '{\"task\":\"t'\\''1\",\"id\":\"p'\\''1\"," +
+                "\"reply\":\"answer\",\"text\":\"M, it'\\''s \\\"fine\\\"\"}'",
+        )
+    }
+
+    @Test
+    fun `only an answer has a text, and not a blank one`() {
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE, "yes") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE, "no") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.ANSWER) }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.ANSWER, " ") }
+    }
+
+    @Test
     fun `app commands have one shape each`() {
         val apps = TaskApps(appsTask("clock", "browser"), TEST_DEVICE)
         val extras = "android.intent.extra.alarm"
@@ -69,6 +99,9 @@ class AdbCommandTest {
             KeyEvent(Key.HOME) to sh("input", "keyevent", "KEYCODE_HOME"),
             DismissKeyguard to sh("wm", "dismiss-keyguard"),
             ListPackages to sh("pm", "list", "packages"),
+            OwnApkPath to sh("pm", "path", "dev.phoneagent"),
+            Sha256Sum("/data/app/~~a1==/dev.phoneagent-b2==/base.apk") to
+                sh("sha256sum", "/data/app/~~a1==/dev.phoneagent-b2==/base.apk"),
         )
     }
 
@@ -79,10 +112,13 @@ class AdbCommandTest {
                 "push /tmp/eval files/keep 2.txt /sdcard/Download/eval/保留-2.txt",
             Ls to sh("ls", "-1", "-A", "/sdcard/Download/eval"),
             Rm("临时-1.txt") to sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/临时-1.txt"),
-            Reverse(3425) to "reverse tcp:3425 tcp:3425",
+            ReverseList to "reverse --list",
+            Reverse(3425) to "reverse --no-rebind tcp:3425 tcp:3425",
             ReverseRemove(3425) to "reverse --remove tcp:3425",
-            Forward(27311) to "forward tcp:27311 tcp:27311",
+            ForwardList to "forward --list",
+            Forward(27311) to "forward --no-rebind tcp:27311 tcp:27311",
             ForwardRemove(27311) to "forward --remove tcp:27311",
+            Install(Path.of("/tmp/eval build/app-debug.apk")) to "install -r /tmp/eval build/app-debug.apk",
         )
     }
 
@@ -95,6 +131,9 @@ class AdbCommandTest {
             DumpsysAlarm to sh("dumpsys", "alarm"),
             DumpsysAccessibility to sh("dumpsys", "accessibility"),
             DumpsysWindowFocus to sh("dumpsys", "window"),
+            PidofHelper to sh("pidof", "dev.phoneagent:helper"),
+            RunAsLs(AppDir.SESSIONS) to sh("run-as", "dev.phoneagent", "ls", "-1", "files/sessions"),
+            RunAsLs(AppDir.MCP) to sh("run-as", "dev.phoneagent", "ls", "-1", "files/mcp"),
             RunAsTar(AppFile.Session(SessionId("s-1"))) to exec(*tar, "sessions/s-1"),
             RunAsTar(AppFile.McpAudit) to exec(*tar, "mcp/audit.jsonl"),
             Screencap to exec("screencap", "-p"),
@@ -174,6 +213,32 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `tool server commands have one shape each`() {
+        val server = arrayOf("content", "call", "--uri", "content://dev.phoneagent.toolserver", "--method")
+        val debug = arrayOf("content", "call", "--uri", "content://dev.phoneagent.debug.toolserver", "--method")
+        val digest = "0f".repeat(32)
+        assertShapes(
+            ToolServerStatus to sh(*server, "status"),
+            ToolServerPair(digest) to sh(*server, "pair", "--arg", digest),
+            ToolServerUnpair to sh(*server, "unpair"),
+            DebugToolServerEnable to sh(*debug, "enable"),
+            DebugToolServerDisable to sh(*debug, "disable"),
+            DebugToolServerConfirm(ConfirmMode.WAIT) to sh(*debug, "confirm", "--arg", "wait"),
+            DebugToolServerConfirm(ConfirmMode.REFUSE) to sh(*debug, "confirm", "--arg", "refuse"),
+            StartComputerPage to
+                sh(
+                    "am",
+                    "start",
+                    "-n",
+                    "dev.phoneagent/dev.phoneagent.app.MainActivity",
+                    "--es",
+                    "dev.phoneagent.extra.PAGE",
+                    "computer",
+                ),
+        )
+    }
+
+    @Test
     fun `values outside a command's shape are refused`() {
         val unknownSetting = SettingKey(Namespace.GLOBAL, "adb_enabled")
         val refused =
@@ -199,6 +264,18 @@ class AdbCommandTest {
                 { Rm("..") },
                 { Rm("a/b") },
                 { Rm("/") },
+                { Install(Path.of("/tmp/app-debug.zip")) },
+                { Install(Path.of("/")) },
+                { Sha256Sum("/data/local/tmp/base.apk") },
+                { Sha256Sum("/data/app/../../system/base.apk") },
+                { Sha256Sum("/data/app//base.apk") },
+                { Sha256Sum("/data/app/x/./base.apk") },
+                { Sha256Sum("/data/app/x/base apk.apk") },
+                { Sha256Sum("/data/app/x/base.apk'; reboot; '.apk") },
+                { Sha256Sum("/data/app/x/base.apk\n") },
+                { ToolServerPair("AB".repeat(32)) },
+                { ToolServerPair("ab".repeat(31)) },
+                { ToolServerPair("ab".repeat(32) + " ") },
                 { Reverse(0) },
                 { ReverseRemove(65_536) },
                 { Forward(-1) },
@@ -271,3 +348,6 @@ internal val BROWSER_PKG: String = TEST_DEVICE.packageOf("browser")
 internal val CONTACTS_PKG: String = TEST_DEVICE.packageOf("contacts")
 internal const val RAW: String = "content://com.android.contacts/raw_contacts"
 internal const val DATA: String = "content://com.android.contacts/data"
+private const val TASKS = "content://dev.phoneagent.debug.task"
+private val PROMPT = PromptId("prompt-1")
+private val TASK_ID = TaskId("task-1")

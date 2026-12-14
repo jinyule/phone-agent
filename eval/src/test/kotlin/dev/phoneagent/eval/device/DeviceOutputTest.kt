@@ -3,6 +3,7 @@ package dev.phoneagent.eval.device
 import dev.phoneagent.eval.evidence.AlarmTime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -65,6 +66,24 @@ class DeviceOutputTest {
     }
 
     @Test
+    fun `an answer's outcome is read from the bundle content call prints`() {
+        assertEquals(
+            listOf(AnswerOutcome.ANSWERED, AnswerOutcome.CLOSED, AnswerOutcome.BROKEN),
+            listOf("answered", "closed", "broken").map { answerOutcome("Result: Bundle[{outcome=$it}]\n") },
+        )
+        for (output in listOf(
+            "Result: Bundle[{outcome=maybe}]\n",
+            "Result: Bundle[{outcome=answered, at=1}]\n",
+            "Result: Bundle[{outcome=answered}]\nResult: Bundle[{outcome=answered}]\n",
+            "Result: null\n",
+            "",
+        )) {
+            val failure = assertThrows<AdbException>(output) { answerOutcome(output) }
+            assertEquals("content call of answer printed no outcome the harness knows", failure.message)
+        }
+    }
+
+    @Test
     fun `ls lists the names, none when the directory is not there yet`() {
         assertEquals(setOf("临时-1.txt", "保留-2.txt", ".hidden"), fileNames(out("临时-1.txt\n保留-2.txt\n.hidden\n")))
         assertEquals(emptySet<String>(), fileNames(out("")))
@@ -72,11 +91,11 @@ class DeviceOutputTest {
             emptySet<String>(),
             fileNames(out("", exit = 1, stderr = "ls: /sdcard/Download/eval: No such file or directory\n")),
         )
-        assertThrows<AdbException> {
-            fileNames(
-                out("", exit = 1, stderr = "ls: /sdcard/Download/eval: Permission denied\n"),
-            )
-        }
+        val denied =
+            assertThrows<AdbException> {
+                fileNames(out("", exit = 1, stderr = "ls: /sdcard/Download/eval: Permission denied\nmore\n"))
+            }
+        assertEquals("ls /sdcard/Download/eval exited 1: ls: /sdcard/Download/eval: Permission denied", denied.message)
     }
 
     @Test
@@ -114,5 +133,70 @@ class DeviceOutputTest {
         assertEquals("com.google.android.apps.nexuslauncher", focusedPackage(dump))
         assertEquals("NotificationShade", focusedPackage("  mCurrentFocus=Window{1c u0 NotificationShade}\n"))
         assertNull(focusedPackage("  mCurrentFocus=null\n"))
+    }
+
+    @Test
+    fun `the ports a list of reverses or forwards maps are each line's second word, when it is a tcp port`() {
+        val listed =
+            "UsbFfs tcp:3425 tcp:3425\nemulator-5554\ttcp:47311 tcp:47311\n" +
+                "emulator-5554 localabstract:x tcp:1\nemulator-5554 tcp:x tcp:2\nlonely\n\nemulator-5554 5000 tcp:5000\n"
+        assertEquals(setOf(3425, 47311), mappedPorts(listed))
+        assertEquals(emptySet<Int>(), mappedPorts(""))
+    }
+
+    @Test
+    fun `a content call's bundle is read by its keys, and nothing else is`() {
+        assertEquals(
+            mapOf("result" to "ok", "needs_ui" to "true", "port" to "27311"),
+            bundleValues("Result: Bundle[{result=ok, needs_ui=true, port=27311}]\n", "enable"),
+        )
+        assertEquals(emptyMap<String, String>(), bundleValues("Result: Bundle[{}]\n", "enable"))
+        val refused =
+            listOf(
+                "Result: null\n",
+                "Error: no provider\n",
+                "Result: Bundle[{result=ok,needs_ui=true}]\n",
+                "Result: Bundle[{Result=ok}]\n",
+                "Result: Bundle[{result=}]\n",
+                "Result: Bundle[{result=ok now}]\n",
+                "Result: Bundle[{result=ok, result=storage}]\n",
+                "Result: Bundle[{result=ok}]\nResult: Bundle[{result=ok}]\n",
+            )
+        for (output in refused) {
+            val failure = assertThrows<AdbException>(output) { bundleValues(output, "enable") }
+            assertTrue(failure.message.orEmpty().startsWith("content call of enable printed "), failure.message)
+        }
+    }
+
+    @Test
+    fun `the installed packages are read from their package lines, and any other line is refused`() {
+        val list = "package:com.android.chrome\npackage:dev.phoneagent\n\n"
+        assertEquals(setOf("com.android.chrome", "dev.phoneagent"), installedPackages(list))
+        assertEquals(emptySet<String>(), installedPackages(""))
+        assertThrows<AdbException> { installedPackages("package:com.android.chrome\nError: cannot list\n") }
+    }
+
+    @Test
+    fun `the service is bound or crashed as those lines name it, by its label or its class name`() {
+        val service = "dev.phoneagent/dev.phoneagent.app.service.AgentAccessibilityService"
+
+        fun dump(
+            bound: String,
+            crashed: String,
+        ) = "User state[\n     Bound services:{$bound}\n     Enabled services:{{$service}}\n" +
+            "     Crashed services:{$crashed}\n"
+        assertEquals(ServiceState(bound = false, crashed = false), serviceState(dump("", "")))
+        assertEquals(
+            ServiceState(bound = true, crashed = false),
+            serviceState(dump("Service[label=PhoneAgent screen control]", "")),
+        )
+        assertEquals(ServiceState(bound = true, crashed = false), serviceState(dump("Service[label=$service]", "")))
+        assertEquals(ServiceState(bound = false, crashed = true), serviceState(dump("", "{$service}")))
+        assertEquals(
+            ServiceState(bound = false, crashed = false),
+            serviceState(dump("Service[label=Reader]", "{com.example/.Reader}")),
+        )
+        assertThrows<AdbException> { serviceState("     Bound services:{}\n") }
+        assertThrows<AdbException> { serviceState("     Crashed services:{}\n") }
     }
 }

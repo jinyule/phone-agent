@@ -15,4 +15,16 @@ class AdbTest {
         assertEquals("adb shell 'dumpsys' 'alarm' exited 255: error: device offline", failure.message)
         assertEquals(255, adb.run(DumpsysAlarm).exitCode, "run itself does not judge the exit code")
     }
+
+    @Test
+    fun `a failure says only the first line its command printed on stderr`() {
+        val adb = FakeAdb()
+        adb.answer(line(DumpsysAlarm), out("", exit = 1, stderr = " \n\t error: closed \nsecond line\n"))
+        val failure = assertThrows<AdbException> { adb.ok(DumpsysAlarm) }
+        assertEquals("adb shell 'dumpsys' 'alarm' exited 1: error: closed", failure.message)
+        assertEquals("", out("", exit = 1, stderr = " \n\n").error)
+        val listing = out("", exit = 1, stderr = "ls: files/sessions: Permission denied\nmore\n")
+        val app = assertThrows<AdbException> { appDirNames(listing, AppDir.SESSIONS) }
+        assertEquals("ls of files/sessions exited 1: ls: files/sessions: Permission denied", app.message)
+    }
 }

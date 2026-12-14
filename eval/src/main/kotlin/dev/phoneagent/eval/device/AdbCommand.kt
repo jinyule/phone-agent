@@ -1,6 +1,8 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.task.EVAL_FILES_DIR
 import dev.phoneagent.eval.task.HOURS
 import dev.phoneagent.eval.task.MINUTES
@@ -14,6 +16,8 @@ import dev.phoneagent.eval.task.isLocalPage
 import dev.phoneagent.eval.task.isOwnPackage
 import dev.phoneagent.eval.task.isPackageName
 import dev.phoneagent.eval.task.wire
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.file.Path
 
 /**
@@ -144,6 +148,124 @@ internal data object ContentReadStatus : AdbCommand() {
     override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_PROVIDER/status")
 }
 
+/** `content read` of the debug task provider's `prompt`: the prompt the app's task waits on, or `{"prompt":null}`. */
+internal data object ContentReadPrompt : AdbCommand() {
+    override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_TASKS/prompt")
+}
+
+/** `content read` of the debug task provider's `apps`: every installed app with the name its user sees. */
+internal data object ContentReadApps : AdbCommand() {
+    override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_TASKS/apps")
+}
+
+/**
+ * `content call` of the debug task provider's `answer`: answers prompt [id] of [task] with [reply],
+ * and with [text] for [AnswerKind.ANSWER] only (non-blank), as the user would in the chat; the
+ * provider takes it only while [task] is the app's current task. The request goes in
+ * `--arg` as JSON; it holds no secret. The provider prints `Result: Bundle[{outcome=<outcome>}]`.
+ */
+internal data class ContentCallAnswer(
+    val task: TaskId,
+    val id: PromptId,
+    val reply: AnswerKind,
+    val text: String? = null,
+) : AdbCommand() {
+    init {
+        require((reply == AnswerKind.ANSWER) == (text != null)) { "only an answer has a text" }
+        require(text == null || text.isNotBlank()) { "an answer's text is not blank" }
+    }
+
+    override val args: List<String> =
+        shell("content", "call", "--uri", DEBUG_TASKS, "--method", "answer", "--arg", request())
+
+    private fun request(): String =
+        buildJsonObject {
+            put("task", task.value)
+            put("id", id.value)
+            put("reply", reply.wire)
+            text?.let { put("text", it) }
+        }.toString()
+}
+
+/** The replies [ContentCallAnswer] gives, as the debug task provider names them. */
+internal enum class AnswerKind(
+    val wire: String,
+) {
+    APPROVE("approve"),
+    REJECT("reject"),
+    ANSWER("answer"),
+    DECLINE("decline"),
+    DONE("done"),
+}
+
+/**
+ * `content call` of this app's tool server provider, which answers the shell only, with [method]
+ * and, for `pair`, [arg]. It prints `Result: Bundle[{…}]` ([bundleValues]).
+ */
+internal sealed class ToolServerCall(
+    method: String,
+    arg: String? = null,
+) : AdbCommand() {
+    override val args: List<String> = contentCall(TOOL_SERVER, method, arg)
+}
+
+/** `status`: the server's state, whether it is enabled, paired and serving, and its port. */
+internal data object ToolServerStatus : ToolServerCall("status")
+
+/**
+ * `pair` with [digest], the SHA-256 of the token the harness calls with in lowercase hex: the server
+ * keeps it as its only token's and restarts, dropping the connections it had.
+ */
+internal data class ToolServerPair(
+    val digest: String,
+) : ToolServerCall("pair", digest) {
+    init {
+        require(TOKEN_DIGEST.matches(digest)) { "a token's digest is 64 lowercase hex digits" }
+    }
+}
+
+/** `unpair`: the server forgets its token. */
+internal data object ToolServerUnpair : ToolServerCall("unpair")
+
+/**
+ * `content call` of the debug tool server provider (debug builds, the shell only), with [method]
+ * and, for `confirm`, [arg]. It prints `Result: Bundle[{…}]` ([bundleValues]).
+ */
+internal sealed class DebugToolServerCall(
+    method: String,
+    arg: String? = null,
+) : AdbCommand() {
+    override val args: List<String> = contentCall(DEBUG_TOOL_SERVER, method, arg)
+}
+
+/** `enable`: turns the server on; it says `needs_ui` when it serves only once the app's page opens. */
+internal data object DebugToolServerEnable : DebugToolServerCall("enable")
+
+/** `disable`: turns the server off. */
+internal data object DebugToolServerDisable : DebugToolServerCall("disable")
+
+/** `confirm` with [mode]: how the server answers a call that needs the phone's user. */
+internal data class DebugToolServerConfirm(
+    val mode: ConfirmMode,
+) : DebugToolServerCall("confirm", mode.wire)
+
+/** How the tool server answers a call that needs the phone's user, as its debug provider names it. */
+internal enum class ConfirmMode(
+    val wire: String,
+) {
+    /** Waits for the user on the phone: an attended task. */
+    WAIT("wait"),
+
+    /** Refuses at once: an unattended task, with nobody to answer. */
+    REFUSE("refuse"),
+}
+
+/** `am start` of this app's computer page, which the tool server needs open once to serve. */
+internal data object StartComputerPage : AdbCommand() {
+    override val args: List<String> =
+        shell("am", "start", "-n", "$OWN_PACKAGE/$OWN_PACKAGE.app.MainActivity", "--es", PAGE_EXTRA, "computer")
+}
+
 /** `am start` of one of the two intents the harness sends, at a package so that no chooser shows. */
 internal sealed class AmStart : AdbCommand()
 
@@ -247,7 +369,15 @@ internal data class Rm(
     override val args: List<String> = shell("rm", "-r", "-f", "--", "$EVAL_FILES_DIR/$name")
 }
 
-/** `adb reverse`: the phone's [port] reaches the PC's (the gateway, the fake server). */
+/** `adb reverse --list`: the device's reversed ports, one line each ([mappedPorts]). */
+internal data object ReverseList : AdbCommand() {
+    override val args: List<String> = listOf("reverse", "--list")
+}
+
+/**
+ * `adb reverse`: the phone's [port] reaches the PC's (the gateway, the fake server); fails, rather
+ * than takes it over, when the port is reversed already.
+ */
 internal data class Reverse(
     val port: Int,
 ) : AdbCommand() {
@@ -255,7 +385,7 @@ internal data class Reverse(
         requirePort(port)
     }
 
-    override val args: List<String> = listOf("reverse", "tcp:$port", "tcp:$port")
+    override val args: List<String> = listOf("reverse", "--no-rebind", "tcp:$port", "tcp:$port")
 }
 
 /** Undoes [Reverse]. */
@@ -269,7 +399,15 @@ internal data class ReverseRemove(
     override val args: List<String> = listOf("reverse", "--remove", "tcp:$port")
 }
 
-/** `adb forward`: the PC's [port] reaches the phone's (the tool server). */
+/** `adb forward --list`: the computer's forwarded ports, of any device, one line each ([mappedPorts]). */
+internal data object ForwardList : AdbCommand() {
+    override val args: List<String> = listOf("forward", "--list")
+}
+
+/**
+ * `adb forward`: the PC's [port] reaches the phone's (the tool server); fails, rather than takes it
+ * over, when the port is forwarded already.
+ */
 internal data class Forward(
     val port: Int,
 ) : AdbCommand() {
@@ -277,7 +415,7 @@ internal data class Forward(
         requirePort(port)
     }
 
-    override val args: List<String> = listOf("forward", "tcp:$port", "tcp:$port")
+    override val args: List<String> = listOf("forward", "--no-rebind", "tcp:$port", "tcp:$port")
 }
 
 /** Undoes [Forward]. */
@@ -333,6 +471,50 @@ internal data object ListPackages : AdbCommand() {
     override val args: List<String> = shell("pm", "list", "packages")
 }
 
+/** `adb install -r` of the host file [apk], this checkout's debug build, replacing the app's. */
+internal data class Install(
+    val apk: Path,
+) : AdbCommand() {
+    init {
+        require(
+            apk.fileName
+                ?.toString()
+                .orEmpty()
+                .endsWith(".apk"),
+        ) { "'$apk' is not an APK" }
+    }
+
+    override val args: List<String> = listOf("install", "-r", apk.toString())
+}
+
+/** `pm path` of this app: a `package:<path>` line for each APK of it as installed ([installedApk]). */
+internal data object OwnApkPath : AdbCommand() {
+    override val args: List<String> = shell("pm", "path", OWN_PACKAGE)
+}
+
+/** `sha256sum` of the installed APK at [path], a path under `/data/app/` that `pm path` printed ([sha256Sum]). */
+internal data class Sha256Sum(
+    val path: String,
+) : AdbCommand() {
+    init {
+        require(isInstalledApk(path)) { "'$path' is not an installed APK" }
+    }
+
+    override val args: List<String> = shell("sha256sum", path)
+}
+
+/**
+ * Whether [path] is one `pm path` prints for an installed APK: an `.apk` under `/data/app/` of the
+ * characters such paths hold, with no empty, `.` or `..` segment ([Sha256Sum] takes no other).
+ */
+internal fun isInstalledApk(path: String): Boolean =
+    INSTALLED_APK.matches(path) && path.split('/').drop(1).none { it.isEmpty() || it == "." || it == ".." }
+
+/** `pidof` of this app's helper process (`<package>:helper`): exit 0 with its pid while one runs, 1 when none does. */
+internal data object PidofHelper : AdbCommand() {
+    override val args: List<String> = shell("pidof", "$OWN_PACKAGE:helper")
+}
+
 /** A file or directory of this app, under its `files/`, that the harness pulls with [RunAsTar]. */
 internal sealed interface AppFile {
     /** The path under `files/`. */
@@ -351,12 +533,51 @@ internal sealed interface AppFile {
     }
 }
 
-/** A tar of [file] on stdout, read as this app (`run-as`, a debug build): its logs, nothing else. */
+/**
+ * A tar of [file] on stdout, read as this app (`run-as`, a debug build): its logs, nothing else.
+ * `exec-out` returns no exit status and puts stderr into stdout, so a tar that fails shows only as
+ * output that is no tar; list the file with [RunAsLs] first where it may not be there yet.
+ */
 internal data class RunAsTar(
     val file: AppFile,
 ) : AdbCommand() {
     override val args: List<String> = execOut("run-as", OWN_PACKAGE, "tar", "-c", "-f", "-", "-C", "files", file.path)
 }
+
+/** A directory of this app, under its `files/`, that the harness lists with [RunAsLs]. */
+internal enum class AppDir(
+    /** The path under `files/`. */
+    val path: String,
+) {
+    /** The session directories. */
+    SESSIONS("sessions"),
+
+    /** The tool server's directory, which holds its audit log. */
+    MCP("mcp"),
+}
+
+/**
+ * `ls -1` of [dir], read as this app (`run-as`, a debug build) ([appDirNames]). Through `shell`,
+ * whose exit status and stderr come back apart, which `exec-out` does not return.
+ */
+internal data class RunAsLs(
+    val dir: AppDir,
+) : AdbCommand() {
+    override val args: List<String> = shell("run-as", OWN_PACKAGE, "ls", "-1", "files/${dir.path}")
+}
+
+/** `pidof` of this app's main process: exit 0 with its pid while it runs, 1 when it does not. */
+internal data object PidofApp : AdbCommand() {
+    override val args: List<String> = shell("pidof", OWN_PACKAGE)
+}
+
+/** The last [LOGCAT_LINES] lines of the device's log, each with its pid and tag (`threadtime`). */
+internal data object LogcatRecent : AdbCommand() {
+    override val args: List<String> = shell("logcat", "-d", "-v", "threadtime", "-t", LOGCAT_LINES.toString())
+}
+
+/** How many of the log's last lines [LogcatRecent] reads. */
+internal const val LOGCAT_LINES: Int = 5_000
 
 /** The screen as PNG on stdout. */
 internal data object Screencap : AdbCommand() {
@@ -395,11 +616,21 @@ internal val HARNESS_SETTINGS: Set<SettingKey> =
         SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in"),
     )
 
+/** A path of an installed APK as `pm path` prints it: under `/data/app/`, no blank, no quote. */
+private val INSTALLED_APK = Regex("/data/app/[A-Za-z0-9._~=+/-]+\\.apk")
+
 private fun shell(vararg words: String): List<String> = shell(words.asList())
 
 private fun shell(words: List<String>): List<String> = listOf("shell") + words.map(::shQuote)
 
 private fun execOut(vararg words: String): List<String> = listOf("exec-out") + words.map(::shQuote)
+
+private fun contentCall(
+    uri: String,
+    method: String,
+    arg: String?,
+): List<String> =
+    shell(listOf("content", "call", "--uri", uri, "--method", method) + arg?.let { listOf("--arg", it) }.orEmpty())
 
 private fun requireKnown(key: SettingKey) =
     require(key in TRACKED_SETTINGS || key in HARNESS_SETTINGS) { "$key is neither tracked nor the harness's" }
@@ -423,5 +654,10 @@ private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a po
 internal const val MAX_STDIN_BYTES: Int = 4096
 
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
+private const val DEBUG_TASKS = "content://$OWN_PACKAGE.debug.task"
+private const val TOOL_SERVER = "content://$OWN_PACKAGE.toolserver"
+private const val DEBUG_TOOL_SERVER = "content://$OWN_PACKAGE.debug.toolserver"
+private const val PAGE_EXTRA = "$OWN_PACKAGE.extra.PAGE"
+private val TOKEN_DIGEST = Regex("[0-9a-f]{64}")
 private const val ALARM_EXTRA = "android.intent.extra.alarm"
 private val PORTS = 1..65_535

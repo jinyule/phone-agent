@@ -27,6 +27,24 @@ class SummaryEdgeTest {
         )
 
     @Test
+    fun `a batch with a mode B task whose full log could not be read does not bound its requests`() {
+        val markdown =
+            SummaryMarkdown.render(
+                Summary(manifest.copy(requests = 7, requestsUncounted = true), emptyList()),
+            )
+        val uncounted =
+            "- gateway requests: 7 counted, and an unknown number more: " +
+                "the full log of a mode B task could not be read (the phone was lost, or the log was not found " +
+                "or not readable)\n"
+        assertTrue(uncounted in markdown, markdown)
+        val json =
+            Json.parseToJsonElement(
+                SummaryJson.encode(Summary(manifest.copy(requestsUncounted = true), emptyList())),
+            )
+        assertEquals("true", "${json.jsonObject.getValue("manifest").jsonObject["requestsUncounted"]}")
+    }
+
+    @Test
     fun `a batch the harness could not judge has empty cells and no failures`() {
         val markdown =
             SummaryMarkdown.render(
@@ -34,7 +52,7 @@ class SummaryEdgeTest {
             )
         assertTrue("- commit: `abc` (uncommitted changes)\n" in markdown, markdown)
         assertTrue("- model: none\n" in markdown, markdown)
-        assertTrue("| B/read | 1 | 0 | 0 | — | 0 | 0 | — | 0 | — | — | — |\n" in markdown, markdown)
+        assertTrue("| B/read | 1 | 0 | 0 | — | 0 | 0 | — | 0 | — | — | — | — | — |\n" in markdown, markdown)
         assertTrue("| `read-orders-latest` | read | tuning | — | 0 / 0 (+1 invalid) |\n" in markdown, markdown)
         assertTrue("## Failures and misoperations\n\nNone.\n" in markdown, markdown)
         assertTrue("- [`read-orders-latest` B-1](read-orders-latest/b-1/): device-not-ready\n" in markdown, markdown)
@@ -62,6 +80,15 @@ class SummaryEdgeTest {
                 .jsonObject
         for (key in listOf("successRate", "wilson95", "misopRate", "misopWilson95", "steps", "ttffMs", "wallMs")) {
             assertEquals(JsonNull, group.getValue(key), key)
+        }
+        val side =
+            group
+                .getValue("tokens")
+                .jsonObject
+                .getValue("SIDE")
+                .jsonObject
+        for (key in listOf("requests", "input", "output", "cacheRead", "reasoning", "perSuccess")) {
+            assertEquals(JsonNull, side.getValue(key), key)
         }
     }
 
