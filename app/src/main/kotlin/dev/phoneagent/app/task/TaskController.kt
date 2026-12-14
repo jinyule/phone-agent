@@ -230,6 +230,13 @@ internal data class TaskView(
             status == TaskStatus.WAITING_ANSWER &&
                 (chat?.waitingFor as? PendingPrompt.Confirm)?.card?.unverifiable == true
 
+    /**
+     * Whether the current task runs unattended ([ChatState.unattended]): what needs the user is
+     * refused at once, so the chat says so for as long as it shows the task.
+     */
+    val unattended: Boolean
+        get() = chat?.unattended == true
+
     /** Whether the current run is working on a retry of a failed model request. */
     val retryingModel: Boolean
         get() = chat?.let { it.retrying && it.phase is Phase.Running } == true

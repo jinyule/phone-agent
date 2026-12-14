@@ -68,6 +68,8 @@ internal fun interface StepCards {
  * @property retrying whether the open turn's last failed model request is being retried: a
  *   `request/retry` with no attempt, reply or end of the turn after it.
  * @property turnFailure the model error that ended the most recent turn, cleared as the next opens.
+ * @property unattended whether the task started unattended (`task/start`): what needs the user
+ *   (a confirmation, a question, a handoff) is refused at once. Fixed for the task.
  */
 internal data class ChatState(
     val entries: List<ChatEntry> = emptyList(),
@@ -81,6 +83,7 @@ internal data class ChatState(
     val failedAttempt: ModelErrorKind? = null,
     val retrying: Boolean = false,
     val turnFailure: TurnFailure? = null,
+    val unattended: Boolean = false,
 ) {
     /** The prompt the task waits for now, or `null`. */
     val waitingFor: PendingPrompt?

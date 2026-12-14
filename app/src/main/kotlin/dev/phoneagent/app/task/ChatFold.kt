@@ -17,6 +17,7 @@ import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -28,7 +29,8 @@ import dev.phoneagent.core.session.UserMessageKind
 
 /**
  * [this] after [record] was appended: the conversation, the steps ([stepped]) or the prompts it
- * changes. Every other record changes nothing the chat shows.
+ * changes, or whether the task is unattended (`task/start`). Every other record changes nothing the
+ * chat shows.
  *
  * A turn that ends FAILED while a failed model request is pending (nothing retried or answered
  * it) shows that failure's kind ([ChatEntry.ModelFailed]). That includes a turn that failed on
@@ -64,8 +66,8 @@ internal fun ChatState.folded(record: SessionRecord): ChatState =
             turnEnded(event, record.seq)
         }
 
-        is TaskStopped -> {
-            said(ChatEntry.Stopped(event.cause)).copy(openTurn = false)
+        is TaskStarted, is TaskStopped -> {
+            startedOrStopped(event)
         }
 
         is ToolCallRecorded, is ToolResultRecorded, is ScreenJudged -> {
@@ -93,6 +95,17 @@ private fun ChatState.requestFailed(event: SessionEvent): ChatState =
     when {
         event is AssistantAttempt -> copy(failedAttempt = event.error, retrying = false)
         event is RequestRetry -> copy(failedAttempt = null, retrying = true)
+        else -> this
+    }
+
+/**
+ * [this] after the task started ([TaskStarted]: unattended or not, for the whole task) or a run of
+ * it stopped ([TaskStopped]: the stop is told, and a turn it left open is no longer open).
+ */
+private fun ChatState.startedOrStopped(event: SessionEvent): ChatState =
+    when {
+        event is TaskStarted -> copy(unattended = event.unattended)
+        event is TaskStopped -> said(ChatEntry.Stopped(event.cause)).copy(openTurn = false)
         else -> this
     }
 

@@ -46,14 +46,19 @@ import dev.phoneagent.core.ports.ConfirmCard
  * (confirmation, question, handoff), what kept the last command from running, and the composer.
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
  * runs or waits; "new task" once the task has no work. A question before a task starts shows
- * above the status; a task on the main display says so at the top. Commands given back
+ * above the status. A task on the main display says so at the top, fixed above the conversation:
+ * it warns the user off the phone while the task works it. One that runs unattended (what needs the
+ * user is refused at once there) says so at the top of the conversation and scrolls with it, so
+ * that however little height is left (the keyboard open, a large font) the two banners never take
+ * it from the composer and the stop button. Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
- * its model failures do not say to send a message to continue: for a task the computer opened the
- * composer's hint says that a command starts a new task; once the task's agent display is lost the
- * problem of the loss says so, also after another problem is shown or while the next message is on
- * its way.
+ * its model failures do not say to send a message to continue, also while the next message is on
+ * its way: for a task the computer opened the composer's hint says that a command starts a new
+ * task; once the task's agent display is lost the problem of the loss says so, and stays shown above
+ * another problem shown after it ([shownProblems]) until a new task starts, but for while the next
+ * message is on its way.
  */
 @Composable
 internal fun ChatScreen(
@@ -68,12 +73,15 @@ internal fun ChatScreen(
         val entries = chat?.entries.orEmpty()
         val continues = view.takesCommands
         val list = rememberLazyListState()
-        LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
+        // The unattended banner leads the conversation's items: the latest entry comes after it.
+        val banners = if (view.unattended) 1 else 0
+        LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(banners + entries.lastIndex) }
         LazyColumn(
             state = list,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (view.unattended) item { UnattendedBanner() }
             if (entries.isEmpty()) {
                 item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
             }
@@ -81,7 +89,7 @@ internal fun ChatScreen(
         }
         view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
-        view.problem?.let { Problem(it, onModels) }
+        shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
     }
