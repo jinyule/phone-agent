@@ -1,19 +1,27 @@
 package dev.phoneagent.core.replay
 
+import dev.phoneagent.core.agent.ScreenGate
+import dev.phoneagent.core.agent.ScreenJudgment
 import dev.phoneagent.core.ids.BlobRef
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.policy.SCREEN_JUDGMENT_TOOL
+import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.InboxEntryKind
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionLog
@@ -33,6 +41,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
+import dev.phoneagent.core.tool.ToolCall
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -94,13 +103,16 @@ enum class LiveMode {
  * @property description what the fixture shows, for reviewers: what it brings that the authored
  *   fixtures do not.
  * @property commit the full git commit the phone's APK was built from, a SHA-1 in 40 lowercase hex
- *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`
- *   is the same in it as in this checkout, which the `phoneagent.session-replay` convention finds
- *   with git ([LiveBuild]): the phone's log holds no request, and requests derived by another
- *   build may not be the ones the phone sent. The convention reads it off its own line, as
+ *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`,
+ *   and the files the app's own packages and labels come from, are the same in it as in this
+ *   checkout, which the `phoneagent.session-replay` convention finds with git ([LiveBuild]): the
+ *   phone's log holds no request, and requests derived by another build may not be the ones the
+ *   phone sent; nor does it say the owners. The convention reads it off its own line, as
  *   [encode] writes it: four spaces, `"commit": "<commit>",`.
  * @property capabilities the main model's capabilities; the log's `request/header` names the model.
- * @property assembly product settings of the run that differ from the defaults.
+ * @property assembly product settings of the run that differ from the defaults; its owners are the
+ *   app's as this checkout gives them (the phone's build's, as [commit]'s check finds) and its
+ *   tuning the one the log's `policy/rules` says, or the import refuses ([LiveAssembly.unbound]).
  * @property device the device side, `AppCatalog.apps()` included.
  */
 @Serializable
@@ -203,6 +215,29 @@ class LiveLogSource private constructor(
         private const val MODEL_SIDE = "the model side (ModelScript) cannot be given again"
         private const val DEVICE_SIDE = "the device side (DeviceScript) cannot be given again"
 
+        /**
+         * The reason a screen withheld from the model is refused ([refusals]): the phone logs it in
+         * full, and a fixture made from the log would keep its text.
+         */
+        private const val WITHHELD =
+            "the log keeps the full screen the model was not shown, and a live fixture would keep it too"
+
+        /**
+         * The reason a screen nobody judged is refused when the runtime's screen judgment withholds
+         * it ([refusals]): the phone logs it in full, as it does a withheld one.
+         */
+        private const val GATED =
+            "a screen nobody judged that the screen judgment withholds: the log keeps it in full, and a live " +
+                "fixture would keep it too"
+
+        /** The reason a log with a screen nobody judged is refused when its assembly makes no policy. */
+        private const val NO_GATE =
+            "live.json: assembly makes no policy (own packages, own labels or tuning the rules refuse), so the " +
+                "screens nobody judged cannot be judged"
+
+        /** The call a screen read for no call is judged for ([gated]): the read after a resume. */
+        private val NO_CALL = ToolCallId("no-call")
+
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -256,10 +291,15 @@ class LiveLogSource private constructor(
          *   [LiveManifest.encode] writes it, byte for byte;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
-         * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
-         *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
-         *   ([refusals], a request the log cannot tell was sent among them), a field of
-         *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
+         * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main`, or
+         *   files the app's own packages and labels come from, are not this checkout's, or that was
+         *   not checked ([LiveBuild.refusals]), an assembly that is not the run's
+         *   ([LiveAssembly.unbound]: owners that are not the app's, a tuning that is not the log's
+         *   `policy/rules`), what replay cannot give again or a fixture may not keep ([refusals]: a
+         *   request the log cannot tell was sent, a screen withheld from the model or nobody judged
+         *   and withheld when judged with that assembly), a field of [unclassified] (no class in
+         *   `normalized-fields.txt`), and [name] of an authored fixture; all before the session
+         *   runs, so nothing is staged;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse, by the side and the class of
          *   the refusal ([LiveDiagnostics.script]);
          * - blobs that do not match their names, are missing or not referenced ([blobs]: counted,
@@ -287,16 +327,26 @@ class LiveLogSource private constructor(
         }
 
         /**
-         * Why [records] cannot be recorded again on the JVM, one line each, empty when nothing is
-         * in the way: a `phone_wait` that waited for a stable screen (`awaitChange` is never
-         * logged) or did not meet its condition (how many reads fit in the wait depends on the
-         * device's delays); a `side/request` or `side/response` (replay answers the main requests
-         * only); a `session/resumed` (a new runtime took the log over); a request the log cannot
-         * tell was sent ([unplaced]); no `request/header`, or headers of more than one model (a
-         * provider, model and protocol: the same provider and model over another protocol is
-         * another model), named by what differs and never by its values.
+         * Why [records] cannot be recorded again on the JVM, or kept as a fixture, one line each,
+         * empty when nothing is in the way: a `phone_wait` that waited for a stable screen
+         * (`awaitChange` is never logged) or did not meet its condition (how many reads fit in the
+         * wait depends on the device's delays); a screen withheld from the model (`screen/judged`
+         * WITHHELD, whatever its rule and purpose: the log keeps the full screen, the most sensitive
+         * ones there are, and a fixture would keep it too); a screen nobody judged that the
+         * runtime's screen judgment withholds ([gated], judged with [assembly] and, for a read of no
+         * call, [task] and [session]); a `side/request` or `side/response`
+         * (replay answers the main requests only); a `session/resumed` (a new runtime took the log
+         * over); a request the log cannot tell was sent ([unplaced]); no `request/header`, or
+         * headers of more than one model (a provider, model and protocol: the same provider and
+         * model over another protocol is another model), named by what differs and never by its
+         * values.
          */
-        fun refusals(records: List<SessionRecord>): List<String> {
+        fun refusals(
+            records: List<SessionRecord>,
+            assembly: Assembly = Assembly(),
+            task: TaskId = ReplayHarness.TASK,
+            session: SessionId = ReplayHarness.SESSION,
+        ): List<String> {
             val refused = mutableListOf<String>()
             val stable = mutableSetOf<ToolCallId>()
             for (record in records) {
@@ -328,6 +378,8 @@ class LiveLogSource private constructor(
                     }
                 }
             }
+            refused += withheld(records)
+            refused += gated(records, assembly, task, session)
             refused += unplaced(records)
             refused += unfinished(records)
             refused += stopsInSteer(records)
@@ -345,6 +397,75 @@ class LiveLogSource private constructor(
                     "one model per session is replayable"
             }
             return refused
+        }
+
+        /** The screens of [records] withheld from the model, each at the seq of its `screen/judged`. */
+        private fun withheld(records: List<SessionRecord>): List<String> =
+            records
+                .filter { (it.event as? ScreenJudged)?.outcome == JudgmentOutcome.WITHHELD }
+                .map { "seq ${it.seq}: screen/judged WITHHELD: $WITHHELD" }
+
+        /**
+         * The screens of [records] nobody judged ([ScreenReads.unjudged]) that the runtime would have
+         * withheld, each at the seq of the record that keeps it: judged as the runtime judges a
+         * screen a tool read ([ScreenGate.judge], the PolicyEngine and IntentResolver of [assembly]
+         * as replay assembles them), on the log up to that record, for the call it was read for
+         * (its `tool/call`), or for a call of [task] and [session] with no `tool/call`, read after a
+         * resume, which belongs to none ([ScreenGate] judges it as a [SCREEN_JUDGMENT_TOOL] call
+         * either way). The read is refused whether or not that judgment is what the runtime would
+         * decide later in the log: the screen is in the log in full. [NO_GATE] when there is a
+         * screen to judge and [assembly] makes no policy; none for a log that does not start with
+         * `task/start` ([read] refuses it). [read] refuses, with these, an [assembly] that is not
+         * the run's ([LiveAssembly.unbound]) and a build whose owners may not be this checkout's
+         * ([LiveBuild]), so a judgment with a tuning other than the phone's never lets a session
+         * through, nor one with other owners while the APK was built from a clean checkout of the
+         * commit `live.json` names and the app's tests passed on it ([LiveAssembly]). Under the
+         * current rules a read's judgment depends on the screen and the assembly only: the level,
+         * the task, the call and the approvals in the log do not change it. Once the judgment of a
+         * read takes one of them, this needs cases that set it.
+         */
+        private fun gated(
+            records: List<SessionRecord>,
+            assembly: Assembly,
+            task: TaskId,
+            session: SessionId,
+        ): List<String> {
+            val unjudged = ScreenReads.unjudged(records)
+            // A log that does not start with task/start has no policy context, and is refused for that.
+            if (unjudged.isEmpty() || records.first().event !is TaskStarted) return emptyList()
+            val gate = gate(assembly)
+            val calls = records.mapNotNull { (it.event as? ToolCallRecorded)?.call }.associateBy { it.id }
+            return if (gate == null) {
+                listOf(NO_GATE)
+            } else {
+                unjudged
+                    .filter { read ->
+                        val call =
+                            calls[read.callId]
+                                ?: ToolCall(
+                                    read.callId ?: NO_CALL,
+                                    task,
+                                    session,
+                                    SCREEN_JUDGMENT_TOOL,
+                                    JsonObject(emptyMap()),
+                                    "read for no call",
+                                )
+                        val before = records.takeWhile { it.seq <= read.seq }
+                        gate.judge(call, read.screen, before) is ScreenJudgment.Withheld
+                    }.map { "seq ${it.seq}: $GATED" }
+            }
+        }
+
+        /** The runtime's screen judgment with the policy of [assembly], or `null` when it makes none. */
+        @Suppress("SwallowedException") // The message quotes live.json; the refusal says what failed.
+        private fun gate(assembly: Assembly): ScreenGate? {
+            val rules =
+                try {
+                    PolicyRules(assembly.ownPackages, assembly.ownLabels, PolicyPins.tuning(assembly.tuning))
+                } catch (invalid: IllegalArgumentException) {
+                    return null
+                }
+            return ScreenGate(rules.resolver, rules.engine)
         }
 
         /**
@@ -621,9 +742,9 @@ class LiveLogSource private constructor(
             val records = log.records
             val authored = AuthoredScenarios.ALL.map { it.name }
             val refused =
-                manifestRefusals(manifest) +
-                    listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
-                    refusals(records) +
+                manifestRefusals(manifest, records) +
+                    LiveBuild.refusals(manifest.commit, build) +
+                    refusals(records, manifest.assembly, log.header.taskId, log.header.sessionId) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
                     listOfNotNull("the name is an authored fixture's name".takeIf { name in authored })
             require(refused.isEmpty()) { refused.joinToString("; ") }
@@ -799,7 +920,14 @@ class LiveLogSource private constructor(
         private fun lineAndColumn(before: String): String =
             "line ${before.count { it == '\n' } + 1}, column ${before.length - before.lastIndexOf('\n')}"
 
-        private fun manifestRefusals(manifest: LiveManifest): List<String> =
+        /**
+         * Why [manifest] is refused: a held-out task, mode A, a real device, and an assembly that is
+         * not the one the phone ran [records] with ([LiveAssembly.unbound]).
+         */
+        private fun manifestRefusals(
+            manifest: LiveManifest,
+            records: List<SessionRecord>,
+        ): List<String> =
             listOfNotNull(
                 "pool heldout: held-out tasks stay out of CI, where prompts are tuned"
                     .takeIf { manifest.pool == LivePool.HELDOUT },
@@ -807,7 +935,7 @@ class LiveLogSource private constructor(
                     .takeIf { manifest.mode == LiveMode.A },
                 "a real device: its screens may show the owner's data; record on an emulator"
                     .takeIf { !manifest.emulator },
-            )
+            ) + LiveAssembly.unbound(records, manifest.assembly)
 
         private fun log(bytes: ByteArray): SessionLog {
             val log =

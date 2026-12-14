@@ -13,11 +13,13 @@ import dev.phoneagent.app.model.RoleModels
 import dev.phoneagent.core.agent.AgentLoop
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.TaskRuntime
+import dev.phoneagent.core.assembly.ProductAssembly
 import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.BlobSource
+import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionFiles
@@ -69,7 +71,8 @@ internal fun productConfig(context: Context): ProductConfig {
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life, holding its API key until its session is closed (a settings change applies to
  *   the next task);
- * - the product assembly over it ([assemble]) with this app's [productConfig], retrying a failed
+ * - the product assembly over it ([assembler], which is [assemble] unless a test records the config
+ *   it is given) with this app's [productConfig], retrying a failed
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
@@ -98,6 +101,7 @@ internal class AppTaskLauncher(
     private val steps: StartSteps = StartSteps(),
     private val leases: SurfaceLeases = SurfaceLeases.PROCESS,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val assembler: (ChatModel, ProductConfig) -> ProductAssembly = ::assemble,
 ) : TaskLauncher {
     private val adapters = ModelAdapters(services.credentials)
     private val storage = lazy { sessionStorage(context) }
@@ -174,7 +178,7 @@ internal class AppTaskLauncher(
         val roles = RoleModels(taken.settings, adapters)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val config = taskConfig(retries)
-        val assembly = assemble(model, config)
+        val assembly = assembler(model, config)
         // The port judges swipes by the tuning the assembly's policy has.
         val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)

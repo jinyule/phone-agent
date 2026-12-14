@@ -21,6 +21,8 @@ import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.ui.settings.settingsProblemText
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.assembly.ProductConfig
+import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
@@ -34,6 +36,8 @@ import dev.phoneagent.core.session.PolicyRulesRecorded
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.storage.FileStoragePort
+import dev.phoneagent.core.testing.PRODUCT_OWN_LABELS
+import dev.phoneagent.core.testing.PRODUCT_OWN_PACKAGES
 import dev.phoneagent.core.tool.StepState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -86,12 +90,39 @@ class AppTasksTest {
             }
         }
 
+    /**
+     * Core's tests share these names: the live import takes them for the ones a phone's policy judged
+     * with, which its log does not say. A name or a translation changed in the resources is changed
+     * there too. This pins the debug variant; `ReleaseProductOwnersTest` pins the release one.
+     */
     @Test
-    fun theProductKnowsThisAppByItsPackageAndEveryNameItIsShownUnder() {
+    fun theProductKnowsThisAppByItsPackageAndEveryNameItIsShownUnderAsCoreTestsTakeThem() {
         val config = productConfig(context)
-        assertEquals(setOf("dev.phoneagent"), config.ownPackages)
-        assertEquals(setOf("PhoneAgent", "PhoneAgent screen control", "PhoneAgent 屏幕控制"), config.ownLabels)
+        assertEquals(PRODUCT_OWN_PACKAGES, config.ownPackages)
+        assertEquals(PRODUCT_OWN_LABELS, config.ownLabels)
     }
+
+    /**
+     * What a task is assembled with, not only what [productConfig] gives: a call site that changed
+     * the owners on the way (an argument more, a copy) would judge the phone's screens with names
+     * core's tests do not take.
+     */
+    @Test
+    fun aTaskIsAssembledWithTheAppsOwnPackagesAndLabelsAsCoreTestsTakeThem() =
+        runBlocking {
+            save(keyless)
+            val given = mutableListOf<ProductConfig>()
+            val launcher =
+                AppTaskLauncher(context, services, assembler = { model, config ->
+                    given += config
+                    assemble(model, config)
+                })
+            val job = SupervisorJob()
+            launcher.start(CoroutineScope(job), TaskOptions())
+            job.cancelAndJoin()
+            assertEquals(listOf(PRODUCT_OWN_PACKAGES), given.map { it.ownPackages })
+            assertEquals(listOf(PRODUCT_OWN_LABELS), given.map { it.ownLabels })
+        }
 
     @Test
     fun withoutAModelNoTaskStarts() {

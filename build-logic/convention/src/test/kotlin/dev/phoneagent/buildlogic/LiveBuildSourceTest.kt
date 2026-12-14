@@ -14,8 +14,9 @@ import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * `phoneagent.session-replay` with a live import, in a real clone laid out as this repository
- * (`core/src/main`, `eval/`, `docs/`): what git finds about the commit `live.json` names reaches
- * the test task as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges`.
+ * (`core/src/main`, the files the app's owners come from, `eval/`, `docs/`): what git finds about
+ * the commit `live.json` names reaches the test task as `phoneagent.liveCommit`,
+ * `phoneagent.liveCoreChanges` and `phoneagent.liveOwnersChanges`.
  */
 class LiveBuildSourceTest {
     @TempDir
@@ -77,7 +78,7 @@ class LiveBuildSourceTest {
                 "-PliveName=web-cart",
             )
 
-    /** The `-Dphoneagent.liveCommit` and `-Dphoneagent.liveCoreChanges` arguments of `:core:test`. */
+    /** The `-Dphoneagent.liveCommit`, `…liveCoreChanges` and `…liveOwnersChanges` arguments of `:core:test`. */
     private fun build(session: File = pulled): List<String> {
         val output = runner(session).build().output
         return output
@@ -86,19 +87,26 @@ class LiveBuildSourceTest {
             .removePrefix("ARGS [")
             .removeSuffix("]")
             .split(", ")
-            .filter { it.startsWith("-Dphoneagent.liveCommit=") || it.startsWith("-Dphoneagent.liveCoreChanges=") }
+            .filter { argument -> BUILD_ARGUMENTS.any { argument.startsWith("-Dphoneagent.$it=") } }
     }
 
     private fun found(
         commit: String,
         changes: String,
-    ) = listOf("-Dphoneagent.liveCommit=$commit", "-Dphoneagent.liveCoreChanges=$changes")
+        owners: String = "0",
+    ) = listOf(
+        "-Dphoneagent.liveCommit=$commit",
+        "-Dphoneagent.liveCoreChanges=$changes",
+        "-Dphoneagent.liveOwnersChanges=$owners",
+    )
 
     @BeforeEach
     fun createClone() {
         repo.mkdirs()
         git("init", "-q")
-        write("settings.gradle", "rootProject.name = 'live-build'\ninclude 'core'\n")
+        write(SETTINGS, "rootProject.name = \"live-build\"\ninclude(\"core\")\n")
+        write(ROOT_BUILD, "// The root build script.\n")
+        write(VERSIONS, "[versions]\nkotlin = \"2.0.0\"\n")
         write(".gitignore", ".gradle/\nbuild/\ncore/build/\n*.ignored\n")
         write(
             "core/build.gradle",
@@ -119,7 +127,24 @@ class LiveBuildSourceTest {
         write("core/src/main/java/D.java", "class D {}\n")
         write("eval/src/main/kotlin/E.kt", "class E\n")
         write("docs/design/d.md", "d\n")
+        write(APP_GRADLE, "android { defaultConfig { applicationId = \"dev.phoneagent\" } }\n")
+        write(CONVENTIONS, "class AndroidApplicationConventionPlugin\n")
+        write(QUALITY, "class QualityConventionPlugin\n")
+        write(LIBRARY_GRADLE, "plugins { id(\"phoneagent.android.library\") }\n")
+        write(STRINGS, strings("PhoneAgent", "PhoneAgent screen control"))
+        write(ZH_STRINGS, strings("PhoneAgent", "PhoneAgent 屏幕控制"))
+        write(APP_TASKS, "private val NAME_LOCALES = listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)\n")
+        write(PRODUCT_OWNERS, "val PRODUCT_OWN_LABELS = setOf(\"PhoneAgent\")\n")
+        write("app/src/main/kotlin/dev/phoneagent/app/Other.kt", "class Other\n")
+        write("app/src/main/res/drawable/icon.xml", "<vector/>\n")
     }
+
+    /** A `strings.xml` naming the app [name] and its accessibility service [label]. */
+    private fun strings(
+        name: String,
+        label: String,
+    ) = "<resources>\n    <string name=\"app_name\">$name</string>\n" +
+        "    <string name=\"accessibility_service_label\">$label</string>\n</resources>\n"
 
     @Test
     fun onlyEvalAndDocsChangedSinceTheCommitIsNoCoreChange() {
@@ -131,7 +156,70 @@ class LiveBuildSourceTest {
         write("docs/design/new.md", "new\n")
         write("eval/src/main/kotlin/E.kt", "class E3\n")
         write("core/src/main/java/scratch.ignored", "ignored\n")
+        // The app's own code and resources other than its owners' are not what the phone judged with.
+        write("app/src/main/kotlin/dev/phoneagent/app/Other.kt", "class Other2\n")
+        write("app/src/main/res/drawable/icon.xml", "<vector />\n")
         assertEquals(found(base, "0"), build())
+    }
+
+    @Test
+    fun theAppsNamesChangedSinceTheCommitAreAnOwnersChangeThoughCoreIsTheSame() {
+        // The phone judged with the names of the commit's build; the import, with this checkout's.
+        val base = commit()
+        pull(base)
+        write(ZH_STRINGS, strings("PhoneAgent", "PhoneAgent 屏幕操控"))
+        commit()
+        val onlyTheLabel = build()
+        write(PRODUCT_OWNERS, "val PRODUCT_OWN_LABELS = setOf(\"PhoneAgent 屏幕操控\")\n")
+        commit()
+        assertEquals(
+            listOf(
+                "the Chinese accessibility label" to found(base, "0", "1"),
+                "and the constants core's tests take for it" to found(base, "0", "2"),
+            ),
+            listOf(
+                "the Chinese accessibility label" to onlyTheLabel,
+                "and the constants core's tests take for it" to build(),
+            ),
+        )
+    }
+
+    @Test
+    fun eachFileTheOwnersComeFromCounts() {
+        val base = commit()
+        pull(base)
+        val cells =
+            listOf(
+                "the package" to { write(APP_GRADLE, "android { defaultConfig { applicationId = \"dev.x\" } }\n") },
+                "how the application plugin is applied" to { write(CONVENTIONS, "class Changed\n") },
+                "another convention plugin" to { write(QUALITY, "class Changed\n") },
+                "the root build script" to { write(ROOT_BUILD, "// Changed.\n") },
+                "the settings" to { write(SETTINGS, "rootProject.name = \"live-build\"\ninclude(\"core\")\n// x\n") },
+                "the dependencies' versions" to { write(VERSIONS, "[versions]\nkotlin = \"2.1.0\"\n") },
+                "a library's build file" to { write(LIBRARY_GRADLE, "plugins { id(\"changed\") }\n") },
+                "names a library gives" to { write(LIBRARY_STRINGS, strings("A", "B")) },
+                "names a module two directories deep gives" to {
+                    write("libs/extra/src/main/res/values-en/strings.xml", strings("A", "B"))
+                },
+                "names in a resource directory outside src" to {
+                    write("app/extra-res/values-en/strings.xml", strings("A", "B"))
+                },
+                "the English names" to { write(STRINGS, strings("PhoneAgent", "Changed")) },
+                "the Chinese names" to { write(ZH_STRINGS, strings("改了", "PhoneAgent 屏幕控制")) },
+                "a language more" to { write("app/src/main/res/values-fr/strings.xml", strings("A", "B")) },
+                "names a build type gives" to { write("app/src/debug/res/values/names.xml", strings("A", "B")) },
+                "the languages the names are read in" to { write(APP_TASKS, "private val NAME_LOCALES = listOf()\n") },
+                "the constants core's tests take" to { write(PRODUCT_OWNERS, "val PRODUCT_OWN_LABELS = setOf()\n") },
+            )
+        val got =
+            cells.map { (cell, change) ->
+                change()
+                val found = build()
+                git("reset", "-q", "--hard")
+                git("clean", "-fdq")
+                cell to found
+            }
+        assertEquals(cells.map { (cell, _) -> cell to found(base, "0", "1") }, got)
     }
 
     @Test
@@ -167,11 +255,21 @@ class LiveBuildSourceTest {
     }
 
     @Test
+    fun aFileTheOwnersComeFromThatTheCheckoutDoesNotHaveLeavesThemUnknown() {
+        // Moved since the list was written, say: the names the phone judged with would go unchecked.
+        commit()
+        git("rm", "-q", APP_TASKS)
+        val moved = commit()
+        pull(moved)
+        assertEquals(found(moved, "0", "unknown"), build())
+    }
+
+    @Test
     fun aCommitThisCloneDoesNotHaveIsUnknown() {
         commit()
         val absent = "ab".repeat(20)
         pull(absent)
-        assertEquals(found(absent, "unknown"), build())
+        assertEquals(found(absent, "unknown", "unknown"), build())
     }
 
     @Test
@@ -190,7 +288,7 @@ class LiveBuildSourceTest {
             }
         val want =
             listOf("the commit" to found(base, "0")) +
-                cells.drop(1).map { (cell, value) -> cell to found(value, "unknown") }
+                cells.drop(1).map { (cell, value) -> cell to found(value, "unknown", "unknown") }
         assertEquals(want, got)
     }
 
@@ -246,7 +344,7 @@ class LiveBuildSourceTest {
         assumeFalse(Files.isReadable(manifest), "this user reads files it may not (root)")
         val output = runner(session).build().output
         val args = output.lines().single { it.startsWith("ARGS [") }
-        assertFalse("liveCommit" in args || "liveCoreChanges" in args, args)
+        assertFalse(BUILD_ARGUMENTS.any { it in args }, args)
         assertEquals(emptyList<String>(), output.lines().filter { MARKED in it && it != args }, output)
     }
 
@@ -275,5 +373,22 @@ class LiveBuildSourceTest {
     private companion object {
         /** A directory of the import, as the path an IOException's message would give. */
         const val MARKED = "synthetic-unreadable-dir-mq"
+
+        /** The system properties of what git found, after `phoneagent.`. */
+        val BUILD_ARGUMENTS = listOf("liveCommit", "liveCoreChanges", "liveOwnersChanges")
+
+        const val APP_GRADLE = "app/build.gradle.kts"
+        const val PLUGINS = "build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic"
+        const val CONVENTIONS = "$PLUGINS/AndroidConventions.kt"
+        const val QUALITY = "$PLUGINS/QualityConventionPlugin.kt"
+        const val SETTINGS = "settings.gradle.kts"
+        const val ROOT_BUILD = "build.gradle.kts"
+        const val VERSIONS = "gradle/libs.versions.toml"
+        const val LIBRARY_GRADLE = "privileged/build.gradle.kts"
+        const val LIBRARY_STRINGS = "privileged/src/main/res/values-en/strings.xml"
+        const val STRINGS = "app/src/main/res/values/strings.xml"
+        const val ZH_STRINGS = "app/src/main/res/values-zh-rCN/strings.xml"
+        const val APP_TASKS = "app/src/main/kotlin/dev/phoneagent/app/task/AppTasks.kt"
+        const val PRODUCT_OWNERS = "core/src/testFixtures/kotlin/dev/phoneagent/core/testing/ProductOwners.kt"
     }
 }

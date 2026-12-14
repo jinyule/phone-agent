@@ -5,6 +5,9 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AskResult
 import dev.phoneagent.core.ports.ElementRef
@@ -14,6 +17,7 @@ import dev.phoneagent.core.ports.OcrLine
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.InboxEntry
 import dev.phoneagent.core.session.InboxEntryKind
@@ -21,6 +25,7 @@ import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.JudgmentPurpose
+import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.ScreenFrame
@@ -124,18 +129,25 @@ class PrivacyChecklistTest {
             Screens
                 .snapshot("s1", listOf(el("e1", ElementRole.TEXT, "张三"), field))
                 .copy(ocr = listOf(OcrLine("王五的头像", box(0, 0, 10, 10))))
-        val text = text(ScreenObserved(call, snapshot))
+        val text = text(ScreenObserved(call, snapshot), judged("s1", JudgmentOutcome.SHOWN))
         listOf("张三", "回复", "晚上见", "输入消息", "王五的头像").forEach { assertItem(it, text) }
     }
 
     @Test
     fun `the screen after an action is read for items`() {
-        assertItem("李四", text(ScreenActed(call, null, tap, after(screen("s2", "李四")))))
+        assertItem(
+            "李四",
+            text(ScreenActed(call, null, tap, after(screen("s2", "李四"))), judged("s2", JudgmentOutcome.SHOWN)),
+        )
     }
 
     @Test
     fun `the screen after a launch is read for items`() {
-        assertItem("赵六", text(ScreenLaunched(call, LaunchTarget.App("com.example.chat"), after(screen("s3", "赵六")))))
+        val launch = LaunchTarget.App("com.example.chat")
+        assertItem(
+            "赵六",
+            text(ScreenLaunched(call, launch, after(screen("s3", "赵六"))), judged("s3", JudgmentOutcome.SHOWN)),
+        )
     }
 
     private fun outcome(
@@ -248,7 +260,7 @@ class PrivacyChecklistTest {
             listOf("- [ ] screen s1 of com.tencent.mm (withheld by hard.finance_app): 余额 1000"),
             section(PrivacyChecklist.WITHHELD, text),
         )
-        assertEquals(listOf("- [ ] 张三"), section("Text read from the device", text))
+        assertEquals(listOf("- [ ] 张三"), section(TEXT_READ, text))
     }
 
     @Test
@@ -262,7 +274,120 @@ class PrivacyChecklistTest {
             listOf("- [ ] screen s3 of com.tencent.mm (withheld by ${ScreenJudged.CONFIRM}): 转账成功"),
             section(PrivacyChecklist.WITHHELD, text),
         )
-        assertEquals(emptyList<String>(), section("Text read from the device", text))
+        assertEquals(emptyList<String>(), section(TEXT_READ, text))
+    }
+
+    @Test
+    fun `a screen nobody judged comes second, by its seq, and not among the texts read`() {
+        val text =
+            text(
+                ScreenObserved(call, screen("s1", "张三")),
+                judged("s1", JudgmentOutcome.SHOWN),
+                ScreenObserved(call, screen("s5", "付款 88.00")),
+                ScreenObserved(null, screen("s6", "王五")),
+            )
+        val headings = text.lines().filter { it.startsWith("## ") }
+        assertEquals(listOf(PrivacyChecklist.WITHHELD, PrivacyChecklist.UNJUDGED), headings.take(2).map { it.drop(3) })
+        assertTrue("模型没看过" in PrivacyChecklist.UNJUDGED)
+        assertTrue("never judged" in PrivacyChecklist.UNJUDGED && "cut off before" in PrivacyChecklist.UNJUDGED)
+        assertEquals(
+            listOf(
+                "- [ ] seq 3: screen s5 of com.tencent.mm (screen/snapshot of call-1): 付款 88.00",
+                "- [ ] seq 4: screen s6 of com.tencent.mm (screen/snapshot of no call): 王五",
+            ),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+        assertEquals(listOf("- [ ] 张三"), section(TEXT_READ, text))
+    }
+
+    @Test
+    fun `the read an action was judged on again is a screen nobody judged`() {
+        val read = screen("s7", "草稿 明天见")
+        val text = text(PolicyRejudged(call, 1, read, TouchMatch.EXACT, ActionIntent(IntentKind.INPUT), Verdict.Allow))
+        assertEquals(
+            listOf("- [ ] seq 1: screen s7 of com.tencent.mm (policy/rejudged of call-1): 草稿 明天见"),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+        assertEquals(emptyList<String>(), section(TEXT_READ, text))
+    }
+
+    @Test
+    fun `the screen after an action or a launch, cut off before its judgment, is a screen nobody judged`() {
+        val launch = LaunchTarget.App("com.example.chat")
+        val text =
+            text(
+                ScreenActed(call, null, tap, after(screen("s2", "李四"))),
+                ScreenLaunched(call, launch, after(screen("s3", "赵六"))),
+            )
+        assertEquals(
+            listOf(
+                "- [ ] seq 1: screen s2 of com.tencent.mm (screen/action of call-1): 李四",
+                "- [ ] seq 2: screen s3 of com.tencent.mm (screen/launch of call-1): 赵六",
+            ),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+        assertEquals(emptyList<String>(), section(TEXT_READ, text))
+    }
+
+    @Test
+    fun `the reason of a failed action is an item, also with the screen read back that nobody judged`() {
+        val text =
+            text(
+                ScreenActed(
+                    call,
+                    null,
+                    tap,
+                    outcome(ActionOutcome.Status.Failed("MARK-A4 付款 88.00"), screen("s5", "付款")),
+                ),
+            )
+        assertEquals(
+            listOf(
+                "- [ ] MARK-A4 付款 88.00 (failed, screen/action of call-1; " +
+                    "screen s5 not judged, not shown to the model)",
+            ),
+            section(PrivacyChecklist.REASONS, text),
+        )
+    }
+
+    @Test
+    fun `a screen nobody judged with no text is an item all the same`() {
+        val pay = Screens.snapshot("s8", emptyList()).copy(pkg = "com.icbc", activity = "com.icbc.PayActivity")
+        val text = text(ScreenObserved(call, pay))
+        assertEquals(
+            listOf("- [ ] seq 1: screen s8 of com.icbc (screen/snapshot of call-1): ${PrivacyChecklist.NO_TEXT}"),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
+    }
+
+    @Test
+    fun `a screen nobody judged lists no blank text, and is an item with no text when that is all it has`() {
+        val input = el("e1", ElementRole.INPUT)
+        val item = "- [ ] seq 1: screen s8 of com.tencent.mm (screen/snapshot of call-1): "
+        val cells =
+            mapOf(
+                "an empty input" to (listOf(input.copy(value = "")) to listOf(PrivacyChecklist.NO_TEXT)),
+                "a blank input and a blank hint" to
+                    (listOf(input.copy(value = " ", hint = "\t")) to listOf(PrivacyChecklist.NO_TEXT)),
+                "a text and an empty input" to
+                    (listOf(el("e2", ElementRole.TEXT, "张三"), input.copy(value = "")) to listOf("张三")),
+            )
+        val got =
+            cells.mapValues { (_, cell) ->
+                section(PrivacyChecklist.UNJUDGED, text(ScreenObserved(call, Screens.snapshot("s8", cell.first))))
+            }
+        assertEquals(cells.mapValues { (_, cell) -> cell.second.map { item + it } }, got)
+    }
+
+    @Test
+    fun `a screen nobody judged with a card number in it is flagged`() {
+        val text = text(ScreenObserved(call, screen("s5", "卡号 4111 1111 1111 1111")))
+        assertEquals(
+            listOf(
+                "- [ ] seq 1: screen s5 of com.tencent.mm (screen/snapshot of call-1): 卡号 4111 1111 1111 1111 " +
+                    "— suspected number",
+            ),
+            section(PrivacyChecklist.UNJUDGED, text),
+        )
     }
 
     @Test
@@ -295,21 +420,32 @@ class PrivacyChecklistTest {
     @Test
     fun `a text with a card number in it is flagged, a plain one is not`() {
         val text =
-            text(ScreenObserved(call, screen("s1", "卡号 4111 1111 1111 1111")), ScreenObserved(call, screen("s2", "张三")))
+            text(
+                ScreenObserved(call, screen("s1", "卡号 4111 1111 1111 1111")),
+                judged("s1", JudgmentOutcome.SHOWN),
+                ScreenObserved(call, screen("s2", "张三")),
+                judged("s2", JudgmentOutcome.SHOWN),
+            )
         assertItem("卡号 4111 1111 1111 1111 — suspected number", text)
         assertItem("张三", text)
     }
 
     @Test
     fun `a text seen twice is one item`() {
-        val text = text(ScreenObserved(call, screen("s1", "张三")), ScreenObserved(call, screen("s2", "张三")))
+        val text =
+            text(
+                ScreenObserved(call, screen("s1", "张三")),
+                judged("s1", JudgmentOutcome.SHOWN),
+                ScreenObserved(call, screen("s2", "张三")),
+                judged("s2", JudgmentOutcome.SHOWN),
+            )
         assertEquals(1, text.lines().count { it == "- [ ] 张三" }, text)
     }
 
     @Test
     fun `a section with nothing in it says so`() {
         val none = ReplaySamples.scenario.copy(device = ReplaySamples.scenario.device.copy(apps = emptyList()))
-        assertEquals(9, text(scenario = none).lines().count { it == "(none)" })
+        assertEquals(10, text(scenario = none).lines().count { it == "(none)" })
     }
 
     @Test
@@ -326,5 +462,9 @@ class PrivacyChecklistTest {
         val dir = temp.resolve("sample")
         PrivacyChecklist.write(dir, text())
         assertEquals(text(), dir.resolve(PrivacyChecklist.FILE).readText())
+    }
+
+    private companion object {
+        const val TEXT_READ = "Text read from the device"
     }
 }

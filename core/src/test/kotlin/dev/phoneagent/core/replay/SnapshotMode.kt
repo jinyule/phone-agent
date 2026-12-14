@@ -67,30 +67,39 @@ enum class SnapshotMode(
          */
         const val LIVE_CORE_CHANGES_PROPERTY: String = "phoneagent.liveCoreChanges"
 
-        /** [LIVE_CORE_CHANGES_PROPERTY] when the clone does not have the commit. */
+        /**
+         * The system property the Gradle convention sets to [LiveBuild.ownersChanges]: a whole
+         * number, or [UNKNOWN_COMMIT] when the clone does not have the commit or the checkout one
+         * of the files the app's owners come from.
+         */
+        const val LIVE_OWNERS_CHANGES_PROPERTY: String = "phoneagent.liveOwnersChanges"
+
+        /** [LIVE_CORE_CHANGES_PROPERTY] and [LIVE_OWNERS_CHANGES_PROPERTY] when they are not counted. */
         const val UNKNOWN_COMMIT: String = "unknown"
 
         /**
          * The live import [session] and [name] ask for in [mode], or `null` when neither is set,
-         * with what the convention found about its build ([commit] and [changes], [LiveBuild]),
-         * `null` when it found nothing (no `live.json`, or no commit in it). Fails with
-         * [IllegalArgumentException] when only one of [session] and [name] is set, when [mode] is
-         * not [RECORD], when [name] is not a fixture's name (lower-case letters and digits joined
-         * by single hyphens: it names a directory next to the others), when [session] is not a path
-         * (a NUL in it, say), when only one of [commit] and [changes] is set or either is set
-         * without an import, and when [changes] is neither a whole number nor [UNKNOWN_COMMIT]; a
-         * value is named by its property, never quoted, and the failure has no cause.
+         * with what the convention found about its build ([build], [LiveBuild]), `null` when it
+         * found nothing (no `live.json`, or no commit in it). Fails with [IllegalArgumentException]
+         * when only one of [session] and [name] is set, when [mode] is not [RECORD], when [name] is
+         * not a fixture's name (lower-case letters and digits joined by single hyphens: it names a
+         * directory next to the others), when [session] is not a path (a NUL in it, say), when some
+         * but not all of [build]'s values are set or any is set without an import, when its changes
+         * or owners' changes are neither a whole number nor [UNKNOWN_COMMIT], and when the owners'
+         * changes are a number though the changes are [UNKNOWN_COMMIT]; a value is named by its
+         * property, never quoted, and the failure has no cause.
          */
         @Suppress("SwallowedException") // InvalidPathException quotes the value.
         fun live(
             mode: SnapshotMode,
             session: String?,
             name: String?,
-            commit: String? = null,
-            changes: String? = null,
+            build: BuildProperties = BuildProperties(),
         ): LiveImport? {
-            require((commit == null) == (changes == null)) {
-                "$LIVE_COMMIT_PROPERTY and $LIVE_CORE_CHANGES_PROPERTY go together, got only one"
+            val (commit, changes, owners) = build
+            require((commit == null) == (changes == null) && (commit == null) == (owners == null)) {
+                "$LIVE_COMMIT_PROPERTY, $LIVE_CORE_CHANGES_PROPERTY and $LIVE_OWNERS_CHANGES_PROPERTY go together, " +
+                    "got only some"
             }
             if (session == null && name == null) {
                 require(commit == null) { "$LIVE_COMMIT_PROPERTY is set without a live import" }
@@ -105,9 +114,10 @@ enum class SnapshotMode(
             require(name.split('-').all { word -> word.isNotEmpty() && word.all(::fixtureNameChar) }) {
                 "$LIVE_NAME_PROPERTY: a fixture's name is lower-case letters and digits joined by hyphens"
             }
-            val count = changes?.takeUnless { it == UNKNOWN_COMMIT }?.toIntOrNull()
-            require(changes == null || changes == UNKNOWN_COMMIT || (count != null && count >= 0)) {
-                "$LIVE_CORE_CHANGES_PROPERTY: expected a whole number or $UNKNOWN_COMMIT"
+            val count = count(LIVE_CORE_CHANGES_PROPERTY, changes)
+            val ownersCount = count(LIVE_OWNERS_CHANGES_PROPERTY, owners)
+            require(count != null || ownersCount == null) {
+                "$LIVE_OWNERS_CHANGES_PROPERTY: expected $UNKNOWN_COMMIT when $LIVE_CORE_CHANGES_PROPERTY is"
             }
             val path =
                 try {
@@ -115,20 +125,52 @@ enum class SnapshotMode(
                 } catch (invalid: InvalidPathException) {
                     throw IllegalArgumentException("$LIVE_SESSION_PROPERTY is not a path")
                 }
-            return LiveImport(path, name, commit?.let { LiveBuild(it, count) })
+            return LiveImport(path, name, commit?.let { LiveBuild(it, count, ownersCount) })
         }
 
-        /** The live import of this test JVM, if any ([live]). */
-        fun currentLive(): LiveImport? =
+        /** [value] of [property] as a count, `null` when it is not set or [UNKNOWN_COMMIT]. */
+        private fun count(
+            property: String,
+            value: String?,
+        ): Int? {
+            val count = value?.takeUnless { it == UNKNOWN_COMMIT }?.toIntOrNull()
+            require(value == null || value == UNKNOWN_COMMIT || (count != null && count >= 0)) {
+                "$property: expected a whole number or $UNKNOWN_COMMIT"
+            }
+            return count
+        }
+
+        /**
+         * The live import of this test JVM, if any ([live]): the mode and each live property as
+         * [property] gives it, the JVM's system properties unless a test gives others.
+         */
+        fun currentLive(property: (String) -> String? = System::getProperty): LiveImport? =
             live(
-                current(),
-                System.getProperty(LIVE_SESSION_PROPERTY),
-                System.getProperty(LIVE_NAME_PROPERTY),
-                System.getProperty(LIVE_COMMIT_PROPERTY),
-                System.getProperty(LIVE_CORE_CHANGES_PROPERTY),
+                parse(property(PROPERTY)),
+                property(LIVE_SESSION_PROPERTY),
+                property(LIVE_NAME_PROPERTY),
+                BuildProperties(
+                    property(LIVE_COMMIT_PROPERTY),
+                    property(LIVE_CORE_CHANGES_PROPERTY),
+                    property(LIVE_OWNERS_CHANGES_PROPERTY),
+                ),
             )
     }
 }
+
+/**
+ * The values of what the Gradle convention found about a live import's build, as it sets them, each
+ * `null` when not set ([SnapshotMode.live]).
+ *
+ * @property commit [SnapshotMode.LIVE_COMMIT_PROPERTY].
+ * @property changes [SnapshotMode.LIVE_CORE_CHANGES_PROPERTY].
+ * @property owners [SnapshotMode.LIVE_OWNERS_CHANGES_PROPERTY].
+ */
+data class BuildProperties(
+    val commit: String? = null,
+    val changes: String? = null,
+    val owners: String? = null,
+)
 
 /** A letter or digit of a fixture's name, ASCII only, as the Gradle convention checks it. */
 private fun fixtureNameChar(char: Char): Boolean = char in 'a'..'z' || char in '0'..'9'
