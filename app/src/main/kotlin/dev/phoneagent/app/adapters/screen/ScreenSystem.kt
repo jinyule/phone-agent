@@ -30,6 +30,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import dev.phoneagent.core.ports.ActionOutcome
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -96,8 +97,13 @@ internal sealed interface StartResult {
     /** No activity handles the intent. */
     data object NotFound : StartResult
 
-    /** Not started, for [reason] in English, the whole status line. */
+    /** Not started, for a known kind of [refusal]; the model is told the kind in fixed words. */
     data class Refused(
+        val refusal: ActionOutcome.LaunchRefusal,
+    ) : StartResult
+
+    /** Not started, or whether it was cannot be told, for [reason] in English, the whole status line. */
+    data class Failed(
         val reason: String,
     ) : StartResult
 

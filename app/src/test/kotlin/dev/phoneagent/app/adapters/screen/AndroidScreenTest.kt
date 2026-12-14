@@ -673,13 +673,16 @@ class AndroidScreenTest {
             val screen = screen()
 
             val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
-            system.onStart = { StartResult.Refused("another task is using this app") }
+            system.onStart = { StartResult.Refused(ActionOutcome.LaunchRefusal.IN_USE_BY_AGENT) }
             val refused = screen.launch(LaunchTarget.App("com.mail"))
 
             assertEquals(ActionOutcome.Status.Ok, warm.status)
             // The model is told from the note that the restart was not confirmed.
             assertEquals(setOf(OutcomeNote.NOT_RESTARTED), warm.notes)
-            assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
+            assertEquals(
+                ActionOutcome.Status.LaunchRefused(ActionOutcome.LaunchRefusal.IN_USE_BY_AGENT),
+                refused.status,
+            )
             assertEquals(emptySet<OutcomeNote>(), refused.notes)
         }
 

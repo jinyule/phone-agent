@@ -2,23 +2,23 @@ launch com.mail cold; the helper answers OK; the app does not come to the front:
 launch com.mail cold; the helper answers OK; the app comes to the front: ok
 launch com.mail cold; the helper answers COLD_IGNORED; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; com.launcher is on top; a restart of its process was not confirmed, so the app's earlier state may still be there; notes [NOT_RESTARTED]
 launch com.mail cold; the helper answers COLD_IGNORED; the app comes to the front: ok; notes [NOT_RESTARTED]
-launch com.mail cold; the helper answers IN_USE_ON_MAIN: failed: the user has this app open on their screen right now; it cannot be opened in the background
+launch com.mail cold; the helper answers IN_USE_ON_MAIN: launch refused: IN_USE_ON_MAIN
 launch com.mail cold; the helper answers NOT_FOUND: failed: no app on this device opens it
 launch com.mail cold; the helper answers ERROR: failed: opening it failed on this device
-launch com.mail cold; the helper answers IN_USE_BY_AGENT: failed: another task is using this app
-launch com.mail cold; the helper answers REFUSED: failed: the helper refused to open it (data that cannot be passed, several pages of the app that could open it, or an app name it does not take)
-launch com.mail cold; the helper answers NOT_EXPORTED: failed: that page is internal to its app, which does not let other apps open it; open the app with phone_launch app=… and go to the page from there
-launch com.mail cold; the helper answers PERMISSION_NOT_HELD: failed: its app lets only apps holding a certain permission open that page, and PhoneAgent does not hold it; open the app with phone_launch app=… and go to the page from there
-launch com.mail cold; the helper answers APP_OP_DENIED: failed: a permission PhoneAgent needs to open it is not allowed for PhoneAgent on this phone; open the app with phone_launch app=… and go to the page from there
-launch com.mail cold; the helper answers ACTION_PERMISSION_NOT_HELD: failed: it needs a permission that PhoneAgent asks for and the user has not granted; open the app with phone_launch app=… and go to the page from there
-launch com.mail cold; the helper answers LOCKED: failed: the phone is locked; nothing is opened while the user is away
-launch com.mail cold; the helper answers TASK_ELSEWHERE: failed: this page of the app reuses its one task, which may be open outside the background display (on the user's screen or in their recent apps), so it was not opened here; ask the user (ask_user) to swipe the app away in their recent apps, which closes it there, then try phone_launch again; if they cannot, end_not_done(cause=blocked) with a summary of why
+launch com.mail cold; the helper answers IN_USE_BY_AGENT: launch refused: IN_USE_BY_AGENT
+launch com.mail cold; the helper answers REFUSED: launch refused: REQUEST_REFUSED
+launch com.mail cold; the helper answers NOT_EXPORTED: launch refused: NOT_EXPORTED
+launch com.mail cold; the helper answers PERMISSION_NOT_HELD: launch refused: PERMISSION_NOT_HELD
+launch com.mail cold; the helper answers APP_OP_DENIED: launch refused: APP_OP_UNCONFIRMED
+launch com.mail cold; the helper answers ACTION_PERMISSION_NOT_HELD: launch refused: ACTION_PERMISSION_NOT_HELD
+launch com.mail cold; the helper answers LOCKED: launch refused: LOCKED
+launch com.mail cold; the helper answers TASK_ELSEWHERE: launch refused: TASK_ELSEWHERE
 launch com.mail cold; the helper answers an unknown code (99): failed: opening it failed on this device
 launch com.mail cold; the helper answers OK; the app comes to the front only once the display is read again: ok
 launch com.mail cold; the helper answers OK; the app comes to the front, then another app's window covers it: failed: com.mail came to the front within 5000 ms but com.other is on top now
 launch com.mail cold; the helper answers OK; the app window on top cannot be read: failed: could not confirm com.mail came to the front within 5000 ms: the app window on top cannot be read
 launch com.mail cold; the helper is gone: unavailable: the background display is gone with the privileged helper
-open a link that several apps and no default can open: failed: several apps can open it and none is the default; open one of them with phone_launch app=… instead
+open a link that several apps and no default can open: launch refused: NO_DEFAULT_APP
 open a link that no app can open: failed: no app on this device opens it
 HOME: failed: there is no home screen on the background display; use phone_launch to switch apps
 tap a point without the helper: failed: the tap needs the privileged helper on the background display

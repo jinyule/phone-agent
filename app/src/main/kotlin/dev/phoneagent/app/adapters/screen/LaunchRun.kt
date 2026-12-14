@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.Status.LaunchRefused
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -61,7 +62,8 @@ internal class LaunchRun(
                 StartResult.StartedWarm -> arrive(target, before, watch, warm = true)
                 StartResult.NotFound -> Outcomes.failed("no app on this device opens it")
                 is StartResult.Denied -> Outcomes.failed("the system refused to open it: ${started.detail}")
-                is StartResult.Refused -> Outcomes.failed(started.reason)
+                is StartResult.Refused -> ActionOutcome(LaunchRefused(started.refusal), ActionOutcome.Effect.UNKNOWN)
+                is StartResult.Failed -> Outcomes.failed(started.reason)
             }
         }
     }
