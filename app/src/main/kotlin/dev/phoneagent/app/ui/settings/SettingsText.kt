@@ -156,6 +156,7 @@ internal fun resetLeftText(left: ResetLeftover): Int =
 internal fun saveFailureText(failure: SaveFailure): Int =
     when (failure) {
         SaveFailure.KEY -> R.string.result_not_saved_key
+        SaveFailure.SEALING_KEY_MISSING -> R.string.result_not_saved_sealing_key_missing
         SaveFailure.SETTINGS -> R.string.result_not_saved_settings
     }
 

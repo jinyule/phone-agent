@@ -104,6 +104,7 @@
     <string name="result_saved">Saved.</string>
     <string name="result_not_saved_key">All checks passed, but the key could not be stored. The previous setup stays.</string>
     <string name="result_not_saved_settings">All checks passed, but the settings could not be written. The previous setup stays.</string>
+    <string name="result_not_saved_sealing_key_missing">All checks passed, but the key could not be stored: Android cannot find the key this app encrypts saved API keys with. The previous setup stays. If Android only failed to reach it for now, saving again later may work.</string>
     <string name="result_nothing_saved">Nothing was saved.</string>
     <string name="result_settings_broken">The saved settings are damaged. Reset them before saving new ones.</string>
     <string name="result_error">Something unexpected went wrong, and the run stopped. Try again.</string>
