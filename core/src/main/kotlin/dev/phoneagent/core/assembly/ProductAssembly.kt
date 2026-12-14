@@ -56,7 +56,8 @@ import kotlin.time.TimeSource
  *   own conditions whatever it is.
  * @property windowGuessed whether the main model's context window is a default the app assumed
  *   because nothing it asked named one (not the user, the provider's model list or what the app
- *   knows of the model): client pruning then counts from [guessedWindowTokens].
+ *   knows of the model): client pruning then counts from the smaller of the model's window and
+ *   [guessedWindowTokens].
  * @property guessedWindowTokens the window client pruning counts from when [windowGuessed], when it
  *   is smaller than the main model's (model-layer §5), at least [MIN_CONTEXT_TOKENS].
  */
@@ -89,8 +90,8 @@ public const val DEFAULT_GUESSED_WINDOW_TOKENS: Int = 32_000
  * The product's agent for one session, assembled the one way the app and session replay share
  * (phase1 §2.1 `assembly`): the policy capability, the screen capability built from the one
  * [ProductConfig.format] and the main model's vision, the phase-1 tools in the PHONE then GENERAL
- * groups, the system prompt, the default interceptors with client pruning at the main model's
- * context window, and the rules every run records.
+ * groups, the system prompt, the default interceptors with client pruning at [pruneWindowTokens],
+ * and the rules every run records.
  *
  * Everything here is fixed for the session; [setup] adds what belongs to the task and the device.
  * The app builds its ScreenPort with [analyzer], so the port's fingerprints, quality and diffs
