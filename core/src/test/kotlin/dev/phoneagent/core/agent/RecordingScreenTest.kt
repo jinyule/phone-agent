@@ -277,8 +277,7 @@ class RecordingScreenTest {
                     Status.StaleRef(
                         ActionOutcome.StaleReason.MOVED,
                     ) to Status.StaleRef(ActionOutcome.StaleReason.MOVED),
-                    Status.LaunchRefused(ActionOutcome.LaunchRefusal.LOCKED) to
-                        Status.LaunchRefused(ActionOutcome.LaunchRefusal.LOCKED),
+                    Status.LaunchRefused(ActionOutcome.LaunchRefusal.LOCKED) to Status.Failed(WITHHELD_TEXT),
                 )
             val wrong = mutableListOf<String>()
             for ((status, shown) in statuses) {
@@ -324,8 +323,7 @@ class RecordingScreenTest {
                 Status.Refused("MARK_REFUSED") to Status.Refused(WITHHELD_TEXT),
                 Status.OwnApp to Status.OwnApp,
                 Status.Ok to Status.Ok,
-                Status.LaunchRefused(ActionOutcome.LaunchRefusal.NOT_EXPORTED) to
-                    Status.LaunchRefused(ActionOutcome.LaunchRefusal.NOT_EXPORTED),
+                Status.LaunchRefused(ActionOutcome.LaunchRefusal.NOT_EXPORTED) to Status.Failed(WITHHELD_TEXT),
             )) {
                 val outcome = ActionOutcome(status, Effect.UNKNOWN, after = null)
                 val acted =

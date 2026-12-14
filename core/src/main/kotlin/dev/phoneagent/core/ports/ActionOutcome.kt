@@ -88,7 +88,9 @@ public data class ActionOutcome(
          * A launch (`ScreenPort.launch` only) that a guard on the device would not make, for a
          * known kind of [reason]: nothing was opened. It carries no free text, only the kind, so
          * the model is told it in fixed words that quote nothing of the screen, whatever was
-         * judged shown. A launch refused for any other reason is [Failed] or [Refused].
+         * judged shown. A launch refused for any other reason is [Failed] or [Refused]. A port
+         * that returns it for an action broke `ScreenPort.act`: the runtime records it as returned
+         * and tells the model a [Failed] whose reason is withheld.
          */
         @Serializable
         @SerialName("launch_refused")

@@ -7,6 +7,7 @@ import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status.Failed
+import dev.phoneagent.core.ports.ActionOutcome.Status.LaunchRefused
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Frame
@@ -53,7 +54,8 @@ import kotlinx.coroutines.withContext
  * Free text from the port reaches the tool only with a screen read and shown in this call: a
  * failed or refused outcome keeps its reason only when its own read-back was shown, else the
  * reason is [reasonWithheld] (a status without free text, such as a stale ref, a refusal on this
- * app's own UI or a launch refused for a known kind of reason, is kept as it is); a
+ * app's own UI or a launch refused for a known kind of reason, is kept as it is, but see below
+ * for an action answered with the last); a
  * [ScreenUnavailableException] from the port is replaced by a new one with [reasonWithheld] and no
  * cause. A cancellation between the two records leaves the tool without the screen.
  *
@@ -73,7 +75,10 @@ import kotlinx.coroutines.withContext
  * (`ScreenPort.act`). The record of the action keeps [ScreenActed.on] only. A port that returns an
  * action as made ([ActionOutcome.Status.Ok]) without having asked its check broke the contract of
  * `ScreenPort.act`: the action is recorded as returned, then [act] throws [IllegalStateException],
- * so the call ends as ERROR.
+ * so the call ends as ERROR. A port that answers an action with [LaunchRefused], which only
+ * `ScreenPort.launch` returns, broke that contract too: the action is recorded as returned, and the
+ * tool gets a [Failed] with [reasonWithheld] instead, so the model is told no kind of refused
+ * launch nor what to do about one.
  */
 @Suppress("LongParameterList") // The call with what it was allowed on, then the loop's parts every call shares.
 internal class RecordingScreen(
@@ -146,7 +151,7 @@ internal class RecordingScreen(
         if (outcome.status == ActionOutcome.Status.Ok && !asked.once) {
             error("the screen port made an action without asking its check")
         }
-        return shown(outcome)
+        return shown(if (outcome.status is LaunchRefused) outcome.copy(status = Failed(reasonWithheld)) else outcome)
     }
 
     /** [check], asked as the port asks it, noting whether it was asked. */
@@ -258,7 +263,7 @@ private fun ActionOutcome.Status.withheld(reasonWithheld: String): ActionOutcome
         ActionOutcome.Status.Ok,
         ActionOutcome.Status.OwnApp,
         is ActionOutcome.Status.StaleRef,
-        is ActionOutcome.Status.LaunchRefused,
+        is LaunchRefused,
         -> this
     }
 
