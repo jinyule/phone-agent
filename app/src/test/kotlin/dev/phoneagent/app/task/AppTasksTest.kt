@@ -18,9 +18,12 @@ import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredModel
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.app.ui.settings.settingsProblemText
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.assembly.DEFAULT_GUESSED_WINDOW_TOKENS
+import dev.phoneagent.core.assembly.ProductAssembly
 import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.ModelId
@@ -122,6 +125,53 @@ class AppTasksTest {
             job.cancelAndJoin()
             assertEquals(listOf(PRODUCT_OWN_PACKAGES), given.map { it.ownPackages })
             assertEquals(listOf(PRODUCT_OWN_LABELS), given.map { it.ownLabels })
+        }
+
+    /**
+     * A main model whose window is the default nothing named is pruned as if its window were the
+     * product's guessed one; a window from anywhere else, or saved before sources were kept, is
+     * pruned at its own size.
+     */
+    @Test
+    fun aTaskPrunesByTheGuessedWindowOnlyWhenTheMainModelsWindowIsTheDefault() =
+        runBlocking {
+            val window = 128_000
+            val sources = WindowSource.entries + null
+            val seen =
+                sources.map { source ->
+                    save(
+                        keyless.copy(
+                            providers =
+                                listOf(
+                                    SettingsFixtures.provider(
+                                        profile = SettingsFixtures.local,
+                                        models =
+                                            listOf(
+                                                StoredModel(
+                                                    SettingsFixtures.MAIN,
+                                                    SettingsFixtures.verified.copy(contextTokens = window),
+                                                    source,
+                                                ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    )
+                    services.reload()
+                    val built = mutableListOf<ProductAssembly>()
+                    val launcher =
+                        AppTaskLauncher(context, services, assembler = { model, config ->
+                            assemble(model, config).also { built += it }
+                        })
+                    val job = SupervisorJob()
+                    launcher.start(CoroutineScope(job), TaskOptions())
+                    job.cancelAndJoin()
+                    built.single().pruneWindowTokens
+                }
+            assertEquals(
+                sources.associateWith { if (it == WindowSource.DEFAULT) DEFAULT_GUESSED_WINDOW_TOKENS else window },
+                sources.zip(seen).toMap(),
+            )
         }
 
     @Test

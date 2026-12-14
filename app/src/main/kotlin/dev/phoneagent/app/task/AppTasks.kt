@@ -10,6 +10,7 @@ import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.ModelServices.TaskKey
 import dev.phoneagent.app.model.ModelServices.TaskModelSettings
 import dev.phoneagent.app.model.RoleModels
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.core.agent.AgentLoop
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.TaskRuntime
@@ -72,7 +73,8 @@ internal fun productConfig(context: Context): ProductConfig {
  *   task's life, holding its API key until its session is closed (a settings change applies to
  *   the next task);
  * - the product assembly over it ([assembler], which is [assemble] unless a test records the config
- *   it is given) with this app's [productConfig], retrying a failed
+ *   it is given) with this app's [productConfig], pruning as for a smaller window when the main
+ *   model's is the default nothing named ([WindowSource.DEFAULT]), retrying a failed
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
@@ -177,7 +179,7 @@ internal class AppTaskLauncher(
         val session = NewSession.of(withContext(io) { storage.value })
         val roles = RoleModels(taken.settings, adapters)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
-        val config = taskConfig(retries)
+        val config = taskConfig(retries, roles.target(ModelRole.MAIN).model.windowSource == WindowSource.DEFAULT)
         val assembly = assembler(model, config)
         // The port judges swipes by the tuning the assembly's policy has.
         val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases)
@@ -189,9 +191,16 @@ internal class AppTaskLauncher(
         return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }
 
-    /** [productConfig], with [retries] when a debug build overrides them. */
-    private fun taskConfig(retries: Int?): ProductConfig {
-        val config = productConfig(context)
+    /**
+     * [productConfig] for a main model whose context window is the default nothing named when
+     * [windowGuessed] (pruned as a smaller one, [ProductConfig.windowGuessed]), with [retries] when
+     * a debug build overrides them.
+     */
+    private fun taskConfig(
+        retries: Int?,
+        windowGuessed: Boolean,
+    ): ProductConfig {
+        val config = productConfig(context).copy(windowGuessed = windowGuessed)
         return if (retries == null) config else config.copy(retries = retries)
     }
 }

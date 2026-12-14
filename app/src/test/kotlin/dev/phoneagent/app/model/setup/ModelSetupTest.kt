@@ -7,6 +7,7 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.app.ui.settings.StepState
 import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
@@ -334,6 +335,46 @@ class ModelSetupTest {
         )
     }
 
+    /**
+     * A default window is not put into the form, so saving the form again keeps it the default and
+     * the same number typed in is the user's; a listed one is, and saving it again keeps it listed.
+     */
+    @Test
+    fun editingSavedSettingsKeepsWhereTheirWindowCameFromUntilTheUserTypesOne() {
+        fun saved(form: ProviderForm): List<Any?> {
+            val main =
+                (save(form) as SetupOutcome.Saved)
+                    .settings.providers
+                    .single()
+                    .models
+                    .first()
+            val edited = ProviderForm.of(services.settingsNow())
+            return listOf(main.capabilities.contextTokens, main.windowSource, edited.contextTokens)
+        }
+        val unlisted = form.copy(mainModel = "unlisted-model")
+        val seen =
+            listOf(
+                saved(unlisted),
+                saved(ProviderForm.of(services.settingsNow())),
+                saved(
+                    ProviderForm.of(services.settingsNow()).copy(contextTokens = ProviderForm.DEFAULT_CONTEXT_TOKENS),
+                ),
+                saved(form),
+                saved(ProviderForm.of(services.settingsNow())),
+            )
+        val default = ProviderForm.DEFAULT_CONTEXT_TOKENS
+        assertEquals(
+            listOf(
+                listOf(default, WindowSource.DEFAULT, null),
+                listOf(default, WindowSource.DEFAULT, null),
+                listOf(default, WindowSource.FORM, default),
+                listOf(32768, WindowSource.LISTING, 32768),
+                listOf(32768, WindowSource.LISTING, 32768),
+            ),
+            seen,
+        )
+    }
+
     @Test
     fun aModelTheListingNoLongerNamesKeepsItsStoredContextWindow() {
         provider.listing =
@@ -345,6 +386,14 @@ class ModelSetupTest {
         assertEquals(
             mapOf("main-model" to 32768, "small" to 8000),
             capabilities(again).mapValues { it.value.contextTokens },
+        )
+        // The stored window keeps the source it was saved with.
+        assertEquals(
+            mapOf("main-model" to WindowSource.LISTING, "small" to WindowSource.LISTING),
+            again.settings.providers
+                .single()
+                .models
+                .associate { it.id.value to it.windowSource },
         )
     }
 

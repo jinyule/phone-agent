@@ -3,7 +3,9 @@ package dev.phoneagent.app.model.setup
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SUPPORTED_PROTOCOLS
+import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.app.model.settings.serverContextFloor
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
@@ -39,7 +41,8 @@ import java.net.URISyntaxException
  *   they are other models) take the list's value, else what the protocol knows of them, else the
  *   one stored for them, else [DEFAULT_CONTEXT_TOKENS]. Editing saved settings starts with the main
  *   model's stored value, and naming another main model starts over from that model's
- *   ([editedFrom]).
+ *   ([editedFrom]); a stored [DEFAULT_CONTEXT_TOKENS] that nothing named ([WindowSource.DEFAULT])
+ *   is left out, so the field stays empty until the user fills it in.
  */
 internal data class ProviderForm(
     val presetId: String?,
@@ -108,8 +111,9 @@ internal data class ProviderForm(
 
         /**
          * The form that edits [settings]' main provider, with an empty key field (keeping the stored
-         * key) and the main model's stored context window, or a new custom form when there are none.
-         * Saving it unchanged saves the same capabilities again.
+         * key) and the main model's stored context window unless it is the default ([typedWindow]),
+         * or a new custom form when there are none. Saving it unchanged saves the same capabilities
+         * again.
          */
         fun of(settings: ModelSettings?): ProviderForm {
             val main = settings?.binding(ModelRole.MAIN)
@@ -137,7 +141,7 @@ internal data class ProviderForm(
                     ?.value
                     .orEmpty()
 
-            fun stored(model: String) = provider.models.firstOrNull { it.id.value == model }?.capabilities
+            fun stored(model: String) = provider.models.firstOrNull { it.id.value == model }
             val vision = role(ModelRole.VISION).ifEmpty { main.model.value }
             return ProviderForm(
                 presetId = profile.preset?.takeIf { it == profile.id.value },
@@ -148,8 +152,8 @@ internal data class ProviderForm(
                 mainModel = main.model.value,
                 lightModel = role(ModelRole.LIGHT),
                 visionModel = role(ModelRole.VISION),
-                visionImages = stored(vision)?.vision == true,
-                contextTokens = stored(main.model.value)?.contextTokens,
+                visionImages = stored(vision)?.capabilities?.vision == true,
+                contextTokens = typedWindow(stored(main.model.value)),
             )
         }
 
@@ -187,9 +191,10 @@ internal data class ProviderForm(
     /**
      * This form as an edit of [before] leaves it. When the edit names another main model (spaces
      * around it aside) and leaves the context window as it was, the window becomes the one
-     * [settings] store for that model under this provider, or `null` when they store none (then
-     * the provider's model list, else [DEFAULT_CONTEXT_TOKENS], decides when saving): a window
-     * typed for the old model does not carry over. Any other edit keeps the window it gives.
+     * [settings] store for that model under this provider, or `null` when they store none or only
+     * the default ([typedWindow]; then the provider's model list, else [DEFAULT_CONTEXT_TOKENS],
+     * decides when saving): a window typed for the old model does not carry over. Any other edit
+     * keeps the window it gives.
      */
     fun editedFrom(
         before: ProviderForm,
@@ -203,7 +208,7 @@ internal data class ProviderForm(
                 ?.firstOrNull { it.profile.id == providerId }
                 ?.models
                 ?.firstOrNull { it.id.value == model }
-        return copy(contextTokens = stored?.capabilities?.contextTokens)
+        return copy(contextTokens = typedWindow(stored))
     }
 
     /**
@@ -230,6 +235,14 @@ internal data class ProviderForm(
             ).prefilledFor(preset)
     }
 }
+
+/**
+ * The window a form starts with for [model] as stored: its context window, or `null` when there is
+ * none or it is the default nothing named ([WindowSource.DEFAULT]). Put into the form, the default
+ * would be saved as the user's and the settings page would stop asking for the real one.
+ */
+private fun typedWindow(model: StoredModel?): Int? =
+    model?.takeIf { it.windowSource != WindowSource.DEFAULT }?.capabilities?.contextTokens
 
 /**
  * The ref of the key stored for [form]'s provider in [settings] that a blank key field keeps, or

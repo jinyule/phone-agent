@@ -219,6 +219,50 @@ class ProductAssemblyTest {
         }
 
     @Test
+    fun `a guessed main model window prunes at 60 percent of the smaller of it and the guessed window`() {
+        // Each cell: the main model's window and the config; then the window pruning counts from.
+        val guessed = PRODUCT.copy(windowGuessed = true)
+        val cells =
+            listOf(
+                128_000 to PRODUCT,
+                128_000 to guessed,
+                128_000 to guessed.copy(guessedWindowTokens = 50_000),
+                20_000 to guessed,
+                32_000 to guessed,
+            )
+        val seen =
+            cells.map { (window, config) ->
+                val assembly = assemble(model(vision = false, contextTokens = window), config)
+                val pressure = assembly.interceptors.preStep.single() as PressurePrune
+                listOf(assembly.pruneWindowTokens, pressure.pruneAboveTokens)
+            }
+        assertEquals(
+            listOf(
+                listOf(128_000, 76_800),
+                listOf(32_000, 19_200),
+                listOf(50_000, 30_000),
+                listOf(20_000, 12_000),
+                listOf(32_000, 19_200),
+            ),
+            seen,
+        )
+        assertEquals(32_000, PRODUCT.guessedWindowTokens)
+        assertFalse(PRODUCT.windowGuessed)
+    }
+
+    @Test
+    fun `a guessed window too small to prune at is refused when the config is made`() {
+        val small =
+            assertThrows<IllegalArgumentException> { PRODUCT.copy(guessedWindowTokens = MIN_CONTEXT_TOKENS - 1) }
+        assertEquals(
+            "guessedWindowTokens must be >= $MIN_CONTEXT_TOKENS, got ${MIN_CONTEXT_TOKENS - 1}",
+            small.message,
+        )
+        val smallest = PRODUCT.copy(guessedWindowTokens = MIN_CONTEXT_TOKENS, windowGuessed = true)
+        assertEquals(MIN_CONTEXT_TOKENS, assemble(model(vision = false), smallest).pruneWindowTokens)
+    }
+
+    @Test
     fun `a main model window too small to prune at fails the assembly loudly`() {
         val small =
             assertThrows<IllegalArgumentException> {
