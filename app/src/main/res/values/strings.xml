@@ -105,6 +105,14 @@
     <string name="result_not_saved_key">All checks passed, but the key could not be stored. The previous setup stays.</string>
     <string name="result_not_saved_settings">All checks passed, but the settings could not be written. The previous setup stays.</string>
     <string name="result_not_saved_sealing_key_missing">All checks passed, but the key could not be stored: Android cannot find the key this app encrypts saved API keys with. The previous setup stays. If Android only failed to reach it for now, saving again later may work.</string>
+    <string name="settings_clear_keys_explain">If saving keeps failing like this, that key may be gone for good. Once the saved API keys are cleared, a new key can be saved.</string>
+    <string name="settings_clear_keys">Clear saved API keys</string>
+    <string name="settings_clear_keys_title">Clear the saved API keys?</string>
+    <string name="settings_clear_keys_confirm">This deletes every API key saved on this phone. The model settings stay; enter the keys again afterwards. If Android only failed to read its key for now, saving again a little later may also work.</string>
+    <string name="settings_clear_keys_action">Clear</string>
+    <string name="settings_clear_keys_cancel">Cancel</string>
+    <string name="keys_cleared">The saved API keys are deleted. Enter the key again, then test and save.</string>
+    <string name="keys_cleared_left">Some saved API keys could not be deleted, so saving may still fail. Try clearing them again.</string>
     <string name="result_nothing_saved">Nothing was saved.</string>
     <string name="result_settings_broken">The saved settings are damaged. Reset them before saving new ones.</string>
     <string name="result_error">Something unexpected went wrong, and the run stopped. Try again.</string>

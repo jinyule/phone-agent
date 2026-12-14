@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
@@ -169,6 +170,37 @@ class ModelSettingsViewModelTest {
                     shownAfterSave,
                     model.form.value.mainModel,
                 ),
+        )
+    }
+
+    /**
+     * Clearing the keys while a form is being tested would delete the key the run is about to save,
+     * once the run gives the settings lock back: asked for then, it is ignored.
+     */
+    @Test
+    fun aClearOfTheKeysWhileAFormIsBeingTestedIsIgnored() {
+        val hold = provider.holdTrials()
+        val model = ModelSettingsViewModel(services)
+        model.edit(form)
+        model.testAndSave()
+        try {
+            awaitHeld(hold, model)
+            model.clearKeys()
+        } finally {
+            hold.release()
+        }
+        val end = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
+        // Takes the settings lock after a clear that waited for it, if one did.
+        val loaded = runBlocking { services.reload() } as SettingsState.Ready
+        val saved = (end as? RunState.Done)?.outcome as? SetupOutcome.Saved
+        assertEquals(
+            listOf<Any?>("Saved", CredentialStatus.PRESENT, saved?.settings, "Done"),
+            listOf(
+                saved?.javaClass?.simpleName,
+                loaded.keys.values.singleOrNull(),
+                loaded.settings,
+                model.run.value.javaClass.simpleName,
+            ),
         )
     }
 

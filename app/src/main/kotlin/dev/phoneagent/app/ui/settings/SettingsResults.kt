@@ -42,6 +42,14 @@ internal fun RunResult(run: RunState) {
         is RunState.ResetLeft -> {
             ResetLeftovers(run)
         }
+
+        is RunState.KeysCleared -> {
+            if (ResetLeftover.KEYS in run.left) {
+                Text(stringResource(R.string.keys_cleared_left), color = MaterialTheme.colorScheme.error)
+            } else {
+                Text(stringResource(R.string.keys_cleared))
+            }
+        }
     }
 }
 

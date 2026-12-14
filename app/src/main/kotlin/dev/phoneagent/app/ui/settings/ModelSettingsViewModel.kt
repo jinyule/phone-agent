@@ -38,6 +38,12 @@ internal interface SettingsActions {
 
     /** Delete the settings and every key (offered when the settings file is broken); says what it could not delete. */
     fun reset()
+
+    /**
+     * Delete every saved API key and keep the settings (offered when a key was not stored because
+     * the Keystore key that sealed the saved ones reads as missing); says what it could not delete.
+     */
+    fun clearKeys()
 }
 
 /** Where a "test and save" run is. */
@@ -60,6 +66,11 @@ internal sealed interface RunState {
 
     /** The last reset could not delete [left] (never empty). */
     data class ResetLeft(
+        val left: Set<ResetLeftover>,
+    ) : RunState
+
+    /** The saved API keys were cleared, all but [left]. */
+    data class KeysCleared(
         val left: Set<ResetLeftover>,
     ) : RunState
 }
@@ -152,6 +163,14 @@ internal class ModelSettingsViewModel(
             val reset = services.reset()
             currentForm.value = ProviderForm.start(null)
             currentRun.value = if (reset.left.isEmpty()) RunState.Idle else RunState.ResetLeft(reset.left)
+        }
+    }
+
+    /** Clears the saved API keys; the form, a key typed into it included, stays for the next save. */
+    override fun clearKeys() {
+        if (currentRun.value is RunState.Testing) return
+        viewModelScope.launch(failures) {
+            currentRun.value = RunState.KeysCleared(services.clearKeys().left)
         }
     }
 

@@ -103,6 +103,14 @@
     <string name="result_not_saved_key">测试都通过了，但 key 没能保存。之前的设置保持不变。</string>
     <string name="result_not_saved_settings">测试都通过了，但设置没能写入。之前的设置保持不变。</string>
     <string name="result_not_saved_sealing_key_missing">测试都通过了，但 key 没能保存：系统找不到本应用用来加密已保存 API key 的密钥。之前的设置保持不变。如果只是系统暂时读不到，等一会再保存可能会成功。</string>
+    <string name="settings_clear_keys_explain">如果一直这样保存不了，这个密钥可能真的没了。清除已保存的 API key 以后，就能保存新的 key。</string>
+    <string name="settings_clear_keys">清除已保存的 API key</string>
+    <string name="settings_clear_keys_title">清除已保存的 API key？</string>
+    <string name="settings_clear_keys_confirm">这会删掉本机保存的所有 API key。模型设置会保留，之后要重新填写 key。如果只是系统暂时读不到，等一会再保存也可能成功。</string>
+    <string name="settings_clear_keys_action">清除</string>
+    <string name="settings_clear_keys_cancel">取消</string>
+    <string name="keys_cleared">已删除本机保存的 API key。请重新填写 key，再测试并保存。</string>
+    <string name="keys_cleared_left">有些已保存的 API key 没能删掉，保存可能仍会失败。可以再清除一次。</string>
     <string name="result_nothing_saved">没有保存任何内容。</string>
     <string name="result_settings_broken">已保存的设置损坏了。请先重置，再保存新的设置。</string>
     <string name="result_error">出现意外错误，这次测试中断了。请重试。</string>
