@@ -114,7 +114,7 @@ internal const val HANDOFF_DETAIL = "handoff"
  * says how the call went.
  */
 internal val HIDDEN_DETAILS: Set<String> =
-    setOf(ToolResult.SCREEN, "outcome", "effect", "staleReason", "quality", "imageAttached", "met")
+    setOf(ToolResult.SCREEN, "outcome", "effect", "staleReason", "launchRefusal", "quality", "imageAttached", "met")
 
 private val TOOL_TEXTS: Map<String, Int> =
     mapOf(

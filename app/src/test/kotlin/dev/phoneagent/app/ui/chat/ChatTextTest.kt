@@ -56,12 +56,14 @@ class ChatTextTest {
     @Test
     fun everyResultDetailOfThePhaseOneToolsIsLabelledOrHidden() {
         // The `details` keys the phase-1 tools write (core.tools: ToolResults, PhoneObserveTool,
-        // PhoneWaitTool, AskUserTool, HandToUserTool).
+        // PhoneWaitTool, AskUserTool, HandToUserTool); ResultDetailsShownTest reads the screen
+        // tools' from their real results.
         val keys =
             listOf(
                 ToolResult.SCREEN,
                 "outcome",
                 "staleReason",
+                "launchRefusal",
                 "effect",
                 "quality",
                 "imageAttached",
