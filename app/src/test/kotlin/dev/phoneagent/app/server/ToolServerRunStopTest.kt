@@ -258,8 +258,9 @@ class ToolServerRunStopTest {
         val stop = offeredStop()
         val first = task.run
 
-        // The server restarts: the task becomes the phone's own, its run stopped; the user goes on with it.
-        store.save(ToolServerSettings(enabled = true, screenshots = false))
+        // Another computer paired, the server restarts: the task becomes the phone's own, its run
+        // stopped; the user goes on with it.
+        store.pair(digestOf(OTHER))
         awaitUntil("its run told to stop") { first.stops.isNotEmpty() }
         task.append(TurnEnded(1, TurnEndReason.STOPPED))
         first.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)

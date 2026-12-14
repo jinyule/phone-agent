@@ -176,8 +176,11 @@ class ServerClosingTest {
         var letGo = false
         val lettingGo =
             object : SharedTaskSlot by slot {
-                override fun serve(tasks: ExternalTasks?): Job? {
-                    slot.serve(tasks)
+                override fun serve(
+                    tasks: ExternalTasks?,
+                    computer: Any?,
+                ): Job? {
+                    slot.serve(tasks, computer)
                     if (tasks == null && !letGo) {
                         letGo = true
                         again()

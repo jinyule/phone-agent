@@ -46,6 +46,7 @@ internal class ToolServerStore(
     private val digestFile by lazy { File(noBackupDir.value, DIGEST_PATH) }
     private val current = MutableStateFlow<ToolServerState>(ToolServerState.Loading)
     private var pairings = 0L
+    private var switchOffs = 0L
 
     /** The files as last read or written; [ToolServerState.Loading] until the first method call. */
     val state: StateFlow<ToolServerState> = current.asStateFlow()
@@ -56,12 +57,14 @@ internal class ToolServerStore(
 
     /**
      * Replaces the settings with [settings], also when the file was broken: saving the defaults is
-     * how the page resets it.
+     * how the page resets it. Saving them with the server off counts as turning it off
+     * ([ToolServerState.Loaded.switchOffs]).
      */
     @Synchronized
     fun save(settings: ToolServerSettings) {
         val pairing = loaded().pairing
         writeAtomically(settingsFile, JSON.encodeToString(serializer<ToolServerSettings>(), settings).toByteArray())
+        if (!settings.enabled) switchOffs++
         publish(settings, pairing)
     }
 
@@ -112,7 +115,7 @@ internal class ToolServerStore(
     private fun publish(
         settings: ToolServerSettings?,
         pairing: Pairing,
-    ): ToolServerState.Loaded = ToolServerState.Loaded(settings, pairing).also { current.value = it }
+    ): ToolServerState.Loaded = ToolServerState.Loaded(settings, pairing, switchOffs).also { current.value = it }
 
     /** The settings on disk: the defaults when there is no file, `null` when it cannot be used. */
     private fun readSettings(): ToolServerSettings? {
@@ -158,10 +161,14 @@ internal sealed interface ToolServerState {
      * @property settings the settings; `null` while the file cannot be used (unreadable, not JSON,
      *   a value out of range): the server does not run until they are saved again.
      * @property pairing the token's digest.
+     * @property switchOffs counts the saves of settings with the server off since the store was
+     *   made (kept in memory only), so turning it off and on again is a change too, whatever else
+     *   was saved meanwhile: whatever was kept for the server before is let go.
      */
     data class Loaded(
         val settings: ToolServerSettings?,
         val pairing: Pairing,
+        val switchOffs: Long = 0,
     ) : ToolServerState
 }
 

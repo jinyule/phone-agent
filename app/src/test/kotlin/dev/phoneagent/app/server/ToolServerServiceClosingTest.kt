@@ -85,9 +85,12 @@ class ToolServerServiceClosingTest {
     /** The controller, keeping what it is served to hand. */
     private val slot =
         object : SharedTaskSlot by tasks {
-            override fun serve(tasks: ExternalTasks?): Job? {
+            override fun serve(
+                tasks: ExternalTasks?,
+                computer: Any?,
+            ): Job? {
                 served = tasks as? ServerTasks
-                return this@ToolServerServiceClosingTest.tasks.serve(tasks)
+                return this@ToolServerServiceClosingTest.tasks.serve(tasks, computer)
             }
         }
     private val hub = ToolServerHub(context, store, slot, Dispatchers.Main.immediate, Dispatchers.Main.immediate, parts)

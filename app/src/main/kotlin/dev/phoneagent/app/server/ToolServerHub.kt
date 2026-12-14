@@ -3,6 +3,7 @@ package dev.phoneagent.app.server
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import dev.phoneagent.app.task.ExternalTasks
 import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.protocol.ClientTasks
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -43,13 +45,24 @@ import java.net.InetSocketAddress
  * runs (in its foreground service, [ToolServerService]):
  * - it listens while the settings are on and valid and a computer is paired, on their port;
  * - a change of the port, of screenshots or of the pairing starts it anew: every connection is
- *   dropped, the computer's tool task ends as a shutdown and a task it started with `task_run`
- *   that still works stops ([SharedTaskSlot.serve]), so pairing another computer stops the task the
- *   first one started; [state] is [ServerState.Starting] until it listens again. The confirmation
- *   setting needs no restart:
- *   each computer's task reads it as it opens ([AppClientLauncher]), each `task_run` as it comes;
+ *   dropped and the computer's tool task ends as a shutdown; [state] is [ServerState.Starting]
+ *   until it listens again. The confirmation setting needs no restart: each computer's task reads
+ *   it as it opens ([AppClientLauncher]), each `task_run` as it comes;
+ * - a task the computer started with `task_run` is kept across a start anew for the same pairing
+ *   (only the port or the screenshots changed, [restartFor]): it goes on, and the computer finds it
+ *   by its id on the next start ([SharedTaskSlot.serve]). Anything else stops it when it still
+ *   works and no computer finds it again: another pairing (so pairing another computer, or the same
+ *   token again, stops the task the first one started), an unpairing, the setting turned off (also
+ *   when on again by the next start), the service gone. So does a start anew that does not take it
+ *   up: the store saved again meanwhile with any of those, or the new port taken; that stop is
+ *   waited for, as a closing's, before the next start listens, the port taken is told, or the
+ *   server is off or gone. Should the slot fail to let a kept task go (twice: in the loop, then
+ *   as [serve] ends; once when the service goes, as it ends), it is given up: the closing is over,
+ *   and the task stays in the slot, so the next start for the same computer takes it up as if kept
+ *   for it, and one for any other lets it go, its stop waited for, before it listens;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
- *   turned off is saved, before the server is closed or started anew ([verifierFor]);
+ *   turned off is saved, before the server is closed or started anew ([verifierFor]); turned on
+ *   again, it is taken by the next start alone;
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
  *   at a time), its own tasks and its own server. Its tasks are served to the slot before it
  *   listens, so no call comes before;
@@ -58,15 +71,19 @@ import java.net.InetSocketAddress
  *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
  *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the tool task to end, then
  *   stops serving the slot and, in the same time, for the stop that asks of a task the computer
- *   started ([SharedTaskSlot.serve]); only then does it close the audit, and the next start comes
- *   after. A task that does not end in time is left behind: nothing queued in it runs, and until
- *   its run has stopped the slot is not taken by a computer's task and a command on the phone
- *   waits for it. Should closing fail (the server's close throwing, say), the slot is still let
- *   go, the audit closed and the start's work ended before the failure goes on. A closing holds a
- *   wake lock of its own, for [SHUTDOWN_MS] at most, let go once it is over: when the service goes
- *   away, its own lock goes with it, and the stops are still waited for in the background.
- * - once a start has closed, the store is read afresh: what is started and told next is what it
- *   says then, whatever was saved while the start closed.
+ *   started ([SharedTaskSlot.serve]) unless it is kept; only then does it close the audit, and the
+ *   next start comes after. A task that does not end in time is left behind: nothing queued in it
+ *   runs, and until its run has stopped the slot is not taken by a computer's task and a command
+ *   on the phone waits for it. Should closing fail (the server's close throwing, say), the slot is
+ *   still let go, the audit closed and the start's work ended before the failure goes on. A
+ *   closing holds a wake lock of its own, for [SHUTDOWN_MS] at most, let go once it is over: when
+ *   the service goes away, its own lock goes with it, and the stops are still waited for in the
+ *   background. A closing that kept a task is over only once a start took the task up or it was
+ *   let go and its stop waited for: till then it is told as closing, holds that lock and tells
+ *   the store's state no further, so the server is not told off before that stop.
+ * - once a start has closed, and once a task kept for a start that does not come was let go, the
+ *   store is read afresh: what is started and told next is what it says then, whatever was saved
+ *   meanwhile.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
  * and are [served][SharedTaskSlot.serve] while the server listens. The same server answers the
@@ -92,6 +109,9 @@ internal class ToolServerHub(
 
     /** Held while a start closes, so the closing (the stops it waits for) is not put to sleep. */
     private val awake = parts.closingAwake(context)
+
+    /** The slot handed from each start to the next, with a task kept for it. */
+    private val handover = Handover(slot, main, awake, closing)
 
     @Volatile
     private var tasks: ServerTasks? = null
@@ -124,7 +144,9 @@ internal class ToolServerHub(
 
     /**
      * Whether a start of the server is closing: from its close until its task has ended (or was
-     * left behind), the slot let go and its audit closed. The service stays until then.
+     * left behind), the slot let go and its audit closed; when that closing kept a task for the
+     * next start, until a start took it up or it was let go, its stop waited for. The service stays
+     * until then.
      */
     val settling: StateFlow<Boolean> = closing.asStateFlow()
 
@@ -177,37 +199,57 @@ internal class ToolServerHub(
 
     /**
      * Runs the server by [store] until cancelled, and closes it then. Reads the store first if it
-     * was not. One at a time: a second call waits until the first has closed its server.
+     * was not. One at a time: a second call waits until the first has closed its server. Called on
+     * any dispatcher: the slot is told on [main] alone, and what it is told, and the stop that asks
+     * for, is not given up when this is cancelled meanwhile.
      */
     suspend fun serve() {
         serveLock.withLock {
-            try {
-                store.stateLoaded(io)
-                while (true) {
-                    // Read afresh each time round, once the start before has closed: a plan is
-                    // taken up and told only as the store says it now, and the wait below is for a
-                    // store that differs from it, whatever was saved meanwhile.
-                    val plan = planOf(store.state.value)
-                    acting = plan
-                    when (plan) {
-                        is ServerPlan.Idle -> {
-                            shown.value = plan.state
-                            store.state.first { planOf(it) != plan }
+            inTurn(
+                {
+                    store.stateLoaded(io)
+                    while (true) {
+                        // Read afresh each time round, once the start before has closed: a plan is
+                        // taken up and told only as the store says it, and the wait below is for a
+                        // store that differs from it, whatever was saved meanwhile. One read decides
+                        // whether a task kept for the next start is let go: a store asking for no
+                        // server lets it go and waits for its stop, then is read again; one asking
+                        // to listen keeps it for that start, which lets it go itself should the
+                        // store ask for another before it takes it up ([ServerPlan.Listen.computerIn]).
+                        var read = planOf(store.state.value)
+                        if (read is ServerPlan.Idle) {
+                            handover.letGoKept()
+                            read = planOf(store.state.value)
                         }
-
-                        is ServerPlan.Listen -> {
-                            coroutineScope {
-                                val listening = launch(start = CoroutineStart.UNDISPATCHED) { listen(plan) }
+                        val plan = read
+                        acting = plan
+                        when (plan) {
+                            is ServerPlan.Idle -> {
+                                shown.value = plan.state
                                 store.state.first { planOf(it) != plan }
-                                listening.cancelAndJoin()
+                            }
+
+                            is ServerPlan.Listen -> {
+                                coroutineScope {
+                                    val listening = launch(start = CoroutineStart.UNDISPATCHED) { listen(plan) }
+                                    store.state.first { planOf(it) != plan }
+                                    listening.cancelAndJoin()
+                                }
                             }
                         }
                     }
-                }
-            } finally {
-                acting = null
-                shown.value = ServerState.Starting
-            }
+                },
+                // A task kept for a start that does not come, its service gone, is stopped too; let
+                // go once more when the slot failed to let it go in the loop.
+                { handover.letGoKept() },
+                // Also when the slot failed to let it go here: that closing is over all the same,
+                // the task given up to the slot ([Handover.giveUp]).
+                {
+                    handover.giveUp()
+                    acting = null
+                    shown.value = ServerState.Starting
+                },
+            )
         }
     }
 
@@ -222,16 +264,19 @@ internal class ToolServerHub(
         val assembly = launcher.assembly
         val listed = assembly.listed + TaskTools.listed(settings.client())
         val dispatcher = McpDispatcher(listed, assembly.instructions, implementation(context))
-        val tokens = verifierFor(store, plan.pairing)
+        val tokens = verifierFor(store, plan)
         val phoneTasks = AppPhoneTasks(slot, unattended)
         val server =
             ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
         val served = ServerTasks(running)
         try {
-            withContext(main) { slot.serve(served) }
+            // A task kept for another computer is stopped before this one's server listens; so is
+            // one kept for this, should the store ask for another meanwhile.
+            handover.serve(served) { plan.computerIn(store.state.value) }
             val address = parts.bound(server, work, io)
             if (address == null) {
-                withContext(main) { slot.serve(null) }
+                // No server for the computer to find a task kept for it: stopped.
+                handover.serve(null)
                 shown.value = ServerState.PortTaken(settings.port)
                 awaitCancellation()
             }
@@ -261,7 +306,7 @@ internal class ToolServerHub(
                             withTimeoutOrNull(SHUTDOWN_MS) {
                                 parts.closed(server)
                                 running.awaitClosed()
-                                val stopping = withContext(main) { slot.serve(null) }
+                                val stopping = handover.closed(restartFor(plan, store.state.value))
                                 unserved = true
                                 stopping?.join()
                             }
@@ -278,7 +323,9 @@ internal class ToolServerHub(
     /**
      * The last of a start's closing, each step also when one before failed ([inTurn]): the slot
      * told, unless [unserved] says it was (cut short before: told now, its stops not waited for);
-     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
+     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go, and the
+     * store's state told, unless a task was kept for the next start ([Handover.kept]): the closing
+     * goes on until a start takes it up or it is let go.
      */
     private suspend fun released(
         unserved: Boolean,
@@ -290,9 +337,11 @@ internal class ToolServerHub(
             { audit.close() },
             {
                 work.cancel()
-                shown.value = unservedState(store.state.value)
-                closing.value = false
-                awake.release()
+                if (!handover.kept) {
+                    shown.value = unservedState(store.state.value)
+                    closing.value = false
+                    awake.release()
+                }
             },
         )
 
@@ -381,12 +430,28 @@ internal sealed interface ServerPlan {
     /**
      * To listen for [pairing] with [settings]: the saved port and screenshots, the rest the
      * defaults. The confirmation setting is read as each task opens, so a change of it alone
-     * leaves a listening server as it is.
+     * leaves a listening server as it is. [switchOffs] is the store's count of the setting turned
+     * off ([ToolServerState.Loaded.switchOffs]), so turned off and on again it is another plan.
      */
     data class Listen(
         val settings: ToolServerSettings,
         val pairing: Pairing.Paired,
-    ) : ServerPlan
+        val switchOffs: Long = 0,
+    ) : ServerPlan {
+        /**
+         * The computer it listens for, as the task slot is told it ([SharedTaskSlot.serve]):
+         * [pairing], with the setting not turned off since ([switchOffs]); equal for plans that
+         * differ only in their port or screenshots.
+         */
+        val computer: Any get() = pairing to switchOffs
+
+        /**
+         * The computer a start for this plan serves its tasks for ([SharedTaskSlot.serve]),
+         * taking up a task kept for it: [computer] while the store's state [now] still asks to
+         * listen for it; `null` once it asks for anything else, so a task kept is let go.
+         */
+        fun computerIn(now: ToolServerState): Any? = computer.takeIf { it == (planOf(now) as? Listen)?.computer }
+    }
 }
 
 /**
@@ -409,7 +474,109 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         settings == null -> ServerPlan.Idle(ServerState.SettingsBroken)
         !settings.enabled -> ServerPlan.Idle(ServerState.Off)
         paired == null -> ServerPlan.Idle(ServerState.Unpaired)
-        else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
+        else -> ServerPlan.Listen(settings.listened(), paired, loaded.switchOffs)
+    }
+}
+
+/** What of these settings a server listens with ([ServerPlan.Listen.settings]): the port and screenshots. */
+private fun ToolServerSettings.listened() = ToolServerSettings(port = port, screenshots = screenshots)
+
+/**
+ * The computer [plan] is for ([ServerPlan.Listen.computer]), when the store's state [now] asks to
+ * start anew for it: the same pairing, the setting not turned off meanwhile (also when on again),
+ * only the port or the screenshots changed. A task that computer started is then kept for the next
+ * start ([SharedTaskSlot.serve]); `null` keeps nothing.
+ */
+internal fun restartFor(
+    plan: ServerPlan.Listen,
+    now: ToolServerState,
+): Any? {
+    val next = planOf(now)
+    return plan.computer.takeIf { next != plan && next is ServerPlan.Listen && next.computer == it }
+}
+
+/**
+ * Hands the task slot from a start of the server to the next ([SharedTaskSlot.serve]), on [main],
+ * whatever cancels the caller meanwhile: what the slot is told is not lost, and a stop it asks
+ * for is waited for, up to [SHUTDOWN_MS], told as closing ([closing] `true`) and held awake by
+ * [awake] meanwhile. A closing that keeps a task for the next start leaves both so ([kept]) until a
+ * start takes the task up or it is let go.
+ */
+private class Handover(
+    private val slot: SharedTaskSlot,
+    private val main: CoroutineDispatcher,
+    private val awake: KeepAwake,
+    private val closing: MutableStateFlow<Boolean>,
+) {
+    /**
+     * Whether the closing before kept a task for the next start ([closed]) that no start took up
+     * and nothing let go since: that closing is not over. Read and written by one caller at a time.
+     */
+    var kept = false
+        private set
+
+    /**
+     * A start's closing, once its connections and tasks ended (told and held awake already): the
+     * slot serves no tasks, a task the computer started kept for [restart] unless it is `null`
+     * ([restartFor]). Returns the stop to wait for; `null` for none, a task kept say.
+     */
+    suspend fun closed(restart: Any?): Job? {
+        val stopping = withContext(main) { slot.serve(null, restart) }
+        kept = restart != null && stopping == null
+        return stopping
+    }
+
+    /** Lets go of a task kept for a start that does not come ([kept]), and waits for its stop. */
+    suspend fun letGoKept() {
+        if (kept) serve(null)
+    }
+
+    /**
+     * Serves the slot [tasks] for the computer [computer] gives, read on [main] (none by default),
+     * and waits for the stop that asks for: a task kept for another computer, or by a closing
+     * when [tasks] is `null`. A closing that [kept] a task is over once the next start took it up,
+     * or once it was let go and its stop recorded (or waited for in vain). Should the slot fail,
+     * it was not told: a closing that kept a task goes on, for the caller to let it go again or
+     * [giveUp].
+     */
+    suspend fun serve(
+        tasks: ExternalTasks?,
+        computer: () -> Any? = { null },
+    ): Unit =
+        withContext(NonCancellable) {
+            val held = kept
+            val stopping = withContext(main) { slot.serve(tasks, computer()) }
+            kept = false
+            if (held || stopping != null) settle(stopping)
+        }
+
+    /**
+     * Gives up a task kept for a start that does not come, the slot failing to let it go: the
+     * closing kept for it is over, its wake lock let go. The slot keeps the task, still for the
+     * computer it was kept for, until it is next told: a later start for that computer takes it up
+     * ([SharedTaskSlot.serve]) with nothing stopped; a start for another (another pairing, or the
+     * setting turned off meanwhile) lets it go and waits for its stop before it listens. Nothing
+     * when none is kept.
+     */
+    fun giveUp() {
+        if (!kept) return
+        kept = false
+        closing.value = false
+        awake.release()
+    }
+
+    /** Waits for [stopping], when there is one, as a closing; the closing over then. */
+    private suspend fun settle(stopping: Job?) {
+        awake.hold(SHUTDOWN_MS)
+        closing.value = true
+        try {
+            if (stopping != null && withTimeoutOrNull(SHUTDOWN_MS) { stopping.join() } == null) {
+                Log.w(TAG, "the kept task did not stop within $SHUTDOWN_MS ms; left behind")
+            }
+        } finally {
+            closing.value = false
+            awake.release()
+        }
     }
 }
 
@@ -464,21 +631,20 @@ private fun implementation(context: Context): Implementation {
 }
 
 /**
- * The tokens a server listening for [pairing] takes: [pairing]'s, and only while [store] still has
- * [pairing] and the setting on. A revocation, a new pairing or the setting turned off takes effect
- * on the next request once it is saved, before the server is closed or started anew. A pairing is
- * the one saved, not its token: the same token paired again is a new pairing, served only by the
- * start made for it, so no call lands on a start about to close.
+ * The tokens a start for [plan] takes: its pairing's, and only while [store] still asks to listen
+ * for the same computer ([ServerPlan.Listen.computerIn]): that pairing, the setting on and not
+ * turned off since, also when on again. A revocation, a new pairing or the setting turned off
+ * takes effect on the next request once it is saved, before the server is closed or started anew;
+ * a change of the port or of screenshots alone does not. A pairing is the one saved, not its
+ * token: the same token paired again is a new pairing, served only by the start made for it, so
+ * no call lands on a start about to close.
  */
 internal fun verifierFor(
     store: ToolServerStore,
-    pairing: Pairing.Paired,
+    plan: ServerPlan.Listen,
 ): TokenVerifier {
-    val digest = pairing.verifier()
-    return TokenVerifier { token ->
-        val now = store.state.value as? ToolServerState.Loaded
-        digest.verify(token) && now?.pairing == pairing && now.settings?.enabled == true
-    }
+    val digest = plan.pairing.verifier()
+    return TokenVerifier { token -> digest.verify(token) && plan.computerIn(store.state.value) != null }
 }
 
 /**
