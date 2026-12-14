@@ -32,29 +32,34 @@ class StoppedStepTextTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val texts = LoopTexts()
     private val tap = call("call-1", "phone_tap", "ref" to "e3")
+    private val laterTap = call("call-2", "phone_tap", "ref" to "e4")
     private val observe = call("call-1", "phone_observe")
+    private val stoppedBefore = ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedBeforeRun)
+    private val stoppedWhile =
+        ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedWhileRunning + texts.mayHaveTakenEffect)
 
     /** The words on the step of [call], stopped with or without its `tool/started`. */
     private fun stoppedText(
         call: ToolCall,
         started: Boolean,
     ): String {
-        val stop =
-            if (started) {
-                ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedWhileRunning + texts.mayHaveTakenEffect)
-            } else {
-                ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedBeforeRun)
-            }
+        val stop = if (started) stoppedWhile else stoppedBefore
         val events =
             listOfNotNull<SessionEvent>(
                 ToolCallRecorded(call),
                 ToolStarted(call.id, 1).takeIf { started },
                 ToolResultRecorded(call.id, call.name, stop),
             )
-        val chat = ChatState.of(records(*events.toTypedArray()), Phase.Idle, PRODUCT_CARDS)
-        val step = chat.entries.filterIsInstance<ChatEntry.Step>().single()
-        return context.getString(stepStateText(step))
+        return stepTexts(*events.toTypedArray()).single()
     }
+
+    /** The words on each step folded from [events], in order. */
+    private fun stepTexts(vararg events: SessionEvent): List<String> =
+        ChatState
+            .of(records(*events), Phase.Idle, PRODUCT_CARDS)
+            .entries
+            .filterIsInstance<ChatEntry.Step>()
+            .map { context.getString(stepStateText(it)) }
 
     @Test
     fun aChangeStoppedBeforeItStartedSaysItDidNotRun() {
@@ -83,5 +88,31 @@ class StoppedStepTextTest {
     fun aStoppedReadDidNotSucceedWhetherItStartedOrNot() {
         assertEquals("Did not succeed", stoppedText(observe, started = false))
         assertEquals("Did not succeed", stoppedText(observe, started = true))
+    }
+
+    @Test
+    fun aCallStoppedBeforeItStartedDidNotRunThoughAnEarlierOneRan() {
+        val shown =
+            stepTexts(
+                ToolCallRecorded(tap),
+                ToolStarted(tap.id, 1),
+                ToolResultRecorded(tap.id, tap.name, ToolResult.ok("done")),
+                ToolCallRecorded(laterTap),
+                ToolResultRecorded(laterTap.id, laterTap.name, stoppedBefore),
+            )
+        assertEquals(listOf("Done", "Did not run"), shown)
+    }
+
+    @Test
+    fun aCallThatNeverStartedDidNotRunThoughALaterOneStartedBeforeTheStop() {
+        val shown =
+            stepTexts(
+                ToolCallRecorded(tap),
+                ToolCallRecorded(laterTap),
+                ToolStarted(laterTap.id, 1),
+                ToolResultRecorded(laterTap.id, laterTap.name, stoppedWhile),
+                ToolResultRecorded(tap.id, tap.name, stoppedBefore),
+            )
+        assertEquals(listOf("Did not run", "Result uncertain, it may have taken effect"), shown)
     }
 }

@@ -37,11 +37,17 @@ class AgentLoopStartedCardTest {
         ): StepCard = StepCard(call.name, call.reason, listOf(StepDetail("started", "$started")))
     }
 
-    private suspend fun TestScope.finishedCard(interceptors: Interceptors): StepCard {
+    /** The last card the loop showed for each of [calls], one reply each, by call id. */
+    private suspend fun TestScope.finishedCards(
+        interceptors: Interceptors,
+        vararg calls: String,
+    ): Map<String, StepCard> {
+        val model = FakeChatModel()
+        calls.forEach { model.calls(call(it, "tap")) }
         val harness =
             LoopHarness(
                 this,
-                FakeChatModel().calls(call("c1", "tap")).answers("好了"),
+                model.answers("好了"),
                 tools = listOf(Tap()),
                 interceptors = interceptors,
             )
@@ -51,8 +57,11 @@ class AgentLoopStartedCardTest {
         runCurrent()
         loop.followup(text("go"))
         loop.awaitPhase(Phase.Done)
-        return events.filterIsInstance<LoopEvent.Card>().last().card
+        return events.filterIsInstance<LoopEvent.Card>().associate { it.callId.value to it.card }
     }
+
+    private suspend fun TestScope.finishedCard(interceptors: Interceptors): StepCard =
+        finishedCards(interceptors, "c1").getValue("c1")
 
     @Test
     fun `a call that ran is presented as started`() =
@@ -67,5 +76,20 @@ class AgentLoopStartedCardTest {
             val shortCut = Interceptor<ExecuteInput, ToolResult> { _, _ -> ToolResult.ok("缓存的结果") }
             val card = finishedCard(Interceptors(requestError = emptyList(), toolExecute = listOf(shortCut)))
             assertEquals(listOf(StepDetail("started", "false")), card.details)
+        }
+
+    @Test
+    fun `each card is told whether its own call started`() =
+        runTest {
+            val shortCut =
+                Interceptor<ExecuteInput, ToolResult> { input, chain ->
+                    if (input.call.id.value == "c2") ToolResult.ok("缓存的结果") else chain.proceed(input)
+                }
+            val interceptors = Interceptors(requestError = emptyList(), toolExecute = listOf(shortCut))
+            val cards = finishedCards(interceptors, "c1", "c2")
+            assertEquals(
+                mapOf("c1" to "true", "c2" to "false"),
+                cards.mapValues { (_, card) -> card.details.single().value },
+            )
         }
 }
