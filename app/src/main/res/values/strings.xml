@@ -71,6 +71,7 @@
     <string name="hint_short_key">A key this short makes replies get rejected often. If the local service needs no authentication, choose None.</string>
     <string name="hint_use_preset">This is the official address of %1$s. Use its preset instead.</string>
     <string name="hint_use_preset_action">Use the preset</string>
+    <string name="hint_window_default">The provider\'s model list does not say how large this model\'s context window is, so the app assumes one and trims old screens early. Enter the window from the model\'s documentation.</string>
     <string name="hint_server_side_on">On the Claude API, requests turn on context compaction on the server, and the server\'s fallback model after a refusal where the model has one.</string>
 
     <!-- Model settings: what keeps a form from being tested -->

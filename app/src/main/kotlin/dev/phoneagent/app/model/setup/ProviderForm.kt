@@ -237,6 +237,24 @@ internal data class ProviderForm(
 }
 
 /**
+ * Whether the settings page asks for the context window of [form]'s main model: [settings] store
+ * that model under the form's provider with the default window nothing named
+ * ([WindowSource.DEFAULT]), and the form gives none. A window typed in ends it; once saved, the
+ * window is the user's and the form starts with it.
+ */
+internal fun asksForWindow(
+    form: ProviderForm,
+    settings: ModelSettings?,
+): Boolean =
+    form.contextTokens == null &&
+        settings
+            ?.providers
+            ?.firstOrNull { it.profile.id == form.providerId }
+            ?.models
+            ?.firstOrNull { it.id.value == form.mainModel.trim() }
+            ?.windowSource == WindowSource.DEFAULT
+
+/**
  * The window a form starts with for [model] as stored: its context window, or `null` when there is
  * none or it is the default nothing named ([WindowSource.DEFAULT]). Put into the form, the default
  * would be saved as the user's and the settings page would stop asking for the real one.

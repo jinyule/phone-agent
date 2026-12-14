@@ -179,9 +179,9 @@ internal data class StoredModel(
 )
 
 /**
- * Where a stored context window came from. Only [DEFAULT] is a guess: a task whose main model has
- * it prunes as if the window were smaller (`ProductConfig.windowGuessed`). The names are the file
- * format.
+ * Where a stored context window came from. Only [DEFAULT] is a guess: the settings page asks the
+ * user to fill the main model's in, and a task whose main model has it prunes as if the window
+ * were smaller (`ProductConfig.windowGuessed`). The names are the file format.
  */
 @Serializable
 internal enum class WindowSource {

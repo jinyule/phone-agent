@@ -35,6 +35,7 @@ import dev.phoneagent.app.model.setup.FormCheck
 import dev.phoneagent.app.model.setup.FormHint
 import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
+import dev.phoneagent.app.model.setup.asksForWindow
 import dev.phoneagent.app.model.setup.keepsKeyAcrossProtocols
 import dev.phoneagent.app.model.setup.storedKeyRef
 import dev.phoneagent.core.model.ModelProtocol
@@ -176,6 +177,9 @@ private fun ProviderFormSection(
     }
     Field(form.contextTokens?.toString().orEmpty(), TextField.CONTEXT, enabled) {
         actions.edit(form.copy(contextTokens = it.trim().toIntOrNull()))
+    }
+    if (asksForWindow(form, ready.settings)) {
+        Text(stringResource(R.string.hint_window_default), color = MaterialTheme.colorScheme.error)
     }
     Button(onClick = actions::testAndSave, enabled = enabled) {
         Text(stringResource(R.string.form_test_and_save))

@@ -69,6 +69,7 @@
     <string name="hint_short_key">这么短的 key 会让回复常被误拒；本地服务不需要认证时请选“无”。</string>
     <string name="hint_use_preset">这是 %1$s 的官方地址，建议改用对应的预设。</string>
     <string name="hint_use_preset_action">改用预设</string>
+    <string name="hint_window_default">服务商的模型列表没有给出这个模型的上下文长度，App 按估计值运行，会提前裁掉旧的界面内容。请按模型文档填写上下文长度。</string>
     <string name="hint_server_side_on">使用 Claude API 时，请求会打开服务端的上下文压缩；模型支持时，还会打开拒答后由服务端换用的备用模型。</string>
 
     <!-- Model settings: what keeps a form from being tested -->
