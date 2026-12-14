@@ -435,6 +435,13 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - 只给 policy 用，和第 26 节的两个字段一样：屏幕格式不打印，fingerprint 不算，不进模型请求，扣下的屏清掉（置 `null`）。
 - `@EncodeDefault(NEVER)`：`null` 时不写进日志，没有它的日志读出来是 `null`。v1 未发布，不升版本，v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上它；`ListRow` 不是多态、没有枚举，`format-names.txt` 不变。判定只在端口给了 `lists` 的快照上变；13、14 都还没有合入，并进 14，不另升版本。
 
+### 28. 端口拒绝操作本 App 自己的界面
+
+端口拒绝落在本 App 自己界面上的动作（触摸、本 App 在最上面时的按键、会打开本 App 的启动），原来记成 `Refused("PhoneAgent does not operate its own screens")`。这时没有判过放行的回读屏，reason 按 policy-rules §6.4 换成固定的"具体原因按安全规则不显示"，模型拿不到 `hard.own_app` 那句"用 phone_launch 打开别的 App"的指引，只能猜。
+
+- `ActionOutcome.Status` 加 `OwnApp`（`own_app`），不带 reason：没有屏幕上的文字要扣，工具结果是固定文字，带着 `hard.own_app` 的同一句指引，回读屏放没放行都一样；`details.outcome` 是 `own_app`。`Refused` 留给别的端口防护，规则照旧。
+- 新增 sealed 名按第 5 节不升版本，登记进 `format-names.txt`；v1 未发布，v1 fixture 原地重新生成，样本里多一条 `screen/action`（HOME 被拒）。原来那条 `Refused` 样本的 reason 改成中性的字样。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。

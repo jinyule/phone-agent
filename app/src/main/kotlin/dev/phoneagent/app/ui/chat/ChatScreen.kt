@@ -1,5 +1,6 @@
 package dev.phoneagent.app.ui.chat
 
+import android.view.Display
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -19,9 +20,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,14 +38,26 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.phoneagent.app.R
+import dev.phoneagent.app.adapters.screen.GestureFlights
+import dev.phoneagent.app.adapters.screen.processGestureFlights
 import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ConfirmCard
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+
+/** How long a confirmation card's buttons stay disabled each time it shows (phase1 §6). */
+internal const val CARD_ARMING_MS: Long = 400
 
 /**
  * The chat with the app's task: the conversation and its steps, the prompt the task waits for
@@ -59,6 +77,9 @@ import dev.phoneagent.core.ports.ConfirmCard
  * task; once the task's agent display is lost the problem of the loss says so, and stays shown above
  * another problem shown after it ([shownProblems]) until a new task starts, but for while the next
  * message is on its way.
+ *
+ * @param gestures the gestures in flight, which keep a confirmation card closed while one sent to the
+ *   main display, where the chat is, may be under way.
  */
 @Composable
 internal fun ChatScreen(
@@ -66,6 +87,7 @@ internal fun ChatScreen(
     actions: ChatActions,
     onModels: () -> Unit,
     modifier: Modifier = Modifier,
+    gestures: GestureFlights = processGestureFlights,
 ) {
     val chat = view.chat
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -88,7 +110,11 @@ internal fun ChatScreen(
             itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { Prompt(it, actions) }
+        chat?.waitingFor?.let { prompt ->
+            // Each task's prompt is a card of its own: one taking another's place is built anew, so
+            // a touch begun on the card before ends with it and answers neither.
+            key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
+        }
         shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
@@ -161,9 +187,13 @@ private fun StepCardView(step: ChatEntry.Step) {
     }
 }
 
+/** The prompt [task] waits for, answered as [task]'s; [onMain]: the task runs on the main display. */
 @Composable
 private fun Prompt(
+    task: TaskId?,
     prompt: PendingPrompt,
+    onMain: Boolean,
+    gestures: GestureFlights,
     actions: ChatActions,
 ) {
     Card(
@@ -172,19 +202,59 @@ private fun Prompt(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (prompt) {
-                is PendingPrompt.Confirm -> ConfirmPrompt(prompt, actions)
-                is PendingPrompt.Ask -> AskPrompt(prompt, actions)
-                is PendingPrompt.Handoff -> HandoffPrompt(prompt, actions)
+                is PendingPrompt.Confirm -> ConfirmPrompt(task, prompt, onMain, gestures, actions)
+                is PendingPrompt.Ask -> AskPrompt(task, prompt, actions)
+                is PendingPrompt.Handoff -> HandoffPrompt(task, prompt, onMain, actions)
             }
         }
     }
 }
 
+/**
+ * A card to approve. For a task on the main display it says what an approval does there: the app
+ * tries to move to the back, and a step that needs the screen checks what shows then
+ * ([ChatViewModel.answer]). Its buttons are disabled for the first [CARD_ARMING_MS] each time it
+ * shows (phase1 §6), so a tap meant for what was there before, and a touch that began then, is not
+ * taken for an answer: when it first shows, a card of another task or prompt included, and each
+ * time the screen comes back to the front (the activity resumes, also out from under something
+ * translucent that only paused it); then they are closed from the moment it paused, a touch that
+ * comes before the card is drawn again included.
+ * They are disabled as well while an accessibility gesture sent to the main display, where the
+ * chat shows the card, may still be under way ([GestureFlights]), whichever display the task acts
+ * on: it could land on the card. A touch that began while they were disabled is no tap, nor is one
+ * while such a gesture is under way, the card not yet redrawn.
+ */
 @Composable
 private fun ConfirmPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Confirm,
+    onMain: Boolean,
+    gestures: GestureFlights,
     actions: ChatActions,
 ) {
+    var armed by remember(task, prompt.id) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Closed as the page pauses, not when the cool-down's coroutine gets to end: a touch that comes
+    // as the page is back, before a frame, must find it closed.
+    DisposableEffect(task, prompt.id, lifecycle) {
+        val pauses = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) armed = false }
+        lifecycle.addObserver(pauses)
+        onDispose { lifecycle.removeObserver(pauses) }
+    }
+    LaunchedEffect(task, prompt.id, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                delay(CARD_ARMING_MS)
+                armed = true
+                awaitCancellation()
+            } finally {
+                armed = false
+            }
+        }
+    }
+    // The chat is on the main display: a gesture the system may still be making there could land on the card.
+    val gestureOn by remember(gestures) { gestures.busy(Display.DEFAULT_DISPLAY) }
+        .collectAsState(initial = gestures.isBusy(Display.DEFAULT_DISPLAY))
     val card = prompt.card
     Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.titleSmall)
     Text(stringResource(reasonText(card.reason)), style = MaterialTheme.typography.labelLarge)
@@ -198,13 +268,26 @@ private fun ConfirmPrompt(
             style = MaterialTheme.typography.bodyMedium,
         )
     }
+    if (onMain) Text(stringResource(R.string.confirm_main_returns), style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val open = armed && !gestureOn
+        val isOpen by rememberUpdatedState(open)
+
+        // Read as the touch goes down and as it is taken, not as last drawn.
+        fun takesTouch() =
+            isOpen && armed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                !gestures.isBusy(Display.DEFAULT_DISPLAY)
+        val early = Modifier.dropTouchesBegunWhile { !takesTouch() }
         Button(
-            onClick = { actions.answer(prompt.id, UserReply.Approve) },
+            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
+            modifier = early,
+            enabled = open,
         ) { Text(stringResource(R.string.confirm_approve)) }
-        OutlinedButton(onClick = {
-            actions.answer(prompt.id, UserReply.Reject)
-        }) { Text(stringResource(R.string.confirm_reject)) }
+        OutlinedButton(
+            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
+            modifier = early,
+            enabled = open,
+        ) { Text(stringResource(R.string.confirm_reject)) }
     }
 }
 
@@ -226,6 +309,7 @@ private fun confirmLines(card: ConfirmCard): List<Pair<Int, String>> {
 
 @Composable
 private fun AskPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Ask,
     actions: ChatActions,
 ) {
@@ -233,26 +317,40 @@ private fun AskPrompt(
     Text(prompt.question.text, style = MaterialTheme.typography.bodyLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         prompt.question.options.forEach { option ->
-            OutlinedButton(onClick = { actions.answer(prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
         }
     }
     Text(stringResource(R.string.ask_type_hint), style = MaterialTheme.typography.bodySmall)
-    TextButton(onClick = { actions.answer(prompt.id, UserReply.Decline) }) { Text(stringResource(R.string.ask_skip)) }
+    TextButton(
+        onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
+    ) { Text(stringResource(R.string.ask_skip)) }
 }
 
+/**
+ * A step to do by hand. For a task on the main display it says what "done" does there: the answer
+ * goes to the task, and the app tries to move to the back first ([ChatViewModel.answer]).
+ */
 @Composable
 private fun HandoffPrompt(
+    task: TaskId?,
     prompt: PendingPrompt.Handoff,
+    onMain: Boolean,
     actions: ChatActions,
 ) {
     Text(stringResource(kindText(prompt.kind)), style = MaterialTheme.typography.titleSmall)
     Text(prompt.reason, style = MaterialTheme.typography.bodyLarge)
+    if (onMain) {
+        Text(
+            stringResource(R.string.handoff_main_returns, stringResource(R.string.handoff_did_it)),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
-            onClick = { actions.answer(prompt.id, UserReply.HandoffDone) },
+            onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
         ) { Text(stringResource(R.string.handoff_did_it)) }
         OutlinedButton(onClick = {
-            actions.answer(prompt.id, UserReply.Decline)
+            actions.answer(task, prompt.id, UserReply.Decline)
         }) { Text(stringResource(R.string.handoff_give_back)) }
     }
 }

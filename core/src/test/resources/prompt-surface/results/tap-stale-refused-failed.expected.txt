@@ -19,7 +19,14 @@ screen s13 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 =====
 
 --- part 1: text ---
-手机拒绝了这个动作：the target is PhoneAgent's own window。不要重试同一个动作，换个办法，或者 end_not_done。
+手机拒绝了这个动作：a device-side guard refused it。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+--- part 1: text ---
+手机拒绝了这个动作：它会作用在本 App 自己的界面上。智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。
 --- part 2: screen (note) ---
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
 

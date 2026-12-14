@@ -50,8 +50,9 @@ public data class ActionOutcome(
         ) : Status
 
         /**
-         * Not attempted because a device-side guard refused it (e.g. touching this app's own UI).
-         * [reason] reaches the model on the same terms as [Failed.reason].
+         * Not attempted because a device-side guard refused it. [reason] reaches the model on the
+         * same terms as [Failed.reason]. A refusal because the action would land on this app's own
+         * UI is [OwnApp], not this.
          */
         @Serializable
         @SerialName("refused")
@@ -59,6 +60,15 @@ public data class ActionOutcome(
             /** Which guard and why. */
             val reason: String,
         ) : Status
+
+        /**
+         * Not attempted: it would land on this app's own UI (a touch on it, a key while it is in
+         * front, a launch that opens it). It carries no reason, so the model is told a fixed text
+         * that quotes nothing of the screen, whatever was judged shown.
+         */
+        @Serializable
+        @SerialName("own_app")
+        public data object OwnApp : Status
 
         /**
          * The target ref no longer matches an element, or not reliably; or, for a tap at a point,

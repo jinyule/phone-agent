@@ -8,9 +8,6 @@ package dev.phoneagent.core.testing
  * there: change it here too, then record the scenarios that use it.
  */
 object PortTexts {
-    /** Why an action on this app's own screens was refused (`ActionOutcome.Status.Refused`). */
-    const val OWN_SCREENS: String = "PhoneAgent does not operate its own screens"
-
     /**
      * Why a swipe on the main display was not made: the display samples gestures more slowly now
      * than when the screen was read (`ActionOutcome.Status.Failed`).

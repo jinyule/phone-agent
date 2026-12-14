@@ -99,6 +99,6 @@ class TypeNotMadeTest {
             // The field the port finds again says it is this app's own: the port refuses to type.
             val lines = typeWhenThePortReads(bench) { searchField.packageName = OWN }
 
-            assertNothingReadBack(bench, lines, "Refused")
+            assertNothingReadBack(bench, lines, "OwnApp")
         }
 }

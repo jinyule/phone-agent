@@ -100,6 +100,12 @@ internal class FakeHost(
     val gestures = ArrayList<Pair<Int, List<Stroke>>>()
     val globalActions = ArrayList<Int>()
 
+    /**
+     * Its own, not the process's: a gesture a test stopped waiting for stays in flight until its
+     * limit, and would keep another test's main-display card closed.
+     */
+    override var gestureFlights: GestureFlights = GestureFlights()
+
     /** How the system answers a gesture, after [gestureAnswerMs]. */
     var gestureAnswer = GestureAnswer.COMPLETED
 

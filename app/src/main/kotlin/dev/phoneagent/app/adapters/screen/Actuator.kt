@@ -292,9 +292,13 @@ internal class Actuator(
             if (agentDisplay) {
                 GestureAnswer.REFUSED
             } else {
-                withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
+                val limitMs = stroke.startMs + stroke.durationMs + timings.gestureSlackMs
+                // In flight until its answer was seen or its limit passed; stopped while waiting, it
+                // stays in flight until its limit.
+                val flight = host.gestureFlights.begin(displayId, limitMs)
+                withTimeoutOrNull(limitMs) {
                     host.dispatchStrokes(displayId, listOf(stroke))
-                }
+                }.also { flight.end() }
             }
         // On the agent display nothing came in between since the look just taken.
         val again = if (answer == GestureAnswer.REFUSED && !agentDisplay) look.at(start) else null

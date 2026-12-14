@@ -283,6 +283,7 @@
     <string name="confirm_amount">%1$s %2$s</string>
     <string name="confirm_approve">Allow</string>
     <string name="confirm_reject">Don\'t allow</string>
+    <string name="confirm_main_returns">When you allow, this app tries to move to the back. Usually the app you were just using shows again; it may also be the home screen. A step that needs what is on the screen checks it again first, and you may be asked again.</string>
     <string name="ask_title">A question for you</string>
     <string name="ask_type_hint">Or type your own answer below.</string>
     <string name="ask_skip">Skip</string>
@@ -295,6 +296,7 @@
     <string name="handoff_kind_other">Your turn</string>
     <string name="handoff_did_it">I\'m done</string>
     <string name="handoff_give_back">Not doing it</string>
+    <string name="handoff_main_returns">When you tap “%1$s”, the task is told you are done, and this app tries to move to the back so the task can go on.</string>
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>

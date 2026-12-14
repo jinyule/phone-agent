@@ -549,7 +549,7 @@ class AndroidScreenDeviceTest {
 
             val own = screen.launch(LaunchTarget.App(context.packageName))
             log("own app: ${own.describe()}")
-            assertTrue(own.status is ActionOutcome.Status.Refused)
+            assertEquals(ActionOutcome.Status.OwnApp, own.status)
 
             val opened = async(start = CoroutineStart.UNDISPATCHED) { screen.awaitChange(CHANGE_TIMEOUT_MS) }
             context.startActivity(
@@ -560,10 +560,10 @@ class AndroidScreenDeviceTest {
             log("own screen: ${describe(ownScreen)}")
             val tap = screen.act(UiAction.Tap(Target.Point(500, 500)), on = null, judged = null)
             log("tap on own screen: ${tap.describe()}")
-            assertTrue(tap.status is ActionOutcome.Status.Refused)
+            assertEquals(ActionOutcome.Status.OwnApp, tap.status)
             val home = screen.act(UiAction.Key(SystemKey.HOME), on = null, judged = null)
             log("HOME on own screen: ${home.describe()}")
-            assertTrue(home.status is ActionOutcome.Status.Refused)
+            assertEquals(ActionOutcome.Status.OwnApp, home.status)
             shell("input keyevent KEYCODE_HOME")
         }
 

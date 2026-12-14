@@ -293,6 +293,21 @@ class ScreenReaderTest {
     }
 
     @Test
+    fun theTopApplicationIsTheHighestApplicationWindowEvenWhenItsPackageCannotBeRead() {
+        val back = window(node("android.widget.FrameLayout", GEOMETRY.pixels, pkg = "com.back"), id = 1, layer = 1)
+        val unreadable = window(null, id = 2, layer = 2)
+        val front = window(node("android.widget.FrameLayout", GEOMETRY.pixels, pkg = "com.front"), id = 3, layer = 3)
+
+        assertEquals(
+            3 to "com.front",
+            ScreenReader.topApplication(listOf(back, front))?.let { it.first.id to it.second },
+        )
+        assertNull("not the window under it", ScreenReader.topApplication(listOf(back, unreadable)))
+        assertNull(ScreenReader.topPackage(listOf(back, unreadable)))
+        assertEquals("the top readable one, as before", 1, ScreenReader.topApp(listOf(back, unreadable))?.first?.id)
+    }
+
+    @Test
     fun elementRefsAreValidAndUnique() {
         val refs = read().elements.map { it.element.ref }
 

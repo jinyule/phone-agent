@@ -16,6 +16,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * binder calls; callers run them off the main thread.
  */
 internal interface ScreenHost {
+    /**
+     * Where each gesture sent through this host ([dispatchStrokes]) counts as in flight: the
+     * process's ([processGestureFlights]).
+     */
+    val gestureFlights: GestureFlights get() = processGestureFlights
+
     /** Windows currently on [displayId] in no particular order; empty when the display has none or does not exist. */
     fun windowsOn(displayId: Int): List<AccessibilityWindowInfo>
 

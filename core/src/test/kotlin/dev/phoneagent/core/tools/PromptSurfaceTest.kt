@@ -300,7 +300,7 @@ class PromptSurfaceTest {
         }
 
     @Test
-    fun `results - stale ref, refused, failed`() =
+    fun `results - stale ref, refused, own app, failed`() =
         runTest {
             val stale =
                 ActionOutcome(
@@ -310,14 +310,15 @@ class PromptSurfaceTest {
                 )
             val refused =
                 ActionOutcome(
-                    ActionOutcome.Status.Refused("the target is PhoneAgent's own window"),
+                    ActionOutcome.Status.Refused("a device-side guard refused it"),
                     ActionOutcome.Effect.UNKNOWN,
                 )
+            val ownApp = ActionOutcome(ActionOutcome.Status.OwnApp, ActionOutcome.Effect.UNKNOWN)
             val failed =
                 ActionOutcome(ActionOutcome.Status.Failed("element is not clickable"), ActionOutcome.Effect.UNKNOWN)
             val tap = """{"screen":"s12","ref":"e7"}"""
             val text =
-                listOf(stale, refused, failed)
+                listOf(stale, refused, ownApp, failed)
                     .map { outcome ->
                         run("phone_tap", tap, outcome)
                     }.joinToString("\n\n=====\n\n")
@@ -385,7 +386,7 @@ class PromptSurfaceTest {
             val after = Samples.chatWith("s13", sent = "张三：在吗")
             val refused =
                 ActionOutcome(
-                    ActionOutcome.Status.Refused("the target is PhoneAgent's own window"),
+                    ActionOutcome.Status.Refused("a device-side guard refused it"),
                     ActionOutcome.Effect.UNKNOWN,
                     after,
                     ScreenDiffer().diff(Screens.CHAT, after),

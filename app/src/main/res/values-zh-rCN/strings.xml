@@ -281,6 +281,7 @@
     <string name="confirm_amount">%1$s %2$s</string>
     <string name="confirm_approve">允许</string>
     <string name="confirm_reject">不允许</string>
+    <string name="confirm_main_returns">点允许以后，本 App 会尽量退到后面。一般会回到你刚才在用的 App，也可能是桌面。需要当前画面的操作会重新核对，可能再问你一次。</string>
     <string name="ask_title">有个问题问你</string>
     <string name="ask_type_hint">也可以在下面输入你的回答。</string>
     <string name="ask_skip">跳过</string>
@@ -293,6 +294,7 @@
     <string name="handoff_kind_other">轮到你了</string>
     <string name="handoff_did_it">我做完了</string>
     <string name="handoff_give_back">我不做了</string>
+    <string name="handoff_main_returns">点“%1$s”以后，任务会知道你已经做完，本 App 会尽量退到后面，让任务接着做。</string>
 
     <!-- Task service notification -->
     <string name="task_channel">正在运行的任务</string>

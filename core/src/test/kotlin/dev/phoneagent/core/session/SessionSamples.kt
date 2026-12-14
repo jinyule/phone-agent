@@ -396,7 +396,13 @@ object SessionSamples {
                 call,
                 null,
                 UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
-                ActionOutcome(ActionOutcome.Status.Refused("own app"), ActionOutcome.Effect.SPILLED_BACK),
+                ActionOutcome(ActionOutcome.Status.Refused("guard"), ActionOutcome.Effect.SPILLED_BACK),
+            ),
+            ScreenActed(
+                call,
+                null,
+                UiAction.Key(SystemKey.HOME),
+                ActionOutcome(ActionOutcome.Status.OwnApp, ActionOutcome.Effect.UNKNOWN),
             ),
             ScreenActed(
                 call,

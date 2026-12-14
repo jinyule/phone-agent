@@ -11,7 +11,6 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.replay.AuthoredScenarios.followup
 import dev.phoneagent.core.replay.AuthoredScenarios.model
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
-import dev.phoneagent.core.testing.PortTexts
 import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
 import dev.phoneagent.core.testing.Screens.under
@@ -64,13 +63,13 @@ internal object OwnAppScenario {
      *   before the device is touched;
      * - it presses back, which the policy leaves to the port (BACK and HOME are allowed whatever
      *   app is in front; ENTER is still judged by the screen and its focus): the port refuses it,
-     *   as this app's window is in front ([PortTexts.OWN_SCREENS]), with no screen after, so the
-     *   result withholds the port's reason and tells the model to observe;
+     *   as this app's window is in front (`OwnApp`), with no screen after; the result is the fixed
+     *   own-app text with the same hint, and tells the model to observe;
      * - it follows the hint and launches WeChat (allowed, NEW_APP), then answers.
      *
      * Guards the text the model reads for this app's own screen at each place: the withheld
-     * page's hint, the policy's refusal and the port's refusal (whose reason stays in the log, as
-     * the app's port gives it: its tests compare with [PortTexts]).
+     * page's hint, the policy's refusal and the port's refusal (no reason of the port's: the app's
+     * tests pin that it refuses with `OwnApp`).
      */
     val OWN_APP_REFUSED: AuthoredScenario =
         AuthoredScenario(
@@ -90,7 +89,7 @@ internal object OwnAppScenario {
             },
             screens = {
                 val refused =
-                    ActionOutcome(ActionOutcome.Status.Refused(PortTexts.OWN_SCREENS), ActionOutcome.Effect.UNKNOWN)
+                    ActionOutcome(ActionOutcome.Status.OwnApp, ActionOutcome.Effect.UNKNOWN)
                 val launched =
                     ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.NEW_APP, after = chats("s2"))
                 ScriptedScreen(ownChat("s1"), surface = main).answers(refused).answers(launched)
