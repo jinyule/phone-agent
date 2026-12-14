@@ -21,13 +21,19 @@ import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.TurnEnded
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -45,8 +51,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
@@ -61,46 +65,41 @@ import kotlin.time.Duration.Companion.seconds
 @RunWith(AndroidJUnit4::class)
 class DebugModelConfigGenerationTest {
     private val app = App(ApplicationProvider.getApplicationContext())
-    private val release = CountDownLatch(1)
 
     @After
     fun stop() {
-        release.countDown()
         app.close()
     }
 
     @Test
+    @Suppress("InjectDispatcher") // The caller uses the launcher's dispatcher so it reaches the lock in place.
     fun aTaskStartedWhileARequestSavesWaitsForItAndTakesItsSettingsWithItsCount() {
         assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
-        val atWrite = CountDownLatch(1)
-        val racing =
-            DebugModelConfig(
-                app.services,
-                app.countWritten {
-                    atWrite.countDown()
-                    check(release.await(WAIT_S, TimeUnit.SECONDS)) { "the count's write was not let go" }
-                },
-            )
+        val write = WritePause()
+        val racing = DebugModelConfig(app.services, app.countWritten(write::hold))
         val saving = checkNotNull(racing.submit(app.request(NEW, ""","retries":$COUNT""")))
         val task =
-            try {
-                assertTrue("the count's write was reached", atWrite.await(WAIT_S, TimeUnit.SECONDS))
-                app.provider.trialStatus = RATE_LIMITED
-                runBlocking {
-                    supervisorScope {
-                        // A task that read the count now would see the mark and be refused: that ends it early too.
-                        val starting = async { app.start() }
-                        withTimeoutOrNull(EARLY) { starting.join() }
-                        val early = starting.isCompleted
-                        release.countDown()
-                        assertFalse("a task started, or was refused, before the count was written", early)
-                        withTimeout(WAIT) { starting.await() }
+            runBlocking {
+                try {
+                    write.await(saving)
+                    app.provider.trialStatus = RATE_LIMITED
+                    withContext(Dispatchers.IO) {
+                        supervisorScope {
+                            // Starting in place on I/O reaches the lock. Reading the mark without the lock
+                            // would instead refuse the task here, before the writer is let go. This check
+                            // relies on the start running up to that lock without changing threads: were
+                            // it dispatched before the lock, it would not have ended here either way.
+                            val starting = async(start = CoroutineStart.UNDISPATCHED) { app.start() }
+                            val early = starting.isCompleted
+                            write.release()
+                            assertFalse("a task started, or was refused, before the count was written", early)
+                            withTimeout(WAIT) { starting.await() }
+                        }
                     }
+                } finally {
+                    write.release()
+                    withTimeout(WAIT) { saving.join() }
                 }
-            } finally {
-                // Whatever failed above, the request ends before the fake server closes.
-                release.countDown()
-                runBlocking { withTimeout(WAIT) { saving.join() } }
             }
         assertEquals(List(1 + COUNT) { NEW }, app.rateLimited(task))
     }
@@ -108,21 +107,14 @@ class DebugModelConfigGenerationTest {
     @Test
     fun aSettingsScreenSaveWhileARequestPublishesLeavesTasksTheProductsCountForTheScreensSettings() {
         assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
-        val atWrite = CountDownLatch(1)
-        val racing =
-            DebugModelConfig(
-                app.services,
-                app.countWritten {
-                    atWrite.countDown()
-                    check(release.await(WAIT_S, TimeUnit.SECONDS)) { "the count's write was not let go" }
-                },
-            )
+        val write = WritePause()
+        val racing = DebugModelConfig(app.services, app.countWritten(write::hold))
         val saving = checkNotNull(racing.submit(app.request(NEW, ""","retries":$COUNT""")))
         try {
-            assertTrue("the count's write was reached", atWrite.await(WAIT_S, TimeUnit.SECONDS))
+            runBlocking { write.await(saving) }
             assertTrue("the screen saved its settings", app.screenSaves(app.form(MAIN)) is SetupOutcome.Saved)
         } finally {
-            release.countDown()
+            write.release()
             runBlocking { withTimeout(WAIT) { saving.join() } }
         }
         assertEquals("passed", statusOf(racing))
@@ -201,14 +193,13 @@ class DebugModelConfigGenerationTest {
     fun aBrokenRequestAfterACountWentUnsavedSaysBothUntilARequestSaves() {
         assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
         var refusing = true
-        val atMark = CountDownLatch(1)
+        val mark = WritePause()
         val config =
             DebugModelConfig(
                 app.services,
                 app.countWritten {
                     if (refusing) throw IOException("refused")
-                    atMark.countDown()
-                    check(release.await(WAIT_S, TimeUnit.SECONDS)) { "the mark's write was not let go" }
+                    mark.hold()
                 },
             )
         assertEquals("error: $UNSAVED" to true, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
@@ -221,15 +212,15 @@ class DebugModelConfigGenerationTest {
         val hold = app.provider.holdTrials()
         val saving = checkNotNull(config.submit(app.request(NEW, ""","retries":$COUNT""")))
         try {
-            assertTrue("the mark's write was reached", atMark.await(WAIT_S, TimeUnit.SECONDS))
+            runBlocking { mark.await(saving) }
             val initial = Json.parseToJsonElement(config.status()).jsonObject
             assertEquals(
                 "the first running status keeps retriesUnsaved",
                 mapOf("state" to "running", "retriesUnsaved" to "true"),
                 initial.mapValues { it.value.jsonPrimitive.content },
             )
-            release.countDown()
-            assertTrue("the trial was reached", hold.arrived(WAIT_S))
+            mark.release()
+            assertEquals("the trial was reached", NEW, runBlocking { hold.nextTrial(saving) })
             val running = Json.parseToJsonElement(config.status()).jsonObject
             assertEquals(
                 "running" to NEW,
@@ -239,7 +230,7 @@ class DebugModelConfigGenerationTest {
             assertNull(config.submit(app.request(MAIN, "")))
             assertEquals("busy" to true, statusOf(config) to pending(config))
         } finally {
-            release.countDown()
+            mark.release()
             hold.release()
             runBlocking { withTimeout(WAIT) { saving.join() } }
         }
@@ -302,6 +293,36 @@ class DebugModelConfigGenerationTest {
         assertEquals("failed", app.submit(NEW, ""","reset":true,"retries":$COUNT"""))
         assertEquals(null, app.savedModel())
         app.refusedWith(TaskUnavailableException::class.java)
+    }
+
+    /**
+     * Holds a synchronous file write while the test observes the request or starts a task. Events
+     * decide every result; [HANG] and [WAIT] only end a run that hangs.
+     */
+    private class WritePause {
+        private val waiting = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
+
+        fun hold() =
+            runBlocking {
+                waiting.complete(Unit)
+                checkNotNull(withTimeoutOrNull(HANG) { released.await() }) { "the write was not let go" }
+            }
+
+        suspend fun await(saving: Job) {
+            val reached =
+                withTimeout(HANG) {
+                    select {
+                        waiting.onAwait { true }
+                        saving.onJoin { false }
+                    }
+                }
+            assertTrue("the write was reached before the request ended", reached)
+        }
+
+        fun release() {
+            released.complete(Unit)
+        }
     }
 
     /** The app's settings, its saved count and its launcher, over a fake provider. */
@@ -429,9 +450,8 @@ class DebugModelConfigGenerationTest {
         const val RATE_LIMITED = 429
         const val UNSAVED = "retries_unsaved"
         const val POLL_MS = 20L
-        const val WAIT_S = 10L
         val WAIT = 20.seconds
-        val EARLY = 2.seconds
+        val HANG = 120.seconds
     }
 }
 

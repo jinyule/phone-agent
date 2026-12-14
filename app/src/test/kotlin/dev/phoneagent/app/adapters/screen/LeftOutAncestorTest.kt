@@ -18,6 +18,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.util.IdentityHashMap
 
 private const val LIST = "androidx.recyclerview.widget.RecyclerView"
 private const val LAYOUT = "android.widget.LinearLayout"
@@ -29,10 +35,16 @@ private const val WIDE = 40
 /** How many times pairing and explaining a stale ref may read each node of the two reads. */
 private const val READS_PER_NODE = 10
 
-/**
- * [list], counting the reads of each of its items. A copy made of it is read without being
- * counted: [PairingScaleTest] times a pass over a copy.
- */
+/** The total comparison budget scales with the number of nodes in a read. */
+private const val COMPARISONS_PER_NODE = 8
+
+/** Hashed lookups hash each key a fixed number of times, so hashes scale with the nodes in a read too. */
+private const val HASHES_PER_NODE = 40
+
+/** The alike-node index compares unlabelled ancestors to a shared representative. */
+private const val COMPARISONS_PER_IDENTITY = 3 * ScreenReader.MAX_DEPTH
+
+/** [list], counting the reads of each item. */
 private class CountingList<T>(
     private val list: List<T>,
 ) : AbstractList<T>() {
@@ -44,6 +56,58 @@ private class CountingList<T>(
     override val size: Int get() = list.size
 
     override fun get(index: Int): T = list[index].also { reads[index]++ }
+}
+
+/**
+ * Counts key comparisons and key hashes, including ones made after copying the list that supplied
+ * the keys: a scan that tells keys apart by their hashes first compares few of them.
+ */
+@Implements(value = ElementIdentity::class, isInAndroidSdk = false)
+internal class CountingIdentityShadow {
+    @Suppress("VarCouldBeVal") // Robolectric sets it.
+    @RealObject
+    private lateinit var identity: ElementIdentity
+
+    @Implementation(methodName = "equals")
+    fun compare(other: Any?): Boolean {
+        comparisons++
+        record(identity)
+        if (other is ElementIdentity && other !== identity) record(other)
+        return Shadow.directlyOn(
+            identity,
+            ElementIdentity::class.java,
+            "equals",
+            ClassParameter.from(Any::class.java, other),
+        )
+    }
+
+    @Implementation(methodName = "hashCode")
+    fun hash(): Int {
+        hashes++
+        return Shadow.directlyOn(identity, ElementIdentity::class.java, "hashCode")
+    }
+
+    companion object {
+        private val byIdentity = IdentityHashMap<ElementIdentity, Int>()
+
+        var comparisons: Int = 0
+            private set
+
+        var hashes: Int = 0
+            private set
+
+        fun reset() {
+            comparisons = 0
+            hashes = 0
+            byIdentity.clear()
+        }
+
+        fun mostCompared(): Int = byIdentity.values.maxOrNull() ?: 0
+
+        private fun record(key: ElementIdentity) {
+            byIdentity[key] = (byIdentity[key] ?: 0) + 1
+        }
+    }
 }
 
 /**
@@ -437,24 +501,34 @@ class LeftOutAncestorTest {
     }
 
     @Test
+    @Config(shadows = [CountingIdentityShadow::class], instrumentedPackages = ["dev.phoneagent.app.adapters.screen"])
     fun pairingAndExplainingAStaleRefReadEachNodeABoundedNumberOfTimes() {
-        // A count, not a clock: pairing the 3280 nodes with those of the same
-        // screen, or of one whose root changed (nothing pairs), and then explaining why the deepest
-        // button is stale (80 nodes above it, none paired), read each node at most READS_PER_NODE
-        // times.
         val planned = RefCarrier.carry(null, deepAndWide().nodes, lastUsed = 0).tree
         val deepest = planned.indices.last { planned[it].ref != null }
         val seen =
-            listOf("top", "other").associateWith { top ->
+            mapOf("top" to null, "other" to StaleReason.NOT_FOUND).entries.associate { (top, expected) ->
                 val tree = CountingList(planned)
                 val fresh = CountingList(deepAndWide(top).nodes)
+                CountingIdentityShadow.reset()
                 val paired = RefCarrier.pair(tree, fresh)
                 val reason = if (deepest in paired) null else StaleReasons.of(deepest, tree, fresh, paired)
-                reason to maxOf(tree.most, fresh.most)
+                assertEquals(top, expected, reason)
+                val comparisons = CountingIdentityShadow.comparisons
+                val hashes = CountingIdentityShadow.hashes
+                val mostCompared = CountingIdentityShadow.mostCompared()
+                assertTrue(
+                    "$top identity comparisons: $comparisons",
+                    comparisons in 1..planned.size * COMPARISONS_PER_NODE,
+                )
+                assertTrue("$top identity hashes: $hashes", hashes in 1..planned.size * HASHES_PER_NODE)
+                assertTrue(
+                    "$top compared the most-checked node $mostCompared times",
+                    mostCompared <= COMPARISONS_PER_IDENTITY,
+                )
+                top to maxOf(tree.most, fresh.most)
             }
 
-        assertEquals(mapOf("top" to null, "other" to StaleReason.NOT_FOUND), seen.mapValues { it.value.first })
-        assertEquals(emptyMap<String, Int>(), seen.mapValues { it.value.second }.filterValues { it > READS_PER_NODE })
+        assertEquals(emptyMap<String, Int>(), seen.filterValues { it > READS_PER_NODE })
     }
 
     @Test

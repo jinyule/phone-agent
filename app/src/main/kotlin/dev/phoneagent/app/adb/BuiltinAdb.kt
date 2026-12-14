@@ -206,7 +206,7 @@ internal class BuiltinAdb(
         @Volatile
         private var instance: BuiltinAdb? = null
 
-        /** The process-wide client. */
+        /** The process-wide client. Its storage is opened when first used. */
         fun of(context: Context): BuiltinAdb =
             instance ?: synchronized(this) {
                 instance ?: create(context.applicationContext).also { instance = it }
@@ -214,8 +214,9 @@ internal class BuiltinAdb(
 
         private fun create(app: Context): BuiltinAdb {
             val ephemeral = lazy { ephemeralPorts() }
+            val identityFile = lazy { File(app.noBackupFilesDir, "adb/adbkey.sealed") }
             return BuiltinAdb(
-                store = SealedFileKeyStore(File(app.noBackupFilesDir, "adb/adbkey.sealed"), KeystoreKeyWrap()),
+                store = SealedFileKeyStore(identityFile, KeystoreKeyWrap()),
                 record = pairingRecordOf(app),
                 finder = NsdAdbServiceFinder.of(app),
                 identityName = "phoneagent@${Build.MODEL}",
@@ -246,10 +247,12 @@ private const val PAIRING_PREFS = "builtin_adb"
 
 /**
  * The pairing record alone, as [BuiltinAdb] keeps it: for reading where no client is needed (the
- * setup screens), with no identity, key store or mDNS, on any release.
+ * setup screens), with no identity, key store or mDNS, on any release. Opens preferences on first use.
  */
-internal fun pairingRecordOf(context: Context): AdbPairingRecord =
-    AdbPairingRecord(context.applicationContext.getSharedPreferences(PAIRING_PREFS, Context.MODE_PRIVATE))
+internal fun pairingRecordOf(context: Context): AdbPairingRecord {
+    val app = context.applicationContext
+    return AdbPairingRecord(lazy { app.getSharedPreferences(PAIRING_PREFS, Context.MODE_PRIVATE) })
+}
 
 /**
  * The ports the open "Pair device with pairing code" dialog announces, and withdraws once it is

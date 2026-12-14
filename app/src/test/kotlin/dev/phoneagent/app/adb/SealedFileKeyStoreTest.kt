@@ -73,7 +73,7 @@ class SealedFileKeyStoreTest {
 
     private val wrap = SoftwareWrap()
     private val file: File by lazy { File(folder.root, "adb/adbkey.sealed") }
-    private val store by lazy { SealedFileKeyStore(file, wrap) }
+    private val store by lazy { SealedFileKeyStore(lazyOf(file), wrap) }
     private val pkcs8 = ByteArray(1_200) { (it * 7).toByte() }
 
     private fun load(name: String): IdentityLoad.Origin = runBlocking { AdbIdentity.loadOrCreate(store, name).origin }
@@ -118,7 +118,7 @@ class SealedFileKeyStoreTest {
     fun `a written key reads back, and is not on disk in the clear`() {
         store.write(pkcs8)
         assertArrayEquals(pkcs8, store.read())
-        assertArrayEquals(pkcs8, SealedFileKeyStore(file, wrap).read())
+        assertArrayEquals(pkcs8, SealedFileKeyStore(lazyOf(file), wrap).read())
         val disk = file.readBytes()
         assertEquals(1.toByte(), disk[0])
         assertFalse(disk.asList().windowed(16).contains(pkcs8.copyOfRange(100, 116).asList()))
@@ -228,19 +228,19 @@ class SealedFileKeyStoreTest {
     @Test
     fun `a rename that is lost fails the write as IOException and keeps the old key`() {
         store.write(pkcs8)
-        val lostRename = SealedFileKeyStore(file, wrap) { LostRename(it) }
+        val lostRename = SealedFileKeyStore(lazyOf(file), wrap) { LostRename(it) }
         val thrown = runCatching { lostRename.write(ByteArray(10)) }.exceptionOrNull()
         assertTrue("$thrown", thrown is IOException)
-        assertArrayEquals(pkcs8, SealedFileKeyStore(file, wrap).read())
+        assertArrayEquals(pkcs8, SealedFileKeyStore(lazyOf(file), wrap).read())
     }
 
     @Test
     fun `a write that fails midway is undone, keeps the old key and fails as it failed`() {
         store.write(pkcs8)
-        val failing = SealedFileKeyStore(file, wrap) { FailingWrite(it) }
+        val failing = SealedFileKeyStore(lazyOf(file), wrap) { FailingWrite(it) }
         val thrown = runCatching { failing.write(ByteArray(10)) }.exceptionOrNull()
         assertEquals("disk full", thrown?.message)
-        assertArrayEquals(pkcs8, SealedFileKeyStore(file, wrap).read())
+        assertArrayEquals(pkcs8, SealedFileKeyStore(lazyOf(file), wrap).read())
         assertFalse("the half-written file is deleted", File(file.path + ".new").exists())
     }
 
@@ -248,12 +248,12 @@ class SealedFileKeyStoreTest {
     fun `a write that does not sync is undone, keeps the old key and fails as IOException`() {
         store.write(pkcs8)
         var synced = 0
-        val unsynced = SealedFileKeyStore(file, wrap, sync = { throw SyncFailedException("sync failed") })
+        val unsynced = SealedFileKeyStore(lazyOf(file), wrap, sync = { throw SyncFailedException("sync failed") })
         val thrown = runCatching { unsynced.write(ByteArray(10)) }.exceptionOrNull()
         assertTrue("$thrown", thrown is SyncFailedException)
-        assertArrayEquals(pkcs8, SealedFileKeyStore(file, wrap).read())
+        assertArrayEquals(pkcs8, SealedFileKeyStore(lazyOf(file), wrap).read())
         assertFalse("the unsynced file is deleted", File(file.path + ".new").exists())
-        SealedFileKeyStore(file, wrap, sync = { synced++ }).write(ByteArray(10))
+        SealedFileKeyStore(lazyOf(file), wrap, sync = { synced++ }).write(ByteArray(10))
         assertEquals(1, synced)
     }
 

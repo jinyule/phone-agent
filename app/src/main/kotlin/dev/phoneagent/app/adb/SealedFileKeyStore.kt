@@ -65,9 +65,9 @@ internal interface KeyWrap {
 
 /**
  * The adb private key (PKCS#8), sealed by [wrap], in [file]: app-private storage that is never
- * backed up or transferred (`noBackupFilesDir`). The file is a format byte followed by what
- * [KeyWrap.seal] returned, written through [AtomicFile], so a crash leaves the old key or the new
- * one.
+ * backed up or transferred (`noBackupFilesDir`). Its path is resolved on the first storage
+ * operation. The file is a format byte followed by what [KeyWrap.seal] returned, written through
+ * [AtomicFile], so a crash leaves the old key or the new one.
  *
  * Nothing is stored ([read] is `null`) only when neither the file nor the backup [AtomicFile]
  * restores in its place is there. Only a file that can never be opened reads as unusable bytes: the
@@ -86,13 +86,15 @@ internal interface KeyWrap {
  * pairing again sets an identity that cannot be read now aside instead of waiting for it.
  */
 internal class SealedFileKeyStore(
-    private val file: File,
+    file: Lazy<File>,
     private val wrap: KeyWrap,
     /** Flushes what was written to [out] to the disk, or throws [IOException]; tests make it fail. */
     private val sync: (out: FileOutputStream) -> Unit = { it.fd.sync() },
     /** Makes the [AtomicFile] of [file]; tests make it fail. */
     private val atomicFile: (File) -> AtomicFile = ::AtomicFile,
 ) : AsideKeyStore {
+    private val file by file
+
     override fun read(): ByteArray? = readOrNull()?.let(::unseal)
 
     override fun setAside() {

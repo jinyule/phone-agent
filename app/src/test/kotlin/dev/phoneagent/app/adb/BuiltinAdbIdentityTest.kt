@@ -60,7 +60,7 @@ class BuiltinAdbIdentityTest {
     private var triedPairingWith: AdbIdentity? = null
     private val wrap = PlainWrap()
     private val file: File by lazy { File(folder.root, "adb/adbkey.sealed") }
-    private val store by lazy { SealedFileKeyStore(file, wrap) }
+    private val store by lazy { SealedFileKeyStore(lazyOf(file), wrap) }
 
     /** How often a search asked mDNS or made the loopback scan. */
     private var searched = 0

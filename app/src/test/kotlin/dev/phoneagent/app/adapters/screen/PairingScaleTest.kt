@@ -12,10 +12,9 @@ import org.junit.Test
  * Both take time in step with the nodes: the whole test takes a second or so.
  *
  * [LIMIT_MS] bounds the time the whole test takes by the wall clock: building the three reads, carrying
- * the refs, both pairings, explaining the stale ref and the checks. It is there to flag a pass far out of
- * step with the nodes, such as one over a copy of the nodes for each node (some 4 × 10¹⁰ steps here),
- * which the counts of [LeftOutAncestorTest] do not see; how often each node is read is for those counts
- * to judge, not this limit. A machine that stalls or collects garbage for long enough trips it too.
+ * the refs, both pairings, explaining the stale ref and the checks. It bounds the end-to-end work on a
+ * large read. [LeftOutAncestorTest] checks node reads and identity comparisons independently of the
+ * clock. A machine that stalls or collects garbage for long enough trips the time limit too.
  */
 class PairingScaleTest {
     @Test(timeout = LIMIT_MS)
