@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.serializer
 
 /** Why a registration needs signing in again. */
 public enum class SignInReason {
@@ -112,7 +113,7 @@ internal sealed class SessionRecord(
 
 /** The record as bytes for the vault: JSON, [RECORD_VERSION], every member written, `null`s too. */
 internal fun SessionRecord.encoded(): ByteArray =
-    RECORD_JSON.encodeToString(Stored.serializer(), stored()).toByteArray(Charsets.UTF_8)
+    RECORD_JSON.encodeToString(serializer<Stored>(), stored()).toByteArray(Charsets.UTF_8)
 
 /**
  * [bytes] read back as a record, or `null` when they are not one this version wrote: strict JSON
@@ -125,8 +126,8 @@ internal fun decodedRecord(bytes: ByteArray): SessionRecord? =
 
 private fun storedOrNull(json: JsonObject): Stored? =
     try {
-        json.takeIf { typed(it, Stored.serializer().descriptor) }?.let {
-            RECORD_JSON.decodeFromJsonElement(Stored.serializer(), it)
+        json.takeIf { typed(it, serializer<Stored>().descriptor) }?.let {
+            RECORD_JSON.decodeFromJsonElement(serializer<Stored>(), it)
         }
     } catch (ignoredMismatch: SerializationException) {
         // A member of the wrong type, a missing one or an unknown one: not a record this version wrote.

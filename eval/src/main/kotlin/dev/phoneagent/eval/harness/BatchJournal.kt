@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.serializer
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -141,7 +142,7 @@ internal class BatchJournal(
         val temp = file.resolveSibling("${file.fileName}.tmp")
         try {
             Files.createDirectories(file.parent)
-            written(temp, WIRE.encodeToString(Kept.serializer(), kept) + "\n")
+            written(temp, WIRE.encodeToString(serializer<Kept>(), kept) + "\n")
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             synced(file.parent)
         } catch (failed: IOException) {
@@ -176,7 +177,7 @@ internal class BatchJournal(
         return when {
             kept.serial != serial -> "it is of the device ${kept.serial}"
 
-            WIRE.encodeToString(Kept.serializer(), kept) + "\n" != text -> "it is not written as a batch writes it"
+            WIRE.encodeToString(serializer<Kept>(), kept) + "\n" != text -> "it is not written as a batch writes it"
 
             keys.toSet().size != keys.size -> "a setting is kept twice"
 
@@ -204,7 +205,7 @@ internal class BatchJournal(
             val which = format?.let { "it is of format $it" } ?: "it names no format"
             throw HarnessException("$file is not what a batch on $serial keeps: $which, not $FORMAT")
         }
-        return malformedAs { WIRE.decodeFromString(Kept.serializer(), text) }
+        return malformedAs { WIRE.decodeFromString(serializer<Kept>(), text) }
     }
 
     /** What [read] reads of the file; what it cannot is a [HarnessException]. */
