@@ -184,7 +184,7 @@ interface Tool {
     val timeoutMs: Long                 // 单一超时真相源；等待用户的时间不计入
     suspend fun execute(call: ToolCall, ctx: ToolContext): ToolResult
     fun presentCall(call: ToolCall): StepCard          // 纯函数：回放时可以重新生成轨迹卡片
-    fun presentResult(call: ToolCall, result: ToolResult): StepCard
+    fun presentResult(call: ToolCall, result: ToolResult, started: Boolean): StepCard  // started：日志里有没有这次调用的 tool/started
 }
 
 data class ToolCall(

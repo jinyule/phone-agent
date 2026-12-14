@@ -158,12 +158,12 @@ class UserToolsTest {
                         HandoffResult.FAILED to StepState.FAILED,
                         HandoffResult.NOT_TAKEN_BACK to StepState.UNKNOWN,
                     ),
-                    results.mapValues { (_, result) -> handOff.presentResult(call, result).state },
+                    results.mapValues { (_, result) -> handOff.presentResult(call, result, started = true).state },
                 )
             }
             assertEquals(
                 listOf(StepDetail("kind", "login"), StepDetail("handoff", "declined")),
-                handOff.presentResult(call, outcomes.getValue(HandoffResult.DECLINED)).details,
+                handOff.presentResult(call, outcomes.getValue(HandoffResult.DECLINED), started = true).details,
             )
         }
 
@@ -179,10 +179,10 @@ class UserToolsTest {
                 "工具执行出错，异常类型：dev.phoneagent.core.ports.ScreenUnavailableException\n" +
                     "交接之后还没有读到屏幕：请先调用 phone_observe。",
             )
-        assertEquals(StepState.UNKNOWN, handOff.presentResult(call, failedTakeBack).state)
+        assertEquals(StepState.UNKNOWN, handOff.presentResult(call, failedTakeBack, started = true).state)
         // Details without the handoff outcome are not the tool's own either.
         val foreign = failedTakeBack.copy(details = buildJsonObject { put("answer", "declined") })
-        assertEquals(StepState.UNKNOWN, handOff.presentResult(call, foreign).state)
+        assertEquals(StepState.UNKNOWN, handOff.presentResult(call, foreign, started = true).state)
     }
 
     @Test

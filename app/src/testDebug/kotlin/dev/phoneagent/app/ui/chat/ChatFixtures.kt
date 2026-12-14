@@ -33,7 +33,7 @@ internal fun chatOf(
     vararg events: SessionEvent,
 ): ChatState {
     val records = events.mapIndexed { index, event -> SessionRecord(index + 1L, 0, event) }
-    return ChatState.of(records, phase) { _, _ -> card }
+    return ChatState.of(records, phase) { _, _, _ -> card }
 }
 
 /** The chat's actions, recorded. */

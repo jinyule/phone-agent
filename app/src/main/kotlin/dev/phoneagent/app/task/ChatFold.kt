@@ -21,6 +21,7 @@ import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.ToolStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
@@ -70,7 +71,7 @@ internal fun ChatState.folded(record: SessionRecord): ChatState =
             startedOrStopped(event)
         }
 
-        is ToolCallRecorded, is ToolResultRecorded, is ScreenJudged -> {
+        is ToolCallRecorded, is ToolStarted, is ToolResultRecorded, is ScreenJudged -> {
             stepped(event)
         }
 

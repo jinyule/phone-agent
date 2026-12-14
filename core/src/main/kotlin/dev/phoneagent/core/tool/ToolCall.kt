@@ -202,8 +202,9 @@ public enum class ToolStatus {
      * | `tool/started`, no result | CANCELLED | it may have taken effect: observe, then decide on a retry |
      * | a `tool/result` already | that result | no second result |
      *
-     * The card of a CANCELLED call shows `StepState.UNKNOWN` in both rows: it may have taken effect.
-     * A tool that cannot change the phone (see [TIMEOUT]) shows `StepState.FAILED`.
+     * The card of a CANCELLED call follows the same `tool/started`: `StepState.NOT_RUN` without
+     * one, `StepState.UNKNOWN` (it may have taken effect) with one. A tool that cannot change the
+     * phone (see [TIMEOUT]) shows `StepState.FAILED` in both rows.
      */
     CANCELLED,
 

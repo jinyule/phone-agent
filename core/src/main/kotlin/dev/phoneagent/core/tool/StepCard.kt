@@ -58,11 +58,19 @@ public enum class StepState {
     /**
      * The outcome is uncertain and the call may have taken effect: OUTCOME_UNKNOWN, CANCELLED or
      * TIMEOUT of a call that can change the phone, its screens or where an app is shown (every tool
-     * that is not [RiskClass.READ], and hand_to_user). A call cancelled before it ran is shown so
-     * too, the safe side for a user who might otherwise do it again. So is an ERROR of
+     * that is not [RiskClass.READ], and hand_to_user); a CANCELLED one only when the log has its
+     * `tool/started`, else [NOT_RUN]. So is an ERROR of
      * hand_to_user that may have left the app with the user: the tool's own when its take-back
      * failed after the user's turn (`HandoffResult.NOT_TAKEN_BACK`), or one it did not report
      * itself, the runtime's result when its take-back failed or its hand-over did not settle.
      */
     UNKNOWN,
+
+    /**
+     * Stopped before it ran: CANCELLED of a call that can change the phone (see [UNKNOWN]) whose log
+     * has no `tool/started`, so it never reached `Tool.execute` (it waited for the policy or for the
+     * user's approval, say) and changed nothing. A call that cannot change the phone shows [FAILED]
+     * whether it started or not.
+     */
+    NOT_RUN,
 }

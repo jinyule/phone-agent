@@ -226,7 +226,7 @@ class AppTasksTest {
             assertEquals(
                 StepState.RUNNING,
                 first.session.cards
-                    .card(tap, null)
+                    .card(tap, null, started = false)
                     ?.state,
             )
             job.cancelAndJoin()

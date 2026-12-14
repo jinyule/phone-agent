@@ -24,22 +24,26 @@ import dev.phoneagent.core.tool.ToolStatus
  * both are pure), so a view rebuilt from the log shows the same cards.
  */
 internal fun interface StepCards {
-    /** The card of [call] with [result] (`null` while it runs), or `null` for a tool the task does not have. */
+    /**
+     * The card of [call] with [result] (`null` while it runs), or `null` for a tool the task does
+     * not have; [started] says whether the log has the call's `tool/started`.
+     */
     fun card(
         call: ToolCall,
         result: ToolResult?,
+        started: Boolean,
     ): StepCard?
 
     companion object {
         /** No cards: steps show their tool and status only. */
-        val NONE: StepCards = StepCards { _, _ -> null }
+        val NONE: StepCards = StepCards { _, _, _ -> null }
 
         /** The cards of [registry]'s tools. */
         fun of(registry: ToolRegistry): StepCards {
             val byName: Map<String, Tool> = registry.tools.associateBy { it.def.name }
-            return StepCards { call, result ->
+            return StepCards { call, result, started ->
                 byName[call.name]?.let { tool ->
-                    if (result == null) tool.presentCall(call) else tool.presentResult(call, result)
+                    if (result == null) tool.presentCall(call) else tool.presentResult(call, result, started)
                 }
             }
         }
@@ -147,8 +151,8 @@ internal sealed interface ChatEntry {
 
     /**
      * One tool call: the [call] as recorded, its [card], its result [status], the screens withheld
-     * from the model while it ran ([withheld], policy-rules §6.4), and where its app is when that
-     * is not on the agent's screen ([place]).
+     * from the model while it ran ([withheld], policy-rules §6.4), where its app is when that is not
+     * on the agent's screen ([place]), and whether the log has its `tool/started` ([started]).
      */
     data class Step(
         val callId: ToolCallId,
@@ -158,6 +162,7 @@ internal sealed interface ChatEntry {
         val status: ToolStatus? = null,
         val withheld: Set<SnapshotId> = emptySet(),
         val place: AppPlace? = null,
+        val started: Boolean = false,
     ) : ChatEntry {
         /**
          * Whether the screen the card shows was withheld: the one its result names (the last

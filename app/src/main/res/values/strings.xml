@@ -197,6 +197,7 @@
     <string name="step_failed">Did not succeed</string>
     <string name="step_refused">Refused</string>
     <string name="step_unknown">Result uncertain, it may have taken effect</string>
+    <string name="step_not_run">Did not run</string>
     <string name="step_withheld">This screen is kept from the agent by the safety rules.</string>
     <string name="place_with_user">The app is on your screen now.</string>
     <string name="place_left_with_user">Stopped during the hand-over: the app stays with you.</string>

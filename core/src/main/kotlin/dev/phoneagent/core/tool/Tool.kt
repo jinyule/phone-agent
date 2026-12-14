@@ -50,10 +50,15 @@ public interface Tool {
     /** Trajectory card shown when the call starts. Pure: replay regenerates it. */
     public fun presentCall(call: ToolCall): StepCard
 
-    /** Trajectory card for the finished call. Pure: replay regenerates it. */
+    /**
+     * Trajectory card for the finished call. Pure: replay regenerates it. [started] says whether the
+     * log has the call's `tool/started` (it reached [execute]): a call stopped before it started
+     * never ran, one stopped after it may have taken effect.
+     */
     public fun presentResult(
         call: ToolCall,
         result: ToolResult,
+        started: Boolean,
     ): StepCard
 }
 

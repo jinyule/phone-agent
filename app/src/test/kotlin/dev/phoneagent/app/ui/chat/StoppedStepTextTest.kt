@@ -1,0 +1,87 @@
+package dev.phoneagent.app.ui.chat
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.ChatEntry
+import dev.phoneagent.app.task.ChatState
+import dev.phoneagent.app.task.PRODUCT_CARDS
+import dev.phoneagent.app.task.call
+import dev.phoneagent.app.task.records
+import dev.phoneagent.core.agent.LoopTexts
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.session.SessionEvent
+import dev.phoneagent.core.session.ToolCallRecorded
+import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.ToolStarted
+import dev.phoneagent.core.tool.ToolCall
+import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * What the chat says of a call the task was stopped on, folded from its log: whether the log has
+ * its `tool/started` tells a call that never ran from one that may have taken effect, as the
+ * model is told.
+ */
+@RunWith(AndroidJUnit4::class)
+class StoppedStepTextTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val texts = LoopTexts()
+    private val tap = call("call-1", "phone_tap", "ref" to "e3")
+    private val observe = call("call-1", "phone_observe")
+
+    /** The words on the step of [call], stopped with or without its `tool/started`. */
+    private fun stoppedText(
+        call: ToolCall,
+        started: Boolean,
+    ): String {
+        val stop =
+            if (started) {
+                ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedWhileRunning + texts.mayHaveTakenEffect)
+            } else {
+                ToolResult.failure(ToolStatus.CANCELLED, texts.stoppedBeforeRun)
+            }
+        val events =
+            listOfNotNull<SessionEvent>(
+                ToolCallRecorded(call),
+                ToolStarted(call.id, 1).takeIf { started },
+                ToolResultRecorded(call.id, call.name, stop),
+            )
+        val chat = ChatState.of(records(*events.toTypedArray()), Phase.Idle, PRODUCT_CARDS)
+        val step = chat.entries.filterIsInstance<ChatEntry.Step>().single()
+        return context.getString(stepStateText(step))
+    }
+
+    @Test
+    fun aChangeStoppedBeforeItStartedSaysItDidNotRun() {
+        // Stopped while it waited for the user's approval: no `tool/started`, so it never ran.
+        assertEquals("Did not run", stoppedText(tap, started = false))
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun inChineseAChangeStoppedBeforeItStartedSaysItDidNotRun() {
+        assertEquals("没有执行", stoppedText(tap, started = false))
+    }
+
+    @Test
+    fun aChangeStoppedAfterItStartedIsUncertain() {
+        assertEquals("Result uncertain, it may have taken effect", stoppedText(tap, started = true))
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun inChineseAChangeStoppedAfterItStartedIsUncertain() {
+        assertEquals("结果不确定，可能已经生效", stoppedText(tap, started = true))
+    }
+
+    @Test
+    fun aStoppedReadDidNotSucceedWhetherItStartedOrNot() {
+        assertEquals("Did not succeed", stoppedText(observe, started = false))
+        assertEquals("Did not succeed", stoppedText(observe, started = true))
+    }
+}

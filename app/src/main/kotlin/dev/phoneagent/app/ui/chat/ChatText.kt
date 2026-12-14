@@ -17,7 +17,8 @@ internal fun toolText(name: String): Int? = TOOL_TEXTS[name]
 
 /**
  * What a step's state says. UNKNOWN is never a failure: the call may have taken effect
- * (`StepState.UNKNOWN`); FAILED says only that it did not succeed, not that nothing happened.
+ * (`StepState.UNKNOWN`); FAILED says only that it did not succeed, not that nothing happened;
+ * NOT_RUN says the call was stopped before it ran.
  */
 @StringRes
 internal fun stateText(state: StepState): Int =
@@ -27,6 +28,7 @@ internal fun stateText(state: StepState): Int =
         StepState.FAILED -> R.string.step_failed
         StepState.REFUSED -> R.string.step_refused
         StepState.UNKNOWN -> R.string.step_unknown
+        StepState.NOT_RUN -> R.string.step_not_run
     }
 
 /**

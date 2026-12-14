@@ -8,6 +8,7 @@ import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.ToolStarted
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
@@ -18,10 +19,11 @@ private val SCREEN_LOST: String = ScreenUnavailableException::class.java.name
 /** The product runs with the default texts (`ProductConfig.loop`). */
 private val SCREEN_UNKNOWN: String = LoopTexts().screenUnknown
 
-/** [this] after a step's [event]: its call, its result, or a screen withheld while it ran. */
+/** [this] after a step's [event]: its call, its start, its result, or a screen withheld while it ran. */
 internal fun ChatState.stepped(event: SessionEvent): ChatState =
     when {
         event is ToolCallRecorded -> called(event.call)
+        event is ToolStarted -> updated(event.callId) { it.copy(started = true) }
         event is ToolResultRecorded -> updated(event.callId) { finished(it, event.result) }
         event is ScreenJudged && event.outcome == JudgmentOutcome.WITHHELD -> withheld(event)
         else -> this
@@ -40,7 +42,7 @@ private fun ChatState.called(call: ToolCall): ChatState =
     if (entries.any { it is ChatEntry.Step && it.callId == call.id }) {
         this
     } else {
-        said(ChatEntry.Step(call.id, call.name, call, cards.card(call, null)))
+        said(ChatEntry.Step(call.id, call.name, call, cards.card(call, null, started = false)))
     }
 
 private fun ChatState.finished(
@@ -48,7 +50,7 @@ private fun ChatState.finished(
     result: ToolResult,
 ): ChatEntry.Step =
     step.copy(
-        card = step.call?.let { cards.card(it, result) } ?: step.card,
+        card = step.call?.let { cards.card(it, result, step.started) } ?: step.card,
         status = result.status,
         place = placeOf(step, result),
     )
