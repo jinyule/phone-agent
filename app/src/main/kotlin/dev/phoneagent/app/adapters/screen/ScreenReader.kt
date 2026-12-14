@@ -591,13 +591,16 @@ internal object ScreenReader {
         private val path = ArrayList<Int>()
         private val budget = NodeBudget(nodeBudget)
 
-        /** How many nodes were not visited because the node budget was spent. */
+        /**
+         * Grows as nodes are left unvisited because the node budget was spent (once for all the
+         * children of a node it ran out at): only whether it grew over a window counts.
+         */
         var unvisited = 0
             private set
 
         /**
-         * How many nodes were not walked: deeper than [MAX_DEPTH], left by the node budget, or a
-         * child that could not be read.
+         * Grows as nodes are not walked: deeper than [MAX_DEPTH], left by the node budget (as
+         * [unvisited]), or a child that could not be read; only whether it grew over a window counts.
          */
         var missed = 0
             private set
@@ -612,7 +615,7 @@ internal object ScreenReader {
             if (budget.take()) walk(root, place, above = null) else leftUnvisited()
         }
 
-        /** A node is left unvisited, the budget spent. */
+        /** A node is left unvisited, the budget spent (in a walk, with the children after it). */
         private fun leftUnvisited() {
             missed++
             unvisited++
@@ -675,8 +678,9 @@ internal object ScreenReader {
             treeDepth++
             for (i in 0 until node.childCount) {
                 if (!budget.take()) {
+                    // The budget is spent for good: the children after this one are not visited either.
                     leftUnvisited()
-                    continue
+                    break
                 }
                 going()
                 val child = node.getChild(i)
