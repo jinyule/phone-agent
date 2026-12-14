@@ -11,8 +11,10 @@ import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.setup.FakeProvider
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.core.model.openai.ProviderPresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -156,6 +158,25 @@ class WindowReminderTest {
         model.saved()
         val seen = listOf(model.shows(ASKS), model.edited { copy(contextTokens = null) }.let { model.shows(ASKS) })
         assertEquals(listOf(0, 0), seen)
+    }
+
+    /**
+     * The default window is the saved provider's: a form moved to another provider, naming a main
+     * model of the same name with the field empty, does not ask for it.
+     */
+    @Test
+    fun aDefaultWindowSavedUnderAnotherProviderIsNotAskedFor() {
+        val model = newModel()
+        model.edited { unlisted }
+        model.saved()
+        val sameProvider = model.shows(ASKS)
+        onMain { model.choosePreset(FormPreset.OpenAi(ProviderPresets.DEEPSEEK)) }
+        val form = model.form.value
+        assertEquals(
+            listOf("deepseek", "unlisted-model", null),
+            listOf(form.providerId.value, form.mainModel, form.contextTokens),
+        )
+        assertEquals(listOf(1, 0), listOf(sameProvider, model.shows(ASKS)))
     }
 
     @Test
