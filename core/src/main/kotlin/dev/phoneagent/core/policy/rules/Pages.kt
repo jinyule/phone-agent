@@ -77,7 +77,9 @@ internal class Pages(
      * may say nothing of whom the page under it sends to); else the one there is. A window that
      * reaches the top band of the screen (its topmost element is in it, as a page's is) has that
      * band; one that starts lower (a dialog, a sheet) has a band of the same height from its
-     * topmost element down. [window] `null` or not known: the page's heading.
+     * topmost element down. Unnamed containers and backdrops (unnamed elements that cover all of
+     * the window, as a sheet's scrim does) do not say where a window starts: a full read keeps
+     * them, a brief one may. [window] `null` or not known: the page's heading.
      */
     fun title(
         screen: ScreenSnapshot,
@@ -85,7 +87,7 @@ internal class Pages(
     ): String? {
         val page = heading(screen)
         val own = window?.let { w -> screen.elements.filter { it.window == w } }.orEmpty()
-        val top = own.minOfOrNull { it.bounds.top } ?: 0
+        val top = own.filterNot(backdrops(own)).minOfOrNull { it.bounds.top } ?: 0
         val band = if (top <= tuning.titleBand) tuning.titleBand else top + tuning.titleBand
         val mine = first(own, band)
         return when {
@@ -97,15 +99,6 @@ internal class Pages(
 
     /** The page's heading: the first named text in the top band of the screen, of any window. */
     fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
-
-    /** The first named text of [elements] at or above [band]. */
-    private fun first(
-        elements: List<UiElement>,
-        band: Int,
-    ): UiElement? =
-        elements.firstOrNull {
-            it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
-        }
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
     fun shortTexts(screen: ScreenSnapshot): List<String> =
@@ -122,6 +115,28 @@ internal class Pages(
         const val SETTINGS: String = "com.android.settings"
     }
 }
+
+/** Whether an element of the window of [own] is an unnamed container or covers all of [own]. */
+private fun backdrops(own: List<UiElement>): (UiElement) -> Boolean {
+    val left = own.minOfOrNull { it.bounds.left } ?: 0
+    val top = own.minOfOrNull { it.bounds.top } ?: 0
+    val right = own.maxOfOrNull { it.bounds.right } ?: 0
+    val bottom = own.maxOfOrNull { it.bounds.bottom } ?: 0
+    return { element ->
+        val b = element.bounds
+        val covers = b.left <= left && b.top <= top && b.right >= right && b.bottom >= bottom
+        element.name.isNullOrBlank() && (element.role == ElementRole.CONTAINER || covers)
+    }
+}
+
+/** The first named text of [elements] at or above [band]. */
+private fun first(
+    elements: List<UiElement>,
+    band: Int,
+): UiElement? =
+    elements.firstOrNull {
+        it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
+    }
 
 /** Between a window's heading and the page's on a card ([Pages.title]). */
 private const val TITLE_JOINER = " · "

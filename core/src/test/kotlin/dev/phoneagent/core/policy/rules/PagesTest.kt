@@ -197,4 +197,47 @@ class PagesTest {
         // Neither: none.
         assertNull(pages.title(screen(cancel, dialogLow), 2))
     }
+
+    @Test
+    fun `a window's top leaves out unnamed containers and backdrops, alike at every detail`() {
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val heading = text("t2", "转发给李四", box(50, 620, 950, 660), window = 2)
+        val forward = el("e1", "发送", bounds = box(600, 860, 950, 920)).copy(window = 2)
+        val expected = "转发给李四 · 张三"
+        assertEquals(expected, pages.title(screen(page, heading, forward), 2))
+        // A sheet's scrim: unnamed, it takes touches and covers the whole window.
+        val scrim = el("e10", null, ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
+        assertEquals(expected, pages.title(screen(page, scrim, heading, forward), 2))
+        // A full read keeps the window's root container, the dialog's own container too.
+        val root = el("e11", null, ElementRole.CONTAINER, box(0, 0, 999, 999), emptySet()).copy(window = 2)
+        val frame = el("e12", null, ElementRole.CONTAINER, box(50, 600, 950, 940), emptySet()).copy(window = 2)
+        assertEquals(expected, pages.title(screen(page, root, frame, heading, forward), 2))
+        // A named one, or an unnamed control that covers only part of the window, still starts it.
+        val named = el("e13", "关闭", ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
+        assertEquals("张三", pages.title(screen(page, named, heading, forward), 2))
+        val corner = el("e14", null, ElementRole.BUTTON, box(0, 0, 100, 100)).copy(window = 2)
+        assertEquals("张三", pages.title(screen(page, corner, heading, forward), 2))
+    }
+
+    @Test
+    fun `without a heading of its own a window lower down has the screen's band, not its own`() {
+        // No title in the page's band, a message lower down; a dialog of buttons from 600.
+        val message = text("t1", "明天见", box(0, 300, 500, 340), window = 1)
+        val ok = el("e1", "发送", bounds = box(600, 600, 950, 660)).copy(window = 2)
+        assertNull(pages.title(screen(message, ok), 2))
+    }
+
+    @Test
+    fun `the bands end on their lines, which are in them`() {
+        val band = PolicyTuning().titleBand
+        // A window whose topmost element is on the screen's line has the screen's band.
+        val top = el("e1", "返回", bounds = box(0, band, 80, band + 40)).copy(window = 1)
+        val under = text("t1", "在线", box(100, band + 10, 500, band + 40), window = 1)
+        assertNull(pages.title(screen(top, under), 1))
+        // A text on the line is in the band, of the screen and of a window lower down.
+        assertEquals("张三", pages.title(screen(text("t1", "张三", box(0, band, 500, band + 40))), null))
+        val dialog = el("e2", "取消", bounds = box(100, 400, 400, 440)).copy(window = 2)
+        val line = text("t2", "附言", box(100, 400 + band, 900, 440 + band), window = 2)
+        assertEquals("附言", pages.title(screen(dialog, line), 2))
+    }
 }
