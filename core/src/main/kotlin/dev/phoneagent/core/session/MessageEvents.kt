@@ -143,8 +143,8 @@ public data class ReasoningDropped(
 }
 
 /**
- * `assistant/message`: a main-conversation model reply, or the prefix the user already saw when
- * the stream was interrupted. Model-visible as an assistant message, except an interrupted one
+ * `assistant/message`: a main-conversation model reply, or its generated prefix when the stream
+ * was interrupted. Model-visible as an assistant message, except an interrupted one
  * that a later reply supersedes (see [SessionEvent], "Model view"). Side replies are
  * [SideResponse]s.
  *
@@ -152,12 +152,12 @@ public data class ReasoningDropped(
  * @property provider who answered.
  * @property model which model answered.
  * @property parts [Part.Text], [Part.ToolCall] and [Part.Reasoning] only; never empty when [interrupted]
- *   (a stream cut before anything was shown is an `assistant/attempt`). A [Part.Reasoning] is a
+ *   (a stream cut before any text delta produced no interrupted message). A [Part.Reasoning] is a
  *   complete block as the provider closed it: reasoning deltas of a block the stream never
  *   finished are not recorded as one.
  * @property stopReason why generation stopped; `null` exactly when [interrupted].
  * @property usage token counts, or `null` when not reported (always `null` when interrupted).
- * @property interrupted the stream was cut (steer, stop, error) after [parts] were delivered; such a
+ * @property interrupted the stream was cut (steer, stop, error) after [parts] were generated; such a
  *   message never holds tool calls (half-streamed calls are dropped). Not written for an error
  *   that discards what was streamed (`ModelError.discardsStreamed`): that attempt is only an
  *   `assistant/attempt`.
@@ -186,7 +186,9 @@ public data class AssistantMessage(
         require(!interrupted || parts.none { it is Part.ToolCall }) {
             "an interrupted assistant/message has no tool calls"
         }
-        require(!interrupted || parts.isNotEmpty()) { "an interrupted assistant/message holds what was shown" }
+        require(!interrupted || parts.isNotEmpty()) {
+            "an interrupted assistant/message requires a nonempty generated prefix"
+        }
     }
 }
 

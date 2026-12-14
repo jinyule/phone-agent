@@ -85,7 +85,7 @@ phone-agent/
 | L3 提示词金样 | 系统提示词、工具 schema、反馈文字的全文，与 L2 的边车文件共用 | 本地 + PR | P0 |
 | L4 Android 单测 | Robolectric 测适配层（树转快照、格式化、PolicyEngine 与 Android 类型的接缝） | PR | P0 |
 | L5 端口契约 | ScreenPort 和 IPrivilegedCore 的同一套用例在模拟器上跑 | 主干 | P1 |
-| L6 真实 API | `@EnabledIfEnvironmentVariable("PA_E2E_KEY")`：无 key 时跳过，**但 CI 在 secret 为空时判红** | 主干 + 每日 | P1 |
+| L6 真实 API | `e2e.yml` 分别运行 OpenAI 兼容 API 和 Anthropic Messages 的 `core` 端到端用例。缺 API key secret、端点或模型变量时，跳过对应套件并在运行摘要说明原因 | 目前仅手动触发（`workflow_dispatch`）。配置 secret 后再加主干、每日触发和缺 secret 时的失败检查 | P1 |
 | L7 真机评测 | 任务 YAML，分调优池和保留池；在自建 runner 上接 USB 真机 | 每日 + 发版前 | P1 |
 | L8 UI 截图 | Roborazzi | PR | P2 |
 | L9 性能 | kotlinx-benchmark 测 core 的格式化和压缩；Macrobenchmark 测冷启动 | 主干 | P2 |
@@ -114,7 +114,7 @@ phone-agent/
   - 上面两条接线由 `verifyTestFixturesWiring` 核对：`check` 直接或经别的任务（`verifyTestFixturesWiring` 自己的依赖也算）都不依赖本模块的 `detektTestFixtures`（按任务的完整路径认，别的模块的同名任务不算），或者 Kover 没有排除 testFixtures 源集，它就失败。它在 `check` 里，CI 的 static 也单独跑它。
   - 核对的是 `check` 声明的传递任务依赖（不含读取任务），不是这一次构建的执行计划：命令行用 `-x` 排除的任务照样算，只经 `finalizedBy` 接上的不算，这两种由 Gradle 另行调度，不在核对范围内。
   - `check` 依赖哪些任务，由 `readTestFixturesWiring` 的依赖在建任务图时读出来，交给 `verifyTestFixturesWiring`。读的时候哪个模块的 `readTestFixturesWiring` 都不进：两个模块的 `check` 各自经过对方的核对任务时，一边的读取不会套进另一边的读取里。
-  - 读取任务按类型认。同一份约定如果被两个模块各自从自己的 buildscript 类路径加载，两边就认不出对方的读取任务、会跟进去；两边的 `check` 又各自经过对方的核对任务时，两个读取互相求值，构建报 Gradle 的 `Circular evaluation detected` 失败，不会悄悄通过。本仓库只经根 settings 的 `pluginManagement { includeBuild("build-logic") }` 加载它一次，碰不到这种情况。
+  - 读取任务用 `is ReadTestFixturesWiringTask` 识别。如果两个模块的 buildscript 类路径让不同的类加载器分别定义了该任务类，两边拿到的类身份就不同，类型检查认不出对方的读取任务。同一份约定 JAR 在两处声明时仍可能共享类身份。如果类身份不同、两边的 `check` 又各自经过对方的核对任务，两个读取会互相求值，Gradle 报 `Circular evaluation detected`。本仓库只经根 settings 的 `pluginManagement { includeBuild("build-logic") }` 加载一次约定。
 
 ### 3.2 会话回放测试（P0，最重要）
 

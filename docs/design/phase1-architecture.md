@@ -511,7 +511,7 @@ interface TaskRuntime {
 - 确认之后、执行之前，按 §3.8 的 `toolPreExecute` 在新屏幕上复核一次。
 - **steer 只打断模型 attempt 和重试前的等待**，不打断正在执行的工具。排队中的 steer 只阻止"普通最终回答"结束当前 turn（不走 `turnStopping`，再跑一个 step 把 steer 交给模型）；显式结束（`end_not_done`）、失败、`preStep` 拒绝、max-tokens 和上限照样结束 turn，steer 留在 nextStep，开启下一个 turn。
 - **被放弃的调用绝不晚些执行**；收尾时写日志的代码放在 `withContext(NonCancellable)` 里。
-- **流被中断**：用户已经看到的部分回复写成 `assistant/message(interrupted=true)`，parts 不能为空（什么都没显示就不写）。例外：错误带 `ModelError.discardsStreamed`（回复里出现了本次的密钥，或者回复超出适配器的长度上限，model-layer §2）时不写前缀，只写 `assistant/attempt` 和固定原因；显示过片段的界面撤回或标记作废它们（App 目前不显示流式片段，model-layer §2）。前缀进不进模型视图只看后面先来的是什么：
+- **流被中断**：回复已经生成并以文字 delta 交给主循环的部分写成 `assistant/message(interrupted=true)`。没有文字前缀就不写这条消息。例外：错误带 `ModelError.discardsStreamed`（回复里出现了本次的密钥，或者回复超出适配器的长度上限，model-layer §2）时不写前缀，只写 `assistant/attempt` 和固定原因；显示过片段的界面撤回或标记作废它们（App 目前不显示流式片段，model-layer §2）。前缀进不进模型视图只看后面先来的是什么：
   - 先来的是另一条 `assistant/message`（同一 step 的重试，期间没有新的用户输入）：前缀只给 UI 看。重试重发的是产生它的那个请求，回复是在没有前缀的情况下生成的；
   - 先来的是 `user/message`（steer 截断后重开 step，或者 stop / 最终失败之后下一个 turn 的输入）：前缀跟着这条输入进入模型视图，但去掉其中的 `Part.Reasoning`（没写完的推理块不能回传），compaction 块也一样：回复不完整，其中的 compaction 块不回传，之后的请求由服务端重新压缩。视图是对日志的纯函数，前缀进入视图以后每次请求里的样子都相同，不违反"历史只追加"（model-layer §5）。去掉后为空就整条不进；
   - `DeriveMessagesTest` 用 `deriveMessages` 逐条运行 `core` 测试源码 `DeriveRuleSamples` 里的规则样例；`DeriveRuleSamplesTest` 核对样例本身。
@@ -624,7 +624,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
   给模型看的是 S2，它也是日志里最新的完整屏，下一个调用就在它上面判（`ctx.screen` 的推导不用改）。S 只用来决定能不能截图。截图和读屏不是原子的，见 policy-rules §9.2。
 
-只读的观察事件（记录、流式分片、轨迹卡）走 `TaskRuntime.events`，不能改变行为。
+只读的观察事件（记录、流式分片、轨迹卡）走 `TaskRuntime.events`，不能改变行为。中断前缀按 §3.7 从已生成的文字 delta 记录。App 目前不显示 `LoopEvent.Streamed` 的片段。
 
 **纪律**：改 `agent/` 包内的主循环代码，必须同步更新本节。
 
@@ -858,7 +858,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - 缓存状态的 App 进程会被系统冻结（cached apps freezer），冻结期间收不到助手的死亡通知，重新拉起要等进程下次运行；
   - 无线调试从关到开，不会触发拉起。断线恢复里的重新拉起要由设置向导或 TaskService 触发。
   - 到了早退上限以后，只有重新配对、进程重启，或者别的途径拉起的助手活过窗口，才会恢复自动拉起。
-  - 本机冒充 adbd 的进程排在真 adbd 前面时（mDNS 先报它，或者扫描先碰到它），每一轮拉起都会报 `Unauthorized`；配对不会因此清掉，它停下或被卸载以后就恢复。抢占端口缓存最多拖住一次拉起。窗口的细节见 `docs/adr/2026-11-03-adb-trust-model.md` 的"能防什么、不能防什么"。按公钥做 TOFU 留到真机复核后评估（见 `docs/adr/2026-11-14-onboarding.md` 决定 5）。
+  - 本机冒充 adbd 的进程排在真 adbd 前面时（mDNS 先报它，或者扫描先碰到它），每一轮拉起都会报 `Unauthorized`；配对不会因此清掉，它停下或被卸载以后就恢复。抢占端口缓存最多拖住一次拉起。窗口的细节见 `docs/adr/2026-11-03-adb-trust-model.md` 的"能防什么、不能防什么"。在 vivo 真机上，重启并重新打开无线调试后，adbd 公钥发生变化，因此不采用按公钥的 TOFU（见同一 ADR 决定 1）。
   - 连续被拒的次数跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对。读不出配对密钥第一次就显示，先给"重试"，再给"重新配对"（设计 §8.1 写的是连续两次才显示、只给重新配对）。
   - 没有 `SetupCoordinator` 的进程（只在用到设置时才创建）不授权、不修复、也不盯无障碍设置；仍需在 App 启动时接入 `SetupCoordinator`。
   - 重新配对的搜索进行中，对话页的横幅会照第 3 步出现，搜索结束就消失。
@@ -1017,10 +1017,15 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 |---|---|---|
 | **M0 工程基线** | `engineering-baseline.md` 里的全部 P0 项：Gradle 约定插件、静态检查、lefthook、AGENTS.md 与技能、`ci.yml` + `all-checks-passed`、PR 模板 | 一个空的 core 测试，在 CI 上完整走通一遍 |
 | **M1 骨架** | core：TaskRuntime（turn/step + inbox）、拦截链、session 事件日志与 JSONL、三种协议适配（API Key 模式）、ToolRegistry、PolicyEngine 硬规则；会话回放测试基础设施；无障碍 ScreenPort（按 displayId 参数化，先在主屏验证）；§5 的工具；ToolServer；最简对话 UI | 在模拟器 / Pixel 上，App 内和 PC 经 MCP 两条路径都能跑通 20 个基础任务；**其中至少 5 个录成回放 fixture，进入 CI** |
-| **M2 后台屏** | privileged 模块；USB 启动脚本 → 内置 ADB 配对 → 助手交接；SurfaceManager（建屏、跨屏启动、跳出回收、接管、静音、探针）；自动开无障碍；onboarding 向导；ChatGPT 订阅登录（先确认适用范围，见 model-layer §4.2）；Anthropic 服务端 context editing / compaction | 普通用户从零完成设置；在 3 个 ROM 上，后台屏任务不影响用户正常使用手机；用 ChatGPT 账号登录后能跑通基础任务 |
+| **M2 后台屏** | privileged 模块；USB 启动脚本 → 内置 ADB 配对 → 助手交接；SurfaceManager（建屏、跨屏启动、跳出回收、接管、静音、探针）；自动开无障碍；onboarding 向导；ChatGPT 订阅登录（先确认适用范围，见 model-layer §4.2）；Anthropic 服务端 context editing / compaction | 普通用户从零完成设置；在 AOSP（模拟器）和 vivo OriginOS 两个 ROM 上，后台屏任务不影响用户正常使用手机；用 ChatGPT 账号登录后能跑通基础任务 |
 | **M3 可靠性** | 事件驱动等稳、差分与效果判定、防过期引用；多级输入 + 无键盘 IME；LoopGuard、对外节奏；OCR 与 SoM 截图；语义级风险识别 + 确认卡 + 悬浮胶囊；`phone_collect` | 保留池成功率有基线，误操作率为 0 |
 | **M4 体验** | App 知识（APP.md 按包名注入）、记忆、定时任务、轨迹回看、Token 统计、自更新、保活引导、VLM 定位（含交叉核验）、更多模型协议 | 覆盖主流国产 App 的常见任务 |
 | **M5 开发者扩展** | CLI、任务级 API 完善、知识贡献流程；可选：浏览器（WebView + CDP）、沙箱 | — |
+
+M2 退出标准的已知缺口：
+
+- 尚无第三个 ROM 的验证结果。
+- 银行类 App 和带 DRM 的 App 能否在后台屏上运行，尚未验证。§3.3 的 `SECURE` 规则说明如何报告禁止截屏的窗口，不能代替在目标 ROM 上实测这两类 App。
 
 ---
 

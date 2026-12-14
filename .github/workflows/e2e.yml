@@ -1,0 +1,62 @@
+name: e2e
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  model-api:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: OpenAI-compatible API
+            test: dev.phoneagent.core.model.openai.OpenAiEndToEndTest
+            endpoint: PA_E2E_BASE_URL
+            model: PA_E2E_MODEL
+            env_name: PA_E2E_API_KEY
+          - suite: Anthropic Messages API
+            test: dev.phoneagent.core.model.anthropic.AnthropicEndToEndTest
+            endpoint: PA_E2E_ANTHROPIC_BASE_URL
+            model: PA_E2E_ANTHROPIC_MODEL
+            env_name: PA_E2E_ANTHROPIC_KEY
+    steps:
+      - name: Check API configuration
+        id: configuration
+        env:
+          HAS_API_KEY: ${{ secrets[matrix.env_name] != '' }}
+          ENDPOINT: ${{ vars[matrix.endpoint] }}
+          MODEL: ${{ vars[matrix.model] }}
+        run: |
+          missing=()
+          [[ "$HAS_API_KEY" == true ]] || missing+=('secret ${{ matrix.env_name }}')
+          [[ "$ENDPOINT" =~ [^[:space:]] ]] || missing+=('variable ${{ matrix.endpoint }}')
+          [[ "$MODEL" =~ [^[:space:]] ]] || missing+=('variable ${{ matrix.model }}')
+          if (( ${#missing[@]} )); then
+            reason=$(printf ', %s' "${missing[@]}")
+            message="Skipped ${{ matrix.suite }} E2E. Missing ${reason:2}."
+            printf '::notice::%s\n' "$message"
+            printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.configuration.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-build
+        if: steps.configuration.outputs.ready == 'true'
+      - name: Run the live model tests
+        if: steps.configuration.outputs.ready == 'true'
+        env:
+          ENDPOINT: ${{ vars[matrix.endpoint] }}
+          MODEL: ${{ vars[matrix.model] }}
+          API_KEY: ${{ secrets[matrix.env_name] }}
+        run: |
+          export "${{ matrix.endpoint }}=$ENDPOINT" "${{ matrix.model }}=$MODEL" "${{ matrix.env_name }}=$API_KEY"
+          ./gradlew :core:test --tests '${{ matrix.test }}' --rerun --no-build-cache
