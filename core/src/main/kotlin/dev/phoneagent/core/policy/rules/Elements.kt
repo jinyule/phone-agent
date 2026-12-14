@@ -64,6 +64,25 @@ internal object Elements {
             .filter { around(it, target) }
             .mapNotNull { it.name?.takeIf(String::isNotBlank) } + screen.ocr.orEmpty().map { it.text }
 
+    /**
+     * The element of [screen] that pairs with [element] of another screen of the same display, as
+     * the screen port pairs elements by identity (phase1 §3.3), less the context its ref also
+     * depends on: of the same window, role, resource id and name, the only one with [element]'s
+     * bounds, else the only one; `null` when none is, or more than one is with no bounds to tell
+     * them apart.
+     */
+    fun paired(
+        element: UiElement,
+        screen: ScreenSnapshot,
+    ): UiElement? {
+        val alike =
+            screen.elements.filter {
+                it.window == element.window && it.role == element.role &&
+                    it.resourceId == element.resourceId && it.name == element.name
+            }
+        return alike.singleOrNull { it.bounds == element.bounds } ?: alike.singleOrNull()
+    }
+
     /** [element] is another element in [target]'s window (any element when that window is unknown). */
     fun around(
         element: UiElement,

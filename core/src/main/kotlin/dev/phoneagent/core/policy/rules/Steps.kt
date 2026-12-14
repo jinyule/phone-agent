@@ -124,6 +124,14 @@ internal sealed interface PlannedStep : ScreenStep {
     val screen: String?
 }
 
+/** The same step aimed at the element [ref] instead. */
+internal fun PlannedStep.aimedAt(ref: ElementRef): PlannedStep =
+    when (this) {
+        is Step.Tap -> copy(aim = Aim.Ref(ref))
+        is Step.Type -> copy(aim = Aim.Ref(ref))
+        is Step.Scroll -> copy(aim = Aim.Ref(ref))
+    }
+
 /** Decodes [ToolCall]s into [Step]s by the rules the tools read their arguments with ([Args]). Total: never throws. */
 internal object Steps {
     private val PARSERS: Map<String, (JsonObject) -> Step?> =

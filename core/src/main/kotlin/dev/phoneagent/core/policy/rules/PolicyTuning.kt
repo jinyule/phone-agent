@@ -211,8 +211,12 @@ public data class PolicyTuning(
          * lists and rows its elements are in as the port gave them
          * ([lists][dev.phoneagent.core.ports.ScreenSnapshot.lists]), a list or a row a brief read
          * leaves out included, not as the parents of a snapshot say.
+         * 15: a send's card is titled by the window the send is bound in first, by every window
+         * only when that one has no title ([Pages.title]); asked again on the re-check for a call
+         * by ref whose element the fresh screen numbered anew, the card names what the call would
+         * act on there, or is marked unverifiable when nothing pairs with it (policy-rules.md §6.3).
          */
-        public const val RULES_VERSION: Int = 14
+        public const val RULES_VERSION: Int = 15
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

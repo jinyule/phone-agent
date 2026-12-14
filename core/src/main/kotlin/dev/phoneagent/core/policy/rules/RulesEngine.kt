@@ -119,7 +119,8 @@ internal class RulesEngine(
      * The re-check: the reason the level gives now, else the one the kind gives, else the one a
      * send that cannot be bound asks for ([Cards.unbound]), so a call the level would no longer
      * ask about is still compared. A call that now has no reason to ask at all is not the call the
-     * user approved: asked again with the approved reason, never let through.
+     * user approved: asked again with the approved reason, never let through. Asked again, the
+     * card is shown as [Cards.again] says, once the verdict is decided.
      */
     private fun recheck(
         call: ToolCall,
@@ -127,15 +128,22 @@ internal class RulesEngine(
         intent: ActionIntent,
         ctx: PolicyContext,
         approved: ConfirmCard,
-    ): Verdict =
-        ask(
-            call,
-            step,
-            intent,
-            reason(intent, ctx) ?: KIND_REASONS[intent.kind] ?: cards.unbound(step, intent, ctx),
-            ctx,
-        )
-            ?: Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
+    ): Verdict {
+        val verdict =
+            ask(
+                call,
+                step,
+                intent,
+                reason(intent, ctx) ?: KIND_REASONS[intent.kind] ?: cards.unbound(step, intent, ctx),
+                ctx,
+            )
+                ?: Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
+        return if (verdict is Verdict.Confirm) {
+            Verdict.Confirm(cards.again(verdict.card, call, step, ctx.screen, ctx.approvedOn))
+        } else {
+            verdict
+        }
+    }
 
     private fun ask(
         call: ToolCall,

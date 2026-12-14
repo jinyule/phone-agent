@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -10,7 +11,8 @@ import dev.phoneagent.core.tool.ToolCall
 /**
  * Confirmation cards (policy-rules.md §6.3). A card is a pure function of the call, its intent
  * and the screen, so evaluating the same call on an unchanged screen gives an equal card: only
- * that equality lets an approval through on the re-check (`PolicyContext.approved`).
+ * that equality lets an approval through on the re-check (`PolicyContext.approved`). A card the
+ * re-check asks again with is shown as [again] says, after the verdict is decided.
  */
 internal class Cards(
     private val reading: Reading,
@@ -66,6 +68,53 @@ internal class Cards(
             pkg = intent.pkg,
             unverifiable = binding(step, intent, screen) == Binding.Unknown,
         )
+    }
+
+    /**
+     * The card the re-check asks again with ([card], built on the fresh [screen]), as the user is
+     * shown it. A call by ref names an element of the screen it was planned on; the screen port
+     * numbers an element anew when what pairs it changed (a label outside the lists of its window,
+     * phase1 §3.3), so the ref may not be on [screen], and [card] then names nothing the call acts
+     * on: no recipient, no draft. Then the element the ref named on the screen [card]'s approval
+     * was asked on ([asked], [JudgedRead.screen]) is paired on [screen] ([Elements.paired]), and the
+     * card is the one the call would get naming that element instead, with [card]'s reason; when
+     * none pairs, [card] marked unverifiable if the call sent there ([binding]: the recipient and
+     * the draft are not known). [card] otherwise, also without [asked]. Only what the user is shown
+     * changes: the call still names a ref [screen] does not hold, so it is asked again, whatever
+     * the card.
+     */
+    fun again(
+        card: ConfirmCard,
+        call: ToolCall,
+        step: Step,
+        screen: ScreenSnapshot?,
+        asked: JudgedRead?,
+    ): ConfirmCard {
+        val planned = step as? PlannedStep
+        val ref = planned?.ref?.ref
+        if (planned == null || ref == null || screen == null) return card
+        return if (asked == null || Elements.byRef(screen, ref) != null) {
+            card
+        } else {
+            val paired = asked.screen?.let { Elements.byRef(it, ref) }?.let { Elements.paired(it, screen) }
+            when {
+                paired != null -> rebuilt(card, call, planned.aimedAt(paired.ref), screen)
+                binding(step, asked.intent, asked.screen) != Binding.None -> card.copy(unverifiable = true)
+                else -> card
+            }
+        }
+    }
+
+    /** [card] built again for [step] on [screen], as the call would be resolved there, with [card]'s reason. */
+    private fun rebuilt(
+        card: ConfirmCard,
+        call: ToolCall,
+        step: PlannedStep,
+        screen: ScreenSnapshot,
+    ): ConfirmCard {
+        val resolved = intents.resolve(step, screen)
+        val intent = resolved.copy(amount = reading.price(step, resolved, screen).money)
+        return forCall(call, step, intent, card.reason, screen)
     }
 
     /**
