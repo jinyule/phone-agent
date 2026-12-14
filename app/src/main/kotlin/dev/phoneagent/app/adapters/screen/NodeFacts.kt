@@ -184,18 +184,22 @@ internal object NodeText {
 
     /**
      * Accessible name of [node] with role [role]; a clickable container without one takes its
-     * descendants' text. [going] is called before each blocking call into the system this makes:
-     * each query of a descendant, and the query of the nodes labelling a text field (on API 36 the
-     * system queries all of them in that one call, without a check between them).
+     * descendants' text, each descendant queried out of [budget]: once it is spent, no more is
+     * queried and the name has what was found, ending with an ellipsis (`null` when nothing was).
+     * [going] is called before each blocking call into the system this makes: each query of a
+     * descendant, and the query of the nodes labelling a text field (on API 36 the system queries
+     * all of them in that one call, without a check between them).
      */
     fun nameOf(
         node: AccessibilityNodeInfo,
         role: ElementRole,
+        budget: NodeBudget,
         going: () -> Unit,
     ): String? {
         if (role == ElementRole.INPUT) return fieldName(node, going)?.let(::cap)
         val actionable = node.isClickable || node.isLongClickable || node.isCheckable
-        return ownLabel(node) ?: if (actionable && role != ElementRole.LIST) descendantLabel(node, going) else null
+        return ownLabel(node)
+            ?: if (actionable && role != ElementRole.LIST) descendantLabel(node, budget, going) else null
     }
 
     /** Current text of an editable [node], or the range position of a progress or slider; `null` for passwords. */
@@ -276,38 +280,73 @@ internal object NodeText {
         return label?.let { whole(it.text) ?: whole(it.contentDescription) }
     }
 
-    /** Text of visible descendants, for a clickable container without its own label; [going] before each query. */
+    /**
+     * Text of visible descendants, for a clickable container without its own label, cut where
+     * [budget] ran out; [going] before each query.
+     */
     private fun descendantLabel(
         node: AccessibilityNodeInfo,
+        budget: NodeBudget,
         going: () -> Unit,
     ): String? {
         val parts = LinkedHashSet<String>()
-        collectLabels(node, depth = 0, parts, going)
+        val whole = collectLabels(node, depth = 0, parts, budget, going)
         val joined = parts.joinToString(" ")
         return when {
             joined.isEmpty() -> null
             joined.length > MAX_AGGREGATE -> joined.take(MAX_AGGREGATE) + "…"
+            !whole -> "$joined…"
             else -> joined
         }
     }
 
+    /**
+     * Adds the labels below [parent] to [parts]; `false` when [budget] ran out before a child to
+     * query (the children queried before it still give their labels).
+     */
     private fun collectLabels(
         parent: AccessibilityNodeInfo,
         depth: Int,
         parts: MutableSet<String>,
+        budget: NodeBudget,
         going: () -> Unit,
-    ) {
-        if (depth > AGGREGATE_DEPTH || parts.sumOf { it.length + 1 } > MAX_AGGREGATE) return
-        val children =
-            (0 until parent.childCount)
-                .mapNotNull {
-                    going()
-                    parent.getChild(it)
-                }.filter { it.isVisibleToUser }
+    ): Boolean {
+        if (depth > AGGREGATE_DEPTH || parts.sumOf { it.length + 1 } > MAX_AGGREGATE) return true
+        var whole = true
+        val children = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until parent.childCount) {
+            if (!budget.take()) {
+                whole = false
+                break
+            }
+            going()
+            parent.getChild(i)?.takeIf { it.isVisibleToUser }?.let(children::add)
+        }
         for (child in children) {
             ownLabel(child)?.let(parts::add)
-            collectLabels(child, depth + 1, parts, going)
+            if (!collectLabels(child, depth + 1, parts, budget, going)) whole = false
         }
+        return whole
+    }
+}
+
+/**
+ * The node queries one read may make ([ScreenReader.MAX_NODES]): each node the walk visits and
+ * each child queried to name a clickable container ([NodeText.nameOf]) takes one.
+ */
+internal class NodeBudget(
+    private val limit: Int,
+) {
+    private var used = 0
+
+    /** Whether no query is left. */
+    val spent: Boolean get() = used >= limit
+
+    /** Takes one query; `false`, taking none, when the budget is [spent]. */
+    fun take(): Boolean {
+        if (spent) return false
+        used++
+        return true
     }
 }
 
