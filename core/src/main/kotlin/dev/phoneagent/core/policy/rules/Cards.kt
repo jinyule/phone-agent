@@ -37,7 +37,8 @@ internal class Cards(
     /**
      * The card for [call] asked for [reason]. The action is the model's `reason` (user's language).
      * When the call may send something ([sends]), the target is the conversation title (the
-     * recipient), followed by the label of the control in brackets when the call is asked about
+     * recipient): the heading of the window the send is bound in ([SendBindings.anchor], [Pages.title]),
+     * followed by the label of the control in brackets when the call is asked about
      * for something else ("张三（发送并删除原图）"); else the label alone. The content is what
      * the field will hold after typing (with `append`, its current text followed by the typed
      * text), or the draft a tap or Enter that may send sends, masked. It is marked unverifiable
@@ -53,7 +54,7 @@ internal class Cards(
         val target = intent.target
         val label = if (screen == null || target == null) "" else Elements.label(target, screen)
         val sends = screen != null && sends(step, intent, screen)
-        val title = if (sends) reading.pages.title(screen) else null
+        val title = if (sends) reading.pages.title(screen, bindings.anchor(step, intent, screen)?.window) else null
         val content = if (step is Step.Type) typed(step, intent) else draft(step, sends, screen)
         return ConfirmCard(
             callId = call.id,

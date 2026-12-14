@@ -163,7 +163,32 @@ class PagesTest {
         val blank = text("t9", " ", box(0, 0, 9, 9))
         val unnamed = el("t2", null, ElementRole.TEXT, box(0, 0, 10, 10))
         val title = text("t1", "张三", box(0, 40, 500, 100))
-        assertEquals("张三", pages.title(screen(back, blank, unnamed, title)))
-        assertNull(pages.title(screen(text("t1", "正文", box(0, 400, 500, 440)))))
+        assertEquals("张三", pages.title(screen(back, blank, unnamed, title), null))
+        assertNull(pages.title(screen(text("t1", "正文", box(0, 400, 500, 440))), null))
+    }
+
+    @Test
+    fun `a window's title is its own first named text in its top band, else every window's`() {
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val dialogTop = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
+        val dialogNext = text("t3", "附言", box(100, 540, 900, 580), window = 2)
+        val dialogLow = text("t4", "共 3 条", box(100, 560, 900, 600), window = 2)
+        val both = screen(page, dialogTop, dialogNext)
+        assertEquals("张三", pages.title(both, 1))
+        assertEquals("转发给李四", pages.title(both, 2))
+        // Every window together: the screen's top band.
+        assertEquals("张三", pages.title(both, null))
+        // A window that starts below the screen's band has a band of the same height from its top.
+        val cancel = el("b1", "取消", bounds = box(100, 400, 400, 440)).copy(window = 2)
+        assertEquals("附言", pages.title(screen(page, cancel, dialogNext), 2))
+        assertEquals("张三", pages.title(screen(page, cancel, dialogLow), 2))
+        // A window that reaches the screen's band keeps it: a text just under it is no title.
+        val back = el("b1", "返回", bounds = box(0, 40, 80, 100)).copy(window = 1)
+        assertNull(pages.title(screen(back, text("t5", "在线", box(0, 160, 500, 180), window = 1)), 1))
+        // Its own heading first, wherever the other windows' are in reading order.
+        assertEquals("转发给李四", pages.title(screen(page, dialogTop), 2))
+        // No such text in the window, or no such window: every window's.
+        assertEquals("张三", pages.title(screen(page, el("e1", "发送").copy(window = 2)), 2))
+        assertEquals("张三", pages.title(both, 3))
     }
 }

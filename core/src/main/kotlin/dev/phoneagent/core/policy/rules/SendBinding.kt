@@ -98,6 +98,18 @@ internal fun sameSend(
 internal class SendBindings(
     private val reading: Reading,
 ) {
+    /**
+     * The anchor of what [step] sends on [screen], whose window the send is bound in ([of]): the
+     * element the call acts on, else, for a step on the screen that does not type, the field a tap
+     * or Enter sends ([Fields.typingTarget]); `null` when neither.
+     */
+    fun anchor(
+        step: Step,
+        intent: ActionIntent,
+        screen: ScreenSnapshot,
+    ): UiElement? =
+        intent.target ?: reading.fields.typingTarget(screen).takeIf { step is ScreenStep && step !is Step.Type }
+
     fun of(
         step: ScreenStep,
         intent: ActionIntent,

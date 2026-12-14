@@ -70,11 +70,31 @@ internal class Pages(
     /** A checkout or payment sheet: flagged, shows a total, or lists payment methods. Read once per snapshot. */
     fun isPayment(screen: ScreenSnapshot): Boolean = payment.of(screen)
 
-    /** The page heading for a confirmation card: the first named text in the top band. */
-    fun title(screen: ScreenSnapshot): String? =
-        screen.elements
+    /**
+     * The heading for a confirmation card: the first named text in the top band of [window], else
+     * of every window together ([window] `null`, not known, or without such a text: a dialog with
+     * only buttons over a page). A window that reaches the top band of the screen (its topmost
+     * element is in it, as a page's is) has that band, as every window together has; one that
+     * starts lower (a dialog, a sheet) has a band of the same height from its topmost element down.
+     */
+    fun title(
+        screen: ScreenSnapshot,
+        window: Int?,
+    ): String? {
+        val own = window?.let { w -> screen.elements.filter { it.window == w } }.orEmpty()
+        val top = own.minOfOrNull { it.bounds.top } ?: 0
+        val band = if (top <= tuning.titleBand) tuning.titleBand else top + tuning.titleBand
+        return heading(own, band) ?: heading(screen.elements, tuning.titleBand)
+    }
+
+    /** The first named text of [elements] at or above [band]. */
+    private fun heading(
+        elements: List<UiElement>,
+        band: Int,
+    ): String? =
+        elements
             .firstOrNull {
-                it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= tuning.titleBand
+                it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
             }?.name
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
