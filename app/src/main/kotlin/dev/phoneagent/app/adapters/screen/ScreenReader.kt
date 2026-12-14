@@ -342,7 +342,7 @@ internal object ScreenReader {
      * Most node queries per read ([NodeBudget]): each node visited, and each child queried to name
      * a clickable container without a label of its own ([NodeText.nameOf]). Once they are spent the
      * rest of the tree is cut, and a window left with nodes unvisited counts as not walked
-     * ([TouchWindow.tree]); a name they ran out in is cut.
+     * ([TouchWindow.tree]); a container they ran out in while naming it has no name.
      */
     const val MAX_NODES: Int = 4000
 

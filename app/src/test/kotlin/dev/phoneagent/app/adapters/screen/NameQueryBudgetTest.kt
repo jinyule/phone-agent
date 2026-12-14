@@ -32,9 +32,9 @@ class ChildQueryShadow : ShadowAccessibilityNodeInfo() {
  * The child queries that name a clickable container without a label of its own (the text of its
  * descendants) come out of the read's node budget ([ScreenReader.MAX_NODES]), as the walk's own
  * do: a read makes no more child queries than the budget, however many such containers it names.
- * A name the budget ran out in is cut, ending with an ellipsis, and its window is read in part and
- * not walked, as one the budget ran out in; a read within the budget names each container by all
- * its descendants' text.
+ * A container the budget ran out in while naming it has no name, not the part of it found, and
+ * its window is read in part and not walked, as one the budget ran out in; a read within the
+ * budget names each container by all its descendants' text.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [ChildQueryShadow::class])
@@ -80,31 +80,31 @@ class NameQueryBudgetTest {
 
         assertTrue("queries ${ChildQueryShadow.queries}", ChildQueryShadow.queries <= ScreenReader.MAX_NODES)
         // The containers named before the budget ran out are named in full, in order.
-        val named = read.names().takeWhile { it != null && !it.endsWith("…") }
+        val named = read.names().takeWhile { it != null }
         assertEquals(List(named.size) { "Row $it" }, named)
         assertTrue("named ${named.size}", named.size in 1 until count)
         assertEquals(false to false, read.whole())
     }
 
     @Test
-    fun aNameTheBudgetRanOutInIsCutAndItsWindowIsNotWalked() {
+    fun aContainerTheBudgetRanOutInWhileNamingItHasNoNameAndItsWindowIsNotWalked() {
         // The root and the texts before it leave the container its own query and one of its
         // children's: "A" is queried, "B" is not.
         val filler = fillers(ScreenReader.MAX_NODES - 3)
         val read = read(*filler, container(text("A"), text("B"), text("C")))
 
-        assertEquals(listOf("A…"), read.names())
+        assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
         assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
     }
 
     @Test
-    fun aNameTheBudgetRanOutInBelowItsFirstLevelIsCutToo() {
+    fun aContainerTheBudgetRanOutInBelowItsFirstLevelHasNoNameToo() {
         // The container's two children are queried, "A" and a view holding "B"; "B" is not.
         val filler = fillers(ScreenReader.MAX_NODES - 4)
         val read = read(*filler, container(text("A"), node("android.widget.FrameLayout", row).with(text("B"))))
 
-        assertEquals(listOf("A…"), read.names())
+        assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
         assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
     }

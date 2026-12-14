@@ -185,7 +185,8 @@ internal object NodeText {
     /**
      * Accessible name of [node] with role [role]; a clickable container without one takes its
      * descendants' text, each descendant queried out of [budget]: once it is spent, no more is
-     * queried and the name has what was found, ending with an ellipsis (`null` when nothing was).
+     * queried and the container has no name (`null`), whatever was found before: part of a name
+     * may read as a whole word that names another action ("搜索" of "搜索 并发送").
      * [going] is called before each blocking call into the system this makes: each query of a
      * descendant, and the query of the nodes labelling a text field (on API 36 the system queries
      * all of them in that one call, without a check between them).
@@ -281,8 +282,9 @@ internal object NodeText {
     }
 
     /**
-     * Text of visible descendants, for a clickable container without its own label, cut where
-     * [budget] ran out; [going] before each query.
+     * Text of visible descendants, for a clickable container without its own label, cut to
+     * [MAX_AGGREGATE]; `null` when there is none, or when [budget] ran out before all of it was
+     * queried; [going] before each query.
      */
     private fun descendantLabel(
         node: AccessibilityNodeInfo,
@@ -293,9 +295,8 @@ internal object NodeText {
         val whole = collectLabels(node, depth = 0, parts, budget, going)
         val joined = parts.joinToString(" ")
         return when {
-            joined.isEmpty() -> null
+            !whole || joined.isEmpty() -> null
             joined.length > MAX_AGGREGATE -> joined.take(MAX_AGGREGATE) + "…"
-            !whole -> "$joined…"
             else -> joined
         }
     }
