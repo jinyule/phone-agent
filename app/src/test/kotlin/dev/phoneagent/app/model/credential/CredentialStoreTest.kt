@@ -174,6 +174,20 @@ class CredentialStoreTest {
     }
 
     @Test
+    fun storedKeysAreKeyFilesOrADirectoryThatCannotBeListed() {
+        val noDirectory = storedKeysIn(dir)
+        dir.mkdirs()
+        File(dir, "notes.txt").writeText("not a key")
+        File(dir, "${"0".repeat(64)}.bin.tmp").writeBytes(byteArrayOf(1))
+        val others = storedKeysIn(dir)
+        store.put(ref, KEY)
+        val stored = storedKeysIn(dir)
+        val notADirectory = storedKeysIn(temp.newFile("not-a-directory"))
+
+        assertEquals(listOf(false, false, true, true), listOf(noDirectory, others, stored, notADirectory))
+    }
+
+    @Test
     fun aKeystoreThatRefusesToSealWritesNothing() {
         cipher.refuseSeal = true
         assertThrows(java.security.GeneralSecurityException::class.java) { store.put(ref, KEY) }

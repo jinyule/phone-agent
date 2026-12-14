@@ -24,8 +24,12 @@ import javax.crypto.spec.GCMParameterSpec
  * [cipherUnreadable], and a Keystore service that is not running may pass. A missing key is
  * permanent from API 31 (keystore2 reports only a key that is not there as missing). On API 30 the
  * Keystore also reports a key it failed to reach as missing, so there it may pass: the record is
- * kept, and the user can reset it explicitly. [seal] and [delete] throw a [ProviderException] for
- * a service that is not running, as for any other Keystore-internal failure.
+ * kept, and the user can reset it explicitly. For the same reason [seal] on API 30 makes no key
+ * while [sealedRecords] says records sealed under [alias] may be stored: making one would replace a
+ * key that may still be there and lose those records for good. It throws a [ProviderException]
+ * instead, as for a service that is not running, and a later seal tries again. [seal] and [delete]
+ * throw a [ProviderException] for a service that is not running, as for any other
+ * Keystore-internal failure.
  *
  * A service that is not running is an [IllegalStateException] from API 35; before that the
  * framework throws a [NullPointerException] on the service it did not find ([isServiceMissing]).
@@ -33,6 +37,11 @@ import javax.crypto.spec.GCMParameterSpec
 internal class KeystoreCipher(
     val alias: String = ALIAS,
     private val slot: KeySlot = AndroidKeySlot(alias),
+    /**
+     * Whether any record sealed under [alias] may be stored: `true` also when the records cannot be
+     * listed. Asked only on API 30, before a key is made.
+     */
+    val sealedRecords: () -> Boolean,
 ) : SecretCipher {
     override fun seal(
         plain: ByteArray,
@@ -55,8 +64,18 @@ internal class KeystoreCipher(
     /**
      * A new key, unless another seal under [alias] made one meanwhile: creating replaces the key, so
      * two first seals must not both create, or the first one's secret could never be opened again.
+     * On API 30 a key that reads as missing may only have failed to be reached; while records sealed
+     * with it may be stored, this throws a [ProviderException] instead of replacing it.
      */
-    private fun created(): SecretKey = synchronized(creationLock(alias)) { slot.key() ?: slot.create() }
+    private fun created(): SecretKey =
+        synchronized(creationLock(alias)) {
+            slot.key() ?: run {
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R && sealedRecords()) {
+                    throw ProviderException(KEY_NOT_REACHED)
+                }
+                slot.create()
+            }
+        }
 
     private fun encrypt(
         key: SecretKey,
@@ -214,6 +233,7 @@ private val KEYSTORE1_SERVICE_CALLS = setOf("contains", "delete2", "begin")
 private const val KEYSTORE2 = "android.security.KeyStore2"
 private const val KEYSTORE2_LOOKUP = "getService"
 private const val SERVICE_NOT_RUNNING = "the Keystore service is not running"
+private const val KEY_NOT_REACHED = "the Keystore did not find the key that sealed the stored records"
 private const val PROVIDER = "AndroidKeyStore"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val TAG_BITS = 128

@@ -38,7 +38,8 @@ class KeystoreServiceAbsenceTest {
             val dir = temp.newFolder("chatgpt")
             ChatGptVaultFiles(dir, software).store(ref, RECORD.toByteArray())
 
-            val read = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS)).load(ref) }
+            val read =
+                runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, sealedRecords = NO_RECORDS)).load(ref) }
 
             assertEquals(Result.success(true), read.map { it is VaultRead.Unavailable })
             assertEquals(RECORD, text(ChatGptVaultFiles(dir, software).load(ref)))
@@ -51,7 +52,13 @@ class KeystoreServiceAbsenceTest {
             ChatGptVaultFiles(dir, software).store(ref, RECORD.toByteArray())
             val newer = "newer synthetic record".toByteArray()
 
-            val stored = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS)).store(ref, newer) }
+            val stored =
+                runCatching {
+                    ChatGptVaultFiles(
+                        dir,
+                        KeystoreCipher(ALIAS, sealedRecords = NO_RECORDS),
+                    ).store(ref, newer)
+                }
 
             assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
             assertTrue(newer.all { it == 0.toByte() })
@@ -64,7 +71,7 @@ class KeystoreServiceAbsenceTest {
             val dir = temp.newFolder("keys")
             val keyRef = SecretRef("api-key/openai/1")
             CredentialStore(dir, software).put(keyRef, KEY)
-            val keystore = KeystoreCipher(ALIAS)
+            val keystore = KeystoreCipher(ALIAS, sealedRecords = NO_RECORDS)
             val sealed = software.seal(byteArrayOf(1), AAD)
 
             val status = runCatching { CredentialStore(dir, keystore).status(keyRef) }
@@ -78,7 +85,7 @@ class KeystoreServiceAbsenceTest {
     @Test
     fun anApiKeyIsNotSealedAndTheFailureIsTheKeystoresOwn() =
         withoutKeystoreService {
-            val sealed = runCatching { KeystoreCipher(ALIAS).seal(byteArrayOf(1), AAD) }
+            val sealed = runCatching { KeystoreCipher(ALIAS, sealedRecords = NO_RECORDS).seal(byteArrayOf(1), AAD) }
 
             // What saving a provider takes for a Keystore failure (not saved), not a crash.
             assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
@@ -100,8 +107,10 @@ class KeystoreServiceAbsenceTest {
             val newer = "newer synthetic record".toByteArray()
             val slot = SoftwareSlot().apply { beforeCreate = { throw missing } }
 
-            val sealed = runCatching { KeystoreCipher(ALIAS, slot).seal(byteArrayOf(1), AAD) }
-            val stored = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot)).store(ref, newer) }
+            // The record is the software cipher's: nothing is sealed under ALIAS yet.
+            val sealed = runCatching { KeystoreCipher(ALIAS, slot, NO_RECORDS).seal(byteArrayOf(1), AAD) }
+            val stored =
+                runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot, NO_RECORDS)).store(ref, newer) }
 
             assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
             assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
@@ -127,7 +136,7 @@ class KeystoreServiceAbsenceTest {
                     AndroidKeySlot(ALIAS)
                 }
 
-            val deleted = runCatching { KeystoreCipher(ALIAS, slot).delete() }
+            val deleted = runCatching { KeystoreCipher(ALIAS, slot, NO_RECORDS).delete() }
 
             assertEquals(ProviderException::class.java, deleted.exceptionOrNull()?.javaClass)
         }
@@ -147,9 +156,10 @@ class KeystoreServiceAbsenceTest {
             ChatGptVaultFiles(dir, software).store(ref, RECORD.toByteArray())
             val newer = "newer synthetic record".toByteArray()
 
-            val sealed = runCatching { KeystoreCipher(ALIAS, slot).seal(byteArrayOf(1), AAD) }
+            val sealed = runCatching { KeystoreCipher(ALIAS, slot, NO_RECORDS).seal(byteArrayOf(1), AAD) }
             val sealLookups = lookups
-            val stored = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot)).store(ref, newer) }
+            val stored =
+                runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot, NO_RECORDS)).store(ref, newer) }
 
             assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
             assertEquals("$KEYSTORE1.begin", topFrame(sealed.exceptionOrNull()?.cause))
@@ -171,7 +181,7 @@ class KeystoreServiceAbsenceTest {
             val slot = keystore1KeySlot().apply { afterLookup = { lookups++ } }
             val sealed = software.seal(byteArrayOf(1), AAD)
 
-            val opened = runCatching { KeystoreCipher(ALIAS, slot).open(sealed, AAD) }
+            val opened = runCatching { KeystoreCipher(ALIAS, slot, NO_RECORDS).open(sealed, AAD) }
 
             val unreadable = opened.exceptionOrNull()
             assertTrue("$unreadable", unreadable is CipherUnreadable)

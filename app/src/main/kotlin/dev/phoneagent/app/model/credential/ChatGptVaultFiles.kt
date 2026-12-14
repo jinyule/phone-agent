@@ -92,18 +92,7 @@ internal class ChatGptVaultFiles(
      * The refs that have a record file, readable or not; none when there is no directory yet.
      * Throws [IOException] when the directory cannot be listed: an empty set always means no records.
      */
-    fun refs(): Set<SecretRef> =
-        try {
-            Files.newDirectoryStream(dir.toPath()).use { entries ->
-                entries.mapNotNullTo(HashSet()) { refOf(it.fileName.toString()) }
-            }
-        } catch (ignoredNoDir: NoSuchFileException) {
-            // Nothing was ever stored.
-            emptySet()
-        } catch (failed: DirectoryIteratorException) {
-            // Listing failed part way; its cause is the I/O failure.
-            throw failed.cause ?: failed
-        }
+    fun refs(): Set<SecretRef> = refsIn(dir)
 
     /** [bytes] of a file opened as a record: `null` (too long) and a bad format are lost for good. */
     private fun opened(
@@ -211,6 +200,32 @@ internal fun recordFileBytes(path: Path): ByteArray? =
             size += read
         }
         buffer.takeIf { size <= MAX_FILE_BYTES }?.copyOf(size)
+    }
+
+/**
+ * Whether [dir] may hold a sign-in record: a record's file is there, or [dir] cannot be listed. A file
+ * being written does not count; it never was a record.
+ */
+internal fun storedRecordsIn(dir: File): Boolean =
+    try {
+        refsIn(dir).isNotEmpty()
+    } catch (ignoredUnlisted: IOException) {
+        // The records cannot be listed: some may be there.
+        true
+    }
+
+/** [ChatGptVaultFiles.refs] of the records in [dir]. */
+private fun refsIn(dir: File): Set<SecretRef> =
+    try {
+        Files.newDirectoryStream(dir.toPath()).use { entries ->
+            entries.mapNotNullTo(HashSet()) { refOf(it.fileName.toString()) }
+        }
+    } catch (ignoredNoDir: NoSuchFileException) {
+        // Nothing was ever stored.
+        emptySet()
+    } catch (failed: DirectoryIteratorException) {
+        // Listing failed part way; its cause is the I/O failure.
+        throw failed.cause ?: failed
     }
 
 /**

@@ -249,6 +249,12 @@ private fun deleted(file: File): Boolean {
     return true
 }
 
+/**
+ * Whether [dir] may hold a stored key: a key's file is there, or [dir] cannot be listed or reached.
+ * A file being written does not count; it never was a stored key.
+ */
+internal fun storedKeysIn(dir: File): Boolean = filesIn(dir)?.any { STORED_NAME.matches(it.name) } ?: true
+
 /** The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached. */
 private fun filesIn(dir: File): List<File>? =
     try {

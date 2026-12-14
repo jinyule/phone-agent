@@ -25,7 +25,7 @@ internal object KeystoreSelfCheck {
     private const val SECRET_BYTES = 32
 
     fun run(slot: KeySlot = AndroidKeySlot(ALIAS)): String {
-        val cipher = KeystoreCipher(ALIAS, slot)
+        val cipher = KeystoreCipher(ALIAS, slot) { false } // Its own alias: nothing sealed under it is kept.
         return try {
             steps(cipher)
         } catch (e: GeneralSecurityException) {

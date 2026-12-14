@@ -8,6 +8,8 @@ import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.SecretCipher
 import dev.phoneagent.app.model.credential.chatGptVaultDir
 import dev.phoneagent.app.model.credential.credentialsDir
+import dev.phoneagent.app.model.credential.storedKeysIn
+import dev.phoneagent.app.model.credential.storedRecordsIn
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
@@ -280,17 +282,29 @@ internal class ModelServices(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: ModelServices(
-                            lazy { app.filesDir },
-                            lazy { app.noBackupFilesDir },
-                            KeystoreCipher(KeystoreCipher.ALIAS),
-                            vaultCipher = KeystoreCipher(KeystoreCipher.CHATGPT_ALIAS),
-                        ).also {
+                        ?: appServices(app).also {
                             instance = app to it
                         }
                 }
         }
     }
+}
+
+/**
+ * The services in [app]'s directories, each Keystore key told where the records sealed with it are
+ * ([KeystoreCipher.sealedRecords]).
+ */
+private fun appServices(app: Context): ModelServices {
+    val noBackupDir = lazy { app.noBackupFilesDir }
+    return ModelServices(
+        lazy { app.filesDir },
+        noBackupDir,
+        KeystoreCipher(KeystoreCipher.ALIAS) { storedKeysIn(credentialsDir(noBackupDir.value)) },
+        vaultCipher =
+            KeystoreCipher(
+                KeystoreCipher.CHATGPT_ALIAS,
+            ) { storedRecordsIn(chatGptVaultDir(noBackupDir.value)) },
+    )
 }
 
 /** The model settings as the UI shows them. */

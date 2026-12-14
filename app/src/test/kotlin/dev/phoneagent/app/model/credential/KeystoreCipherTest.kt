@@ -26,7 +26,7 @@ class KeystoreCipherTest {
     val temp = TemporaryFolder()
 
     private val slot = SoftwareSlot()
-    private val cipher = KeystoreCipher(ALIAS, slot)
+    private val cipher = KeystoreCipher(ALIAS, slot) { storedRecordsIn(dir) }
     private val dir by lazy { temp.newFolder("chatgpt") }
     private val vault by lazy { ChatGptVaultFiles(dir, cipher) }
     private val ref = SecretRef("chatgpt-1")
@@ -78,7 +78,7 @@ class KeystoreCipherTest {
             creating += Thread.currentThread()
             awaitOthers(sealers) { it.state == Thread.State.BLOCKED || it in creating || it in done }
         }
-        val another = KeystoreCipher(ALIAS, slot)
+        val another = KeystoreCipher(ALIAS, slot) { storedRecordsIn(dir) }
         val pool = Executors.newFixedThreadPool(2)
         val sealed =
             try {
@@ -199,7 +199,7 @@ class KeystoreCipherTest {
         slot.lookupFailure = null
         // A first seal, which creates the key.
         val fresh = SoftwareSlot().apply { beforeCreate = { throw serviceNotRunning("delete2") } }
-        val created = runCatching { KeystoreCipher(ALIAS, fresh).seal(byteArrayOf(1), AAD) }
+        val created = runCatching { KeystoreCipher(ALIAS, fresh, NO_RECORDS).seal(byteArrayOf(1), AAD) }
 
         assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
         assertTrue(newer.all { it == 0.toByte() })
@@ -283,6 +283,90 @@ class KeystoreCipherTest {
 
         assertEquals(Result.success(true), read.map { it is VaultRead.Unavailable })
         assertEquals(RECORD, loadedText())
+    }
+
+    /**
+     * API 30's Keystore also answers "no key" when it could not reach the key. A seal then must not
+     * make a new one while records sealed with the old one are stored: making one replaces the key,
+     * and those records would never open again.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun onApi30ASealMakesNoKeyWhileRecordsAreStoredAndTheirKeyReadsAsMissing() {
+        store()
+        val key = slot.current
+        val newer = "newer".toByteArray()
+        slot.current = null
+        val sealed = runCatching { cipher.seal(byteArrayOf(1), AAD) }
+        val stored = runCatching { vault.store(ref, newer) }
+        slot.current = key
+
+        assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
+        assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertEquals(1, slot.creates)
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loadedText())
+    }
+
+    /** The same for the API keys, which are sealed under a key of their own. */
+    @Test
+    @Config(sdk = [30])
+    fun onApi30AnApiKeyIsNotStoredWhileOthersAreAndTheirKeyReadsAsMissing() {
+        val keysDir = temp.newFolder("keys")
+        val keys = CredentialStore(keysDir, KeystoreCipher(ALIAS, slot) { storedKeysIn(keysDir) })
+        val first = SecretRef("api-key/one")
+        keys.put(first, "sk-test-not-a-real-key-1")
+        val key = slot.current
+        slot.current = null
+        val stored = runCatching { keys.put(SecretRef("api-key/two"), "sk-test-not-a-real-key-2") }
+        slot.current = key
+
+        assertEquals(ProviderException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertEquals(1, slot.creates)
+        assertEquals(CredentialStatus.PRESENT, keys.status(first))
+    }
+
+    /** With nothing sealed yet, the first seal makes the key on API 30 too. */
+    @Test
+    @Config(sdk = [30])
+    fun onApi30TheFirstSealMakesTheKeyWhenNoRecordIsStored() {
+        store()
+
+        assertEquals(RECORD, loadedText())
+        assertEquals(1, slot.creates)
+    }
+
+    /** A key that is there is used, records or not, and the records are not even looked for. */
+    @Test
+    @Config(sdk = [30, 36])
+    fun aKeyThatIsThereIsUsedWithoutLookingForRecords() {
+        store()
+        var asked = 0
+        val sealed =
+            KeystoreCipher(ALIAS, slot) {
+                asked++
+                true
+            }.seal(byteArrayOf(2), AAD)
+
+        assertEquals(listOf<Byte>(2), cipher.open(sealed, AAD).toList())
+        assertEquals(listOf(1, 0), listOf(slot.creates, asked))
+    }
+
+    /**
+     * From API 31 the Keystore reports only a key that is not there as missing: its records can
+     * never open again, and a seal makes a new key so that new secrets can be stored.
+     */
+    @Test
+    @Config(sdk = [32, 36])
+    fun fromApi31AMissingKeyIsMadeAgainThoughRecordsAreStored() {
+        store()
+        slot.delete()
+        val newer = "newer"
+
+        vault.store(ref, newer.toByteArray())
+
+        assertEquals(2, slot.creates)
+        assertEquals(newer, loadedText())
     }
 
     @Test
