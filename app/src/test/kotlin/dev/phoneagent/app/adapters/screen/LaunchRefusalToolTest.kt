@@ -191,7 +191,8 @@ class LaunchRefusalToolTest {
         const val TASK_ELSEWHERE =
             "the page it opens reuses its app's one task, which may be open outside the background display " +
                 "(on the user's screen or in their recent apps), so it was not opened here"
-        const val LOCKED = "the phone is locked; nothing is opened while the user is away"
+        const val LOCKED =
+            "the phone is locked, or PhoneAgent cannot confirm that it is unlocked; nothing is opened then"
         const val NOT_EXPORTED = "the page it opens is internal to its app, which does not let other apps open it"
         const val PERMISSION_NOT_HELD =
             "its app lets only apps holding a certain permission open the page it opens, " +

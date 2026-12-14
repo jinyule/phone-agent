@@ -72,7 +72,7 @@ TASK_ELSEWHERE, a system intent: REFUSED {"outcome":"launch_refused","launchRefu
 
 LOCKED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
 --- part 1: text ---
-手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+手机拒绝打开它：the phone is locked, or PhoneAgent cannot confirm that it is unlocked; nothing is opened then。不要重试同一个动作，换个办法，或者 end_not_done。
 --- part 2: screen (note) ---
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
 
@@ -80,7 +80,7 @@ LOCKED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","ef
 
 LOCKED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
 --- part 1: text ---
-手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+手机拒绝打开它：the phone is locked, or PhoneAgent cannot confirm that it is unlocked; nothing is opened then。不要重试同一个动作，换个办法，或者 end_not_done。
 --- part 2: screen (note) ---
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
 
@@ -88,7 +88,7 @@ LOCKED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","ef
 
 LOCKED, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
 --- part 1: text ---
-手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+手机拒绝打开它：the phone is locked, or PhoneAgent cannot confirm that it is unlocked; nothing is opened then。不要重试同一个动作，换个办法，或者 end_not_done。
 --- part 2: screen (note) ---
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
 

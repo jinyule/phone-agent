@@ -123,8 +123,11 @@ public data class ActionOutcome(
                 "(on the user's screen or in their recent apps), so it was not opened here",
         ),
 
-        /** The phone is locked, or whether it is cannot be read. */
-        LOCKED("the phone is locked; nothing is opened while the user is away"),
+        /**
+         * The phone is locked, or whether it is cannot be read: the hint says both, as the device
+         * does not tell them apart.
+         */
+        LOCKED("the phone is locked, or PhoneAgent cannot confirm that it is unlocked; nothing is opened then"),
 
         /** The page belongs to another app and is not exported. */
         NOT_EXPORTED("the page it opens is internal to its app, which does not let other apps open it"),
