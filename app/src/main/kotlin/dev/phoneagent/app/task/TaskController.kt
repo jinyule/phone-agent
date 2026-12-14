@@ -171,6 +171,9 @@ internal data class Unsent(
  * @property displayLost whether the current task's agent display was lost, so that the next
  *   command starts a new task; it stays so while [problem] changes, until the task is forgotten.
  * @property origin who opened the task.
+ * @property started for a task the computer started ([TaskController.run]), also once it became
+ *   the phone's own, its number among those this controller started, from 1: known as it starts
+ *   opening, before [task] is, so it names the task while it opens; `null` for any other task.
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
  * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
@@ -190,6 +193,7 @@ internal data class TaskView(
     val task: TaskId? = null,
     val displayLost: Boolean = false,
     val origin: TaskOrigin = TaskOrigin.CHAT,
+    val started: Int? = null,
     val working: Boolean = false,
     val unsent: Unsent = Unsent(),
 ) {
@@ -852,8 +856,9 @@ internal class TaskController(
         since: Int,
         pauses: Long?,
     ): RunStart {
-        current.update { TaskView(origin = TaskOrigin.RUN, queued = it.queued, unsent = it.unsent) }
-        runShown = ++runs
+        val number = ++runs
+        runShown = number
+        current.update { TaskView(origin = TaskOrigin.RUN, started = number, queued = it.queued, unsent = it.unsent) }
         val sentAfter = stops
         var problem = TaskProblem.UNEXPECTED
         val run = opened(options.copy(planned = false)) { problem = it }
