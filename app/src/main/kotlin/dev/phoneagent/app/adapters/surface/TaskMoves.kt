@@ -62,8 +62,9 @@ internal class TaskMoves(
         held: HeldDisplay,
         task: TaskId,
         kind: HandoffKind,
+        beforeMove: () -> Unit,
     ): HandoffTicket {
-        val top = onTop(held)
+        val top = withContext(io) { onTop(held) }
         val caller = currentCoroutineContext()
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
@@ -75,6 +76,7 @@ internal class TaskMoves(
                     // The last point where a cancellation moves nothing, the wait for [io] included;
                     // from here the block runs to its end.
                     caller.ensureActive()
+                    beforeMove()
                     committed(held, task, kind, top).also { issued = it }
                 }
             delivered = true
@@ -84,7 +86,7 @@ internal class TaskMoves(
             // back: the handoff is dropped, the app with the user as if opened there.
             if (issued != null && !delivered) {
                 held.handed = null
-                held.kept(top.taskId)
+                withContext(io + NonCancellable) { held.kept(top.taskId) }
             }
         }
     }
@@ -153,6 +155,7 @@ internal class TaskMoves(
             withContext(io + NonCancellable) {
                 // As in handOut: the last point where a cancellation moves nothing, the wait for [io] included.
                 caller.ensureActive()
+                checkReturnDisplay(held, connected)
                 withUser = false
                 moved = held.helper.moveTask(task, held.displayId)
                 // Judged in the block, so that a caller cancelled meanwhile still has it known where
@@ -165,10 +168,13 @@ internal class TaskMoves(
             // A caller cancelled meanwhile gets its cancellation, not the refusal: on [io] the
             // block's end does not check it.
             caller.ensureActive()
+            checkReturnHelper(connected)
             refused?.let { throw it }
             val onTop =
-                withTimeoutOrNull(config.takeBackWaitMs) {
-                    while (held.helper.topTask(held.displayId) != task) delay(config.pollMs)
+                withContext(io) {
+                    withTimeoutOrNull(config.takeBackWaitMs) {
+                        while (connected() && held.helper.topTask(held.displayId) != task) delay(config.pollMs)
+                    }
                 }
             if (onTop == null) {
                 throw IOException(
@@ -179,9 +185,23 @@ internal class TaskMoves(
         } finally {
             // Moved back: on the agent display, on top or not, so muted again; a helper that is no
             // longer connected is shutting down, and a mute it sets now may outlive its restore.
-            if (moved && connected()) held.setAll(muted = true)
-            if (withUser) held.kept(task)
+            withContext(io + NonCancellable) {
+                if (moved && connected()) held.setAll(muted = true)
+                if (withUser && connected()) held.kept(task)
+            }
         }
+    }
+
+    private fun checkReturnDisplay(
+        held: HeldDisplay,
+        connected: () -> Boolean,
+    ) {
+        checkReturnHelper(connected)
+        if (held.releasing) throw ScreenUnavailableException("the agent display is being released")
+    }
+
+    private fun checkReturnHelper(connected: () -> Boolean) {
+        if (!connected()) throw IOException("the agent display went away while the app was taken back")
     }
 
     /**
