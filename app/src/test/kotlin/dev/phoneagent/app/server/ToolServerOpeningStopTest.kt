@@ -51,7 +51,8 @@ import org.robolectric.android.controller.ServiceController
  * it is open, before it is given its command) and pauses the computer, which gets the task it
  * asked for, stopped. Posted while the task opened and sent once it is open, the Stop still names
  * that task and stops it; arriving with the opening, it stops the task once either way. It does
- * nothing to a task the computer started after.
+ * nothing to a task the computer started after, nor to the task once it is the phone's own; nor
+ * does a Stop that names no task stop the phone's own task.
  */
 @RunWith(AndroidJUnit4::class)
 class ToolServerOpeningStopTest {
@@ -281,6 +282,62 @@ class ToolServerOpeningStopTest {
         assertEquals(next.id, given(nextCall))
         assertEquals(emptyList<StopCause>(), next.run.stops)
         assertEquals(listOf("open mail"), next.run.followups)
+    }
+
+    @Test
+    fun aStopPostedWhileTheTaskOpenedLeavesItAloneOnceItIsThePhonesOwn() {
+        val service = listening()
+        val call = opening("open settings")
+        assertEquals(listOf(stopTitle, turnOffTitle), actions())
+        val stale = offeredStop()
+        open()
+        assertEquals(task.id, given(call))
+        task.run.phase.value = Phase.Running(1, 1)
+        task.append(TurnStarted(1))
+        task.append(command("open settings"))
+        idle()
+        val first = task.run
+
+        // Another computer paired, the server restarts: the task becomes the phone's own, its run
+        // stopped, and keeps its number; the user goes on with it.
+        store.pair(digestOf(OTHER))
+        awaitUntil("its run told to stop") { first.stops.isNotEmpty() }
+        task.append(TurnEnded(1, TurnEndReason.STOPPED))
+        first.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+        awaitUntil("listening again") { hub.state.value == ServerState.Listening(FAKE_PORT, paused = false) }
+        slot.send("go on")
+        awaitUntil("its next run") { task.runs.size == 2 }
+        val continued = task.run
+        continued.phase.value = Phase.Running(2, 1)
+        idle()
+        val view = slot.view.value
+        assertEquals(TaskOrigin.CHAT, view.origin)
+        assertEquals(task.id, view.task)
+        assertEquals("the number the Stop names", stoppedStartOf(stale), view.started)
+        assertTrue(view.busy)
+
+        service.sent(stale)
+        assertEquals("the user's own run is left alone", emptyList<StopCause>(), continued.stops)
+        assertFalse("the computer is not paused", paused())
+    }
+
+    @Test
+    fun aStopNamingNoTaskLeavesThePhonesOwnTaskAlone() {
+        val service = listening()
+        slot.send("phone command")
+        idle()
+        task.run.phase.value = Phase.Running(1, 1)
+        task.append(TurnStarted(1))
+        task.append(command("phone command"))
+        idle()
+        val view = slot.view.value
+        assertEquals(TaskOrigin.CHAT, view.origin)
+        assertNull("it has no number", view.started)
+        assertTrue(view.busy)
+
+        service.sent(Intent(context, ToolServerService::class.java).setAction(ToolServerService.ACTION_STOP_TASK))
+        assertEquals("the user's own run is left alone", emptyList<StopCause>(), task.run.stops)
+        assertFalse("the computer is not paused", paused())
     }
 }
 
