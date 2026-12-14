@@ -33,7 +33,7 @@ class ChildQueryShadow : ShadowAccessibilityNodeInfo() {
 
 /**
  * The child queries that name a clickable container without a label of its own (the text of its
- * descendants) come out of the read's node budget ([ScreenReader.MAX_NODES]), as the walk's own
+ * descendants) come out of the read's node budget ([DEFAULT_NODE_BUDGET]), as the walk's own
  * do: a read makes no more child queries than the budget, however many such containers it names.
  * A container the budget ran out in while naming it has no name, not the part of it found, and
  * its window is read in part and not walked, as one the budget ran out in; a read within the
@@ -81,7 +81,7 @@ class NameQueryBudgetTest {
         val count = 500
         val read = read(*Array(count) { deep("Row $it") })
 
-        assertTrue("queries ${ChildQueryShadow.queries}", ChildQueryShadow.queries <= ScreenReader.MAX_NODES)
+        assertTrue("queries ${ChildQueryShadow.queries}", ChildQueryShadow.queries <= DEFAULT_NODE_BUDGET)
         // The containers named before the budget ran out are named in full, in order.
         val named = read.names().takeWhile { it != null }
         assertEquals(List(named.size) { "Row $it" }, named)
@@ -93,23 +93,23 @@ class NameQueryBudgetTest {
     fun aContainerTheBudgetRanOutInWhileNamingItHasNoNameAndItsWindowIsNotWalked() {
         // The root and the texts before it leave the container its own query and one of its
         // children's: "A" is queried, "B" is not.
-        val filler = fillers(ScreenReader.MAX_NODES - 3)
+        val filler = fillers(DEFAULT_NODE_BUDGET - 3)
         val read = read(*filler, container(text("A"), text("B"), text("C")))
 
         assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     @Test
     fun aContainerTheBudgetRanOutInBelowItsFirstLevelHasNoNameToo() {
         // The container's two children are queried, "A" and a view holding "B"; "B" is not.
-        val filler = fillers(ScreenReader.MAX_NODES - 4)
+        val filler = fillers(DEFAULT_NODE_BUDGET - 4)
         val read = read(*filler, container(text("A"), node("android.widget.FrameLayout", row).with(text("B"))))
 
         assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     /**
@@ -124,7 +124,7 @@ class NameQueryBudgetTest {
                 node("android.widget.TextView", box) { text = "B" },
             )
         // The root, the fillers, the container, its two children and the text are a query each.
-        return read(*fillers(ScreenReader.MAX_NODES - 5), container, text("Shown"))
+        return read(*fillers(DEFAULT_NODE_BUDGET - 5), container, text("Shown"))
     }
 
     private fun TreeRead.shows(name: String): Boolean = elements.any { it.element.name == name }
@@ -135,7 +135,7 @@ class NameQueryBudgetTest {
 
         assertTrue("shown ${read.elements.map { it.element.name }}", read.shows("Shown"))
         assertEquals(true to true, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     @Test
@@ -144,7 +144,7 @@ class NameQueryBudgetTest {
 
         assertTrue("shown ${read.elements.map { it.element.name }}", read.shows("Shown"))
         assertEquals(true to true, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     private fun unreadable(): AccessibilityNodeInfo =
@@ -156,31 +156,31 @@ class NameQueryBudgetTest {
     @Test
     fun aChildThatCannotBeReadTakesAQueryOfTheBudget() {
         // The root, the fillers and the child that cannot be read spend the budget: "Shown" is not queried.
-        val read = read(*fillers(ScreenReader.MAX_NODES - 2), unreadable(), text("Shown"))
+        val read = read(*fillers(DEFAULT_NODE_BUDGET - 2), unreadable(), text("Shown"))
 
         assertEquals(false, read.shows("Shown"))
         assertEquals(false to false, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     @Test
     fun aChildThatCannotBeReadTakesAQueryOfTheBudgetInAName() {
         // The root, the fillers and the container leave its name one query, which its first child,
         // that cannot be read, takes: "A" is not queried.
-        val read = read(*fillers(ScreenReader.MAX_NODES - 3), container(unreadable(), text("A")))
+        val read = read(*fillers(DEFAULT_NODE_BUDGET - 3), container(unreadable(), text("A")))
 
         assertEquals(listOf(null), read.names())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     @Test
     fun aContainerTheBudgetRanOutAtBeforeAnyOfItsTextHasNoName() {
         // The root, the fillers and the container spend the budget: none of its children is queried.
-        val read = read(*fillers(ScreenReader.MAX_NODES - 2), container(text("A"), text("B")))
+        val read = read(*fillers(DEFAULT_NODE_BUDGET - 2), container(text("A"), text("B")))
 
         assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
-        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 1, ChildQueryShadow.queries)
     }
 
     @Test
@@ -188,7 +188,7 @@ class NameQueryBudgetTest {
         // As in the cut above, "B" is not queried; what was found is longer than a name it would
         // otherwise be cut to.
         val long = "L".repeat(NodeText.MAX_AGGREGATE + 10)
-        val read = read(*fillers(ScreenReader.MAX_NODES - 3), container(text(long), text("B")))
+        val read = read(*fillers(DEFAULT_NODE_BUDGET - 3), container(text(long), text("B")))
 
         assertEquals(listOf(null), read.names())
         assertEquals(false to false, read.whole())
@@ -196,12 +196,12 @@ class NameQueryBudgetTest {
 
     @Test
     fun aReadWithinTheBudgetNamesAContainerByAllItsDescendantsText() {
-        val filler = fillers(ScreenReader.MAX_NODES - 10)
+        val filler = fillers(DEFAULT_NODE_BUDGET - 10)
         val read = read(*filler, container(text("A"), text("B"), text("C")))
 
         assertEquals(listOf("A B C"), read.names())
         assertEquals(true to true, read.whole())
         // The walk's queries, then the three that name the container.
-        assertEquals(ScreenReader.MAX_NODES - 10 + 1 + 3 + 3, ChildQueryShadow.queries)
+        assertEquals(DEFAULT_NODE_BUDGET - 10 + 1 + 3 + 3, ChildQueryShadow.queries)
     }
 }

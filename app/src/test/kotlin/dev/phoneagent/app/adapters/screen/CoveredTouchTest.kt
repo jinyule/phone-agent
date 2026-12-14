@@ -274,7 +274,7 @@ class CoveredTouchTest {
             // empty point.
             val hidden = { node("android.view.View", Rect(0, 1500, 1000, 1600)) { isVisibleToUser = false } }
             val delete = { button("Delete", box) }
-            val nodes = List(ScreenReader.MAX_NODES) { hidden } + delete
+            val nodes = List(DEFAULT_NODE_BUDGET) { hidden } + delete
             val seen = SnapshotDetail.entries.map { tapAt(center, { emptyList() }, *nodes.toTypedArray(), detail = it) }
 
             assertEquals(List(2) { covered }, seen)

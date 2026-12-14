@@ -71,7 +71,7 @@ class CutNamePolicyTest {
         cut: Boolean,
     ): ScreenSnapshot {
         // The root, the leaves before, the fillers and the container are a query each.
-        val fillers = if (cut) ScreenReader.MAX_NODES - 3 - before.size else 10
+        val fillers = if (cut) DEFAULT_NODE_BUDGET - 3 - before.size else 10
         val left = Rect(box.left, box.top, box.centerX(), box.bottom)
         val right = Rect(box.centerX(), box.top, box.right, box.bottom)
         val container =

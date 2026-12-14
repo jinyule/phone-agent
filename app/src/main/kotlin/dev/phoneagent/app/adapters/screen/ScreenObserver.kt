@@ -112,7 +112,7 @@ internal class ScreenObserver(
         val context = currentCoroutineContext()
         val going = { context.ensureActive() }
         val start = system.uptimeMs()
-        var read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, going)
+        var read = readTree(host, geometry, going)
         var paused = 0L
         var waited = system.uptimeMs() - start
         val waits = !beforeAction && agentDisplay
@@ -120,7 +120,7 @@ internal class ScreenObserver(
             val pause = min(timings.noWindowPollMs, timings.noWindowWaitMs - waited)
             delay(pause)
             paused += pause
-            read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, going)
+            read = readTree(host, geometry, going)
             // The pauses alone count where the clock does not move with them (virtual time).
             waited = max(paused, system.uptimeMs() - start)
         }
@@ -224,6 +224,17 @@ internal class ScreenObserver(
             // Called by capture after its reads again: no window here is no window to the end of the wait.
             if (agentDisplay && read.noWindow) add(ScreenFlag.NO_WINDOW)
         }
+
+    /**
+     * The windows of this display in [host] read with [ScreenTimings.nodeBudget] node queries,
+     * [going] as [ScreenReader.read] calls it.
+     */
+    private fun readTree(
+        host: ScreenHost,
+        geometry: DisplayGeometry,
+        going: () -> Unit,
+    ): TreeRead =
+        ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, timings.nodeBudget, going)
 
     /**
      * The activities of [read]: its top window's own ([TreeRead.topWindow]), by the latest

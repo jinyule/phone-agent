@@ -51,6 +51,13 @@ class ScreenTimingsTest {
     }
 
     @Test
+    fun aReadMakesAtLeastOneNodeQueryAndFourThousandByDefault() {
+        assertEquals(4_000, ScreenTimings().nodeBudget)
+        ScreenTimings(nodeBudget = 1)
+        rejects("nodeBudget") { ScreenTimings(nodeBudget = 0) }
+    }
+
+    @Test
     fun orderedPairsStayOrdered() {
         rejects("settleCapMs") { ScreenTimings(quietMs = 3_000, settleCapMs = 3_000) }
         rejects("longPressMs") { ScreenTimings(tapMs = 800, longPressMs = 800) }

@@ -332,12 +332,17 @@ internal object NodeText {
 }
 
 /**
- * The node queries one read may make ([ScreenReader.MAX_NODES]): each node the walk visits and
- * each child queried to name a clickable container ([NodeText.nameOf]) takes one.
+ * The node queries one read may make, [limit] (at least 1, [ScreenTimings.nodeBudget]): each node
+ * the walk visits and each child queried to name a clickable container ([NodeText.nameOf]) takes
+ * one.
  */
 internal class NodeBudget(
     private val limit: Int,
 ) {
+    init {
+        require(limit >= 1) { "A node budget must be at least 1, got $limit" }
+    }
+
     private var used = 0
 
     /** Whether no query is left. */

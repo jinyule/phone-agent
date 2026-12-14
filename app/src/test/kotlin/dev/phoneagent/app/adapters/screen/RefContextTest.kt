@@ -195,7 +195,7 @@ class RefContextTest {
         if (deep) {
             chain(card, ScreenReader.MAX_DEPTH + 2).with(title)
         } else {
-            repeat(ScreenReader.MAX_NODES) {
+            repeat(DEFAULT_NODE_BUDGET) {
                 card.with(node("android.view.View", Rect(0, 400, 1000, 500)) { isVisibleToUser = false })
             }
             card.with(title)
@@ -343,7 +343,7 @@ class RefContextTest {
                 if (deep) {
                     chain(row, ScreenReader.MAX_DEPTH + 2)
                 } else {
-                    repeat(ScreenReader.MAX_NODES) {
+                    repeat(DEFAULT_NODE_BUDGET) {
                         row.with(node("android.view.View", Rect(0, y, 600, y + ROW_PX)) { isVisibleToUser = false })
                     }
                 }
@@ -407,7 +407,7 @@ class RefContextTest {
             val y = LIST_TOP + ROW_PX
             val filler = layout(Rect(0, LIST_TOP, 1000, y))
             // The window's root, the list and the filler come before the filler's children.
-            repeat(ScreenReader.MAX_NODES - 6) {
+            repeat(DEFAULT_NODE_BUDGET - 6) {
                 filler.with(node("android.view.View", Rect(0, LIST_TOP, 1000, y)) { isVisibleToUser = false })
             }
             val list =

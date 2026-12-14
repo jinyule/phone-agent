@@ -157,7 +157,7 @@ internal class WindowFacts(
  * its [tree], so that what it holds is on the screen the policy judges: not for the windows the
  * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
  * divider, the status and navigation bars), for one whose root could not be read, nor for one
- * some node of which the node budget ([ScreenReader.MAX_NODES]) left unvisited, the budget having
+ * some node of which the node budget ([ScreenTimings.nodeBudget]) left unvisited, the budget having
  * run out in it or before it; one it just sufficed for was walked. A walked window may still lack
  * nodes cut at the depth limit or children that could not be read ([TreeRead.partial]).
  */
@@ -338,14 +338,6 @@ internal object ScreenReader {
     /** Deepest node visited; deeper subtrees are cut (runaway custom views), their window read in part. */
     const val MAX_DEPTH: Int = 80
 
-    /**
-     * Most node queries per read ([NodeBudget]): each node visited, and each child queried to name
-     * a clickable container without a label of its own ([NodeText.nameOf]). Once they are spent the
-     * rest of the tree is cut, and a window left with nodes unvisited counts as not walked
-     * ([TouchWindow.tree]); a container they ran out in while naming it has no name.
-     */
-    const val MAX_NODES: Int = 4000
-
     /** Share of the display from which an unnamed leaf view is shown in [SnapshotDetail.BRIEF]. */
     const val OPAQUE_LEAF_SHARE: Float = 0.1f
 
@@ -447,21 +439,23 @@ internal object ScreenReader {
     }
 
     /**
-     * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's. [going] is
-     * called before each query of a window's root, of a node's child (the descendants naming a
-     * clickable container too) and of the nodes labelling a text field ([NodeText.nameOf]), each
-     * one a blocking call into the system (every node: such a call costs far more than the check):
-     * a read its caller no longer wants ends there, with what [going] throws.
+     * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's; at most
+     * [nodeBudget] node queries ([ScreenTimings.nodeBudget], at least 1). [going] is called before
+     * each query of a window's root, of a node's child (the descendants naming a clickable
+     * container too) and of the nodes labelling a text field ([NodeText.nameOf]), each one a
+     * blocking call into the system (every node: such a call costs far more than the check): a
+     * read its caller no longer wants ends there, with what [going] throws.
      */
     fun read(
         windows: List<AccessibilityWindowInfo>,
         geometry: DisplayGeometry,
         ownPackage: String,
+        nodeBudget: Int = DEFAULT_NODE_BUDGET,
         going: () -> Unit = {},
     ): TreeRead {
         val all = contentWindows(windows)
         val bars = barsOf(all, geometry, ownPackage, going)
-        val walker = Walker(geometry, going)
+        val walker = Walker(geometry, nodeBudget, going)
         val packages = LinkedHashMap<Int, String?>()
         for (window in all) {
             going()
@@ -538,12 +532,14 @@ internal object ScreenReader {
     }
 
     /**
-     * One read's mutable state: the node budget ([MAX_NODES]), what was walked and what was kept
-     * so far; [going] is called before each child is queried and before each name that queries
-     * the system ([NodeText.nameOf]). A child is not queried once the budget is spent.
+     * One read's mutable state: the node budget ([NodeBudget], [nodeBudget] queries), what was
+     * walked and what was kept so far; [going] is called before each child is queried and before
+     * each name that queries the system ([NodeText.nameOf]). A child is not queried once the
+     * budget is spent.
      */
     private class Walker(
         private val geometry: DisplayGeometry,
+        nodeBudget: Int,
         private val going: () -> Unit,
     ) {
         /** A kept node before identities are known. */
@@ -593,7 +589,7 @@ internal object ScreenReader {
 
         // Indices in [walked] of the nodes being visited, outermost first.
         private val path = ArrayList<Int>()
-        private val budget = NodeBudget(MAX_NODES)
+        private val budget = NodeBudget(nodeBudget)
 
         /** How many nodes were not visited because the node budget was spent. */
         var unvisited = 0
