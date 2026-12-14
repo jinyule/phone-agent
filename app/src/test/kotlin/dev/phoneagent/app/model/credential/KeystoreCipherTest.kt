@@ -306,7 +306,7 @@ class KeystoreCipherTest {
         val stored = runCatching { vault.store(ref, newer) }
         slot.current = key
 
-        assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
+        assertEquals(SealingKeyMissing::class.java, sealed.exceptionOrNull()?.javaClass)
         assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
         assertEquals(1, slot.creates)
         assertTrue(newer.all { it == 0.toByte() })
@@ -326,7 +326,7 @@ class KeystoreCipherTest {
         val stored = runCatching { keys.put(SecretRef("api-key/two"), "sk-test-not-a-real-key-2") }
         slot.current = key
 
-        assertEquals(ProviderException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertEquals(SealingKeyMissing::class.java, stored.exceptionOrNull()?.javaClass)
         assertEquals(1, slot.creates)
         assertEquals(CredentialStatus.PRESENT, keys.status(first))
     }

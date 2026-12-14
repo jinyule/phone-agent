@@ -232,7 +232,7 @@ class CredentialStoreTest {
 
         assertEquals(
             listOf(true, false, true, 0),
-            listOf(stored.getOrNull(), retained.getOrNull(), put.exceptionOrNull() is ProviderException, slot.creates),
+            listOf(stored.getOrNull(), retained.getOrNull(), put.exceptionOrNull() is SealingKeyMissing, slot.creates),
         )
     }
 

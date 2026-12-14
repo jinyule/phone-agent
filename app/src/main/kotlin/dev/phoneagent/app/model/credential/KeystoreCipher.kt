@@ -26,8 +26,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Keystore also reports a key it failed to reach as missing, so there it may pass: the record is
  * kept, and the user can reset it explicitly. For the same reason [seal] on API 30 makes no key
  * while [sealedRecords] says records sealed under [alias] may be stored: making one would replace a
- * key that may still be there and lose those records for good. It throws a [ProviderException]
- * instead, as for a service that is not running, and a later seal tries again. [seal] and [delete]
+ * key that may still be there and lose those records for good. It throws [SealingKeyMissing], a
+ * [ProviderException], instead: a later seal tries again, and if the key is gone for good, only
+ * deleting those records lets a seal make a new one. [seal] and [delete]
  * throw a [ProviderException] for a service that is not running, as for any other
  * Keystore-internal failure.
  *
@@ -71,13 +72,13 @@ internal class KeystoreCipher(
      * A new key, unless another seal under [alias] made one meanwhile: creating replaces the key, so
      * two first seals must not both create, or the first one's secret could never be opened again.
      * On API 30 a key that reads as missing may only have failed to be reached; while records sealed
-     * with it may be stored, this throws a [ProviderException] instead of replacing it.
+     * with it may be stored, this throws [SealingKeyMissing] instead of replacing it.
      */
     private fun created(): SecretKey =
         synchronized(creationLock(alias)) {
             slot.key() ?: run {
                 if (missingKeyMayBeUnreached(Build.VERSION.SDK_INT) && sealedRecords()) {
-                    throw ProviderException(KEY_NOT_REACHED)
+                    throw SealingKeyMissing()
                 }
                 slot.create()
             }
@@ -122,6 +123,15 @@ internal class KeystoreCipher(
         const val CHATGPT_ALIAS: String = "phoneagent.chatgpt.v1"
     }
 }
+
+/**
+ * What [KeystoreCipher.seal] throws on API 30 when its key reads as missing while records sealed
+ * with it may be stored, apart from every other Keystore failure (a plain [ProviderException]).
+ * The key may only have failed to be reached, and a later seal may go through; or it is gone for
+ * good, and no seal under the alias does until those records are deleted. The two cannot be told
+ * apart on API 30.
+ */
+internal class SealingKeyMissing : ProviderException(KEY_NOT_REACHED)
 
 /**
  * The one key a [KeystoreCipher] uses. Each call throws what the Keystore throws; the cipher
