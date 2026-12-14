@@ -46,7 +46,21 @@ class SendBindingsTest {
 
         val binding = bound(tap("e1"), outward, text("t1", "新邮件"), to, cc, el("e1", "发送").copy(window = 2))
 
-        assertEquals(Binding.Bound(null, listOf(of(to), of(cc))), binding)
+        assertEquals(Binding.Bound(null, listOf(of(to), of(cc)), null), binding)
+    }
+
+    @Test
+    fun `a send binds the page's heading, whichever window it is in`() {
+        val title = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val draft = field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1)
+        val send = el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2)
+        val outward = ActionIntent(IntentKind.OUTWARD, APP, send)
+
+        val heading = text("t2", "提示", box(100, 400, 900, 440), window = 2)
+
+        val binding = bound(tap("e1"), outward, title, draft, heading, send)
+
+        assertEquals(Binding.Bound(of(draft), emptyList(), of(title)), binding)
     }
 
     @Test
@@ -60,7 +74,7 @@ class SendBindingsTest {
         assertEquals(of(empty, "见"), bound(appending, input(empty), text("t1", "张三"), empty).draft)
         assertEquals(of(held, "明天见"), bound(appending, input(held), text("t1", "张三"), held).draft)
         assertEquals(listOf(of(held, "明天见")), bound(appending, input(held), text("t1", "张三"), held).scope)
-        assertEquals(Binding.Bound(null, listOf(of(held))), bound(appending, input(null), text("t1", "张三"), held))
+        assertEquals(Binding.Bound(null, listOf(of(held)), null), bound(appending, input(null), text("t1", "张三"), held))
     }
 
     @Test
@@ -80,7 +94,7 @@ class SendBindingsTest {
 
             val binding = assertDoesNotThrow<Binding.Bound> { bound(typing, intent, text("t1", "绑定银行卡"), masked) }
 
-            assertEquals(Binding.Bound(of(masked), listOf(of(masked))), binding, "append $append")
+            assertEquals(Binding.Bound(of(masked), listOf(of(masked)), null), binding, "append $append")
         }
     }
 

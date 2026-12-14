@@ -71,31 +71,41 @@ internal class Pages(
     fun isPayment(screen: ScreenSnapshot): Boolean = payment.of(screen)
 
     /**
-     * The heading for a confirmation card: the first named text in the top band of [window], else
-     * of every window together ([window] `null`, not known, or without such a text: a dialog with
-     * only buttons over a page). A window that reaches the top band of the screen (its topmost
-     * element is in it, as a page's is) has that band, as every window together has; one that
-     * starts lower (a dialog, a sheet) has a band of the same height from its topmost element down.
+     * The heading for a confirmation card (policy-rules.md §6.3): the heading of [window], the first
+     * named text in its top band, and the page's ([heading]), both when they are in different
+     * windows and say different things, the window's first ("确定发送吗？ · 张三": a dialog's heading
+     * may say nothing of whom the page under it sends to); else the one there is. A window that
+     * reaches the top band of the screen (its topmost element is in it, as a page's is) has that
+     * band; one that starts lower (a dialog, a sheet) has a band of the same height from its
+     * topmost element down. [window] `null` or not known: the page's heading.
      */
     fun title(
         screen: ScreenSnapshot,
         window: Int?,
     ): String? {
+        val page = heading(screen)
         val own = window?.let { w -> screen.elements.filter { it.window == w } }.orEmpty()
         val top = own.minOfOrNull { it.bounds.top } ?: 0
         val band = if (top <= tuning.titleBand) tuning.titleBand else top + tuning.titleBand
-        return heading(own, band) ?: heading(screen.elements, tuning.titleBand)
+        val mine = first(own, band)
+        return when {
+            mine == null -> page?.name
+            page == null || page.window == mine.window || page.name == mine.name -> mine.name
+            else -> "${mine.name}$TITLE_JOINER${page.name}"
+        }
     }
 
+    /** The page's heading: the first named text in the top band of the screen, of any window. */
+    fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
+
     /** The first named text of [elements] at or above [band]. */
-    private fun heading(
+    private fun first(
         elements: List<UiElement>,
         band: Int,
-    ): String? =
-        elements
-            .firstOrNull {
-                it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
-            }?.name
+    ): UiElement? =
+        elements.firstOrNull {
+            it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
+        }
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
     fun shortTexts(screen: ScreenSnapshot): List<String> =
@@ -112,6 +122,9 @@ internal class Pages(
         const val SETTINGS: String = "com.android.settings"
     }
 }
+
+/** Between a window's heading and the page's on a card ([Pages.title]). */
+private const val TITLE_JOINER = " · "
 
 /** Pages of the settings app the agent may not use (policy-rules.md §2, §6 hard refusals). */
 internal class SettingsPages(

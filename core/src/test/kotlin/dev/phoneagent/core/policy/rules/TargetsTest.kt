@@ -539,13 +539,13 @@ class TargetsTest {
                     }
                 }
         // A dialog's text: a Chinese word that sends hides no English one that deletes, and a Chinese
-        // one that deletes no English one that sends. The dialog's text heads its card.
+        // one that deletes no English one that sends. The dialog's text heads its card, before the page's title.
         val dialog = { said: String -> chat(el("b1", "OK").copy(window = 1), text("t3", said, window = 1)) }
         val dialogs =
             listOf("发送 and delete?", "发送 & delete?", "删除 and send?").map { said ->
                 Executable {
                     assertEquals(
-                        Triple(ConfirmReason.DELETE, "$said（OK）", "明天见"),
+                        Triple(ConfirmReason.DELETE, "$said · 张三（OK）", "明天见"),
                         shown(decide(tap("b1"), sent(dialog(said)))),
                         said,
                     )

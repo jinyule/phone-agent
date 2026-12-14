@@ -21,12 +21,14 @@ internal sealed interface Binding {
 
     /**
      * The [draft], the field the call types into or the field a tap or Enter sends (the focused
-     * one, else the only one), `null` when there is none; and the [scope] around the send, in
-     * reading order ([SendBindings]).
+     * one, else the only one), `null` when there is none; the [scope] around the send, in
+     * reading order ([SendBindings]); and the heading of the page, of any window ([page]:
+     * [Pages.heading]), `null` when it has none.
      */
     data class Bound(
         val draft: BoundElement?,
         val scope: List<BoundElement>,
+        val page: BoundElement?,
     ) : Binding
 
     /** The screen does not let the policy read what is sent or to whom. */
@@ -81,7 +83,9 @@ internal fun sameSend(
  *   button, a clock change on their own, and the screen port pairs them for every action already.
  *   Lists that hold neither, a conversation's messages, a feed, are left out too. Which lists
  *   and rows an element is in is what the port gave ([ScreenSnapshot.lists]), whatever the detail
- *   shows; on a screen without it, what the elements' parents say.
+ *   shows; on a screen without it, what the elements' parents say;
+ * - the page's heading ([Pages.heading]), whichever window it is in: what says to whom on a
+ *   page under a dialog or a sheet the send is made in, whose own heading ("确定发送吗？") may not.
  *
  * Texts the port cut are bound by the digests it gave of them ([ScreenSnapshot.cut]): a draft typed
  * over replaces its old value, digest and all; one typed after it keeps it.
@@ -161,7 +165,7 @@ internal class SendBindings(
             val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
             return if (typedText == null) held else held.copy(value = typedText)
         }
-        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf))
+        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf), reading.pages.heading(screen)?.let(::boundOf))
     }
 
     /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */

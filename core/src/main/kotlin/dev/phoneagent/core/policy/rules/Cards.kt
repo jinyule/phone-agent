@@ -39,12 +39,13 @@ internal class Cards(
     /**
      * The card for [call] asked for [reason]. The action is the model's `reason` (user's language).
      * When the call may send something ([sends]), the target is the conversation title (the
-     * recipient): the heading of the window the send is bound in ([SendBindings.anchor], [Pages.title]),
-     * followed by the label of the control in brackets when the call is asked about
-     * for something else ("张三（发送并删除原图）"); else the label alone. The content is what
-     * the field will hold after typing (with `append`, its current text followed by the typed
-     * text), or the draft a tap or Enter that may send sends, masked. It is marked unverifiable
-     * when the call may send on a screen it cannot be bound on ([Binding.Unknown]).
+     * recipient): the heading of the window the send is bound in ([SendBindings.anchor]) and the
+     * page's, both when they differ ([Pages.title]), followed by the label of the control in
+     * brackets when the call is asked about for something else ("张三（发送并删除原图）"); else
+     * the label alone. The content is what the field will hold after typing (with `append`, its
+     * current text followed by the typed text), or the draft a tap or Enter that may send sends,
+     * masked. It is marked unverifiable when the call may send on a screen it cannot be bound on
+     * ([Binding.Unknown]).
      */
     fun forCall(
         call: ToolCall,

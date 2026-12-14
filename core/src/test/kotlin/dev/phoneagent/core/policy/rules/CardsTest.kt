@@ -117,32 +117,32 @@ class CardsTest {
     }
 
     @Test
-    fun `a send in a dialog over a page names the dialog's heading, not the page's`() {
+    fun `a send in a dialog over a page names the dialog's heading and the page's`() {
         val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
         val draft = field("f1", focused = true).copy(value = "明天见", window = 1)
         val heading = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
         val forward = el("e1", "发送", bounds = box(600, 560, 900, 620)).copy(window = 2)
         val intent = ActionIntent(IntentKind.OUTWARD, APP, forward)
         val dialog = screen(page, draft, heading, forward)
-        assertEquals("转发给李四", cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, dialog).target)
+        assertEquals("转发给李四 · 张三", cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, dialog).target)
         // A dialog without a heading: the page's title under it, as on a screen of unknown windows.
         val bare = cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, screen(page, draft, forward))
         assertEquals("张三", bare.target)
     }
 
     @Test
-    fun `a send that acts on nothing named is titled in the window of the field it sends`() {
+    fun `a send that acts on nothing named is titled in the window of the field it sends, then by the page`() {
         val banner = text("t2", "新消息通知", box(0, 10, 999, 30), window = 2)
         val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
         val draft = field("f1", focused = true).copy(value = "明天见", window = 1)
         val both = screen(banner, page, draft)
         val intent = ActionIntent(IntentKind.OUTWARD, APP)
         val enter = cards.forCall(call("phone_key"), Step.Key(SystemKey.ENTER), intent, ConfirmReason.OUTWARD, both)
-        assertEquals("张三", enter.target)
-        // Typing names its own field, or none: without one, every window.
+        assertEquals("张三 · 新消息通知", enter.target)
+        // Typing names its own field, or none: without one, the page's heading alone.
         val typing = Step.Type(null, "明天见", submit = true, append = false, "s1")
         assertEquals("新消息通知", cards.forCall(call("phone_type"), typing, intent, ConfirmReason.OUTWARD, both).target)
-        // A step that is not on the screen but sends: every window too.
+        // A step that is not on the screen but sends: the page's heading too.
         val launch = Step.Launch(APP, link = false)
         assertEquals("新消息通知", cards.forCall(call("phone_launch"), launch, intent, ConfirmReason.OUTWARD, both).target)
     }
