@@ -16,10 +16,14 @@ import java.io.IOException
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.SecretKey
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreCipherTest {
@@ -400,6 +404,85 @@ class KeystoreCipherTest {
         assertEquals(newer, loadedText())
     }
 
+    /**
+     * A first record is sealed but not written yet when another store finds its key missing, as API
+     * 30 reports a lookup that failed, and no record stored. That store waits for the first record
+     * to be written, then makes no key: the first record still opens.
+     */
+    @Test(timeout = TOTAL_MILLIS)
+    @Config(sdk = [30])
+    fun aStoreWaitsForARecordSealedEarlierToBeWrittenBeforeItLooksForRecords() {
+        val missing = AtomicBoolean(false)
+        val misreading =
+            object : KeySlot by slot {
+                override fun key(): SecretKey? = if (missing.get()) null else slot.key()
+            }
+        val firstSealed = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val firstCipher = KeystoreCipher(ALIAS, misreading) { storedRecordsIn(dir) }
+        val pausing =
+            object : SecretCipher by firstCipher {
+                override fun seal(
+                    plain: ByteArray,
+                    aad: ByteArray,
+                ): Sealed =
+                    firstCipher.seal(plain, aad).also {
+                        firstSealed.countDown()
+                        check(release.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the first store was never let go" }
+                    }
+            }
+        val second = ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, misreading) { storedRecordsIn(dir) })
+        val secondThread = AtomicReference<Thread>()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first =
+                pool.submit {
+                    ChatGptVaultFiles(dir, pausing).store(ref, RECORD.toByteArray(Charsets.UTF_8))
+                }
+            check(firstSealed.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the first record was never sealed" }
+            missing.set(true)
+            val stored =
+                pool.submit<Result<Unit>> {
+                    secondThread.set(Thread.currentThread())
+                    runCatching { second.store(SecretRef("chatgpt-2"), "second".toByteArray()) }
+                }
+            // Done, or waiting in the vault for a lock: the one the first store holds.
+            awaitUntil("the second store neither ended nor waited") {
+                stored.isDone || isBlockedInTheVault(secondThread.get())
+            }
+            release.countDown()
+            first.get(WAIT_SECONDS, TimeUnit.SECONDS)
+            val secondOutcome = stored.get(WAIT_SECONDS, TimeUnit.SECONDS)
+            missing.set(false)
+
+            assertEquals(
+                listOf<Any?>(1, true, IOException::class.java),
+                listOf(slot.creates, vault.load(ref) is VaultRead.Record, secondOutcome.exceptionOrNull()?.javaClass),
+            )
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+            check(pool.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS)) { "a store never ended" }
+        }
+    }
+
+    /** Whether [thread] waits for a lock in [ChatGptVaultFiles] itself, not in what it calls. */
+    private fun isBlockedInTheVault(thread: Thread?): Boolean =
+        thread?.state == Thread.State.BLOCKED &&
+            thread.stackTrace.firstOrNull()?.className == ChatGptVaultFiles::class.java.name
+
+    /** Returns once [condition] holds. */
+    private fun awaitUntil(
+        failure: String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { failure }
+            Thread.onSpinWait()
+        }
+    }
+
     @Test
     fun aMissingKeyMayOnlyBeUnreachedUpToApi30() {
         val apis = listOf(Build.VERSION_CODES.R, Build.VERSION_CODES.S, Build.VERSION_CODES.S_V2)
@@ -437,6 +520,7 @@ class KeystoreCipherTest {
         const val KEYSTORE1 = "android.security.KeyStore"
         const val KEYSTORE2 = "android.security.KeyStore2"
         const val WAIT_SECONDS = 20L
+        const val TOTAL_MILLIS = 120_000L
         const val RECORD = "synthetic sign-in record"
         val AAD = "aad".toByteArray()
         val OTHER_AAD = "other".toByteArray()

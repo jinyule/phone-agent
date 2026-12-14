@@ -36,6 +36,8 @@ import java.security.MessageDigest
  * [directory] is resolved when a key is first read, written or listed, not when the store is made:
  * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status],
  * [statusAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
+ * Callers also run [put], [remove] and [retainOnly] one at a time, as [KeystoreCipher] requires of a
+ * seal and the write of its record.
  */
 internal class CredentialStore(
     private val directory: Lazy<File>,

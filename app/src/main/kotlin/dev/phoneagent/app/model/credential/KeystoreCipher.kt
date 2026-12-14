@@ -31,6 +31,12 @@ import javax.crypto.spec.GCMParameterSpec
  * throw a [ProviderException] for a service that is not running, as for any other
  * Keystore-internal failure.
  *
+ * Callers seal a secret and write the record that holds it as one step: no other seal or deletion
+ * under [alias] in between. [sealedRecords] cannot see a record sealed and not yet written, so on API
+ * 30 a seal in between that found the key missing would make a new one, and that record would never
+ * open. [CredentialStore] relies on the keys lock of `ModelServices`; [ChatGptVaultFiles] takes a
+ * lock of its own.
+ *
  * A service that is not running is an [IllegalStateException] from API 35; before that the
  * framework throws a [NullPointerException] on the service it did not find ([isServiceMissing]).
  */

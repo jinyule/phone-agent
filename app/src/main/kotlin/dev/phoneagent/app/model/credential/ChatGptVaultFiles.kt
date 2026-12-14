@@ -14,6 +14,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The ChatGPT sign-in records, one file per [SecretRef] in [dir], sealed by [cipher]: opaque bytes,
@@ -27,6 +28,10 @@ import java.security.ProviderException
  * lists them without opening any, and is replaced atomically ([writeAtomically]).
  *
  * Records never reach logs or exception messages: failures name the ref and a cause's class only.
+ *
+ * [store] seals a record and writes it, and [remove] deletes one, under one lock per [dir] for the
+ * whole process, as [KeystoreCipher] requires: a store cannot look for the records sealed with its
+ * key while another record is sealed and not yet written.
  *
  * [dir] is resolved when a record is first read, written, deleted or listed, not when this is made:
  * making one does no disk I/O, so it may happen on the main thread. Every call blocks.
@@ -66,7 +71,7 @@ internal class ChatGptVaultFiles(
     ) {
         try {
             require(record.size <= MAX_RECORD_BYTES) { "a sign-in record is at most $MAX_RECORD_BYTES bytes" }
-            writeAtomically(fileOf(ref), CredentialFormat.encode(sealed(record, ref)))
+            synchronized(writeLock()) { writeAtomically(fileOf(ref), CredentialFormat.encode(sealed(record, ref))) }
         } finally {
             record.fill(0)
         }
@@ -79,7 +84,7 @@ internal class ChatGptVaultFiles(
     fun remove(ref: SecretRef) {
         val path = fileOf(ref).toPath()
         try {
-            Files.deleteIfExists(path)
+            synchronized(writeLock()) { Files.deleteIfExists(path) }
         } catch (
             @Suppress("SwallowedException") failed: IOException,
         ) {
@@ -93,6 +98,9 @@ internal class ChatGptVaultFiles(
      * Throws [IOException] when the directory cannot be listed: an empty set always means no records.
      */
     fun refs(): Set<SecretRef> = refsIn(dir)
+
+    /** The lock of [dir]'s writes, which every [ChatGptVaultFiles] on [dir] in this process shares. */
+    private fun writeLock(): Any = writeLocks.computeIfAbsent(dir.absolutePath) { Any() }
 
     /** [bytes] of a file opened as a record: `null` (too long) and a bad format are lost for good. */
     private fun opened(
@@ -157,6 +165,9 @@ private fun refBytes(ref: SecretRef): ByteArray {
     require(bytes.size <= MAX_REF_BYTES) { "a sign-in ref is at most $MAX_REF_BYTES bytes" }
     return bytes
 }
+
+/** The lock of each vault directory's writes, by its absolute path. */
+private val writeLocks = ConcurrentHashMap<String, Any>()
 
 /** What [ChatGptVaultFiles.load] found under a ref. Reasons name a cause's class, never content. */
 internal sealed interface VaultRead {
