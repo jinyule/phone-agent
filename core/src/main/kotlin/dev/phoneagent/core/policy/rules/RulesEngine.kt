@@ -119,8 +119,11 @@ internal class RulesEngine(
      * The re-check: the reason the level gives now, else the one the kind gives, else the one a
      * send that cannot be bound asks for ([Cards.unbound]), so a call the level would no longer
      * ask about is still compared. A call that now has no reason to ask at all is not the call the
-     * user approved: asked again with the approved reason, never let through. Asked again, the
-     * card is shown as [Cards.again] says, once the verdict is decided.
+     * user approved: asked again with the approved reason, never let through. Nor is a call by ref
+     * whose element the fresh screen does not hold ([Cards.lost]): whatever card it gets there
+     * (one built anew, a title that happens to match), the call names nothing there and is asked
+     * again with the approved reason. Asked again, the card is shown as [Cards.again] says, once
+     * the verdict is decided.
      */
     private fun recheck(
         call: ToolCall,
@@ -138,10 +141,16 @@ internal class RulesEngine(
                 ctx,
             )
                 ?: Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
-        return if (verdict is Verdict.Confirm) {
-            Verdict.Confirm(cards.again(verdict.card, call, step, ctx.screen, ctx.approvedOn))
+        val held =
+            if (verdict == Verdict.Allow && cards.lost(step, ctx.screen)) {
+                Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
+            } else {
+                verdict
+            }
+        return if (held is Verdict.Confirm) {
+            Verdict.Confirm(cards.again(held.card, call, step, ctx.screen, ctx.approvedOn))
         } else {
-            verdict
+            held
         }
     }
 

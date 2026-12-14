@@ -61,6 +61,15 @@ class RenumberedRecheckTest {
 
     private fun card(verdict: Verdict): ConfirmCard = assertInstanceOf(Verdict.Confirm::class.java, verdict).card
 
+    /** [screen] with the elements [refs] names numbered anew. */
+    private fun renamed(
+        screen: ScreenSnapshot,
+        vararg refs: Pair<String, String>,
+    ): ScreenSnapshot {
+        val anew = refs.associate { (old, new) -> ElementRef(old) to ElementRef(new) }
+        return screen.copy(elements = screen.elements.map { it.copy(ref = anew[it.ref] ?: it.ref) })
+    }
+
     @Test
     fun `a send whose button was numbered anew is asked again naming the recipient and the draft`() {
         val planned = chat("在线", "e1", "s1")
@@ -115,6 +124,68 @@ class RenumberedRecheckTest {
             ctx(SecurityLevel.AUTONOMOUS, later, operated = setOf(APP), outwardConfirmed = setOf(APP))
                 .copy(approved = again, approvedOn = JudgedRead(fresh, intentOf(send, fresh)))
         assertInstanceOf(Verdict.Confirm::class.java, judge(send, autonomous))
+    }
+
+    @Test
+    fun `typing by ref into a field numbered anew is asked again once the card asked again is approved`() {
+        val type =
+            call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "你好", "submit" to true, "append" to false)
+        val planned = chat("在线", "e1", "s1")
+        // S': an overlay's text first in the top band, the chat numbered anew under it.
+        val banner = text("t9", "新消息通知", box(0, 10, 999, 30), window = 2)
+        val under = renamed(chat("正在输入…", "e9", "s2"), "e2" to "e12")
+        val fresh = under.copy(elements = listOf(banner) + under.elements)
+        val again = card(judge(type, approvedIn(type, planned, fresh)))
+        // S'': the overlay is gone.
+        val later = renamed(chat("正在输入…", "e9", "s3"), "e2" to "e12")
+        val approvedAgain =
+            ctx(SecurityLevel.STANDARD, later, operated = setOf(APP))
+                .copy(approved = again, approvedOn = JudgedRead(fresh, intentOf(type, fresh)))
+        assertInstanceOf(Verdict.Confirm::class.java, judge(type, approvedAgain))
+    }
+
+    @Test
+    fun `typing by ref approved on a screen without the ref is asked again on another without it, whatever the card`() {
+        val planned = chat("在线", "e1", "s1")
+        val fresh = renamed(chat("正在输入…", "e9", "s2"), "e2" to "e12")
+        val later = renamed(chat("正在输入…", "e9", "s3"), "e2" to "e12")
+        for (append in listOf(false, true)) {
+            val type =
+                call(
+                    "phone_type",
+                    "screen" to "s1",
+                    "ref" to "e2",
+                    "text" to "你好",
+                    "submit" to true,
+                    "append" to append,
+                )
+            val again = card(judge(type, approvedIn(type, planned, fresh)))
+            val asked = JudgedRead(fresh, intentOf(type, fresh))
+            val levels =
+                listOf(
+                    ctx(SecurityLevel.STANDARD, later, operated = setOf(APP)),
+                    ctx(SecurityLevel.AUTONOMOUS, later, operated = setOf(APP), outwardConfirmed = setOf(APP)),
+                )
+            for (level in levels) {
+                val verdict = judge(type, level.copy(approved = again, approvedOn = asked))
+                assertInstanceOf(Verdict.Confirm::class.java, verdict, "append $append ${level.level}")
+            }
+        }
+    }
+
+    @Test
+    fun `a first tap in an app by ref, approved on screens without the ref, is asked again each time`() {
+        val planned = chat("在线", "e1", "s1")
+        val screens = (2..4).map { renamed(chat("正在输入…", "e9", "s$it"), "e2" to "e12") }
+        // 谨慎, nothing done in the app yet: each card approved is asked again on the next screen.
+        var approved = card(judge(send, ctx(SecurityLevel.CAUTIOUS, planned)))
+        var on = planned
+        for (screen in screens) {
+            val asked = JudgedRead(on, intentOf(send, on))
+            val context = ctx(SecurityLevel.CAUTIOUS, screen).copy(approved = approved, approvedOn = asked)
+            approved = card(judge(send, context))
+            on = screen
+        }
     }
 
     @Test
@@ -233,6 +304,18 @@ class RenumberedRecheckTest {
         assertSame(built, cards.again(built, byPoint, Steps.parse(byPoint), fresh, asked))
         // The ref is on the fresh screen: the card is the one built there.
         assertSame(built, cards.again(built, send, tapped, planned, asked))
+    }
+
+    @Test
+    fun `only a step by ref whose element a screen does not hold has lost it`() {
+        val cards = Cards(Reading(PolicyTuning()))
+        val fresh = chat("正在输入…", "e9", "s2")
+        assertEquals(true, cards.lost(Steps.parse(send), fresh))
+        assertEquals(false, cards.lost(Steps.parse(tap("e9")), fresh))
+        assertEquals(false, cards.lost(Steps.parse(send), null))
+        assertEquals(false, cards.lost(Steps.parse(call("phone_tap", "screen" to "s1", "x" to 900, "y" to 930)), fresh))
+        assertEquals(false, cards.lost(Steps.parse(call("phone_key", "key" to "enter")), fresh))
+        assertEquals(false, cards.lost(Steps.parse(call("phone_launch", "app" to APP)), fresh))
     }
 
     @Test

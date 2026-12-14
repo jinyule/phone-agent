@@ -81,8 +81,8 @@ internal class Cards(
      * card is the one the call would get naming that element instead, with [card]'s reason; when
      * none pairs, [card] marked unverifiable if the call sent there ([binding]: the recipient and
      * the draft are not known). [card] otherwise, also without [asked]. Only what the user is shown
-     * changes: the call still names a ref [screen] does not hold, so it is asked again, whatever
-     * the card.
+     * changes: the call still names a ref [screen] does not hold ([lost]), so the re-check asks
+     * again whatever the card, also on the next screen once this one is approved.
      */
     fun again(
         card: ConfirmCard,
@@ -104,6 +104,15 @@ internal class Cards(
                 else -> card
             }
         }
+    }
+
+    /** [step] names by ref an element [screen] does not hold: one the port numbered anew, or one gone. */
+    fun lost(
+        step: Step,
+        screen: ScreenSnapshot?,
+    ): Boolean {
+        val ref = (step as? ScreenStep)?.ref?.ref
+        return ref != null && screen != null && Elements.byRef(screen, ref) == null
     }
 
     /** [card] built again for [step] on [screen], as the call would be resolved there, with [card]'s reason. */
