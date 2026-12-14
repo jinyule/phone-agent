@@ -498,6 +498,14 @@ internal class CapabilityHarness(
         fun ActivityManager.RunningTaskInfo.startedWith(root: ComponentName?): ActivityManager.RunningTaskInfo =
             apply { set("realActivity", root) }
 
+        /**
+         * This task as a transition that shows it reports it (`isVisibleRequested` true): the system
+         * has asked for it to be shown, and `isVisible` stays as it was until the transition is
+         * ready, the opening app's window drawn.
+         */
+        fun ActivityManager.RunningTaskInfo.showing(): ActivityManager.RunningTaskInfo =
+            apply { set("isVisibleRequested", true) }
+
         /** This task, as started by [intent] (`baseIntent`); null when the system does not say. */
         fun ActivityManager.RunningTaskInfo.startedBy(intent: Intent?): ActivityManager.RunningTaskInfo =
             apply { set("baseIntent", intent) }

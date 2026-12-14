@@ -35,10 +35,10 @@ internal class TaskTable(
      * (`RunningTasks.getTasks`): each display's focused visible task first, then the other visible
      * ones, then the rest by display, and the list cut after that many; that is the order from
      * Android 14, where agent displays start (before, by last active time). The system orders by
-     * requested visibility (`Task.isVisibleRequested` from Android 15), while [TaskRow.visible] is
-     * `TaskInfo.isVisible`, the actual one; the two differ only during a transition. Throws
-     * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
-     * than guess.
+     * requested visibility (`Task.isVisibleRequested` from Android 15), which a row reports as
+     * [TaskRow.visibleRequested], while [TaskRow.visible] is `TaskInfo.isVisible`, the actual one;
+     * the two differ only during a transition. Throws [CapabilityUnavailable] when the task list
+     * cannot be read: callers must refuse to act rather than guess.
      */
     fun rows(): List<TaskRow> = read().rows
 
@@ -172,6 +172,7 @@ private class TaskFields(
     private val baseActivity = taskInfo.getField("baseActivity")
     private val userId = optional(taskInfo, "userId")
     private val isVisible = optional(taskInfo, "isVisible")
+    private val isVisibleRequested = optional(taskInfo, "isVisibleRequested")
     private val topActivityType = optional(taskInfo, "topActivityType")
     private val realActivity = optional(taskInfo, "realActivity")
     private val baseIntent = optional(taskInfo, "baseIntent")
@@ -195,6 +196,7 @@ private class TaskFields(
             userId = userId?.getInt(task) ?: TaskRow.UNKNOWN_USER,
             // Without the field, only the first task the system returned counts as visible (as in Mika).
             visible = isVisible?.getBoolean(task) ?: (index == 0),
+            visibleRequested = isVisibleRequested?.getBoolean(task) ?: false,
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
             basePackage = base?.packageName,
             realActivity = (realActivity?.get(task) as? ComponentName)?.flattenToString(),

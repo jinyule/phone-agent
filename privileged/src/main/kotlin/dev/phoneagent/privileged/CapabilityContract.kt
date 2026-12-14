@@ -10,7 +10,11 @@ public object StartResult {
     /** Started on the requested display. */
     public const val OK: Int = 0
 
-    /** The user has this app visible on the main screen; nothing was started. */
+    /**
+     * The user has this app visible on the main screen; nothing was started. From protocol 21 a task
+     * the system has asked to show counts too (`TaskInfo.isVisibleRequested`): one the user is
+     * opening, whose window is not drawn yet; before, only a task shown (`TaskInfo.isVisible`) did.
+     */
     public const val IN_USE_ON_MAIN: Int = 1
 
     /** Nothing can handle the intent (no launcher entry, no matching activity, no such component). */

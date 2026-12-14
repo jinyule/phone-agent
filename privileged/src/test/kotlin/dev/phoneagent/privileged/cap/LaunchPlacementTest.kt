@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import dev.phoneagent.privileged.StartResult
+import dev.phoneagent.privileged.cap.CapabilityHarness.Companion.showing
 import dev.phoneagent.privileged.cap.CapabilityHarness.Companion.startedWith
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -271,6 +272,19 @@ class LaunchPlacementTest {
                 "${StartResult.COLD_IGNORED} 0 $each"
             },
             answers.map { "${it.answer} ${it.forceStops} ${it.with(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)}" },
+        )
+    }
+
+    @Test
+    fun anAppTheUserIsOpeningOnTheMainScreenIsInUseThereBeforeItIsShown() {
+        val target = helper.install(MAIL.packageName)
+        val single = helper.install(MAIL.packageName, "com.mail.Single", launchMode = ActivityInfo.LAUNCH_SINGLE_TASK)
+        // The user tapped the app on the main screen; its window is not drawn yet.
+        tasks += CapabilityHarness.task(76, MAIN, MAIL, visible = false).showing()
+        assertEquals(
+            "warm, cold, and an activity that reuses its task",
+            List(3) { "${StartResult.IN_USE_ON_MAIN} [] 0" },
+            listOf(refused(warm(target)), refused(cold(target), cold = true), refused(warm(single))),
         )
     }
 
