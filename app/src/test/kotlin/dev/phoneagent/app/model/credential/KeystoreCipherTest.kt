@@ -330,8 +330,9 @@ class KeystoreCipherTest {
     @Test
     @Config(sdk = [30])
     fun onApi30TheFirstSealMakesTheKeyWhenNoRecordIsStored() {
-        store()
+        val stored = runCatching { store() }
 
+        assertEquals(Result.success(Unit), stored)
         assertEquals(RECORD, loadedText())
         assertEquals(1, slot.creates)
     }
@@ -363,8 +364,9 @@ class KeystoreCipherTest {
         slot.delete()
         val newer = "newer"
 
-        vault.store(ref, newer.toByteArray())
+        val stored = runCatching { vault.store(ref, newer.toByteArray()) }
 
+        assertEquals(Result.success(Unit), stored)
         assertEquals(2, slot.creates)
         assertEquals(newer, loadedText())
     }
