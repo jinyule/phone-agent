@@ -92,6 +92,7 @@ class AgentDisplayReasonsGoldenTest {
             is ActionOutcome.Status.Refused -> "refused: ${status.reason}"
             ActionOutcome.Status.OwnApp -> "own app"
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason.hint}"
+            is ActionOutcome.Status.LaunchRefused -> "launch refused: ${status.reason}"
         }
 
     /** [outcome]'s status, then its notes when it has any. */

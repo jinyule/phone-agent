@@ -152,6 +152,7 @@ class LastLookTest {
             is ActionOutcome.Status.Refused -> "refused: ${status.reason}"
             ActionOutcome.Status.OwnApp -> "own app"
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason}"
+            is ActionOutcome.Status.LaunchRefused -> "launch refused: ${status.reason}"
         }
 
     @Test

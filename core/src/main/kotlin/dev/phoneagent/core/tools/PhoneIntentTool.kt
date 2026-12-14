@@ -76,7 +76,7 @@ internal class PhoneIntentTool(
         val screen = ctx.screen ?: return ToolResults.NO_SCREEN
         val done = presenter.mask("已发出系统请求：" + IntentFields.describe(target))
         return when (val launched = screenCall { screen.launch(target) }) {
-            is ScreenCall.Done -> ToolResults.outcome(done, launched.value, null, presenter)
+            is ScreenCall.Done -> ToolResults.outcome(done, launched.value, null, presenter, launched = target)
             is ScreenCall.Unavailable -> ToolResults.unavailable(launched.error, presenter)
         }
     }

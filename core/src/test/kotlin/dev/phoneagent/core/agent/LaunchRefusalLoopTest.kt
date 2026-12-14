@@ -1,0 +1,72 @@
+package dev.phoneagent.core.agent
+
+import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.LaunchRefusal
+import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.screen.ScreenFormatter
+import dev.phoneagent.core.session.ScreenLaunched
+import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.testing.FakeChatModel
+import dev.phoneagent.core.testing.FakeChatModel.Companion.call
+import dev.phoneagent.core.testing.ScriptedScreen
+import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tools.PhaseOneTools
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+/**
+ * A launch the port refuses for a known kind of reason, with no screen read back, through the
+ * real tool and loop: the next model request tells each kind in its own words (no screen was shown,
+ * yet nothing is withheld, as the status carries no free text), and the result it carries is the
+ * one the log recorded.
+ */
+private const val LINK = """{"link":"https://example.com/a","reason":"open it"}"""
+
+class LaunchRefusalLoopTest {
+    @Test
+    fun `the next request tells each kind of refused launch apart`() =
+        runTest {
+            val wrong = ArrayList<String>()
+            for (reason in LaunchRefusal.entries) {
+                val refused = ActionOutcome(ActionOutcome.Status.LaunchRefused(reason), ActionOutcome.Effect.UNKNOWN)
+                val screen =
+                    object : ScreenPort by ScriptedScreen(ScriptedScreen.snapshotOf("s1")) {
+                        override suspend fun launch(target: LaunchTarget): ActionOutcome = refused
+                    }
+                val model =
+                    FakeChatModel()
+                        .calls(call("c-$reason", "phone_launch", LINK))
+                        .answers("done")
+                val harness = LoopHarness(this, model, PhaseOneTools.create(ScreenFormatter()), screen = screen)
+                val loop = harness.start()
+                loop.followup(text("Open the page."))
+                loop.awaitPhase(Phase.Done)
+                val events = harness.events()
+                val recorded = events.only<ToolResultRecorded>().single()
+                val sent =
+                    model.requests
+                        .last()
+                        .messages
+                        .flatMap { it.parts }
+                        .filterIsInstance<Part.ToolResult>()
+                        .single()
+                val first = (sent.parts.first() as? Part.Text)?.text
+                val problems =
+                    listOfNotNull(
+                        "logged ${events.only<ScreenLaunched>().single().outcome}"
+                            .takeIf { events.only<ScreenLaunched>().single().outcome != refused },
+                        "not rebuilt from the log".takeIf { recorded.result.toPart(recorded.callId) != sent },
+                        "status ${recorded.result.status}".takeIf { recorded.result.status != ToolStatus.REFUSED },
+                        "has a screen".takeIf { recorded.result.details?.containsKey(ToolResult.SCREEN) == true },
+                        "text: $first".takeIf { first?.startsWith("手机拒绝打开它：${reason.hint}。") != true },
+                    )
+                if (problems.isNotEmpty()) wrong += "$reason: ${problems.joinToString("; ")}"
+            }
+
+            assertEquals(emptyList<String>(), wrong)
+        }
+}

@@ -3,6 +3,8 @@ package dev.phoneagent.core.tools
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.LaunchRefusal
+import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -87,13 +89,22 @@ internal object ToolResults {
      * a swipe takes no ref, nor anything else. The latest screen, when there is one, follows as a
      * whole page in the screen part; without one the result is that text alone and has no screen
      * part.
+     *
+     * A launch refused for a known kind of reason ([ActionOutcome.Status.LaunchRefused]) is told
+     * by its kind's [LaunchRefusal.hint] (fixed text, not masked), then what to do next, which
+     * depends on what was [launched]: for a page an app keeps to itself, a link or a system intent
+     * is told to open the app with phone_launch and go to the page from there, while an app (or a
+     * launch not named, which no port gives) is told not to launch it again; `details.launchRefusal`
+     * names the kind.
      */
+    @Suppress("LongParameterList") // What was done and its outcome, then what it was aimed at or opened.
     fun outcome(
         done: String,
         outcome: ActionOutcome,
         plannedOn: SnapshotId?,
         presenter: ScreenPresenter,
         aimed: Aimed? = null,
+        launched: LaunchTarget? = null,
     ): ToolResult {
         val (status, line) =
             when (val result = outcome.status) {
@@ -112,6 +123,10 @@ internal object ToolResults {
 
                 ActionOutcome.Status.OwnApp -> {
                     ToolStatus.REFUSED to OWN_APP_LINE
+                }
+
+                is ActionOutcome.Status.LaunchRefused -> {
+                    ToolStatus.REFUSED to launchRefusedLine(result.reason, launched)
                 }
 
                 is ActionOutcome.Status.StaleRef -> {
@@ -275,9 +290,11 @@ internal object ToolResults {
                     is ActionOutcome.Status.Refused -> "refused"
                     ActionOutcome.Status.OwnApp -> "own_app"
                     is ActionOutcome.Status.StaleRef -> "stale_ref"
+                    is ActionOutcome.Status.LaunchRefused -> "launch_refused"
                 },
             )
             (outcome.status as? ActionOutcome.Status.StaleRef)?.let { put("staleReason", it.reason.name) }
+            (outcome.status as? ActionOutcome.Status.LaunchRefused)?.let { put("launchRefusal", it.reason.name) }
             put("effect", outcome.effect.name)
             outcome.after?.let { put(ToolResult.SCREEN, it.id.value) }
             more()
@@ -329,6 +346,55 @@ internal class Aimed(
 internal const val OWN_APP_LINE: String =
     "手机拒绝了这个动作：它会作用在本 App 自己的界面上。" +
         "智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。"
+
+/**
+ * What the model is told of a launch refused for [reason], with what to do next for what was
+ * [launched] (see [ToolResults.outcome]).
+ */
+internal fun launchRefusedLine(
+    reason: LaunchRefusal,
+    launched: LaunchTarget?,
+): String {
+    val byApp = launched == null || launched is LaunchTarget.App
+    val next =
+        when (reason) {
+            LaunchRefusal.NOT_EXPORTED,
+            LaunchRefusal.PERMISSION_NOT_HELD,
+            LaunchRefusal.APP_OP_UNCONFIRMED,
+            LaunchRefusal.ACTION_PERMISSION_NOT_HELD,
+            -> if (byApp) APP_CANNOT_OPEN else OPEN_FROM_THE_APP
+
+            LaunchRefusal.NO_DEFAULT_APP -> if (byApp) DO_NOT_RETRY else OPEN_ONE_OF_THEM
+
+            LaunchRefusal.TASK_ELSEWHERE -> SWIPE_IT_AWAY
+
+            LaunchRefusal.IN_USE_ON_MAIN,
+            LaunchRefusal.IN_USE_BY_AGENT,
+            LaunchRefusal.LOCKED,
+            LaunchRefusal.REQUEST_REFUSED,
+            -> DO_NOT_RETRY
+        }
+    return "手机拒绝打开它：${reason.hint}。$next"
+}
+
+/** What to do after a refusal that trying again would not change. */
+private const val DO_NOT_RETRY = "不要重试同一个动作，换个办法，或者 end_not_done。"
+
+/** An app whose start page an app keeps to itself: launching it again would be refused again. */
+private const val APP_CANNOT_OPEN = "这个 App 这样打不开，不要再用 phone_launch 打开它；换个办法，或者 end_not_done。"
+
+/** A link or intent to a page an app keeps to itself: the app's own start page may still lead there. */
+private const val OPEN_FROM_THE_APP =
+    "不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。"
+
+/** A link or intent several apps handle, none of them the default. */
+private const val OPEN_ONE_OF_THEM =
+    "不要重试同一个动作；用 phone_launch app=… 打开其中一个 App（不知道包名先用 phone_apps 查）。"
+
+/** A page whose app's one task may be elsewhere: closing it there lets it open here. */
+private const val SWIPE_IT_AWAY =
+    "用 ask_user 请用户在最近任务里把这个 App 划掉（这样会在那边关掉它），然后再打开一次；用户做不到就 " +
+        ToolResults.END_BLOCKED + "。"
 
 /** An element by ref, touched at its center when it is not pressed by accessibility; its text gives the hint. */
 private val REF_AIMED = Aimed("这个元素的中心", "点下去", "点", "", "再用新的 screen 和编号", "用它的 screen 和编号")

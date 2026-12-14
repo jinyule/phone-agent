@@ -52,9 +52,10 @@ import kotlinx.coroutines.withContext
  * and only then does the tool get it (policy-rules §6.4): as read when shown, else [withheld].
  * Free text from the port reaches the tool only with a screen read and shown in this call: a
  * failed or refused outcome keeps its reason only when its own read-back was shown, else the
- * reason is [reasonWithheld]; a [ScreenUnavailableException] from the port is replaced by a new
- * one with [reasonWithheld] and no cause. A cancellation between the two records leaves the tool
- * without the screen.
+ * reason is [reasonWithheld] (a status without free text, such as a stale ref, a refusal on this
+ * app's own UI or a launch refused for a known kind of reason, is kept as it is); a
+ * [ScreenUnavailableException] from the port is replaced by a new one with [reasonWithheld] and no
+ * cause. A cancellation between the two records leaves the tool without the screen.
  *
  * An outcome's diff reaches the tool only when its read-back was shown and its base is the latest
  * screen the model saw ([latestSeenScreen], as the log stands before this call's result); else the
@@ -251,8 +252,14 @@ internal class RecordingScreen(
 private fun ActionOutcome.Status.withheld(reasonWithheld: String): ActionOutcome.Status =
     when (this) {
         is Failed -> Failed(reasonWithheld)
+
         is ActionOutcome.Status.Refused -> ActionOutcome.Status.Refused(reasonWithheld)
-        ActionOutcome.Status.Ok, ActionOutcome.Status.OwnApp, is ActionOutcome.Status.StaleRef -> this
+
+        ActionOutcome.Status.Ok,
+        ActionOutcome.Status.OwnApp,
+        is ActionOutcome.Status.StaleRef,
+        is ActionOutcome.Status.LaunchRefused,
+        -> this
     }
 
 /**

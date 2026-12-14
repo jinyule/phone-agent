@@ -442,6 +442,16 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - `ActionOutcome.Status` 加 `OwnApp`（`own_app`），不带 reason：没有屏幕上的文字要扣，工具结果是固定文字，带着 `hard.own_app` 的同一句指引，回读屏放没放行都一样；`details.outcome` 是 `own_app`。`Refused` 留给别的端口防护，规则照旧。
 - 新增 sealed 名按第 5 节不升版本，登记进 `format-names.txt`；v1 未发布，v1 fixture 原地重新生成，样本里多一条 `screen/action`（HOME 被拒）。原来那条 `Refused` 样本的 reason 改成中性的字样。
 
+### 29. 按类别拒绝的启动
+
+后台屏上助手不启动的理由有固定的几类（用户正在主屏用这个 App、别的任务占着、页面要复用的任务在别处、锁屏、别的 App 没导出的页面、缺页面要求的权限、权限的 app op 不允许或读不出、action 绑定的运行时权限没获得、请求本身不合规），链接或系统意图解析到选择器也是一类。App 原来把每一类翻成一句英文放进 `Failed` 的 reason；启动被拒时没有回读屏，reason 按 policy-rules §6.4 换成"具体原因按安全规则不显示"，模型分不出是哪一类，也拿不到各自的下一步。
+
+- `ActionOutcome.Status` 加 `LaunchRefused(reason: LaunchRefusal)`（`launch_refused`），只由 `ScreenPort.launch` 返回。`ActionOutcome.LaunchRefusal` 每个常量带英文的 `hint`，只说类别，不说是哪个页面、权限或 app op（那是别的 App 的内部信息，只进助手的 logcat）。它不带自由文本，`RecordingScreen` 原样交给工具，回读屏放没放行都一样（和 `OwnApp`、`StaleRef` 同理）；`Failed`、`Refused` 的规则照旧。
+- 工具结果是 `REFUSED`：`ToolStatus.REFUSED` 本来就包括设备一侧防护的拒绝，什么都没启动；用户看到的步骤卡是"被拒绝"。文字是固定模板："手机拒绝打开它：<hint>。<下一步>"，hint 不经遮盖。下一步看类别和启动目标：App 不肯让别的 App 打开的页面（没导出、缺权限、app op、action 权限），链接和系统意图被拒时让模型先用 `phone_launch app=…` 打开 App 再进去，App 本身被拒时说这个 App 这样打不开，不要再用 phone_launch 打开它；选择器让模型打开其中一个 App；任务在别处的让模型请用户在最近任务里划掉它再试；其余说不要重试。`details.outcome` 是 `launch_refused`，`details.launchRefusal` 是常量名。目标由 `phone_launch`、`phone_intent` 传给结果；没传的按 App 处理，不会出现"用 phone_launch 打开它"这种自指的建议。
+- 助手的码不变，协议不升：App 只把码（和选择器）映射成类别，`ERROR`、未知码、`NOT_FOUND` 仍是 `Failed` 的自由文本。
+- 新增 sealed 名和枚举按第 5 节不升版本，登记进 `format-names.txt`；v1 未发布，v1 fixture 原地重新生成，样本里多一条 `screen/launch`（链接被 NOT_EXPORTED 拒）。
+- 备选：在 `Failed` 上加一个可选的类别字段。加字段要升版本，而且 `Failed` 的 reason 仍可能引屏，同一个状态里一半放行一半遮掩，规则不如单独一个状态清楚；也考虑过让 `RecordingScreen` 认出 App 的固定字样放行，那等于按字符串信任端口的文字，没有采用。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。

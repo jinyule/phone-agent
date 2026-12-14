@@ -1,0 +1,257 @@
+IN_USE_ON_MAIN, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_ON_MAIN","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the user has this app open on their screen right now; it cannot be opened in the background。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_ON_MAIN, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_ON_MAIN","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the user has this app open on their screen right now; it cannot be opened in the background。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_ON_MAIN, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_ON_MAIN","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the user has this app open on their screen right now; it cannot be opened in the background。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_BY_AGENT, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_BY_AGENT","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：another task is using this app。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_BY_AGENT, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_BY_AGENT","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：another task is using this app。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_BY_AGENT, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_BY_AGENT","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：another task is using this app。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+TASK_ELSEWHERE, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"TASK_ELSEWHERE","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens reuses its app's one task, which may be open outside the background display (on the user's screen or in their recent apps), so it was not opened here。用 ask_user 请用户在最近任务里把这个 App 划掉（这样会在那边关掉它），然后再打开一次；用户做不到就 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+TASK_ELSEWHERE, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"TASK_ELSEWHERE","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens reuses its app's one task, which may be open outside the background display (on the user's screen or in their recent apps), so it was not opened here。用 ask_user 请用户在最近任务里把这个 App 划掉（这样会在那边关掉它），然后再打开一次；用户做不到就 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+TASK_ELSEWHERE, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"TASK_ELSEWHERE","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens reuses its app's one task, which may be open outside the background display (on the user's screen or in their recent apps), so it was not opened here。用 ask_user 请用户在最近任务里把这个 App 划掉（这样会在那边关掉它），然后再打开一次；用户做不到就 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+LOCKED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+LOCKED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+LOCKED, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"LOCKED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the phone is locked; nothing is opened while the user is away。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NOT_EXPORTED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"NOT_EXPORTED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens is internal to its app, which does not let other apps open it。这个 App 这样打不开，不要再用 phone_launch 打开它；换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NOT_EXPORTED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"NOT_EXPORTED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens is internal to its app, which does not let other apps open it。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NOT_EXPORTED, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"NOT_EXPORTED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the page it opens is internal to its app, which does not let other apps open it。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+PERMISSION_NOT_HELD, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：its app lets only apps holding a certain permission open the page it opens, and PhoneAgent does not hold it。这个 App 这样打不开，不要再用 phone_launch 打开它；换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+PERMISSION_NOT_HELD, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：its app lets only apps holding a certain permission open the page it opens, and PhoneAgent does not hold it。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+PERMISSION_NOT_HELD, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：its app lets only apps holding a certain permission open the page it opens, and PhoneAgent does not hold it。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+APP_OP_UNCONFIRMED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"APP_OP_UNCONFIRMED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：PhoneAgent cannot confirm that it may use a permission needed to open it: the phone does not allow it, or does not tell。这个 App 这样打不开，不要再用 phone_launch 打开它；换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+APP_OP_UNCONFIRMED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"APP_OP_UNCONFIRMED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：PhoneAgent cannot confirm that it may use a permission needed to open it: the phone does not allow it, or does not tell。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+APP_OP_UNCONFIRMED, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"APP_OP_UNCONFIRMED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：PhoneAgent cannot confirm that it may use a permission needed to open it: the phone does not allow it, or does not tell。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+ACTION_PERMISSION_NOT_HELD, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"ACTION_PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：it needs a permission that PhoneAgent asks for and the user has not granted。这个 App 这样打不开，不要再用 phone_launch 打开它；换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+ACTION_PERMISSION_NOT_HELD, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"ACTION_PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：it needs a permission that PhoneAgent asks for and the user has not granted。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+ACTION_PERMISSION_NOT_HELD, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"ACTION_PERMISSION_NOT_HELD","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：it needs a permission that PhoneAgent asks for and the user has not granted。不要重试同一个动作；先用 phone_launch app=… 打开能打开它的 App（不知道包名先用 phone_apps 查），再从 App 里进到这一页。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+REQUEST_REFUSED, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"REQUEST_REFUSED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the request to open it was refused (data that cannot be passed, several pages of the app that could open it, or an app name that is not taken)。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+REQUEST_REFUSED, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"REQUEST_REFUSED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the request to open it was refused (data that cannot be passed, several pages of the app that could open it, or an app name that is not taken)。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+REQUEST_REFUSED, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"REQUEST_REFUSED","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：the request to open it was refused (data that cannot be passed, several pages of the app that could open it, or an app name that is not taken)。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NO_DEFAULT_APP, an app: REFUSED {"outcome":"launch_refused","launchRefusal":"NO_DEFAULT_APP","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：several apps can open it and none is the default。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NO_DEFAULT_APP, a link: REFUSED {"outcome":"launch_refused","launchRefusal":"NO_DEFAULT_APP","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：several apps can open it and none is the default。不要重试同一个动作；用 phone_launch app=… 打开其中一个 App（不知道包名先用 phone_apps 查）。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NO_DEFAULT_APP, a system intent: REFUSED {"outcome":"launch_refused","launchRefusal":"NO_DEFAULT_APP","effect":"UNKNOWN","screenPart":1,"screenForm":"note"}
+--- part 1: text ---
+手机拒绝打开它：several apps can open it and none is the default。不要重试同一个动作；用 phone_launch app=… 打开其中一个 App（不知道包名先用 phone_apps 查）。
+--- part 2: screen (note) ---
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+IN_USE_ON_MAIN, an app, with a read back shown: REFUSED {"outcome":"launch_refused","launchRefusal":"IN_USE_ON_MAIN","effect":"UNKNOWN","screen":"s12","screenPart":1,"screenForm":"page"}
+--- part 1: text ---
+手机拒绝打开它：the user has this app open on their screen right now; it cannot be opened in the background。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (page) ---
+screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+状态：键盘已弹出
+[顶部]
+@e1 按钮 "返回" (40,60)
+@e2 "张三"
+@e3 按钮 "更多" (940,60)
+[中部]
+↕ 列表 @e5 "聊天记录"
+  @e6 "张三：明天几点到？"
+  @e7 "我：十点"
+[底部]
+@e9 输入框 (提示:"发送消息") {可编辑,焦点} (480,955)
+@e10 ⚠ 按钮 "发送" (930,955)

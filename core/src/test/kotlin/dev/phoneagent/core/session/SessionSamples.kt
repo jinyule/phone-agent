@@ -438,6 +438,15 @@ object SessionSamples {
                 LaunchTarget.SystemIntent(SystemIntentKind.TIMER, mapOf("seconds" to "60")),
                 ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.CHANGED),
             ),
+            // A link to a page its app keeps to itself, refused by kind, nothing opened.
+            ScreenLaunched(
+                call,
+                LaunchTarget.Link("https://example.com/b"),
+                ActionOutcome(
+                    ActionOutcome.Status.LaunchRefused(ActionOutcome.LaunchRefusal.NOT_EXPORTED),
+                    ActionOutcome.Effect.UNKNOWN,
+                ),
+            ),
             ScreenFrame(blob, "image/jpeg", 720, 1280, som = true, SnapshotId("s1"), checkedOn = SnapshotId("s2")),
             ScreenJudged(call, SnapshotId("s1"), JudgmentPurpose.TOOL, JudgmentOutcome.SHOWN),
             ScreenJudged(

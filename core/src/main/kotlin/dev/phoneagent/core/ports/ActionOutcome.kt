@@ -39,8 +39,8 @@ public data class ActionOutcome(
          * Not done as requested: it may have partly happened, or whether it happened cannot be
          * told; [reason] says what is known, for the model, in English. It may quote the screen, so
          * the runtime passes it on only when this outcome's [after] was judged shown, and a fixed
-         * text otherwise (policy-rules §6.4). A typed reason code could later tell the model more
-         * without quoting the screen.
+         * text otherwise (policy-rules §6.4). A launch refused for a known kind of reason is
+         * [LaunchRefused], which tells the model that kind whatever was shown.
          */
         @Serializable
         @SerialName("failed")
@@ -83,6 +83,79 @@ public data class ActionOutcome(
             /** Why the planned element was not found again. */
             val reason: StaleReason,
         ) : Status
+
+        /**
+         * A launch (`ScreenPort.launch` only) that a guard on the device would not make, for a
+         * known kind of [reason]: nothing was opened. It carries no free text, only the kind, so
+         * the model is told it in fixed words that quote nothing of the screen, whatever was
+         * judged shown. A launch refused for any other reason is [Failed] or [Refused].
+         */
+        @Serializable
+        @SerialName("launch_refused")
+        public data class LaunchRefused(
+            /** What kind of refusal it was. */
+            val reason: LaunchRefusal,
+        ) : Status
+    }
+
+    /**
+     * Why a launch was refused ([Status.LaunchRefused]). [hint] is what the model is told, in
+     * English, with the launch's target as "it": the kind only, never which page, permission or
+     * app op it was (another app's details). Tool results add what to do next, which depends on
+     * whether an app or a link was opened.
+     */
+    @Serializable
+    public enum class LaunchRefusal(
+        /** The model-facing explanation (tools show it with the refusal). */
+        public val hint: String,
+    ) {
+        /** The user has the app open on the main display, or is opening it. */
+        IN_USE_ON_MAIN("the user has this app open on their screen right now; it cannot be opened in the background"),
+
+        /** Another agent display has the app. */
+        IN_USE_BY_AGENT("another task is using this app"),
+
+        /** The page always reuses its app's task, which is, or may be, outside this display. */
+        TASK_ELSEWHERE(
+            "the page it opens reuses its app's one task, which may be open outside the background display " +
+                "(on the user's screen or in their recent apps), so it was not opened here",
+        ),
+
+        /** The phone is locked, or whether it is cannot be read. */
+        LOCKED("the phone is locked; nothing is opened while the user is away"),
+
+        /** The page belongs to another app and is not exported. */
+        NOT_EXPORTED("the page it opens is internal to its app, which does not let other apps open it"),
+
+        /** The page asks for a permission this app does not hold. */
+        PERMISSION_NOT_HELD(
+            "its app lets only apps holding a certain permission open the page it opens, " +
+                "and PhoneAgent does not hold it",
+        ),
+
+        /**
+         * The app op of a permission the page needs is not allowed for this app, or could not be
+         * read: the hint says both, as the device does not tell them apart.
+         */
+        APP_OP_UNCONFIRMED(
+            "PhoneAgent cannot confirm that it may use a permission needed to open it: " +
+                "the phone does not allow it, or does not tell",
+        ),
+
+        /** The intent's action needs a runtime permission this app asks for and was not granted. */
+        ACTION_PERMISSION_NOT_HELD("it needs a permission that PhoneAgent asks for and the user has not granted"),
+
+        /**
+         * The request itself was refused: data that cannot be passed, several pages that could
+         * take it, or an app name that is not taken.
+         */
+        REQUEST_REFUSED(
+            "the request to open it was refused (data that cannot be passed, several pages of the app that could " +
+                "open it, or an app name that is not taken)",
+        ),
+
+        /** A link or intent that several apps handle, none of them the default. */
+        NO_DEFAULT_APP("several apps can open it and none is the default"),
     }
 
     /**
