@@ -654,7 +654,10 @@ internal object ScreenReader {
                     if (role == ElementRole.INPUT) wholeName?.let(::shownText) else label,
                     context = null,
                 )
-            val index = if (node.isVisibleToUser) keep(node, identity, place, wholeName) else null
+            // A node not on the display, or too small to touch, is not kept: it is left out before
+            // its name is read, which may query its descendants out of the budget.
+            val pixels = if (node.isVisibleToUser) pixelsOf(node) else null
+            val index = pixels?.let { keep(node, identity, place, wholeName, it) }
             val me = walked.size
             val shape = NodeFacts.shapeOf(node, role)
             val list = above?.let(walked::get)?.takeIf { it.shape.list }
@@ -742,30 +745,33 @@ internal object ScreenReader {
             return elements to nodes
         }
 
+        /** The part of [node] on the display, in pixels; `null` when there is none or it is too small to touch. */
+        private fun pixelsOf(node: AccessibilityNodeInfo): Rect? =
+            geometry.clip(Rect().also(node::getBoundsInScreen))?.takeIf {
+                it.width() >= MIN_SIDE_PX &&
+                    it.height() >= MIN_SIDE_PX
+            }
+
         /**
-         * Keeps [node] unless it repeats a kept one; [wholeName] is its own label at any length
-         * (a text field's name), what its name is cut from.
+         * Keeps [node], which shows on the display at [pixels], unless it repeats a kept one;
+         * [wholeName] is its own label at any length (a text field's name), what its name is cut
+         * from.
          */
         private fun keep(
             node: AccessibilityNodeInfo,
             identity: ElementIdentity,
             place: NodePlace,
             wholeName: String?,
+            pixels: Rect,
         ): Int? {
             val role = identity.role
-            val pixels =
-                geometry.clip(Rect().also(node::getBoundsInScreen))?.takeIf {
-                    it.width() >= MIN_SIDE_PX &&
-                        it.height() >= MIN_SIDE_PX
-                }
-            val bounds = pixels?.let(geometry::normalize)
+            val bounds = geometry.normalize(pixels)
             // A text field's name is its identity's: its label is not queried again.
             val name = if (role == ElementRole.INPUT) identity.name else NodeText.nameOf(node, role, budget, going)
             val value = NodeText.valueOf(node, role)
             val interactive = NodeFacts.interactive(node)
             val unique =
-                pixels != null &&
-                    bounds != null &&
+                bounds != null &&
                     // Nested views often repeat the same text in the same box; keep the outermost. Views
                     // that differ in taking clicks or long clicks or in being enabled are all kept: a
                     // press may reach any of them, so the snapshot and the policy must have each.

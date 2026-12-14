@@ -109,6 +109,41 @@ class NameQueryBudgetTest {
         assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
     }
 
+    /**
+     * A clickable container without a label at [box], which shows nothing on the display, holding
+     * two texts, then a text on the display: the read keeps no element of the container and
+     * queries nothing to name it, so the budget is enough for the text after it.
+     */
+    private fun readPastAContainerNotShownAt(box: Rect): TreeRead {
+        val container =
+            node("android.widget.LinearLayout", box) { isClickable = true }.with(
+                node("android.widget.TextView", box) { text = "A" },
+                node("android.widget.TextView", box) { text = "B" },
+            )
+        // The root, the fillers, the container, its two children and the text are a query each.
+        return read(*fillers(ScreenReader.MAX_NODES - 5), container, text("Shown"))
+    }
+
+    private fun TreeRead.shows(name: String): Boolean = elements.any { it.element.name == name }
+
+    @Test
+    fun aContainerOffTheDisplayTakesNoQueryToNameIt() {
+        val read = readPastAContainerNotShownAt(Rect(-500, -500, -10, -10))
+
+        assertTrue("shown ${read.elements.map { it.element.name }}", read.shows("Shown"))
+        assertEquals(true to true, read.whole())
+        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
+    @Test
+    fun aContainerTooSmallToTouchTakesNoQueryToNameIt() {
+        val read = readPastAContainerNotShownAt(Rect(10, 10, 11, 11))
+
+        assertTrue("shown ${read.elements.map { it.element.name }}", read.shows("Shown"))
+        assertEquals(true to true, read.whole())
+        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
     @Test
     fun aReadWithinTheBudgetNamesAContainerByAllItsDescendantsText() {
         val filler = fillers(ScreenReader.MAX_NODES - 10)
