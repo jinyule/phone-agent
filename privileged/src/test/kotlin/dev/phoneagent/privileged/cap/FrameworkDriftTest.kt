@@ -87,6 +87,109 @@ class FrameworkDriftTest {
         assertEquals(1, helper.bridge.input.injected)
     }
 
+    @Test
+    fun aTaskListWithoutVisibleRequestedIsReadByWhatIsVisible() {
+        val mail = helper.install("com.mail")
+        val display = helper.display()
+        helper.bridge.taskInfoClass = TaskInfoWithoutVisibleRequested::class.java
+        val shown = TasksOf(listOf(TaskInfoWithoutVisibleRequested(10, TaskRow.MAIN_DISPLAY, mail, isVisible = true)))
+        helper.bridge.activityTaskManagerOverride = shown
+
+        assertEquals(
+            StartResult.IN_USE_ON_MAIN,
+            helper.core.startActivity(display, Intent().setComponent(mail), 0, false),
+        )
+        assertEquals("nothing was started", emptyList<Intent>(), shown.started)
+
+        val hidden = TasksOf(listOf(TaskInfoWithoutVisibleRequested(10, TaskRow.MAIN_DISPLAY, mail, isVisible = false)))
+        helper.bridge.activityTaskManagerOverride = hidden
+
+        assertEquals(StartResult.OK, helper.core.startActivity(display, Intent().setComponent(mail), 0, false))
+        assertEquals(1, hidden.started.size)
+        val row = TaskTable(helper.bridge).rows().single()
+        assertFalse("visible", row.visible)
+        assertFalse("visible requested", row.visibleRequested)
+    }
+
+    @Test
+    fun aVisibleRequestedOfAnotherTypeIsUnavailable() {
+        val mail = helper.install("com.mail")
+        val display = helper.display()
+        helper.bridge.taskInfoClass = TaskInfoWithIntVisibleRequested::class.java
+        val tasks = TasksOf(listOf(TaskInfoWithIntVisibleRequested(10, TaskRow.MAIN_DISPLAY, mail)))
+        helper.bridge.activityTaskManagerOverride = tasks
+
+        assertEquals(StartResult.ERROR, helper.core.startActivity(display, Intent().setComponent(mail), 0, false))
+        assertEquals("nothing was started", emptyList<Intent>(), tasks.started)
+    }
+
+    /** The task fields of a build whose `TaskInfo` has `isVisible` and no `isVisibleRequested`. */
+    @Suppress("unused") // Read through reflection only.
+    class TaskInfoWithoutVisibleRequested(
+        @JvmField var taskId: Int,
+        @JvmField var displayId: Int,
+        @JvmField var topActivity: ComponentName?,
+        @JvmField var isVisible: Boolean,
+    ) {
+        @JvmField var baseActivity: ComponentName? = topActivity
+
+        @JvmField var userId = 0
+
+        @JvmField var topActivityType = 1
+
+        @JvmField var realActivity: ComponentName? = topActivity
+    }
+
+    /** The task fields of a build whose `isVisibleRequested` is an Int, not a Boolean. */
+    @Suppress("unused") // Read through reflection only.
+    class TaskInfoWithIntVisibleRequested(
+        @JvmField var taskId: Int,
+        @JvmField var displayId: Int,
+        @JvmField var topActivity: ComponentName?,
+    ) {
+        @JvmField var baseActivity: ComponentName? = topActivity
+
+        @JvmField var userId = 0
+
+        @JvmField var isVisible = false
+
+        @JvmField var isVisibleRequested = 1
+    }
+
+    /** Stands in for `IActivityTaskManager`: reports [tasks] and records each start. */
+    @Suppress("unused") // Called through reflection only, with the framework's signatures.
+    class TasksOf(
+        private val tasks: List<Any>,
+    ) {
+        val started = mutableListOf<Intent>()
+
+        fun getTasks(
+            maxNum: Int,
+            filterOnlyVisibleRecents: Boolean,
+            keepIntentExtra: Boolean,
+            displayId: Int,
+        ): List<Any> = tasks
+
+        @Suppress("LongParameterList") // Signature of IActivityTaskManager.startActivityAsUser.
+        fun startActivityAsUser(
+            caller: Any?,
+            callingPackage: String?,
+            callingFeatureId: String?,
+            intent: Intent,
+            resolvedType: String?,
+            resultTo: Any?,
+            resultWho: String?,
+            requestCode: Int,
+            flags: Int,
+            profilerInfo: Any?,
+            options: Any?,
+            userId: Int,
+        ): Int {
+            started += intent
+            return 0
+        }
+    }
+
     /** A class with the task fields' names that is not the class of the tasks `getTasks` reports. */
     @Suppress("unused") // Read through reflection only.
     class ForeignTaskInfo {
