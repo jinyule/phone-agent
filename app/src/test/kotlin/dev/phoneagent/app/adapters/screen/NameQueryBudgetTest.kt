@@ -13,13 +13,16 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAccessibilityNodeInfo
 
-/** Counts each child query ([ChildQueryShadow.queries]), whatever it answers. */
+/**
+ * Counts each child query ([ChildQueryShadow.queries]), whatever it answers; answers `null` for a
+ * child whose view id is [UNREADABLE], as for a child the app could not hand over.
+ */
 @Implements(AccessibilityNodeInfo::class)
 class ChildQueryShadow : ShadowAccessibilityNodeInfo() {
     @Implementation
     override fun getChild(index: Int): AccessibilityNodeInfo? {
         queries++
-        return super.getChild(index)
+        return super.getChild(index)?.takeUnless { it.viewIdResourceName == UNREADABLE }
     }
 
     companion object {
@@ -142,6 +145,53 @@ class NameQueryBudgetTest {
         assertTrue("shown ${read.elements.map { it.element.name }}", read.shows("Shown"))
         assertEquals(true to true, read.whole())
         assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
+    private fun unreadable(): AccessibilityNodeInfo =
+        node("android.widget.TextView", row) {
+            text = "Lost"
+            viewIdResourceName = UNREADABLE
+        }
+
+    @Test
+    fun aChildThatCannotBeReadTakesAQueryOfTheBudget() {
+        // The root, the fillers and the child that cannot be read spend the budget: "Shown" is not queried.
+        val read = read(*fillers(ScreenReader.MAX_NODES - 2), unreadable(), text("Shown"))
+
+        assertEquals(false, read.shows("Shown"))
+        assertEquals(false to false, read.whole())
+        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
+    @Test
+    fun aChildThatCannotBeReadTakesAQueryOfTheBudgetInAName() {
+        // The root, the fillers and the container leave its name one query, which its first child,
+        // that cannot be read, takes: "A" is not queried.
+        val read = read(*fillers(ScreenReader.MAX_NODES - 3), container(unreadable(), text("A")))
+
+        assertEquals(listOf(null), read.names())
+        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
+    @Test
+    fun aContainerTheBudgetRanOutAtBeforeAnyOfItsTextHasNoName() {
+        // The root, the fillers and the container spend the budget: none of its children is queried.
+        val read = read(*fillers(ScreenReader.MAX_NODES - 2), container(text("A"), text("B")))
+
+        assertEquals(listOf(null), read.names())
+        assertEquals(false to false, read.whole())
+        assertEquals(ScreenReader.MAX_NODES - 1, ChildQueryShadow.queries)
+    }
+
+    @Test
+    fun aContainerTheBudgetRanOutInAfterTextLongerThanANameHasNoName() {
+        // As in the cut above, "B" is not queried; what was found is longer than a name it would
+        // otherwise be cut to.
+        val long = "L".repeat(NodeText.MAX_AGGREGATE + 10)
+        val read = read(*fillers(ScreenReader.MAX_NODES - 3), container(text(long), text("B")))
+
+        assertEquals(listOf(null), read.names())
+        assertEquals(false to false, read.whole())
     }
 
     @Test
