@@ -324,7 +324,10 @@ internal class Baseline(
 
 /** Outcomes that do not depend on the run. */
 internal object Outcomes {
-    /** The device-side guard against operating this app's own UI. */
+    /**
+     * The device-side guard against operating this app's own UI. Its reason is in core's test
+     * fixtures too (`PortTexts.OWN_SCREENS`), which the replay scenarios script; tests compare the two.
+     */
     val OWN_UI: ActionOutcome =
         ActionOutcome(
             ActionOutcome.Status.Refused("PhoneAgent does not operate its own screens"),

@@ -582,7 +582,8 @@ private fun opensPages(action: UiAction): Boolean =
 /**
  * Why a swipe on the main display was not made when the display samples gestures more slowly now
  * than when it was planned ([GestureSamples.slowerThan]). Fixed text; the screen read after it says
- * the slower sample.
+ * the slower sample. Core's test fixtures hold it too (`PortTexts.SAMPLED_SLOWER`), which the replay
+ * scenarios script; tests compare the two.
  */
 private const val SAMPLED_SLOWER =
     "the display now sends the moves of a swipe more slowly than when the screen was read, so the " +

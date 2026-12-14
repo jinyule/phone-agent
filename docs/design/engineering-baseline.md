@@ -172,6 +172,7 @@ core/src/test/resources/sessions/<scenario>/
 **现有 fixture 守护的路径**（都是 authored，每个场景的 KDoc 写全它守护什么，见 `AuthoredScenarios`）：
 - `observe-tap`（Anthropic 协议）：读屏，用 `{{fromRequest:…}}` 从屏上取 ref，再点击。
 - `refused-and-moved`（Anthropic 协议）：三种不带新屏的结果各进一次下一个请求：按旧屏编号的坐标点按被拒绝（`call.stale_screen`），原地的滑动被当点按拒绝（`call.swipe_in_place`），这两次设备都没动；按最新一屏的 ref 点按时目标已经变了（`StaleRef` MOVED），设备也没动。
+- `swipe-stale`（Anthropic 协议）：向上滑会话列表，端口发现起点那里已经变了（`StaleRef` MOVED），设备没动；结果按这次滑动和起点坐标说明（滑动不带 ref），不给新屏，模型重新看屏。
 - `confirm-send-approved`（OpenAI Responses）：外发要确认，用户批准，再复核重读的屏 S′。
 - `refused-finance-app`（Chat Completions）：打开金融 App 被硬拒绝，设备没动。
 - `cold-launch-not-restarted`（OpenAI Responses）：cold 启动没有确认进程已经重启，结果带 `OutcomeNote.NOT_RESTARTED`，状态行告诉模型没有确认重启、原来的状态可能还在；守护这条说明经过日志、回放的端口和从日志重建的请求。
@@ -182,6 +183,11 @@ core/src/test/resources/sessions/<scenario>/
 - `prune-anthropic-append-only`：同一段会话走 Anthropic。裁剪记录照样写，但每个请求都只在前一个后面追加，没有占位（`AGENTS.md` §3 铁律 7）。如果在 Anthropic 请求里应用客户端裁剪，这个回放会失败。
 - `late-page-new-app`（Chat Completions）：点按以后，别的 App 的页面在稳定以后才出来。见 `docs/design/phase1-architecture.md` §3.3 的"点按和 ENTER 多等一个窗口"。端口第一次读回还是旧屏，等到窗口事件后重读，返回 NEW_APP 和重读的那一屏 s3；这个结果就是设备事实。锁定 `screen/action`、对 s3 的 `screen/judged`、工具结果（新 App 的整页）和下一次请求。app 的 JVM 测试照旧管事件时序。
 - `late-read-unfinished`（Chat Completions）：点按后首读没有变化，之后来了窗口事件但没来得及重读，结果带 `OutcomeNote.LATE_READ_UNFINISHED`，状态行不说"画面没有变化"，模型随后重新看屏；守护这条说明经过日志、回放的端口和从日志重建的请求。效果不是"没有变化"时（比如页面留在用户的主屏）状态行照常说效果、note 跟在后面，由 prompt-surface 金样守护。
+- `rejudged-before-tap`（Anthropic 协议）：执行前重新裁定（`docs/design/phase1-architecture.md` §3.8）。在订单页上点"查看订单"判 Allow，端口执行前读的那一屏上同一个按钮变成"立即支付"（SPEND，要问）：不执行，结果是 `StaleRef` REJUDGED 带那一屏，不问用户；模型在那一屏再点，付款带金额来问，用户拒绝。守护 `policy/rejudged` 和它的回放，以及执行时判得不同的调用只能经新的调用到达设备。
+- `stable-after-withholding`（Chat Completions）：`phone_wait` 等画面稳定，先读到被扣下的一屏（`hard.finance_app`，WITHHELD），快到期时才出来可以显示的一屏，来不及确认稳定；结果是 ERROR，说期间有画面不能显示、恢复后没来得及确认稳定，并给出可以显示的那一屏。
+- `send-unverifiable-approved`（Chat Completions，自主档）：在辅助功能读不进去的聊天页上发送（页面稀疏、没有草稿框），绑定不了发出去的内容（`docs/design/policy-rules.md` §6.5）。自主档本来不问发送，这里照样问，卡片标明核对不了；用户批准，重读的 S′ 同样绑定不了、卡片相同（Allow），端口点按前的读屏也一样。守护 `policy/verdict` 和 `approval/asked` 里的标记，以及批准了的不可核对发送会执行。
+- `own-app-refused`（Chat Completions，主屏）：任务从本 App 自己的聊天页开始。observe 时整屏被扣下，结果给 `hard.own_app` 的提示（用 phone_launch 打开别的 App，或者请用户离开）；在这一屏按坐标点按，policy 以 `hard.own_app` 拒绝，设备没动；按返回，policy 放行、端口在本 App 的窗口上拒绝，没有读回，结果扣下端口的原因、让模型 phone_observe；模型按提示用 phone_launch 打开微信。守护这三处模型读到的文字；端口的原因只在日志里，和 app 端口的文字由 core 测试共享件里的 `PortTexts` 和 app 测试一起对住。
+- `swipe-sampled-slower`（OpenAI Responses，主屏）：翻照片要滑动；计划时主屏每 16 ms 发一个滑动的点，执行时变成 66 ms，端口不做这次滑动（`Failed`，固定原因，读回内容不变、带更慢的采样、差分为空）；读回被显示，所以原因和"没有可见变化"进了下一个请求；模型按读回再滑一次，做成了。原因的文字同样由 `PortTexts` 和 app 测试对住。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
 - 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者 ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。
