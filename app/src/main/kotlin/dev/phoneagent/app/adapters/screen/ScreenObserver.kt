@@ -232,7 +232,8 @@ internal class ScreenObserver(
      * none. A top window whose own changes name no activity (a dialog, a popup) or were not seen
      * (no longer kept, or sent without a window id) has none of its own: it does not take the
      * activity of another window. Changes are looked at newest first, until the top window's own
-     * is found; [going] is called before each lookup of whether a class is an activity.
+     * is found; once the package's is, only the top window's changes are looked up. [going] is
+     * called before each lookup of whether a class is an activity.
      */
     private fun activityOf(
         host: ScreenHost,
@@ -241,6 +242,7 @@ internal class ScreenObserver(
     ): TopActivity {
         val pkg = read.pkg ?: return TopActivity(null, null)
         val top = read.topWindow
+        val onTop = { window: Int -> window != A11yEvent.NO_WINDOW && window == top }
         var latest: String? = null
         val own =
             host
@@ -248,11 +250,13 @@ internal class ScreenObserver(
                 .asSequence()
                 .filter { it.packageName == pkg }
                 .mapNotNull { event -> event.className?.let { event.windowId to it } }
+                // Another window's change could only name the package's activity, found already.
+                .filter { (window, _) -> latest == null || onTop(window) }
                 .filter { (_, name) ->
                     going()
                     system.isActivity(pkg, name)
                 }.onEach { (_, name) -> if (latest == null) latest = name }
-                .firstOrNull { (window, _) -> window != A11yEvent.NO_WINDOW && window == top }
+                .firstOrNull { (window, _) -> onTop(window) }
                 ?.second
         return TopActivity(own, latest)
     }

@@ -56,13 +56,19 @@ class ActivityBindingTest {
     private val rules = PolicyRules(setOf(OWN), setOf("PhoneAgent"))
     private val task = TaskId("t1")
 
+    /** The classes [system] was asked about, in order. */
+    private val lookups = ArrayList<String>()
+
     /** The activities of the apps here; dialogs and popups are not. */
     private val system: ScreenSystem =
         object : ScreenSystem by TestSystem() {
             override fun isActivity(
                 packageName: String,
                 className: String,
-            ): Boolean = className.startsWith("$packageName.")
+            ): Boolean {
+                lookups += className
+                return className.startsWith("$packageName.")
+            }
         }
 
     /** Fingerprints the activity it is given along with the content, so a test sees which one it was. */
@@ -154,6 +160,29 @@ class ActivityBindingTest {
             host.windowStates = listOf(state(SECOND, 2), state(MAIN, 1))
 
             assertEquals(SECOND to null, port().snapshot().activities())
+        }
+
+    @Test
+    fun onceThePackagesActivityIsFoundOnlyTheTopWindowsChangesAreLookedUp() =
+        runTest {
+            // The page's change is the app's latest; a popup of window 3 changed before the dialog's.
+            dialogOverPage()
+            host.windowStates = listOf(state(MAIN, 1), state(POPUP, 3), state(SECOND, 2))
+
+            assertEquals(SECOND to MAIN, port().snapshot().activities())
+            assertEquals(listOf(MAIN, SECOND), lookups)
+        }
+
+    @Test
+    fun aTopWindowWithoutAChangeOfItsOwnHasNoMoreLookupsOnceThePackagesActivityIsFound() =
+        runTest {
+            // Neither the popup's change nor the page's older one can be the dialog's.
+            dialogOverPage()
+            host.windowStates =
+                listOf(state(MAIN, 1), state(POPUP, 3), state(SECOND, 1), state(DIALOG, A11yEvent.NO_WINDOW))
+
+            assertEquals(null to MAIN, port().snapshot().activities())
+            assertEquals(listOf(MAIN), lookups)
         }
 
     @Test
