@@ -96,7 +96,12 @@ internal class AndroidScreen(
      *   ([PolicyTuning.unknownReachCells], [NamedScreens.presses]). Its values are checked when it
      *   is built.
      * @property clock what an action's [ScreenTimings.lateDeadlineMs] is measured on.
+     * @property digests what the port digests the texts it cut with
+     *   ([ScreenSnapshot.cut][dev.phoneagent.core.ports.ScreenSnapshot.cut]); `null`, as it is
+     *   but in tests, for digests under a key of the port's own, made with it
+     *   ([TextDigests.random]).
      */
+    @Suppress("LongParameterList") // Each a part of the port a test sets alone.
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
         val snapshotIds: () -> SnapshotId = sequentialSnapshotIds(),
@@ -104,6 +109,7 @@ internal class AndroidScreen(
         val io: CoroutineDispatcher = Dispatchers.IO,
         val tuning: PolicyTuning = PolicyTuning(),
         val clock: TimeSource = TimeSource.Monotonic,
+        val digests: TextDigests? = null,
     )
 
     /** The policy's tuning the port judges swipes by ([Options.tuning]). */
@@ -392,7 +398,8 @@ private fun unavailableIfDisplayGone(
 
 /**
  * The parts of one port of [surface]: its observer captures through the very [PortParts.reads]
- * the port's other reads are made in, so they all share its one place.
+ * the port's other reads are made in, so they all share its one place, and digests the texts it
+ * cut with [AndroidScreen.Options.digests], else under a key made here, for this port alone.
  */
 internal fun portParts(
     surface: SurfaceRef,
@@ -410,6 +417,7 @@ internal fun portParts(
             SnapshotHistory(options.timings.snapshotsKept),
             options.timings,
             isolate = { reads.read(it) },
+            digests = options.digests ?: TextDigests.random(),
         )
     return PortParts(surface, system, analyzer, observer, options, reads)
 }

@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ExecutionRead
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.Rejudgment
 import dev.phoneagent.core.policy.SecurityLevel
@@ -37,18 +38,30 @@ import org.junit.jupiter.api.Test
 class ExecutionTest {
     private val policy = Fx.rules()
 
-    /** [call] judged first on [allowedOn] in [level] (with [approved]): the context of that verdict. */
+    /** Where each card [first] asked for was asked for: its screen and the call's intent there. */
+    private val askedOn = HashMap<ConfirmCard, JudgedRead>()
+
+    /**
+     * [call] judged first on [allowedOn] in [level] (with [approved], approved where [first] asked
+     * for it): the context of that verdict.
+     */
     private fun allowedIn(
         allowedOn: ScreenSnapshot,
         level: SecurityLevel = STANDARD,
         approved: ConfirmCard? = null,
-    ): PolicyContext = ctx(level, allowedOn, operated = setOf(APP)).copy(approved = approved)
+    ): PolicyContext =
+        ctx(level, allowedOn, operated = setOf(APP)).copy(approved = approved, approvedOn = askedOn[approved])
 
     private fun first(
         call: ToolCall,
         context: PolicyContext,
         risk: RiskClass = RiskClass.WRITE,
-    ): Verdict = policy.engine.evaluate(call, policy.resolver.resolve(call, risk, context.screen), context)
+    ): Verdict {
+        val intent = policy.resolver.resolve(call, risk, context.screen)
+        return policy.engine.evaluate(call, intent, context).also { verdict ->
+            if (verdict is Verdict.Confirm) askedOn[verdict.card] = JudgedRead(context.screen, intent)
+        }
+    }
 
     private fun again(
         call: ToolCall,

@@ -762,5 +762,6 @@ object AuthoredScenarios {
             LATE_READ_UNFINISHED,
             RejudgedScenario.REJUDGED_BEFORE_TAP,
             WaitScenario.STABLE_AFTER_WITHHOLDING,
+            UnverifiableSendScenario.SEND_UNVERIFIABLE_APPROVED,
         )
 }

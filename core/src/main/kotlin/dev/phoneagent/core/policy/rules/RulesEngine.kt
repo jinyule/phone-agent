@@ -19,18 +19,21 @@ import dev.phoneagent.core.tool.ToolCall
  *    snapshot than the current one (except on the re-check), apps named other than by package and
  *    links of other schemes are refused;
  * 2. hard refusals, then hand-offs ([HardRules]);
- * 3. confirmations by kind and level (SPEND at every level, refused when unattended);
+ * 3. confirmations by kind and level (SPEND at every level, refused when unattended), and at
+ *    every level for a call that may send on a screen it cannot be bound on ([Cards.unbound]);
  * 4. everything else runs.
  *
  * The re-check ([PolicyContext.approved] set) is its own branch after step 2: whatever the level
  * and the history ask now, the card for the call on the fresh screen is built (from the kind when
- * the level would not ask) and runs only when it equals the approved card as a whole and its
- * amount is not unclear; otherwise the user is asked again.
+ * the level would not ask) and runs only when it equals the approved card as a whole, its
+ * amount is not unclear and what it sends is bound as on the screen the card was asked on
+ * ([Cards.sendsAsApproved]); otherwise the user is asked again.
  *
  * At execution ([PolicyContext.execution] set, the screen being the port's read for the action)
  * the call is judged as any other, but the step's screen is not checked against it, and a risky
  * kind the level lets through without an approval runs only as it was allowed: of the same kind,
- * and with the card that kind asks for equal on both screens; otherwise it is refused
+ * and with the card that kind asks for and what it sends ([Cards.binding]) equal on both screens;
+ * otherwise it is refused
  * ([Refusal.CHANGED_AT_EXECUTION]; its hint does not reach the model, as the action is then not made
  * and the screen port says so). A touch the port found only once digits were left out runs only
  * as a plain READ or NAVIGATE ([Refusal.CHANGED_DIGITS]).
@@ -106,16 +109,17 @@ internal class RulesEngine(
         return if (approved ==
             null
         ) {
-            ask(call, step, intent, reason(intent, ctx), ctx)
+            ask(call, step, intent, reason(intent, ctx) ?: cards.unbound(step, intent, ctx), ctx)
         } else {
             recheck(call, step, intent, ctx, approved)
         }
     }
 
     /**
-     * The re-check: the reason the level gives now, else the one the kind gives, so a call the level
-     * would no longer ask about is still compared. A call that now has no reason to ask at all is
-     * not the call the user approved: asked again with the approved reason, never let through.
+     * The re-check: the reason the level gives now, else the one the kind gives, else the one a
+     * send that cannot be bound asks for ([Cards.unbound]), so a call the level would no longer
+     * ask about is still compared. A call that now has no reason to ask at all is not the call the
+     * user approved: asked again with the approved reason, never let through.
      */
     private fun recheck(
         call: ToolCall,
@@ -124,7 +128,13 @@ internal class RulesEngine(
         ctx: PolicyContext,
         approved: ConfirmCard,
     ): Verdict =
-        ask(call, step, intent, reason(intent, ctx) ?: KIND_REASONS[intent.kind], ctx)
+        ask(
+            call,
+            step,
+            intent,
+            reason(intent, ctx) ?: KIND_REASONS[intent.kind] ?: cards.unbound(step, intent, ctx),
+            ctx,
+        )
             ?: Verdict.Confirm(cards.forCall(call, step, intent, approved.reason, ctx.screen))
 
     private fun ask(
@@ -140,14 +150,20 @@ internal class RulesEngine(
             else -> confirm(cards.forCall(call, step, intent, reason, ctx.screen), step, intent, ctx)
         }
 
-    /** Asks for [card], unless it equals the card the user just approved and its amount is not unclear. */
+    /**
+     * Asks for [card], unless it equals the card the user just approved, its amount is not unclear
+     * and what the call sends is bound as when it was approved ([Cards.sendsAsApproved]).
+     */
     private fun confirm(
         card: ConfirmCard,
         step: Step,
         intent: ActionIntent,
         ctx: PolicyContext,
     ): Verdict =
-        if (ctx.approved == card && reading.price(step, intent, ctx.screen) != Price.Unclear) {
+        if (ctx.approved == card &&
+            reading.price(step, intent, ctx.screen) != Price.Unclear &&
+            cards.sendsAsApproved(step, intent, ctx)
+        ) {
             Verdict.Allow
         } else {
             Verdict.Confirm(card)
@@ -189,9 +205,48 @@ internal class RulesEngine(
 }
 
 /**
+ * A call that may send on a screen it cannot be bound on ([Binding.Unknown]) asks whatever the
+ * level and the history ask: for the confirmation its kind asks for, else OUTWARD. `null`
+ * otherwise.
+ */
+private fun Cards.unbound(
+    step: Step,
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): ConfirmReason? =
+    if (binding(step, intent, ctx.screen) == Binding.Unknown) {
+        KIND_REASONS[intent.kind] ?: ConfirmReason.OUTWARD
+    } else {
+        null
+    }
+
+/**
+ * Whether what [step] sends now is bound as it was on the screen it was approved for
+ * ([sameSend]): at execution the port's read against the screen the call's Allow was judged on
+ * (S', where the approved card was found again), on the re-check S' against the screen the card
+ * was asked on ([PolicyContext.approvedOn]). Without that screen, only a call that sends nothing.
+ */
+private fun Cards.sendsAsApproved(
+    step: Step,
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): Boolean {
+    val execution = ctx.execution
+    val approvedOn = ctx.approvedOn
+    val before =
+        when {
+            execution != null -> binding(step, execution.intent, execution.judged)
+            approvedOn != null -> binding(step, approvedOn.intent, approvedOn.screen)
+            else -> Binding.None
+        }
+    return sameSend(before, binding(step, intent, ctx.screen), approved = true)
+}
+
+/**
  * At execution without an approval, a risky kind ([KIND_REASONS]) that would run: the refusal when
- * the call does not run as it was allowed, of another kind, or with another card for its kind on
- * the port's read than on the screen it was allowed on. `null` otherwise.
+ * the call does not run as it was allowed, of another kind, with another card for its kind, or
+ * with what it sends bound otherwise ([Cards.binding], [sameSend]) on the port's read than on the
+ * screen it was allowed on. `null` otherwise.
  */
 private fun Cards.unchanged(
     call: ToolCall,
@@ -206,7 +261,12 @@ private fun Cards.unchanged(
             (
                 allowed.intent.kind == intent.kind &&
                     forCall(call, step, allowed.intent, reason, allowed.judged) ==
-                    forCall(call, step, intent, reason, ctx.screen)
+                    forCall(call, step, intent, reason, ctx.screen) &&
+                    sameSend(
+                        binding(step, allowed.intent, allowed.judged),
+                        binding(step, intent, ctx.screen),
+                        approved = false,
+                    )
             )
     return if (same) null else Refusal.CHANGED_AT_EXECUTION
 }

@@ -195,8 +195,24 @@ public data class PolicyTuning(
          * [packageActivity][dev.phoneagent.core.ports.ScreenSnapshot.packageActivity] as well as in
          * its activity, so a snapshot whose top window names an ordinary page and whose package's
          * latest change names a sensitive one is refused as that one (policy-rules.md §2, §8).
+         * 13: a call that may send runs only bound to what it was allowed or approved on: the
+         * draft as its field holds it (not as the card masks it) and the page around the send
+         * (the editable elements and the list rows that may name the recipient), compared at
+         * execution against the screen it was allowed on and on the re-check against the screen
+         * its card was asked on (`PolicyContext.approvedOn`, policy-rules.md §6.5); a send on a
+         * screen it cannot be bound on asks at every level, its card marked unverifiable.
+         * 14: the binding of a send reads the digests of the texts the screen port cut
+         * ([cut][dev.phoneagent.core.ports.ScreenSnapshot.cut]), so a draft or a recipient that
+         * differs only past the cut is another one, and the windows it read in part
+         * ([partialWindows][dev.phoneagent.core.ports.ScreenSnapshot.partialWindows]): a send
+         * whose anchor's window is one of them, or with no sure draft field found (the field
+         * typed into by ref or a focused one) any of them, cannot be bound (policy-rules.md
+         * §6.5), nor one on a screen not read well with no sure draft field found; and the
+         * lists and rows its elements are in as the port gave them
+         * ([lists][dev.phoneagent.core.ports.ScreenSnapshot.lists]), a list or a row a brief read
+         * leaves out included, not as the parents of a snapshot say.
          */
-        public const val RULES_VERSION: Int = 12
+        public const val RULES_VERSION: Int = 14
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

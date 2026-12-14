@@ -126,9 +126,10 @@ public sealed interface Verdict {
  * Re-check after approval: once the user approves a card and before the call runs, the runtime
  * resolves and evaluates the call again on a fresh screen with [approved] set. The engine returns
  * `Allow` only when the card it computes now equals [approved] as a whole, every [ConfirmCard]
- * field included (`callId`, `reason`, `action`, `target`, `content`, `amount`, `pkg`). Otherwise it
- * returns a new `Confirm`, or `HandOff` / `Refuse` when the fresh screen calls for that. So "one
- * approval is bound to exactly this card" is also decided only here.
+ * field included (`callId`, `reason`, `action`, `target`, `content`, `amount`, `pkg`,
+ * `unverifiable`), and, for a call that may send, what it sends is bound as on [approvedOn].
+ * Otherwise it returns a new `Confirm`, or `HandOff` / `Refuse` when the fresh screen calls for
+ * that. So "one approval is bound to exactly this card" is also decided only here.
  *
  * @property taskId the task.
  * @property level user-selected security level.
@@ -162,6 +163,10 @@ public sealed interface Verdict {
  * @property execution set only when the call, allowed, is judged again just before the screen port
  *   makes it ([rejudge]): [screen] is then the display as the port read it for the action, and this
  *   says what the call was allowed on. `null` otherwise.
+ * @property approvedOn with [approved], what the call was judged on when [approved] was asked for:
+ *   the screen and the intent of the call's last `policy/verdict` before the approval, a Confirm
+ *   with that card. A send is approved only as it was on that screen (policy-rules.md §6.5). `null`
+ *   otherwise; an approval without it holds only for a call that sends nothing.
  */
 public data class PolicyContext(
     val taskId: TaskId,
@@ -172,6 +177,16 @@ public data class PolicyContext(
     val outwardConfirmedPackages: Set<String> = emptySet(),
     val approved: ConfirmCard? = null,
     val execution: ExecutionRead? = null,
+    val approvedOn: JudgedRead? = null,
+)
+
+/**
+ * What a call was judged on (`PolicyContext.approvedOn`): the context's [screen] (`null` when it
+ * had none) and the [intent] the call resolved to there.
+ */
+public data class JudgedRead(
+    val screen: ScreenSnapshot?,
+    val intent: ActionIntent,
 )
 
 /**

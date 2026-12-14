@@ -266,12 +266,24 @@ internal fun openTaskIntent(context: Context): PendingIntent =
         PendingIntent.FLAG_IMMUTABLE,
     )
 
+/**
+ * What the task notification says of [view]: that the model request is being retried, that a
+ * card waits whose send cannot be checked, else what the task does ([TaskService.textOf]).
+ */
 @StringRes
 private fun textOf(view: TaskView): Int =
-    if (view.origin == TaskOrigin.CHAT && view.status == TaskStatus.WORKING && view.retryingModel) {
-        R.string.chat_model_retrying
-    } else {
-        TaskService.textOf(view.status)
+    when {
+        view.origin == TaskOrigin.CHAT && view.status == TaskStatus.WORKING && view.retryingModel -> {
+            R.string.chat_model_retrying
+        }
+
+        view.waitsUnverifiable -> {
+            R.string.task_waiting_unverifiable
+        }
+
+        else -> {
+            TaskService.textOf(view.status)
+        }
     }
 
 /**

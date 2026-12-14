@@ -272,6 +272,7 @@
 
     <!-- Chat: prompts -->
     <string name="confirm_title">Allow this?</string>
+    <string name="confirm_unverifiable">What this step sends, or to whom, cannot be checked</string>
     <string name="confirm_spend">It spends money</string>
     <string name="confirm_outward">It sends or posts something</string>
     <string name="confirm_delete">It deletes something</string>
@@ -302,6 +303,7 @@
     <string name="handoff_notice_text">Do this step on the phone, then tap “%1$s”.</string>
     <string name="task_running">Working on your task</string>
     <string name="task_waiting_user">Waiting for your answer</string>
+    <string name="task_waiting_unverifiable">Waiting for your answer: what this step sends, or to whom, cannot be checked</string>
     <string name="task_waiting_handoff">Your turn: do the step on the phone</string>
     <string name="task_waiting_lock">Waiting for the screen to be unlocked</string>
     <string name="task_stop">Stop</string>

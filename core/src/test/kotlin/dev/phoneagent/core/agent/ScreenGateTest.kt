@@ -8,6 +8,8 @@ import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.SCREEN_JUDGMENT_TOOL
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.CutText
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -101,6 +103,9 @@ class ScreenGateTest {
                 flags = setOf(ScreenFlag.SECURE, ScreenFlag.KEYBOARD),
                 detail = SnapshotDetail.FULL,
                 packageActivity = "com.example.chat.ProfileActivity",
+                cut = mapOf(screen.elements.first().ref to CutText(name = "0f1e2d3c", value = "4b5a6978")),
+                partialWindows = setOf(1),
+                lists = mapOf(screen.elements.first().ref to listOf(ListRow(1, 2))),
             )
         assertTrue(full.elements.isNotEmpty() && !full.ocr.isNullOrEmpty() && full.activity != null)
 
@@ -112,6 +117,9 @@ class ScreenGateTest {
         assertEquals(SnapshotDetail.FULL, copy.detail)
         assertNull(copy.activity)
         assertNull(copy.packageActivity)
+        assertEquals(emptyMap<Any, Any>(), copy.cut)
+        assertEquals(emptySet<Int>(), copy.partialWindows)
+        assertNull(copy.lists)
         assertEquals(emptyList<Any>(), copy.elements)
         assertNull(copy.ocr)
         assertEquals(TreeQuality.EMPTY, copy.quality)

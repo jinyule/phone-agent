@@ -1,6 +1,8 @@
 package dev.phoneagent.core.ports
 
 import dev.phoneagent.core.ids.ToolCallId
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -205,7 +207,10 @@ public enum class HandoffResult {
  * @property content what will be sent or typed, masked when sensitive, or `null`.
  * @property amount money involved, or `null`.
  * @property pkg the app, or `null`.
+ * @property unverifiable the step sends something on a screen the policy cannot check what it
+ *   sends or to whom on (policy-rules.md §6.5): the user is told so. Not written when false.
  */
+@OptIn(ExperimentalSerializationApi::class) // EncodeDefault
 @Serializable
 public data class ConfirmCard(
     val callId: ToolCallId,
@@ -215,6 +220,7 @@ public data class ConfirmCard(
     val content: String? = null,
     val amount: Money? = null,
     val pkg: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val unverifiable: Boolean = false,
 ) {
     init {
         require(action.isNotBlank()) { "Confirm card for $callId: action must not be blank" }

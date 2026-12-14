@@ -201,7 +201,13 @@ object FieldInventory {
             inner = inner.getElementDescriptor(0)
         }
         if (inner.kind == StructureKind.MAP) {
-            walk(inner.getElementDescriptor(1), path + segment + "*", stack, out)
+            var member = "*"
+            var value = inner.getElementDescriptor(1)
+            while (value.kind == StructureKind.LIST) {
+                member += "[]"
+                value = value.getElementDescriptor(0)
+            }
+            walk(value, path + segment + member, stack, out)
         } else {
             walk(inner, path + segment, stack, out)
         }

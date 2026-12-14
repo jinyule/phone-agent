@@ -16,6 +16,23 @@ internal class Cards(
     private val reading: Reading,
 ) {
     private val intents = ScreenIntents(reading)
+    private val bindings = SendBindings(reading)
+
+    /**
+     * What [step] sends on [screen] is bound to ([SendBindings]) when it may send there ([sends]:
+     * the calls whose card names the conversation and the draft); [Binding.None] otherwise, and
+     * for a step that is not on the screen.
+     */
+    fun binding(
+        step: Step,
+        intent: ActionIntent,
+        screen: ScreenSnapshot?,
+    ): Binding =
+        if (step is ScreenStep && screen != null && sends(step, intent, screen)) {
+            bindings.of(step, intent, screen)
+        } else {
+            Binding.None
+        }
 
     /**
      * The card for [call] asked for [reason]. The action is the model's `reason` (user's language).
@@ -23,7 +40,8 @@ internal class Cards(
      * recipient), followed by the label of the control in brackets when the call is asked about
      * for something else ("张三（发送并删除原图）"); else the label alone. The content is what
      * the field will hold after typing (with `append`, its current text followed by the typed
-     * text), or the draft a tap or Enter that may send sends, masked.
+     * text), or the draft a tap or Enter that may send sends, masked. It is marked unverifiable
+     * when the call may send on a screen it cannot be bound on ([Binding.Unknown]).
      */
     fun forCall(
         call: ToolCall,
@@ -45,6 +63,7 @@ internal class Cards(
             content = content?.let { Masking.mask(it, intent.fieldClass) },
             amount = intent.amount,
             pkg = intent.pkg,
+            unverifiable = binding(step, intent, screen) == Binding.Unknown,
         )
     }
 

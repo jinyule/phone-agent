@@ -193,23 +193,10 @@ internal object NodeText {
         role: ElementRole,
         going: () -> Unit,
     ): String? {
-        if (role == ElementRole.INPUT) return clean(node.contentDescription) ?: labelOf(node, going)
+        if (role == ElementRole.INPUT) return fieldName(node, going)?.let(::cap)
         val actionable = node.isClickable || node.isLongClickable || node.isCheckable
         return ownLabel(node) ?: if (actionable && role != ElementRole.LIST) descendantLabel(node, going) else null
     }
-
-    /**
-     * The name [node] has in its [ElementIdentity]. For any role but a text field, the label the
-     * node has itself, kept at any length, without the text of visible descendants a clickable
-     * container borrows (it changes as they scroll out of view; the container's row holds all of
-     * them). For a text field, the name it shows: [nameOf], trimmed and cut to [MAX_TEXT] as
-     * there, and the only one that makes a blocking call, as [nameOf] does, after [going].
-     */
-    fun identityNameOf(
-        node: AccessibilityNodeInfo,
-        role: ElementRole,
-        going: () -> Unit,
-    ): String? = if (role == ElementRole.INPUT) nameOf(node, role, going) else identityLabel(node)
 
     /** Current text of an editable [node], or the range position of a progress or slider; `null` for passwords. */
     fun valueOf(
@@ -227,6 +214,15 @@ internal object NodeText {
             else -> range.current.toString()
         }
     }
+
+    /**
+     * The whole name of a text field [node], at any length: its description, else the text of the
+     * node labelling it, queried after [going] (what [nameOf] cuts to [MAX_TEXT]).
+     */
+    fun fieldName(
+        node: AccessibilityNodeInfo,
+        going: () -> Unit,
+    ): String? = whole(node.contentDescription) ?: labelOf(node, going)
 
     /** Placeholder of [node]: its hint text, or the text an editable field shows as hint. */
     fun hintOf(node: AccessibilityNodeInfo): String? =
@@ -262,8 +258,8 @@ internal object NodeText {
     private fun clean(text: CharSequence?): String? = whole(text)?.let(::cap)
 
     /**
-     * Text of the node labelling [node] (`android:labelFor`), queried after [going]; API 36 allows
-     * several and deprecated the single getter.
+     * Text of the node labelling [node] (`android:labelFor`), at any length, queried after [going];
+     * API 36 allows several and deprecated the single getter.
      */
     private fun labelOf(
         node: AccessibilityNodeInfo,
@@ -277,7 +273,7 @@ internal object NodeText {
                 @Suppress("DEPRECATION")
                 node.labeledBy
             }
-        return label?.let { clean(it.text) ?: clean(it.contentDescription) }
+        return label?.let { whole(it.text) ?: whole(it.contentDescription) }
     }
 
     /** Text of visible descendants, for a clickable container without its own label; [going] before each query. */
@@ -314,6 +310,9 @@ internal object NodeText {
         }
     }
 }
+
+/** [text] as a name or value shows it: cut to [NodeText.MAX_TEXT], ending with an ellipsis when cut. */
+internal fun shownText(text: String): String = cap(text)
 
 /** [text] cut to [NodeText.MAX_TEXT], ending with an ellipsis when cut. */
 private fun cap(text: String): String =

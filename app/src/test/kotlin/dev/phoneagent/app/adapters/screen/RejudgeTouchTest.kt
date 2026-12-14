@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
@@ -202,7 +203,8 @@ class RejudgeTouchTest {
         val allowedIn =
             if (shape.approve) {
                 val card = (first as Verdict.Confirm).card
-                context(shape.level, port.snapshot(SnapshotOptions(detail = detail)), card)
+                val askedOn = JudgedRead(planned, rules.resolver.resolve(call, RiskClass.WRITE, planned))
+                context(shape.level, port.snapshot(SnapshotOptions(detail = detail)), card).copy(approvedOn = askedOn)
             } else {
                 context(shape.level, planned)
             }

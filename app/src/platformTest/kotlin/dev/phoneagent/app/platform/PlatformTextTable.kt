@@ -4,6 +4,7 @@ import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
@@ -135,7 +136,7 @@ object PlatformTextTable {
                 rules.engine.evaluate(
                     call,
                     intent,
-                    context.copy(approved = it.card),
+                    context.copy(approved = it.card, approvedOn = JudgedRead(s, intent)),
                 )
             }
         return "${shown(asked)}, then ${again?.let(::shown)}"

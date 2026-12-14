@@ -75,10 +75,12 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 - **格式版本**：
   - 第一行文件头 `{"format":"phoneagent.session","version":N,…}`；
   - `SessionMigration(fromVersion)` 在原始 envelope JSON 上把版本 v 迁到 v+1；迁移链必须连续到当前版本；
-  - **v1 格式的发布点（冻结点）是第一个 M1 PR。** 在那之前，
-    `core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务；
+  - **v1 格式的发布点（冻结点）是第一次公开发布 APK。** 在那之前，
+    `core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务，
+    加字段也不升版本：手机上只有开发和测试用的构建，它们写的日志不要求新构建读得出；
     从那之后永不改写。本 ADR 最初的契约合入前，第 9、11、12、13 节的变更各重新生成过一次。
     当时还没有任何代码在测试之外写过 v1 日志。之后的重新生成记录在各节里。
+    （原来定的冻结点是第一个 M1 PR；M1 的 PR 合入以后，各节照"v1 未发布"原地重新生成，2026-12-12 改成按发布算。）
   - **新增不升版本**：新增 enum 常量或事件类型，只在同一个提交里登记进 `format-names.txt`，不升版本，也不加迁移（`FormatNamesTest` 只对改名和删除要求新版本）。旧构建读新构建写出的日志不受支持：侧载不能降级安装，同一台手机上不会有旧构建去读它。改名、删除、加字段仍要升版本。
   - fixture 只由 `./gradlew :core:generateSessionFormatFixture` 生成（约定插件 `phoneagent.session-format`），它拒绝写入已经存在的版本目录；测试只读 fixture，没有写回开关。
 - **代码里写 `serializer<X>()`，不写 `X.serializer()`**：detekt 做类型解析时不跑 serialization 插件，后者在它看来是未解析的引用。
@@ -236,7 +238,7 @@ v1 仍未发布，fixture 和 `format-names.txt` 按新事件重新生成（生�
 
 ### 13. 停止与恢复、工具配对与模型投影
 
-v1 仍未发布（冻结点是第一个 M1 PR）。`session/resumed` 和 `policy/verdict` 改成不可忽略，fixture 和 `format-names.txt` 重新生成（先删旧的 v1 目录），不升版本。
+v1 仍未发布（冻结点是第一次公开发布 APK，第 5 节）。`session/resumed` 和 `policy/verdict` 改成不可忽略，fixture 和 `format-names.txt` 重新生成（先删旧的 v1 目录），不升版本。
 
 - **停止没有终态**（`docs/design/phase1-architecture.md` §1 决策 D14）：`USER`、`LIMIT`、
   `SHUTDOWN`、`ERROR` 都只结束当前这次运行，同一个 session 可以继续。新的不变量放在
@@ -293,7 +295,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 - 现在：交出失败记 FAILED（交出时抛别的 IOException 也记 FAILED，但交出没有落定，`handOff` 抛异常，调用方拿不到它）；收回失败记 `NOT_TAKEN_BACK`。`handoff/end` 两种都可以带 detail（`hand over failed: …`、`take back failed: …`）。
 - 调用方：hand_to_user 把两种结局分开告诉模型，卡片分别是 FAILED 和 UNKNOWN（`details.handoff` 是 `failed`、`not_taken_back`）。PolicyEngine 判的转交两种都按没有执行处理（`REFUSED` + `LoopTexts.handoffFailed`），和以前一样。
 - policy 不读 `HandoffResult`：`handoff/start`、`handoff/end` 不论结局都是作废边界，`operatedPackages` 和 `outwardConfirmedPackages` 都不看交接，所以加这个值不会让任何判定变松。
-- v1 未发布（第一个 M1 PR 才冻结），加枚举值不升版本；v1 fixture 里的 FAILED 样本照旧有效，`format-names.txt` 加上新值。
+- v1 未发布（第一次公开发布 APK 才冻结，第 5 节），加枚举值不升版本；v1 fixture 里的 FAILED 样本照旧有效，`format-names.txt` 加上新值。
 
 ### 16. 工具读到的屏先判定
 
@@ -313,7 +315,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 - `ToolResult.SCREEN`（`details.screen`）是契约："结果显示的那一屏"。runtime 按它认模型看过的屏、给扣下的屏追加提示。
 - `LoopTexts.screenWithheld`、`reasonWithheld`：扣下时的说明和替换端口自由文字的固定文字。
 
-v1 未发布（第一个 M1 PR 才冻结），以上都不升版本；v1 fixture 原地补字段和样本，`format-names.txt` 跟着加。
+v1 未发布（第一次公开发布 APK 才冻结，第 5 节），以上都不升版本；v1 fixture 原地补字段和样本，`format-names.txt` 跟着加。
 
 ### 17. 每次运行记下判定用的规则
 
@@ -406,6 +408,33 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上这个字段；它没有枚举和多态，`format-names.txt` 不变。
 - 备选：policy 把"设置 App 并且 activity 为 null"一律当敏感页。也不会变松，但设置 App 里普通的对话框（Wi-Fi 密码框、下拉菜单）都会被硬拒，没有采用。
 
+### 25. 批准还要绑定发送的原样
+
+卡上的草稿是遮盖过的，收件对象只取页面标题，所以只比卡挡不住"遮盖以后相同的号码"和"标题不变、换了收件人"。会发出东西的调用另比一份发送绑定（policy-rules §6.5，理由和备选见 ADR `2026-12-12-send-binding`）。没有执行时的比较在 `execution` 里本来就有两屏；批准后复核比 S′ 和问用户的那一屏，那一屏不在 `PolicyContext` 里：
+
+- `PolicyContext.approvedOn: JudgedRead?`（默认 null，放在最后）：和 `approved` 一起，是问用户的那次判定的 `PolicyContext.screen` 和那次解析出的 intent（`JudgedRead(screen, intent)`）。Gate 在复核时传：第一次复核是计划那次判定，再问以后是上一次复核。`approved` 有、`approvedOn` 是 null（不经 Gate 的调用方忘了传）时，只有不发送的调用能放行，所以漏传只会更严。
+- 不记进日志，v1 格式不变：它推得出来，是这个调用在这次批准之前最后一条 `policy/verdict`（一条 Confirm，卡就是批准的那张）的 intent，屏按 `screen` 的推导截到那条判定（和第 22 节推 `judged` 同理）。`PolicyContextSourcesTest` 登记来源；测试钉住每次复核传的就是问用户的那次判定。
+- `ConfirmCard.unverifiable: Boolean`（默认 false，`@EncodeDefault(NEVER)`，false 时不写）：会发出东西的调用在这一屏上读不到发送绑定时为 true，读不到的发送没有批准时各档都问用户。它是卡的一个字段，卡相等时一起比。`approval/asked`、`policy/verdict`、`policy/rejudged` 里的卡带上它；按第 5 节 v1 未发布，不升版本，v1 fixture 原地重新生成，样本里加一张带记号的卡；`format-names.txt` 不变。
+- 执行前重新裁定（第 23 节）不用它：E 和放行那一屏（`execution.judged`，批准过的就是复核放行的 S′）比，S′ 已经和问用户的那一屏比过。
+
+### 26. 快照带上截掉的文字的摘要和读得不全的窗口
+
+端口给的名字和值最多 500 字，读屏还有深度和节点预算；第 25 节的发送绑定只比快照里有的东西，所以只在第 500 字以后改了的草稿、收件人，和读得不全的窗口里没读到的草稿，它都看不出来。
+
+- `ScreenSnapshot` 加 `cut: Map<ElementRef, CutText> = emptyMap()` 和 `partialWindows: Set<Int> = emptySet()`，接在 `packageActivity` 后面，由端口填写。`CutText(name, value)`：这个元素自己的名字、值被截掉时，整段文字的摘要，没截的一项是 null；键是这一屏显示的元素的编号。可点容器借子节点拼出来的名字不给（拼它的子节点各自是元素）。`partialWindows` 是端口没有走完的窗口：太深、超出节点预算、有读不出的子节点；还有根节点读不到的应用窗口（App 自己的窗口、对话框、弹出层），它们没有元素，policy 只在找不到确定的草稿框（或锚点没有窗口信息）时用到。无障碍报成 TYPE_SYSTEM 的窗口（系统的窗口：通知栏、悬浮通知、音量面板、系统对话框；以及 App 的悬浮窗，不论是谁的）根节点读不到时不算：端口保证的只是：根读不到时这扇窗口里什么都点不了（按坐标点判 COVERED，没有元素可按编号点），回车和不带编号的输入也到不了它。通知栏里的内联回复这类界面，草稿由同一扇窗口里的发送钮发出，所以发不出去；App 的悬浮窗里的草稿不会由别的窗口里的控件发出，只是假设，窗口类型证明不了这一点。走了树但读不全的不分类型都算（policy-rules §6.5 已知边界）。
+- 摘要是 HMAC-SHA256 的前 128 位（十六进制），key 是每个端口实例一把、只在内存里的随机数，不写日志、不落盘、不出进程（`ScreenPort` 的 KDoc）。被截的那一段的开头在日志里是明文，只有尾巴未知、可能很短；不带 key 的哈希能离线穷举出尾巴，带进程内的 key 就不行。policy 只比两个摘要是否相等，不算摘要，回放读日志里记下的摘要，不需要 key。
+- 只给 policy 用：屏幕格式不打印，fingerprint 不算，不进模型请求；扣下的屏（`withheld()`）一起清掉。policy 读它们的办法见 policy-rules §6.5：截掉的文字按摘要比，锚点所在的窗口读得不全算读不到，找不到确定的草稿框（按编号指的输入目标，或者有焦点的框）时任何一扇读得不全都算。同一张带这两个字段的快照，13 版和 14 版判的可能不同，`PolicyTuning.RULES_VERSION` 升到 14。
+- 两个字段都带 `@EncodeDefault(NEVER)`：空时不写进日志，没有它们的日志读出来是空。按第 5 节 v1 未发布，不升版本，v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上两个字段；`CutText` 不是多态、没有枚举，`format-names.txt` 不变。
+
+### 27. 快照带上每个元素所在的列表和行
+
+第 25 节的发送绑定要知道一个元素在哪些列表里、在每个列表的哪一行。原来从快照的 `parent` 链推，但简略读屏（BRIEF）只留有名字或可交互的节点：不能滚动的列表、普通的行容器都不在快照里，推出来的范围在 BRIEF 下比在完整读屏下小，表单列表里写着收件人的那一行、锚点那一行里的名字都绑不住。模型默认按 BRIEF 读，执行前和复核时的读屏也按计划那一屏的详细度。
+
+- `ScreenSnapshot` 加 `lists: Map<ElementRef, List<ListRow>>? = null`，接在 `partialWindows` 后面，由端口填写。`ListRow(list, row)`：元素所在的一个列表和它在这个列表里的那一行，从外到内；列表是端口读到的、角色是 `LIST` 的节点，行是列表在元素那条路径上的直接子节点（可能就是元素自己），不管这一屏的详细度显示不显示它们。数字是端口这一次读屏里节点的序号，只在同一张快照里区分列表和行，换一张快照没有意义；policy 只在一屏之内比"同一个列表、同一行"，绑定里不放这些数字。
+- 端口读的每一屏都给（没有元素在列表里时是空 map）；`null` 表示不是端口读的屏（测试和脚本里拼出来的快照、这个字段以前的日志），policy 退回按 `parent` 推，所以旧日志回放的结论不变。
+- 只给 policy 用，和第 26 节的两个字段一样：屏幕格式不打印，fingerprint 不算，不进模型请求，扣下的屏清掉（置 `null`）。
+- `@EncodeDefault(NEVER)`：`null` 时不写进日志，没有它的日志读出来是 `null`。v1 未发布，不升版本，v1 fixture 原地重新生成，样本里 `policy/rejudged` 的那张快照带上它；`ListRow` 不是多态、没有枚举，`format-names.txt` 不变。判定只在端口给了 `lists` 的快照上变；13、14 都还没有合入，并进 14，不另升版本。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -428,6 +457,10 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - **`ConfirmCard` 留在 `policy`，把 `UserInteraction` 放进新的 `interaction` 契约层**：要多加一层，而且 `IntentKind` 和 `Money` 仍要跟着下移。
 - **`ElementRisk` 带上"在当前级别下是否确认"**：格式化器拿不到安全级别和任务历史。要传进来，屏幕格式就得依赖 `PolicyContext`；而且同一屏的格式会随设置变化，回放和金样也要跟着分情况。
 - **快照不加字段，policy 把"设置 App 并且 activity 为 null"一律当敏感页**（第 24 节）：不加格式，也不会变松，但设置 App 里的普通对话框和下拉菜单都会被硬拒，变严太多。
+- **快照里直接放被截掉的整段原文**（第 26 节）：日志变大，超过 500 字的原文原样进日志，和"值最多 500 字"的约定冲突。
+- **摘要用不带 key 的哈希**（第 26 节）：回放和日志读者都不需要 key，但被截那一段的开头在日志里是明文，尾巴能离线穷举出来。
+- **简略读屏总是保留列表和行容器**（第 27 节）：它们要进 `elements` 才有 `parent`，等于往快照里放不显示的元素；屏幕格式、fingerprint、编号延续和差分都得绕开它们，改动面比一个只给 policy 的字段大得多。
+- **快照里放每个元素的整条祖先链**（第 27 节）：policy 只用得到列表和行，整条链让日志变大，还要说明祖先里哪些节点不显示。
 - **v1 加了字段就升到 v2**：v1 还没有合入，也没有任何代码写过 v1 日志；升版本只会留下一个永远用不到的空迁移。
 - **给 `Tool` 加 `plan(call): PlannedEffect`，由工具自己申报效果**：要改每个工具和 fake，而且安全结论会依赖工具的申报（AGENTS.md §3.3）。所以改用 policy 里的 `IntentResolver`。
 - **`ScreenPort` 实现自带指纹和差分算法**：Android 侧和 core 会各有一套，回放和单测对不上。
@@ -504,6 +537,8 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - **把 `judged` 记进 `screen/action`**（第 22 节）：日志本来就推得出来，同一个事实会有两个来源；还要给 v1 加字段、重新生成 fixture。
 - **复核时 policy 对 ref 按调用写明的那一屏 S 判，页面级规则仍看 S′**（第 22 节）：复核变弱。按钮在 S′ 上从"支付 ¥10"变成"支付 ¥1000"、身份没变时，复核看不到金额变了，执行器找回目标也不看文字，会按下去；复核本来就是为了抓"批准以后屏变了"。
 - **复核时 policy 要求 S′ 和 S 上的按压目标是同一个元素**（第 22 节）：也能关上这个窗口，但要在 policy 里加一种模型可见的拒绝原因，还要分别证明 S′ 和 S 相同、实时屏和 S 相同，才推得出实时屏和 S′ 相同。
+- **复核时把问用户的那一屏记进 `approval/asked`**（第 25 节）：日志本来就推得出来，同一个事实会有两个来源，还要给 v1 加字段。
+- **`approvedOn` 缺省时按读不到算**（第 25 节）：两边都读不到时只比卡，漏传的调用方在读不到的页面上会按卡放行；按"无可绑定"算，漏传的发送一律再问。
 - **端口不收参数，按自己最新读到的屏对齐**（第 22 节）：它默认"端口最新的一屏就是 policy 判的屏"，可是溢出检查、截图前后的读屏、启动后的回读都会往端口历史里加屏，这个约定从日志上也核对不了。
 
 ## 后果

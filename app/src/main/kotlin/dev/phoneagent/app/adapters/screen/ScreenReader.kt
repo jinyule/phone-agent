@@ -13,8 +13,10 @@ import android.graphics.Region
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.Bounds
+import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ListRow
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.UiElement
 
@@ -43,6 +45,8 @@ internal class NodePlace(
  * @property place where it sits in the read.
  * @property brief whether [SnapshotDetail.BRIEF] shows it.
  * @property identity who it is, for carrying and re-matching refs.
+ * @property whole the whole texts of its name and value where [element] has them cut, `null`
+ *   when neither is.
  */
 internal class ReadElement(
     val element: UiElement,
@@ -50,6 +54,7 @@ internal class ReadElement(
     val place: NodePlace,
     val brief: Boolean,
     val identity: ElementIdentity,
+    val whole: WholeTexts? = null,
 ) {
     /** The node to act on. */
     val node: AccessibilityNodeInfo get() = target.node
@@ -66,6 +71,16 @@ internal class ReadElement(
     /** How many nodes of the read are above it. */
     val depth: Int get() = place.depth
 }
+
+/**
+ * The whole texts of an element's own label ([name]) and value ([value]) that its [UiElement]
+ * has cut to [NodeText.MAX_TEXT], each `null` when not cut: what the port digests for the policy
+ * ([TreeRead.cut]). Held in memory alone: never shown, logged or printed.
+ */
+internal class WholeTexts(
+    val name: String?,
+    val value: String?,
+)
 
 /**
  * A node visited during a read, including nodes left out because they are out of view, too
@@ -103,12 +118,28 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   ([ScreenReader.touchWindows]): the soft keyboard and the other windows the read leaves out too.
  * @property partial ids of the content windows of the display some node of which the read did not
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
- *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
- *   elements the read did get are paired as any other's, and pressed by ref through the node
- *   action of the element that takes the press; no touch checked as a press ([PointCheck]) is made
- *   on it: a tap at a point, a swipe that presses where it starts, the touch at the center of a
- *   press by ref no element takes (a long press of a control that takes only clicks). A swipe that
- *   does not press, and the port's own swipe for a scroll, are made on it as on any window.
+ *   that could not be read; and of the application windows (an app's own, its dialogs and pop-ups)
+ *   whose root could not be read. Those hold no element, so for the policy they count only where
+ *   no element places a send in a window (the snapshot's `partialWindows`: no sure draft field
+ *   found, or the anchor's window not known): one of them may hold the draft. The other content
+ *   windows whose root could not be read are left out, those accessibility reports as TYPE_SYSTEM:
+ *   the system's (the notification shade, a heads-up notification, the volume panel, a system
+ *   dialog) and apps' overlays, whoever's. What the port holds to is that with its root not read
+ *   nothing in such a window can be pressed: no element to press by ref, a touch refused
+ *   ([TouchWindow.tree]), and an enter or typing without a ref goes to a focused field read only.
+ *   Where a draft is sent by a send button in its own window, as in an inline reply in the shade,
+ *   that draft is not sent; that no control in another window sends a draft in an app's overlay is
+ *   assumed, the window's type does not show it. That holds for a root not read only: a
+ *   TYPE_SYSTEM window walked in part counts as any other, so with no sure draft field found it
+ *   leaves a send unbound at every level, on the main display mostly
+ *   (policy-rules.md §6.5). Telling those apart by type later may drop only that branch: a send
+ *   whose anchor is in such a window is still unbound.
+ *   Kept apart from [TouchWindow.tree]: a window walked in part was walked, and its elements the
+ *   read did get are paired as any other's, and pressed by ref through the node action of the
+ *   element that takes the press; no touch checked as a press ([PointCheck]) is made on it: a tap
+ *   at a point, a swipe that presses where it starts, the touch at the center of a press by ref no
+ *   element takes (a long press of a control that takes only clicks). A swipe that does not press,
+ *   and the port's own swipe for a scroll, are made on it as on any window.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
@@ -220,12 +251,61 @@ internal class TreeRead(
         refs: List<ElementRef>,
         detail: SnapshotDetail,
     ): List<UiElement> {
-        val shown = BooleanArray(elements.size) { detail == SnapshotDetail.FULL || elements[it].brief }
+        val shown = shown(detail)
         return elements.indices.filter { shown[it] }.map { i ->
             val above = generateSequence(elements[i].parent) { elements[it].parent }.firstOrNull { shown[it] }
             elements[i].element.copy(ref = refs[i], parent = above?.let(refs::get))
         }
     }
+
+    /**
+     * For each element [detail] shows whose name or value was cut ([ReadElement.whole]), by its
+     * ref of [refs] (as [project] gives them), the [digest] of each whole text that was cut.
+     */
+    fun cut(
+        refs: List<ElementRef>,
+        detail: SnapshotDetail,
+        digest: (String) -> String,
+    ): Map<ElementRef, CutText> {
+        val shown = shown(detail)
+        return elements.indices
+            .filter { shown[it] }
+            .mapNotNull { i ->
+                elements[i].whole?.let { refs[i] to CutText(it.name?.let(digest), it.value?.let(digest)) }
+            }.toMap()
+    }
+
+    /**
+     * For each element [detail] shows that is in a list, by its ref of [refs] (as [project] gives
+     * them), in reading order, the lists it is in, outermost first, each with its row ([ListRow]):
+     * walked nodes whose role is [ElementRole.LIST], shown or not, and their children it is in,
+     * numbered by their index in [nodes].
+     */
+    fun lists(
+        refs: List<ElementRef>,
+        detail: SnapshotDetail,
+    ): Map<ElementRef, List<ListRow>> {
+        val shown = shown(detail)
+        // In reading order, as the elements are: a log reads, and two logs compare, as the screen.
+        val lists = LinkedHashMap<ElementRef, List<ListRow>>()
+        nodes.forEachIndexed { at, node ->
+            val element = node.element?.takeIf { shown[it] } ?: return@forEachIndexed
+            val rows = ArrayList<ListRow>()
+            var below = at
+            var above = node.parent
+            while (above != null) {
+                if (nodes[above].identity.role == ElementRole.LIST) rows += ListRow(above, below)
+                below = above
+                above = nodes[above].parent
+            }
+            if (rows.isNotEmpty()) lists[refs[element]] = rows.asReversed()
+        }
+        return lists
+    }
+
+    /** Whether [detail] shows each element. */
+    private fun shown(detail: SnapshotDetail): BooleanArray =
+        BooleanArray(elements.size) { detail == SnapshotDetail.FULL || elements[it].brief }
 
     /** [project] with the provisional refs of this read. */
     fun provisional(detail: SnapshotDetail): List<UiElement> = project(elements.map { it.element.ref }, detail)
@@ -396,6 +476,9 @@ internal object ScreenReader {
                 if (walker.unvisited == unvisited) walked += window.id
                 // A window some node of which was not walked for any reason was read in part.
                 if (walker.missed != missed) partial += window.id
+            } else if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                // An app's window or dialog whose root could not be read: none of it was read.
+                partial += window.id
             }
         }
         val (elements, nodes) = walker.finish()
@@ -456,6 +539,7 @@ internal object ScreenReader {
             val target: NodeTarget,
             val place: NodePlace,
             val brief: Boolean,
+            val whole: WholeTexts?,
         )
 
         /**
@@ -527,15 +611,22 @@ internal object ScreenReader {
             visited++
             val role = NodeFacts.roleOf(node)
             val label = NodeText.identityLabel(node)
+            // Its own label at any length: a text field's name (the one blocking call a name
+            // makes, after going), else the node's label; never what a container borrows.
+            val wholeName = if (role == ElementRole.INPUT) NodeText.fieldName(node, going) else label
+            // In its identity, a text field has the name it shows, cut as in the snapshot; any
+            // other node its label at any length, without the text of visible descendants a
+            // clickable container borrows (it changes as they scroll out of view; the
+            // container's row holds all of them).
             val identity =
                 ElementIdentity(
                     place.windowId,
                     role,
                     node.viewIdResourceName?.substringAfter(":id/")?.ifBlank { null },
-                    NodeText.identityNameOf(node, role, going),
+                    if (role == ElementRole.INPUT) wholeName?.let(::shownText) else label,
                     context = null,
                 )
-            val index = if (node.isVisibleToUser) keep(node, identity, place) else null
+            val index = if (node.isVisibleToUser) keep(node, identity, place, wholeName) else null
             val me = walked.size
             val shape = NodeFacts.shapeOf(node, role)
             val list = above?.let(walked::get)?.takeIf { it.shape.list }
@@ -613,16 +704,21 @@ internal object ScreenReader {
             walked.forEachIndexed { i, node -> node.kept?.let { ofKept[it] = identities[i] } }
             val elements =
                 kept.mapIndexed { i, k ->
-                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]))
+                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]), k.whole)
                 }
             val nodes = walked.mapIndexed { i, w -> ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept) }
             return elements to nodes
         }
 
+        /**
+         * Keeps [node] unless it repeats a kept one; [wholeName] is its own label at any length
+         * (a text field's name), what its name is cut from.
+         */
         private fun keep(
             node: AccessibilityNodeInfo,
             identity: ElementIdentity,
             place: NodePlace,
+            wholeName: String?,
         ): Int? {
             val role = identity.role
             val pixels =
@@ -671,11 +767,32 @@ internal object ScreenReader {
                     resourceId = identity.resourceId,
                 )
             val brief = name != null || interactive || opaqueLeaf(node, pixels)
-            kept += Kept(element, NodeTarget(node, pixels), place, brief)
+            kept += Kept(element, NodeTarget(node, pixels), place, brief, wholeOf(node, role, wholeName))
             return index
         }
 
         private fun provisional(index: Int) = ElementRef("e${index + 1}")
+
+        /**
+         * The whole texts the element of [node] has cut: its own label [wholeName], and a text
+         * field's text ([NodeText.fieldText]; none for a password); `null` when neither is cut.
+         */
+        private fun wholeOf(
+            node: AccessibilityNodeInfo,
+            role: ElementRole,
+            wholeName: String?,
+        ): WholeTexts? {
+            val name = wholeName?.takeIf { it.length > NodeText.MAX_TEXT }
+            val value =
+                if (role ==
+                    ElementRole.INPUT
+                ) {
+                    NodeText.fieldText(node)?.takeIf { it.length > NodeText.MAX_TEXT }
+                } else {
+                    null
+                }
+            return if (name == null && value == null) null else WholeTexts(name, value)
+        }
 
         private fun opaqueLeaf(
             node: AccessibilityNodeInfo,
