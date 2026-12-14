@@ -284,6 +284,42 @@ class ComputerTaskTest {
         }
 
     @Test
+    fun aCommandsPauseOfTheComputerGoesThroughThoughTheUserAllowedTheComputerMeanwhile() =
+        runTest {
+            val tasks = controller()
+            val run = claimed(tasks)
+            external.pauseGate = CompletableDeferred()
+            tasks.send("open settings")
+            runCurrent()
+            assertEquals("asked for as the phone takes over", 1, external.takeovers)
+            assertEquals("the run is left alone until the computer is paused", emptyList<StopCause>(), run.stops)
+
+            external.allow()
+            checkNotNull(external.pauseGate).complete(Unit)
+            runCurrent()
+            assertTrue("the computer is paused before its run is stopped for the command", external.paused)
+            assertEquals(StopCause.USER, run.stops.first())
+        }
+
+    @Test
+    fun aStopsPauseOfTheComputerIsTakenBackWhenTheUserAllowsTheComputerMeanwhile() =
+        runTest {
+            val tasks = controller()
+            val run = claimed(tasks)
+            external.pauseGate = CompletableDeferred()
+            tasks.stop()
+            runCurrent()
+            assertEquals(1, external.pauses)
+            assertEquals("a stop is no take-over", 0, external.takeovers)
+
+            external.allow()
+            checkNotNull(external.pauseGate).complete(Unit)
+            runCurrent()
+            assertFalse(external.paused)
+            assertEquals("nothing stops the run the user allowed again", emptyList<StopCause>(), run.stops)
+        }
+
+    @Test
     fun aCommandPausesTheComputerWaitsForItsRunAndGoesToANewTaskOfThePhones() =
         runTest {
             val tasks = controller()

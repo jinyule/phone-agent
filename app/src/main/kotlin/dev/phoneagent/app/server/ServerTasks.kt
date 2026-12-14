@@ -4,6 +4,7 @@ import dev.phoneagent.app.task.ExternalTasks
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientTasks
+import dev.phoneagent.core.protocol.PauseSource
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -29,6 +30,9 @@ internal class ServerTasks(
 
     /** Pauses [tasks] ([ClientTasks.pause]), which counts it at once and then waits for their lock. */
     override suspend fun pause(): Unit = tasks.pause()
+
+    /** Pauses [tasks] for a command on the phone ([PauseSource.COMMAND]): allowing does not withdraw it. */
+    override suspend fun takeOver(): Unit = tasks.pause(PauseSource.COMMAND)
 
     /** Allows the computer's calls again ([ClientTasks.allow]); the pauses stay counted. */
     fun allow(): Unit = tasks.allow()

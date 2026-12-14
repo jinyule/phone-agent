@@ -52,9 +52,21 @@ internal interface ExternalTasks {
      * refused until the user allows them again. Returns once the stop is given, not once the run is
      * stopped. Counts the pause ([pauseRequests]) and makes [paused] true before it first suspends,
      * so a caller that starts it undispatched has it counted on return; a pause cancelled before
-     * it went through is no longer [paused], and stays counted.
+     * it went through is no longer [paused], and stays counted. So does one the user took back by
+     * allowing the computer again before it went through: it stops nothing then, and the computer
+     * is not paused.
      */
     suspend fun pause()
+
+    /**
+     * The phone takes over for a command of the user's own while the computer's task is shown: a
+     * [pause] that the user allowing the computer again does not take back
+     * ([dev.phoneagent.core.protocol.PauseSource.COMMAND]). Its caller stops the task's run itself
+     * next, which is only right once the computer is paused; so this pause always goes through
+     * unless it is cancelled, and the computer is paused by it also when it was allowed meanwhile.
+     * Counted and [paused] as for [pause].
+     */
+    suspend fun takeOver()
 
     /**
      * The computer ends its task [id] (`task_cancel`): its run stops as for the user's stop, but

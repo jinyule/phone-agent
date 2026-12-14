@@ -761,5 +761,6 @@ object AuthoredScenarios {
             LATE_PAGE_NEW_APP,
             LATE_READ_UNFINISHED,
             RejudgedScenario.REJUDGED_BEFORE_TAP,
+            WaitScenario.STABLE_AFTER_WITHHOLDING,
         )
 }
