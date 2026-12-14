@@ -98,16 +98,17 @@ internal class Cards(
         val ref = planned?.ref?.ref
         val screen = ctx.screen
         val asked = ctx.approvedOn
-        if (planned == null || ref == null || screen == null) return card
-        return if (asked == null || Elements.byRef(screen, ref) != null) {
-            card
-        } else {
-            val paired = asked.screen?.let { Elements.byRef(it, ref) }?.let { Elements.paired(it, screen) }
-            when {
-                paired != null -> rebuilt(card, call, planned.aimedAt(paired.ref), intent, screen)
-                binding(step, asked.intent, asked.screen) != Binding.None -> card.copy(unverifiable = true)
-                else -> card
-            }
+        val unpaired =
+            planned == null || ref == null || screen == null || asked?.screen == null ||
+                Elements.byRef(screen, ref) != null
+        if (unpaired) return card
+        val before = asked.screen
+        val paired = Elements.byRef(before, ref)?.let { Elements.paired(it, before, screen) }
+        val sent = binding(step, asked.intent, before) != Binding.None
+        return when {
+            paired != null -> rebuilt(card, call, planned.aimedAt(paired.ref), intent, screen, sent)
+            sent -> card.copy(unverifiable = true)
+            else -> card
         }
     }
 
@@ -122,18 +123,24 @@ internal class Cards(
 
     /**
      * [card] built again for [step] on [screen], as the call would be resolved there at least of the
-     * kind of [floor], with [card]'s reason.
+     * kind of [floor], with [card]'s reason; marked unverifiable when the call [sent] where it was
+     * asked but neither sends there nor names anything: the element it is paired with is not what
+     * was sent with.
      */
+    @Suppress("LongParameterList") // The card asked again, and the call, its floor and its screen.
     private fun rebuilt(
         card: ConfirmCard,
         call: ToolCall,
         step: PlannedStep,
         floor: ActionIntent,
         screen: ScreenSnapshot,
+        sent: Boolean,
     ): ConfirmCard {
         val resolved = raised(intents.resolve(step, screen), floor.kind)
         val intent = resolved.copy(amount = reading.price(step, resolved, screen).money)
-        return forCall(call, step, intent, card.reason, screen)
+        val built = forCall(call, step, intent, card.reason, screen)
+        val lost = sent && built.target == null && !sends(step, intent, screen)
+        return if (lost) built.copy(unverifiable = true) else built
     }
 
     /**

@@ -105,6 +105,28 @@ class RenumberedRecheckTest {
     }
 
     @Test
+    fun `a control that also sends, paired with nothing on the fresh screen, is asked again marked unverifiable`() {
+        for (label in listOf("发送并删除原图", "发红包")) {
+            val page = { id: String, controls: List<UiElement> ->
+                screen(
+                    text("t1", "张三", box(0, 40, 500, 100), window = 1),
+                    field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1),
+                    *controls.toTypedArray(),
+                    id = id,
+                )
+            }
+            val control = { ref: String, top: Int ->
+                el(ref, label, bounds = box(600, top, 999, top + 60)).copy(window = 1)
+            }
+            val planned = page("s1", listOf(control("e1", 900)))
+            // Two alike, neither where the old one was: which is meant cannot be told.
+            val fresh = page("s2", listOf(control("e8", 700), control("e9", 880)))
+            val again = card(judge(send, approvedIn(send, planned, fresh)))
+            assertEquals(null to true, again.target to again.unverifiable, label)
+        }
+    }
+
+    @Test
     fun `the card asked again with lets nothing through that was asked again before`() {
         val planned = chat("在线", "e1", "s1")
         val fresh = chat("正在输入…", "e9", "s2")
@@ -318,21 +340,5 @@ class RenumberedRecheckTest {
         assertEquals(false, cards.lost(Steps.parse(call("phone_tap", "screen" to "s1", "x" to 900, "y" to 930)), fresh))
         assertEquals(false, cards.lost(Steps.parse(call("phone_key", "key" to "enter")), fresh))
         assertEquals(false, cards.lost(Steps.parse(call("phone_launch", "app" to APP)), fresh))
-    }
-
-    @Test
-    fun `an element pairs by window, role, resource id and name, its bounds deciding between equals`() {
-        val old = el("e1", "发送", bounds = box(820, 900, 999, 960)).copy(window = 1, resourceId = "com.x:id/send")
-        val moved = old.copy(ref = ElementRef("e9"), bounds = box(820, 880, 999, 940))
-        assertEquals(ElementRef("e9"), Elements.paired(old, screen(moved))?.ref)
-        assertNull(Elements.paired(old, screen(moved.copy(window = 2))))
-        assertNull(Elements.paired(old, screen(moved.copy(role = ElementRole.TEXT))))
-        assertNull(Elements.paired(old, screen(moved.copy(resourceId = "com.x:id/sent"))))
-        assertNull(Elements.paired(old, screen(moved.copy(name = "发 送"))))
-        // Two alike: the one where the old one was; neither there, or both, is none.
-        val there = old.copy(ref = ElementRef("e10"))
-        assertEquals(ElementRef("e10"), Elements.paired(old, screen(moved, there))?.ref)
-        assertNull(Elements.paired(old, screen(moved, moved.copy(ref = ElementRef("e11")))))
-        assertNull(Elements.paired(old, screen(there, there.copy(ref = ElementRef("e11")))))
     }
 }

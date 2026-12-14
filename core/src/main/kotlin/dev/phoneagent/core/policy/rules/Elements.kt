@@ -65,22 +65,33 @@ internal object Elements {
             .mapNotNull { it.name?.takeIf(String::isNotBlank) } + screen.ocr.orEmpty().map { it.text }
 
     /**
-     * The element of [screen] that pairs with [element] of another screen of the same display, as
-     * the screen port pairs elements by identity (phase1 §3.3), less the context its ref also
-     * depends on: of the same window, role, resource id and name, the only one with [element]'s
-     * bounds, else the only one; `null` when none is, or more than one is with no bounds to tell
-     * them apart.
+     * The element of [after] that pairs with [element] of [before], another screen of the same
+     * display, as the screen port pairs elements by identity (phase1 §3.3), less the context its
+     * ref also depends on: alike are those of the same window, role, resource id, name, hint,
+     * secrecy and label ([label]: what an unnamed row or control says through its content). When
+     * [element] is the only one alike on [before]: the only one alike on [after] with its bounds,
+     * else the only one alike. When it is not: only the one alike on [after] with its bounds, and
+     * only when it is the only one with them on either screen. `null` otherwise: an element that
+     * cannot be told for sure from another is not paired.
      */
     fun paired(
         element: UiElement,
-        screen: ScreenSnapshot,
+        before: ScreenSnapshot,
+        after: ScreenSnapshot,
     ): UiElement? {
-        val alike =
+        val label = label(element, before)
+        val alike = { screen: ScreenSnapshot ->
             screen.elements.filter {
-                it.window == element.window && it.role == element.role &&
-                    it.resourceId == element.resourceId && it.name == element.name
+                it.window == element.window && it.role == element.role && it.resourceId == element.resourceId &&
+                    it.name == element.name && it.hint == element.hint && it.secret == element.secret &&
+                    label(it, screen) == label
             }
-        return alike.singleOrNull { it.bounds == element.bounds } ?: alike.singleOrNull()
+        }
+        val placed = { other: UiElement -> other.bounds == element.bounds }
+        val then = alike(before)
+        val now = alike(after)
+        val there = now.singleOrNull(placed)
+        return if (then.size == 1) there ?: now.singleOrNull() else there?.takeIf { then.count(placed) == 1 }
     }
 
     /** [element] is another element in [target]'s window (any element when that window is unknown). */
