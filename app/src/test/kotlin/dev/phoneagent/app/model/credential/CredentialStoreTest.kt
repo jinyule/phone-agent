@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.security.ProviderException
@@ -212,6 +213,27 @@ class CredentialStoreTest {
 
         assertEquals(ProviderException::class.java, stored.exceptionOrNull()?.javaClass)
         assertEquals(List(KEY.length) { 0.toByte() }, given?.toList())
+    }
+
+    /**
+     * Listing the directory fails after it has returned an entry: the keys may be there, as when it
+     * cannot be listed at all, so nothing is said deleted and a first seal on API 30 makes no key.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun aListingThatFailsPartWayMayHoldKeys() {
+        val failing = ListingFailsPartWay()
+        val slot = SoftwareSlot()
+        val keys = CredentialStore(failing, KeystoreCipher(KeystoreCipher.ALIAS, slot) { storedKeysIn(failing) })
+
+        val stored = runCatching { storedKeysIn(failing) }
+        val retained = runCatching { keys.retainOnly(emptySet()) }
+        val put = runCatching { keys.put(ref, KEY) }
+
+        assertEquals(
+            listOf(true, false, true, 0),
+            listOf(stored.getOrNull(), retained.getOrNull(), put.exceptionOrNull() is ProviderException, slot.creates),
+        )
     }
 
     @Test
