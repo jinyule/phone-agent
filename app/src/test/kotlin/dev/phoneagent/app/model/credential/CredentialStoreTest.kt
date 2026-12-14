@@ -18,6 +18,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.security.ProviderException
 
 @RunWith(AndroidJUnit4::class)
 class CredentialStoreTest {
@@ -192,6 +193,25 @@ class CredentialStoreTest {
         cipher.refuseSeal = true
         assertThrows(java.security.GeneralSecurityException::class.java) { store.put(ref, KEY) }
         assertFalse(dir.exists() && dir.listFiles()!!.isNotEmpty())
+    }
+
+    @Test
+    fun aKeyThatCannotBeSealedIsZeroedToo() {
+        var given: ByteArray? = null
+        val failing =
+            object : SecretCipher by cipher {
+                override fun seal(
+                    plain: ByteArray,
+                    aad: ByteArray,
+                ): Sealed {
+                    given = plain
+                    throw ProviderException("synthetic keystore failure")
+                }
+            }
+        val stored = runCatching { CredentialStore(dir, failing).put(ref, KEY) }
+
+        assertEquals(ProviderException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertEquals(List(KEY.length) { 0.toByte() }, given?.toList())
     }
 
     @Test

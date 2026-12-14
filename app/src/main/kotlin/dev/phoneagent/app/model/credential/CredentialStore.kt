@@ -52,15 +52,20 @@ internal class CredentialStore(
 
     /**
      * Stores [key] under [ref], replacing what was there. Throws when it cannot be sealed (Keystore)
-     * or written ([IOException]); the previous file then stays.
+     * or written ([IOException]); the previous file then stays. The copy of [key] given to the
+     * cipher is zeroed either way.
      */
     fun put(
         ref: SecretRef,
         key: String,
     ) {
         val plain = key.toByteArray(Charsets.UTF_8)
-        val sealed = cipher.seal(plain, aad(ref))
-        plain.fill(0)
+        val sealed =
+            try {
+                cipher.seal(plain, aad(ref))
+            } finally {
+                plain.fill(0)
+            }
         writeAtomically(fileOf(ref), CredentialFormat.encode(sealed))
     }
 
