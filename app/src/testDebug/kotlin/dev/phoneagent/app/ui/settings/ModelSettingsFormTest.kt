@@ -148,20 +148,25 @@ class ModelSettingsFormTest {
         }
 
     @Test
-    fun nothingInTheFormCanBeChangedWhileItIsBeingTested() {
+    fun nothingInTheFormCanBeChangedWhileItIsBeingTestedOrTheKeysAreCleared() {
         // A custom form on an official address with a key: every kind of control shows, the preset hint included.
         val start =
             ProviderForm.start(null).copy(baseUrl = ProviderPresets.DEEPSEEK.baseUrl, apiKey = "sk-test-not-a-real-key")
-        val screen = FakeSettingsScreen(compose, start, run = RunState.Testing(null))
-        val testing = controls()
-        screen.run = RunState.Idle
-        compose.waitForIdle()
+        val screen = FakeSettingsScreen(compose, start)
         val idle = controls()
+        val busy =
+            listOf(RunState.Testing(null), RunState.ClearingKeys).associateWith { run ->
+                screen.run = run
+                compose.waitForIdle()
+                controls()
+            }
+        val names = idle.map { it.first }
         // Collected first, so a screen that leaves some enabled names each of them.
         assertEquals(
-            listOf(idle.map { it.first }, emptyList(), idle.map { it.first }),
-            listOf(testing.map { it.first }, testing.filter { it.second }, idle.filter { it.second }.map { it.first }),
+            busy.mapValues { listOf(names, emptyList()) },
+            busy.mapValues { (_, controls) -> listOf(controls.map { it.first }, controls.filter { it.second }) },
         )
+        assertEquals(names, idle.filter { it.second }.map { it.first })
         assertTrue(idle.toString(), idle.size >= MIN_CONTROLS)
     }
 
