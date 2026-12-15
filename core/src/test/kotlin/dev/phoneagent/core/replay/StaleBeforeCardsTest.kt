@@ -29,7 +29,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * [staleBeforeCards]: which calls the port answered stale before a card, read off the log alone,
- * here off the logs of real runs; and [ReplayScreen] giving those answers again.
+ * here off the logs of real runs; [ReplayScreen] giving those answers again; and the recording's
+ * port ([FactRecorder]) asking its device, without keeping the answer.
  */
 class StaleBeforeCardsTest {
     @Test
@@ -140,5 +141,20 @@ class StaleBeforeCardsTest {
             assertEquals(null, screen.staleBeforeCheck(StaleSamples.TAP, on, null), "another call")
             current = null
             assertEquals(null, screen.staleBeforeCheck(StaleSamples.TAP, on, null), "no call")
+        }
+
+    @Test
+    fun `the recording's port asks its device and keeps no fact of the answer`() =
+        runTest {
+            val device =
+                ScriptedScreen(
+                    ScriptedScreen.snapshotOf("s1"),
+                ).apply { staleAnswers.addLast(StaleReason.ROW_CHANGED) }
+            val recorder = FactRecorder(device, ScreenAnalyzer(), { C1 }, { 0L })
+            val answer = recorder.staleBeforeCheck(StaleSamples.TAP, SnapshotId("s1"), SnapshotId("s2"))
+
+            assertEquals(StaleReason.ROW_CHANGED, answer)
+            assertEquals(listOf(Triple(StaleSamples.TAP, SnapshotId("s1"), SnapshotId("s2"))), device.staleQuestions)
+            assertEquals(emptyList<DeviceFact>(), recorder.facts)
         }
 }
