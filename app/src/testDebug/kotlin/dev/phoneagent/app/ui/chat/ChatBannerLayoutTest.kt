@@ -13,9 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -26,7 +23,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -269,12 +265,6 @@ private data class BannerText(
     val cut: Boolean,
 ) {
     val whole: Boolean get() = laid == shown
-}
-
-private fun SemanticsNode.textLayout(): TextLayoutResult? {
-    val results = mutableListOf<TextLayoutResult>()
-    config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
-    return results.firstOrNull()
 }
 
 /**

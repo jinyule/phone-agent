@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -92,7 +94,9 @@ private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, CONTR
 
 /**
  * That the task runs on the main display, in front of the user, and why when it was not chosen.
- * [compact]: on one line, cut short where it does not fit there; a tap on it opens the whole of it.
+ * [compact]: on one line, cut short where it does not fit there, with "Details" on one line beside
+ * it; a tap on it opens the whole of it in a dialog, which scrolls where the window is too short for
+ * it.
  */
 @Composable
 internal fun MainBanner(
@@ -132,13 +136,20 @@ internal fun MainBanner(
                 stringResource(R.string.main_banner_more),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { MainBannerText(main) } },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) { MainBannerText(main) }
+            },
             confirmButton = {
                 TextButton(onClick = { open = false }) { Text(stringResource(R.string.main_banner_close)) }
             },
