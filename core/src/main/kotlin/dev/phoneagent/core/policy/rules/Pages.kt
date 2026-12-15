@@ -78,8 +78,9 @@ internal class Pages(
      * reaches the top band of the screen (its topmost element is in it, as a page's is) has that
      * band; one that starts lower (a dialog, a sheet) has a band of the same height from its
      * topmost element down. Unnamed containers and backdrops (unnamed elements that cover all of
-     * the window, as a sheet's scrim does) do not say where a window starts: a full read keeps
-     * them, a brief one may. [window] `null` or not known: the page's heading.
+     * the window but its unnamed containers, as a sheet's scrim does) do not say where a window
+     * starts: a full read keeps them, a brief one may. [window] `null` or not known: the page's
+     * heading.
      */
     fun title(
         screen: ScreenSnapshot,
@@ -116,16 +117,22 @@ internal class Pages(
     }
 }
 
-/** Whether an element of the window of [own] is an unnamed container or covers all of [own]. */
+/**
+ * Whether an element of the window of [own] is an unnamed container, or unnamed and covers all of
+ * [own] but its unnamed containers (a full read keeps the window's root, which may reach past a
+ * scrim held off the system bars).
+ */
 private fun backdrops(own: List<UiElement>): (UiElement) -> Boolean {
-    val left = own.minOfOrNull { it.bounds.left } ?: 0
-    val top = own.minOfOrNull { it.bounds.top } ?: 0
-    val right = own.maxOfOrNull { it.bounds.right } ?: 0
-    val bottom = own.maxOfOrNull { it.bounds.bottom } ?: 0
+    val container = { element: UiElement -> element.name.isNullOrBlank() && element.role == ElementRole.CONTAINER }
+    val content = own.filterNot(container)
+    val left = content.minOfOrNull { it.bounds.left } ?: 0
+    val top = content.minOfOrNull { it.bounds.top } ?: 0
+    val right = content.maxOfOrNull { it.bounds.right } ?: 0
+    val bottom = content.maxOfOrNull { it.bounds.bottom } ?: 0
     return { element ->
         val b = element.bounds
         val covers = b.left <= left && b.top <= top && b.right >= right && b.bottom >= bottom
-        element.name.isNullOrBlank() && (element.role == ElementRole.CONTAINER || covers)
+        container(element) || (element.name.isNullOrBlank() && covers)
     }
 }
 

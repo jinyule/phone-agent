@@ -220,6 +220,19 @@ class PagesTest {
     }
 
     @Test
+    fun `a scrim short of the root container a full read keeps still covers the window`() {
+        // A sheet's root fills the screen; its scrim stops above the navigation bar.
+        val root = el("e11", null, ElementRole.CONTAINER, box(0, 0, 999, 999), emptySet()).copy(window = 2)
+        val scrim = el("e10", null, ElementRole.BUTTON, box(0, 0, 999, 950)).copy(window = 2)
+        val heading = text("t2", "转发给李四", box(50, 620, 950, 660), window = 2)
+        val forward = el("e1", "发送", bounds = box(600, 860, 950, 920)).copy(window = 2)
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val expected = "转发给李四 · 张三"
+        assertEquals(expected, pages.title(screen(scrim, heading, forward, page), 2), "brief")
+        assertEquals(expected, pages.title(screen(root, scrim, heading, forward, page), 2), "full")
+    }
+
+    @Test
     fun `without a heading of its own a window lower down has the screen's band, not its own`() {
         // No title in the page's band, a message lower down; a dialog of buttons from 600.
         val message = text("t1", "明天见", box(0, 300, 500, 340), window = 1)
