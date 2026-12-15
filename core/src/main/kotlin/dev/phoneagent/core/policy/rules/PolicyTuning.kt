@@ -211,9 +211,9 @@ public data class PolicyTuning(
          * lists and rows its elements are in as the port gave them
          * ([lists][dev.phoneagent.core.ports.ScreenSnapshot.lists]), a list or a row a brief read
          * leaves out included, not as the parents of a snapshot say.
-         * 15: a send's card is titled by the window the send is bound in and by the page under
-         * it, both when they differ ([Pages.title]), and the headings of that window and of every
-         * window under it are bound with the send, not those of windows over it; a call
+         * 15: a send's card is titled by the headings of the window the send is bound in and of
+         * every window under it, each text once ([Pages.title]), and those headings are bound
+         * with the send, not those of windows over it; a call
          * by ref whose element the fresh screen numbered anew is never let through on the
          * re-check, and the card asked again names what the call would act on there, or is marked
          * unverifiable when nothing pairs with it for sure (policy-rules.md §6.3, §8).

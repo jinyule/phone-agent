@@ -200,7 +200,7 @@ class PagesTest {
     }
 
     @Test
-    fun `the page is the lowest window's under the one sending, never one over it`() {
+    fun `the headings are of the window sending and every one under it, never of one over it`() {
         val banner = text("t9", "新消息通知", box(0, 10, 999, 40), window = 3)
         val dialog = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
         val sheet = text("t3", "分享到", box(0, 60, 999, 100), window = 4)
@@ -210,17 +210,18 @@ class PagesTest {
         assertEquals("转发给李四 · 张三", pages.title(screen(banner, dialog, page), 2))
         assertEquals("转发给李四", pages.title(screen(page, dialog), 2))
         assertEquals("张三", pages.title(screen(banner, page), 1))
-        // Of the windows under it, the lowest with a heading.
-        assertEquals("转发给李四 · 张三", pages.title(screen(dialog, sheet, page), 2))
+        // Every window under it, in order, and each window without a heading left out.
+        assertEquals("转发给李四 · 分享到 · 张三", pages.title(screen(dialog, sheet, page), 2))
         assertEquals("转发给李四 · 分享到", pages.title(screen(dialog, sheet, el("e1", "返回").copy(window = 1)), 2))
-        // Elements of no known window: the page only when no window under it has a heading.
-        assertEquals("转发给李四 · 张三", pages.title(screen(dialog, page, loose), 2))
+        // Elements of no known window: after every window under it.
+        assertEquals("转发给李四 · 张三 · 工作群", pages.title(screen(dialog, page, loose), 2))
         assertEquals("转发给李四 · 工作群", pages.title(screen(dialog, loose), 2))
         // No heading in the window or under it: the screen's, even over it.
         assertEquals("新消息通知", pages.title(screen(banner, el("e1", "发送").copy(window = 1)), 1))
-        // Whatever the screen's heading is, the window's own and the ones under it are what a send is bound to.
+        // The same with a window over it: the window's own and the ones under it, what a send is bound to.
         val found = pages.headings(screen(banner, dialog, sheet, page, loose), 2)
-        assertEquals(listOf("转发给李四", "分享到", "张三", "工作群"), found.all.map { it.name })
+        assertEquals(listOf("转发给李四", "分享到", "张三", "工作群"), found.map { it.name })
+        assertEquals("转发给李四 · 分享到 · 张三 · 工作群", pages.title(screen(banner, dialog, sheet, page, loose), 2))
     }
 
     @Test
@@ -285,11 +286,15 @@ class PagesTest {
     ): UiElement = el(ref, null, ElementRole.CONTAINER, bounds, emptySet()).copy(window = 2)
 
     @Test
-    fun `without a heading of its own a window lower down has the screen's band, not its own`() {
-        // No title in the page's band, a message lower down; a dialog of buttons from 600.
+    fun `with no window to go by the screen's band is the screen's, wherever its elements start`() {
+        // A dialog of buttons from 600 over a page whose only element, a message, is lower down.
         val message = text("t1", "明天见", box(0, 300, 500, 340), window = 1)
         val ok = el("e1", "发送", bounds = box(600, 600, 950, 660)).copy(window = 2)
-        assertNull(pages.title(screen(message, ok), 2))
+        // No such window on the screen, or none given: no window's band, though the page's starts at the message.
+        assertNull(pages.title(screen(ok, message), 3))
+        assertNull(pages.title(screen(ok, message), null))
+        // Given the dialog: the page under it starts at the message, its band from there.
+        assertEquals("明天见", pages.title(screen(ok, message), 2))
     }
 
     @Test

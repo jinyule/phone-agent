@@ -71,23 +71,17 @@ internal class Pages(
     fun isPayment(screen: ScreenSnapshot): Boolean = payment.of(screen)
 
     /**
-     * The heading for a confirmation card (policy-rules.md §6.3), from [headings]: the heading of
-     * [window] and the page's, both when they say different things, the window's first ("确定发送吗？
-     * · 张三": a dialog's heading may say nothing of whom the page under it sends to); else the one
-     * there is.
+     * The heading for a confirmation card (policy-rules.md §6.3): every one of [headings], in that
+     * order, each text once ("确定发送吗？ · 张三 · 视频标题": a dialog's heading may say nothing of
+     * whom the chat under it sends to, and the chat may be a window between it and another app's);
+     * `null` with none.
      */
     fun title(
         screen: ScreenSnapshot,
         window: Int?,
     ): String? {
-        val found = headings(screen, window)
-        val mine = found.mine
-        val page = found.page
-        return when {
-            mine == null -> page?.name
-            page == null || page.name == mine.name -> mine.name
-            else -> "${mine.name}$TITLE_JOINER${page.name}"
-        }
+        val names = headings(screen, window).map { it.name }.distinct()
+        return if (names.isEmpty()) null else names.joinToString(TITLE_JOINER)
     }
 
     /**
@@ -101,15 +95,15 @@ internal class Pages(
      * containers, as a sheet's scrim does, unnamed or taking clicks) do not say where a window
      * starts: a full read keeps them, a brief one may.
      *
-     * The page ([Headings.page]) is the lowest window's under [window] that has one, else that of
-     * the elements of no known window. Windows above [window] (a notification over the dialog the
-     * send is made in) are left out. With none of these, or [window] `null` or not on the screen:
-     * only the screen's [heading], of any window, as the page's.
+     * They are in reading order: [window]'s own, then each window's under it, then that of the
+     * elements of no known window. Windows above [window] (a notification over the dialog the send
+     * is made in) are left out. With none of these, or [window] `null` or not on the screen: only
+     * the screen's [heading], of any window.
      */
     fun headings(
         screen: ScreenSnapshot,
         window: Int?,
-    ): Headings {
+    ): List<UiElement> {
         val byWindow = screen.elements.groupBy { it.window }
         val order = byWindow.keys.filterNotNull()
         val at = order.indexOf(window)
@@ -119,12 +113,10 @@ internal class Pages(
         val lower = under.mapNotNull { headingIn(byWindow.getValue(it), band) }
         val loose = if (at < 0) null else byWindow[null]?.let { headingIn(it, band) }
         val all = listOfNotNull(mine) + lower + listOfNotNull(loose)
-        if (all.isNotEmpty()) return Headings(mine, lower.lastOrNull() ?: loose, all)
-        val page = heading(screen)
-        return Headings(null, page, listOfNotNull(page))
+        return all.ifEmpty { listOfNotNull(heading(screen)) }
     }
 
-    /** The page's heading: the first named text in the top band of the screen, of any window. */
+    /** The screen's heading: the first named text in its top band, of any window. */
     private fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
@@ -183,19 +175,8 @@ private fun first(
         it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
     }
 
-/** Between a window's heading and the page's on a card ([Pages.title]). */
+/** Between the headings on a card ([Pages.title]). */
 private const val TITLE_JOINER = " · "
-
-/**
- * The headings [Pages.headings] finds for one window: its own ([mine]), the page's under it
- * ([page]), and every one a send is bound to ([all], in reading order: its own, then each window's
- * under it, then that of the elements of no known window).
- */
-internal class Headings(
-    val mine: UiElement?,
-    val page: UiElement?,
-    val all: List<UiElement>,
-)
 
 /** Pages of the settings app the agent may not use (policy-rules.md §2, §6 hard refusals). */
 internal class SettingsPages(

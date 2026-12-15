@@ -23,7 +23,7 @@ internal sealed interface Binding {
      * The [draft], the field the call types into or the field a tap or Enter sends (the focused
      * one, else the only one), `null` when there is none; the [scope] around the send, in
      * reading order ([SendBindings]); and the [headings] of the anchor's window and of each window
-     * under it ([Headings.all]).
+     * under it ([Pages.headings]).
      */
     data class Bound(
         val draft: BoundElement?,
@@ -167,7 +167,7 @@ internal class SendBindings(
             val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
             return if (typedText == null) held else held.copy(value = typedText)
         }
-        val headings = reading.pages.headings(screen, window).all
+        val headings = reading.pages.headings(screen, window)
         return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf), headings.map(::boundOf))
     }
 

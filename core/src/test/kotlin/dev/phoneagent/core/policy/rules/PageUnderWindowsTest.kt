@@ -20,13 +20,15 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * The page a send is made over, read under the window it is made in (policy-rules.md §6.3, §6.5):
  * the screen reads windows top-most first, so whatever a window over the send says (a banner, a
- * dialog's own heading in the top band) does not stand for the chat under it. The chat's title is
- * on the card and bound with the send; a banner's text is neither.
+ * dialog's own heading in the top band) does not stand for the chat under it. The headings of the
+ * windows under the send, the chat's among them, are on the card and bound with it; a banner's
+ * text is neither.
  */
 class PageUnderWindowsTest {
     private val send = tap("e1")
@@ -156,9 +158,16 @@ class PageUnderWindowsTest {
         assertEquals(listOf(Verdict.Allow, Verdict.Allow, Verdict.Allow), paths(planned, sending("王五：在吗", "s2")))
     }
 
-    @Test
-    fun `a window between the dialog and the chat is bound, though only the chat is on the card`() {
-        val shared = { sheet: String, id: String ->
+    /**
+     * A dialog (window 2) over a sheet saying [sheet] (window 4) over the chat; [partial]: the
+     * dialog cut short, so the send cannot be bound.
+     */
+    private fun shared(
+        sheet: String,
+        id: String,
+        partial: Boolean = false,
+    ): ScreenSnapshot {
+        val read =
             screen(
                 text("t2", "确定发送吗？", box(100, 400, 900, 440), window = 2),
                 el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2),
@@ -166,16 +175,65 @@ class PageUnderWindowsTest {
                 *chat("张三", ""),
                 id = id,
             )
-        }
-        val planned = shared("分享到", "s1")
-        val fresh = shared("转发到", "s2")
-        assertEquals("确定发送吗？ · 张三", asked(send, planned).target)
-        assertEquals(asked(send, planned), asked(send, fresh.copy(id = planned.id)))
-        assertStopped(planned, fresh)
+        return if (partial) read.copy(partialWindows = setOf(2)) else read
     }
 
     @Test
-    fun `text of no known window is bound without taking the chat's place on the card`() {
+    fun `a window between the dialog and the chat is on the card and bound`() {
+        val planned = shared("分享到", "s1")
+        assertEquals("确定发送吗？ · 分享到 · 张三", asked(send, planned).target)
+        assertStopped(planned, shared("转发到", "s2"))
+    }
+
+    @Test
+    fun `read so the send cannot be bound, a window between the dialog and the chat that changes is asked again`() {
+        val planned = shared("分享到", "s1", partial = true)
+        assertTrue(asked(send, planned).unverifiable)
+        val recheck = judge(send, approvedIn(send, planned, shared("转发到", "s2", partial = true)))
+        assertEquals("确定发送吗？ · 转发到 · 张三", assertInstanceOf(Verdict.Confirm::class.java, recheck).card.target)
+    }
+
+    /**
+     * A dialog (window 3) over the chat with [to] (window 2, the right half) over another app
+     * (window 1, the left half); [partial]: the dialog cut short, so the send cannot be bound.
+     */
+    private fun split(
+        to: String,
+        id: String,
+        n: String = "",
+        partial: Boolean = false,
+    ): ScreenSnapshot {
+        val draft = field("e2$n", hint = "发消息", focused = true)
+        val read =
+            screen(
+                text("t3", "确定发送吗？", box(550, 400, 950, 440), window = 3),
+                el("e1", "发送", bounds = box(750, 560, 950, 620)).copy(window = 3),
+                text("t2$n", to, box(500, 40, 999, 100), window = 2),
+                draft.copy(value = "明天见", window = 2, bounds = box(500, 900, 900, 960)),
+                text("t1", "视频标题", box(0, 40, 499, 100), window = 1),
+                id = id,
+            )
+        return if (partial) read.copy(partialWindows = setOf(3)) else read
+    }
+
+    @Test
+    fun `the chat between the dialog and another app is on the card and bound`() {
+        assertEquals("确定发送吗？ · 张三 · 视频标题", asked(send, split("张三", "s1")).target)
+        val (recheck, alone, confirmed) = paths(split("张三", "s1"), split("李四", "s2", n = "1"))
+        assertEquals("确定发送吗？ · 李四 · 视频标题", assertInstanceOf(Verdict.Confirm::class.java, recheck).card.target)
+        assertEquals(refused to refused, alone to confirmed)
+    }
+
+    @Test
+    fun `read so the send cannot be bound, the chat between the dialog and another app that switches is asked again`() {
+        val planned = split("张三", "s1", partial = true)
+        assertTrue(asked(send, planned).unverifiable)
+        val recheck = judge(send, approvedIn(send, planned, split("李四", "s2", n = "1", partial = true)))
+        assertEquals("确定发送吗？ · 李四 · 视频标题", assertInstanceOf(Verdict.Confirm::class.java, recheck).card.target)
+    }
+
+    @Test
+    fun `text of no known window is bound and on the card after the chat's`() {
         val loose = { said: String, id: String ->
             screen(
                 text("t2", "确定发送吗？", box(100, 400, 900, 440), window = 2),
@@ -186,7 +244,7 @@ class PageUnderWindowsTest {
             )
         }
         val planned = loose("工作群", "s1")
-        assertEquals("确定发送吗？ · 张三", asked(send, planned).target)
+        assertEquals("确定发送吗？ · 张三 · 工作群", asked(send, planned).target)
         assertStopped(planned, loose("家人群", "s2"))
     }
 }
