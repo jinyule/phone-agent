@@ -32,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import java.lang.ref.WeakReference
 
 /**
  * How often the system sends a move of an accessibility gesture, as `AccessibilityService`
@@ -42,6 +43,14 @@ import org.robolectric.Shadows.shadowOf
 class GestureSampleTest {
     private val service = Robolectric.buildService(AgentAccessibilityService::class.java).create().get()
     private val host = ServiceScreenHost(service)
+
+    /**
+     * The service's main display, held for the whole test: the display manager keeps a display
+     * only weakly, and a refresh rate set here lives on this one display's shadow. Let go, a
+     * collection before the host reads it would give the host a new display at Robolectric's
+     * default 60 Hz.
+     */
+    private val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
 
     @Test
     fun theSampleIsWorkedOutAsAndroidDoes() {
@@ -72,7 +81,6 @@ class GestureSampleTest {
 
     @Test(timeout = 60_000)
     fun theServiceSaysTheSampleAtItsDisplaysRefreshRateAndAHundredWithoutTheDisplay() {
-        val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val read =
             listOf(15f, 60f, 120f).map {
                 shadowOf(display).setRefreshRate(it)
@@ -81,6 +89,24 @@ class GestureSampleTest {
 
         assertEquals(listOf(66, 16, 8), read)
         assertEquals(100, host.gestureSampleMs(MISSING))
+    }
+
+    @Test(timeout = 60_000)
+    fun theRefreshRateSetHoldsAcrossAGarbageCollection() {
+        shadowOf(display).setRefreshRate(120f)
+
+        collectGarbage()
+
+        assertEquals(8, host.gestureSampleMs(Display.DEFAULT_DISPLAY))
+    }
+
+    /** Runs the collector until an object only weakly reachable is gone, as one may at any time. */
+    @Suppress("ExplicitGarbageCollectionCall") // What is only weakly held must be gone for the test to mean anything.
+    private fun collectGarbage() {
+        val sentinel = WeakReference(Any())
+        var tries = 0
+        while (sentinel.get() != null && tries++ < GC_TRIES) System.gc()
+        assertNull("no garbage collection happened", sentinel.get())
     }
 
     @Test
@@ -159,3 +185,5 @@ class GestureSampleTest {
 private val TOUCH = TouchSurface(1000, 2000, 24, 400)
 
 private const val MISSING = 42
+
+private const val GC_TRIES = 20
