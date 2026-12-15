@@ -199,6 +199,7 @@ core/src/test/resources/sessions/<scenario>/
 - `own-app-refused`（Chat Completions，主屏）：任务从本 App 自己的聊天页开始。observe 时整屏被扣下，结果给 `hard.own_app` 的提示（用 phone_launch 打开别的 App，或者请用户离开）；在这一屏按坐标点按，policy 以 `hard.own_app` 拒绝，设备没动；按返回，policy 放行、端口在本 App 的窗口上拒绝，没有读回，结果扣下端口的原因、让模型 phone_observe；模型按提示用 phone_launch 打开微信。守护这三处模型读到的文字；端口的原因只在日志里，和 app 端口的文字由 core 测试共享件里的 `PortTexts` 和 app 测试一起对住。
 - `launch-refused-page`（Chat Completions，后台屏）：模型打开一个链接，它指向的页面它的 App 不让别的 App 打开，端口按类别拒绝（`LaunchRefused` NOT_EXPORTED），没有读回。没有放行的屏，结果照样说出类别，并让模型先用 phone_launch 打开 App 再进去；模型照做，打开了 App。守护按类别拒绝的启动经日志、回放端口和由日志重建的请求到达模型的文字；哪个助手的码给哪个类别由 app 的测试对住。
 - `swipe-sampled-slower`（OpenAI Responses，主屏）：翻照片要滑动；计划时主屏每 16 ms 发一个滑动的点，执行时变成 66 ms，端口不做这次滑动（`Failed`，固定原因，读回内容不变、带更慢的采样、差分为空）；读回被显示，所以原因和"没有可见变化"进了下一个请求；模型按读回再滑一次，做成了。原因的文字同样由 `PortTexts` 和 app 测试对住。
+- `send-partly-read-stale`（Chat Completions，自主档）：在读不全的窗口上按 ref 发送（`docs/design/policy-rules.md` §6.5），规则照样要问；出卡前端口说这一按会判过期（UNRELIABLE），不出卡，模型拿到过期结果；它重新看屏，这次窗口读全了，自主档发送不问、做成了。守护出卡前端口的回答在回放时从日志推出来（有过期结果、没有 `tool/started` 的调用），以及端口不会做的点按不问用户（`docs/design/phase1-architecture.md` §3.8）。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
 - 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者 ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。
