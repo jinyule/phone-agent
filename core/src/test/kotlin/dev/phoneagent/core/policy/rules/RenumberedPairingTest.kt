@@ -86,6 +86,14 @@ class RenumberedPairingTest {
         assertEquals("删除张三", again.target)
     }
 
+    @Test
+    fun `a call that sends nothing, its element paired, is not marked unverifiable`() {
+        val planned = rows("e5" to "删除张三", id = "s1")
+        val fresh = rows("e15" to "删除张三", id = "s2")
+        val again = card(judge(tap("e5"), approvedIn(tap("e5"), planned, fresh)))
+        assertEquals("删除张三" to false, again.target to again.unverifiable)
+    }
+
     /** An unnamed icon (e1) in a control that says [said], over a chat with a draft. */
     private fun icon(
         ref: String,

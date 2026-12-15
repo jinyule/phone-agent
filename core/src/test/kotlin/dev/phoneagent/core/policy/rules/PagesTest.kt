@@ -241,6 +241,9 @@ class PagesTest {
         // A scrim may be named ("关闭"): one that takes clicks and covers the whole window is one all the same.
         val named = el("e13", "关闭", ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
         assertEquals(expected, pages.title(screen(named, heading, forward, page), 2))
+        // Unnamed, a picture over the whole window is one though it takes no clicks.
+        val picture = el("e16", null, ElementRole.IMAGE, box(0, 0, 999, 999), emptySet()).copy(window = 2)
+        assertEquals(expected, pages.title(screen(picture, heading, forward, page), 2))
         // Named and taking no clicks, it starts the window; so does an unnamed control that covers only part of it.
         val pane = el("e15", "面板", ElementRole.CONTAINER, box(0, 0, 999, 999), emptySet()).copy(window = 2)
         assertEquals("张三", pages.title(screen(pane, heading, forward, page), 2))
@@ -278,6 +281,18 @@ class PagesTest {
         // of the sheet, one that leaves its left edge out.
         assertEquals("张三", sheet(el("e13", null, ElementRole.BUTTON, box(0, 0, 999, 580)).copy(window = 2)))
         assertEquals("张三", sheet(el("e14", null, ElementRole.BUTTON, box(100, 0, 999, 999)).copy(window = 2)))
+    }
+
+    @Test
+    fun `under a scrim, an unnamed control that covers the lower part of the window starts it`() {
+        val scrim = el("e10", null, ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
+        val lower = el("e11", null, ElementRole.BUTTON, box(0, 500, 999, 999)).copy(window = 2)
+        val note = text("t3", "附言", box(100, 680, 900, 720), window = 2)
+        val heading = text("t2", "转发给李四", box(100, 560, 900, 600), window = 2)
+        val forward = el("e1", "发送", bounds = box(600, 860, 950, 920)).copy(window = 2)
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        // The window starts at 500, so the note at 680 is out of its band, and the heading is its title.
+        assertEquals("转发给李四 · 张三", pages.title(screen(scrim, lower, note, heading, forward, page), 2))
     }
 
     private fun container(
