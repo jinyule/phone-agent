@@ -34,8 +34,9 @@ class DialogOverPageTest {
     private val send = tap("e1")
 
     /**
-     * A chat with [to] (window 1: its title and the draft) under a dialog headed [heading] (window
-     * 2: 取消 and 发送, e1). The chat's refs end in [n]: a changed label numbers them anew.
+     * A dialog headed [heading] (window 2: 取消 and 发送, e1) over a chat with [to] (window 1: its
+     * title and the draft), read top-most first. The chat's refs end in [n]: a changed label
+     * numbers them anew.
      */
     private fun dialog(
         to: String,
@@ -44,11 +45,11 @@ class DialogOverPageTest {
         n: String = "",
     ): ScreenSnapshot =
         screen(
-            text("t1$n", to, box(0, 40, 500, 100), window = 1),
-            field("e2$n", hint = "发消息", focused = true).copy(value = "明天见", window = 1),
             text("t2", heading, box(100, 400, 900, 440), window = 2),
             el("b8", "取消", bounds = box(100, 560, 450, 620)).copy(window = 2),
             el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2),
+            text("t1$n", to, box(0, 40, 500, 100), window = 1),
+            field("e2$n", hint = "发消息", focused = true).copy(value = "明天见", window = 1),
             id = id,
         )
 

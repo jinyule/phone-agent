@@ -155,9 +155,13 @@ class SendScopeTest {
 
     @Test
     fun `binding compares alike only what can be bound, and two unknowns only once approved`() {
-        val bound = Binding.Bound(null, emptyList(), null)
+        val bound = Binding.Bound(null, emptyList(), emptyList())
         val other =
-            Binding.Bound(null, listOf(BoundElement(ElementRole.TEXT, "甲", null, null, false, false, false)), null)
+            Binding.Bound(
+                null,
+                listOf(BoundElement(ElementRole.TEXT, "甲", null, null, false, false, false)),
+                emptyList(),
+            )
         val cases =
             listOf(
                 Triple(Binding.None, Binding.None, false) to true,

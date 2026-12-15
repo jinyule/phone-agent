@@ -71,35 +71,61 @@ internal class Pages(
     fun isPayment(screen: ScreenSnapshot): Boolean = payment.of(screen)
 
     /**
-     * The heading for a confirmation card (policy-rules.md §6.3): the heading of [window], the first
-     * named text in its top band, and the page's ([heading]), both when they are in different
-     * windows and say different things, the window's first ("确定发送吗？ · 张三": a dialog's heading
-     * may say nothing of whom the page under it sends to); else the one there is. A window that
-     * reaches the top band of the screen (its topmost element is in it, as a page's is) has that
-     * band; one that starts lower (a dialog, a sheet) has a band of the same height from its
-     * topmost element down. Unnamed containers and backdrops (unnamed elements that cover all of
-     * the window but its unnamed containers, as a sheet's scrim does) do not say where a window
-     * starts: a full read keeps them, a brief one may. [window] `null` or not known: the page's
-     * heading.
+     * The heading for a confirmation card (policy-rules.md §6.3), from [headings]: the heading of
+     * [window] and the page's, both when they say different things, the window's first ("确定发送吗？
+     * · 张三": a dialog's heading may say nothing of whom the page under it sends to); else the one
+     * there is.
      */
     fun title(
         screen: ScreenSnapshot,
         window: Int?,
     ): String? {
-        val page = heading(screen)
-        val own = window?.let { w -> screen.elements.filter { it.window == w } }.orEmpty()
-        val top = own.filterNot(backdrops(own)).minOfOrNull { it.bounds.top } ?: 0
-        val band = if (top <= tuning.titleBand) tuning.titleBand else top + tuning.titleBand
-        val mine = first(own, band)
+        val found = headings(screen, window)
+        val mine = found.mine
+        val page = found.page
         return when {
             mine == null -> page?.name
-            page == null || page.window == mine.window || page.name == mine.name -> mine.name
+            page == null || page.name == mine.name -> mine.name
             else -> "${mine.name}$TITLE_JOINER${page.name}"
         }
     }
 
+    /**
+     * The headings of [window] and of the windows under it (policy-rules.md §6.3, §6.5). The screen
+     * reads windows top-most first ([ScreenSnapshot.elements]), so the windows under [window] are
+     * those read after it; elements of no known window may be in any of them and count as under
+     * it too. A window's heading is the first named text in its top band: a window that reaches the
+     * top band of the screen (its topmost element is in it, as a page's is) has that band; one that
+     * starts lower (a dialog, a sheet) has a band of the same height from its topmost element down.
+     * Unnamed containers and backdrops (elements that cover all of the window but its unnamed
+     * containers, as a sheet's scrim does, unnamed or taking clicks) do not say where a window
+     * starts: a full read keeps them, a brief one may.
+     *
+     * The page ([Headings.page]) is the lowest window's under [window] that has one, else that of
+     * the elements of no known window. Windows above [window] (a notification over the dialog the
+     * send is made in) are left out. With none of these, or [window] `null` or not on the screen:
+     * only the screen's [heading], of any window, as the page's.
+     */
+    fun headings(
+        screen: ScreenSnapshot,
+        window: Int?,
+    ): Headings {
+        val byWindow = screen.elements.groupBy { it.window }
+        val order = byWindow.keys.filterNotNull()
+        val at = order.indexOf(window)
+        val band = tuning.titleBand
+        val mine = if (at < 0) null else headingIn(byWindow.getValue(window), band)
+        val under = if (at < 0) emptyList() else order.drop(at + 1)
+        val lower = under.mapNotNull { headingIn(byWindow.getValue(it), band) }
+        val loose = if (at < 0) null else byWindow[null]?.let { headingIn(it, band) }
+        val all = listOfNotNull(mine) + lower + listOfNotNull(loose)
+        if (all.isNotEmpty()) return Headings(mine, lower.lastOrNull() ?: loose, all)
+        val page = heading(screen)
+        return Headings(null, page, listOfNotNull(page))
+    }
+
     /** The page's heading: the first named text in the top band of the screen, of any window. */
-    fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
+    private fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
     fun shortTexts(screen: ScreenSnapshot): List<String> =
@@ -118,9 +144,9 @@ internal class Pages(
 }
 
 /**
- * Whether an element of the window of [own] is an unnamed container, or unnamed and covers all of
- * [own] but its unnamed containers (a full read keeps the window's root, which may reach past a
- * scrim held off the system bars).
+ * Whether an element of the window of [own] is an unnamed container, or covers all of [own] but
+ * its unnamed containers (a full read keeps the window's root, which may reach past a scrim held
+ * off the system bars) and is unnamed or takes clicks (a scrim may be named, "关闭").
  */
 private fun backdrops(own: List<UiElement>): (UiElement) -> Boolean {
     val container = { element: UiElement -> element.name.isNullOrBlank() && element.role == ElementRole.CONTAINER }
@@ -132,8 +158,20 @@ private fun backdrops(own: List<UiElement>): (UiElement) -> Boolean {
     return { element ->
         val b = element.bounds
         val covers = b.left <= left && b.top <= top && b.right >= right && b.bottom >= bottom
-        container(element) || (element.name.isNullOrBlank() && covers)
+        container(element) || (covers && (element.name.isNullOrBlank() || Elements.clickable(element)))
     }
+}
+
+/**
+ * The heading of the window of [own], its elements ([Pages.headings]), whose pages reach the
+ * screen's top band, at or above [titleBand].
+ */
+private fun headingIn(
+    own: List<UiElement>,
+    titleBand: Int,
+): UiElement? {
+    val top = own.filterNot(backdrops(own)).minOfOrNull { it.bounds.top } ?: 0
+    return first(own, if (top <= titleBand) titleBand else top + titleBand)
 }
 
 /** The first named text of [elements] at or above [band]. */
@@ -147,6 +185,17 @@ private fun first(
 
 /** Between a window's heading and the page's on a card ([Pages.title]). */
 private const val TITLE_JOINER = " · "
+
+/**
+ * The headings [Pages.headings] finds for one window: its own ([mine]), the page's under it
+ * ([page]), and every one a send is bound to ([all], in reading order: its own, then each window's
+ * under it, then that of the elements of no known window).
+ */
+internal class Headings(
+    val mine: UiElement?,
+    val page: UiElement?,
+    val all: List<UiElement>,
+)
 
 /** Pages of the settings app the agent may not use (policy-rules.md §2, §6 hard refusals). */
 internal class SettingsPages(

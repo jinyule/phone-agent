@@ -12,7 +12,7 @@ import dev.phoneagent.core.ports.UiElement
 /**
  * What a call that may send is bound to on one screen (policy-rules.md §6.5): the draft it sends
  * and the part of the page that may say to whom, as the screen holds them, not as a card shows
- * them (masked, and only the page's title). Compared between the screen a call was allowed or
+ * them (masked, and only two headings). Compared between the screen a call was allowed or
  * approved on and the one it is judged on again ([sameSend]).
  */
 internal sealed interface Binding {
@@ -22,13 +22,13 @@ internal sealed interface Binding {
     /**
      * The [draft], the field the call types into or the field a tap or Enter sends (the focused
      * one, else the only one), `null` when there is none; the [scope] around the send, in
-     * reading order ([SendBindings]); and the heading of the page, of any window ([page]:
-     * [Pages.heading]), `null` when it has none.
+     * reading order ([SendBindings]); and the [headings] of the anchor's window and of each window
+     * under it ([Headings.all]).
      */
     data class Bound(
         val draft: BoundElement?,
         val scope: List<BoundElement>,
-        val page: BoundElement?,
+        val headings: List<BoundElement>,
     ) : Binding
 
     /** The screen does not let the policy read what is sent or to whom. */
@@ -84,8 +84,10 @@ internal fun sameSend(
  *   Lists that hold neither, a conversation's messages, a feed, are left out too. Which lists
  *   and rows an element is in is what the port gave ([ScreenSnapshot.lists]), whatever the detail
  *   shows; on a screen without it, what the elements' parents say;
- * - the page's heading ([Pages.heading]), whichever window it is in: what says to whom on a
- *   page under a dialog or a sheet the send is made in, whose own heading ("确定发送吗？") may not.
+ * - the headings of the anchor's window and of every window under it ([Pages.headings]): what
+ *   says to whom on a page under a dialog or a sheet the send is made in, whose own heading
+ *   ("确定发送吗？") may not; not those of windows over it (a notification), whose changes say
+ *   nothing of the send. Without an anchor, or with none of these, the screen's heading.
  *
  * Texts the port cut are bound by the digests it gave of them ([ScreenSnapshot.cut]): a draft typed
  * over replaces its old value, digest and all; one typed after it keeps it.
@@ -165,7 +167,8 @@ internal class SendBindings(
             val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
             return if (typedText == null) held else held.copy(value = typedText)
         }
-        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf), reading.pages.heading(screen)?.let(::boundOf))
+        val headings = reading.pages.headings(screen, window).all
+        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf), headings.map(::boundOf))
     }
 
     /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */

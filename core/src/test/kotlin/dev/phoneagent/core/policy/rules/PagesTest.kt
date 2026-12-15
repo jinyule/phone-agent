@@ -170,34 +170,57 @@ class PagesTest {
     }
 
     @Test
-    fun `a window's title is its own first named text in its top band, with the page's from another window`() {
+    fun `a window's title is its own first named text in its top band, with the page's from the window under it`() {
         val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
         val dialogTop = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
         val dialogNext = text("t3", "附言", box(100, 540, 900, 580), window = 2)
         val dialogLow = text("t4", "共 3 条", box(100, 560, 900, 600), window = 2)
-        val both = screen(page, dialogTop, dialogNext)
-        // The page's heading in the window itself is said once.
+        // Read top-most first: the dialog, then the page under it.
+        val both = screen(dialogTop, dialogNext, page)
+        // The page's own heading, with no window under it.
         assertEquals("张三", pages.title(both, 1))
         assertEquals("转发给李四 · 张三", pages.title(both, 2))
-        // The same words in another window are said once too; a heading of no known window is another window's.
-        assertEquals("张三", pages.title(screen(page, dialogTop.copy(name = "张三")), 2))
+        // The same words in the window under it are said once; a heading of no known window is under it, wherever read.
+        assertEquals("张三", pages.title(screen(dialogTop.copy(name = "张三"), page), 2))
         assertEquals("转发给李四 · 张三", pages.title(screen(page.copy(window = null), dialogTop), 2))
         // Every window together: the screen's top band.
         assertEquals("张三", pages.title(both, null))
         // A window that starts below the screen's band has a band of the same height from its top.
         val cancel = el("b1", "取消", bounds = box(100, 400, 400, 440)).copy(window = 2)
-        assertEquals("附言 · 张三", pages.title(screen(page, cancel, dialogNext), 2))
-        assertEquals("张三", pages.title(screen(page, cancel, dialogLow), 2))
+        assertEquals("附言 · 张三", pages.title(screen(cancel, dialogNext, page), 2))
+        assertEquals("张三", pages.title(screen(cancel, dialogLow, page), 2))
         // A window that reaches the screen's band keeps it: a text just under it is no title.
         val back = el("b1", "返回", bounds = box(0, 40, 80, 100)).copy(window = 1)
         assertNull(pages.title(screen(back, text("t5", "在线", box(0, 160, 500, 180), window = 1)), 1))
-        // Its own heading first, wherever the page's is in reading order.
-        assertEquals("转发给李四 · 张三", pages.title(screen(dialogTop, page), 2))
-        // No such text in the window, or no such window: the page's.
-        assertEquals("张三", pages.title(screen(page, el("e1", "发送").copy(window = 2)), 2))
+        // No such text in the window: the page's under it; no such window: the screen's.
+        assertEquals("张三", pages.title(screen(el("e1", "发送").copy(window = 2), page), 2))
         assertEquals("张三", pages.title(both, 3))
         // Neither: none.
         assertNull(pages.title(screen(cancel, dialogLow), 2))
+    }
+
+    @Test
+    fun `the page is the lowest window's under the one sending, never one over it`() {
+        val banner = text("t9", "新消息通知", box(0, 10, 999, 40), window = 3)
+        val dialog = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
+        val sheet = text("t3", "分享到", box(0, 60, 999, 100), window = 4)
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val loose = text("t4", "工作群", box(0, 20, 500, 50))
+        // A window read before the sending one is over it: a banner, the page read first.
+        assertEquals("转发给李四 · 张三", pages.title(screen(banner, dialog, page), 2))
+        assertEquals("转发给李四", pages.title(screen(page, dialog), 2))
+        assertEquals("张三", pages.title(screen(banner, page), 1))
+        // Of the windows under it, the lowest with a heading.
+        assertEquals("转发给李四 · 张三", pages.title(screen(dialog, sheet, page), 2))
+        assertEquals("转发给李四 · 分享到", pages.title(screen(dialog, sheet, el("e1", "返回").copy(window = 1)), 2))
+        // Elements of no known window: the page only when no window under it has a heading.
+        assertEquals("转发给李四 · 张三", pages.title(screen(dialog, page, loose), 2))
+        assertEquals("转发给李四 · 工作群", pages.title(screen(dialog, loose), 2))
+        // No heading in the window or under it: the screen's, even over it.
+        assertEquals("新消息通知", pages.title(screen(banner, el("e1", "发送").copy(window = 1)), 1))
+        // Whatever the screen's heading is, the window's own and the ones under it are what a send is bound to.
+        val found = pages.headings(screen(banner, dialog, sheet, page, loose), 2)
+        assertEquals(listOf("转发给李四", "分享到", "张三", "工作群"), found.all.map { it.name })
     }
 
     @Test
@@ -206,19 +229,25 @@ class PagesTest {
         val heading = text("t2", "转发给李四", box(50, 620, 950, 660), window = 2)
         val forward = el("e1", "发送", bounds = box(600, 860, 950, 920)).copy(window = 2)
         val expected = "转发给李四 · 张三"
-        assertEquals(expected, pages.title(screen(page, heading, forward), 2))
+        assertEquals(expected, pages.title(screen(heading, forward, page), 2))
         // A sheet's scrim: unnamed, it takes touches and covers the whole window.
         val scrim = el("e10", null, ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
-        assertEquals(expected, pages.title(screen(page, scrim, heading, forward), 2))
+        assertEquals(expected, pages.title(screen(scrim, heading, forward, page), 2))
         // A full read keeps the window's root container, the dialog's own container too.
         val root = el("e11", null, ElementRole.CONTAINER, box(0, 0, 999, 999), emptySet()).copy(window = 2)
         val frame = el("e12", null, ElementRole.CONTAINER, box(50, 600, 950, 940), emptySet()).copy(window = 2)
-        assertEquals(expected, pages.title(screen(page, root, frame, heading, forward), 2))
-        // A named one, or an unnamed control that covers only part of the window, still starts it.
+        assertEquals(expected, pages.title(screen(root, frame, heading, forward, page), 2))
+        // A scrim may be named ("关闭"): one that takes clicks and covers the whole window is one all the same.
         val named = el("e13", "关闭", ElementRole.BUTTON, box(0, 0, 999, 999)).copy(window = 2)
-        assertEquals("张三", pages.title(screen(page, named, heading, forward), 2))
+        assertEquals(expected, pages.title(screen(named, heading, forward, page), 2))
+        // Named and taking no clicks, it starts the window; so does an unnamed control that covers only part of it.
+        val pane = el("e15", "面板", ElementRole.CONTAINER, box(0, 0, 999, 999), emptySet()).copy(window = 2)
+        assertEquals("张三", pages.title(screen(pane, heading, forward, page), 2))
         val corner = el("e14", null, ElementRole.BUTTON, box(0, 0, 100, 100)).copy(window = 2)
-        assertEquals("张三", pages.title(screen(page, corner, heading, forward), 2))
+        assertEquals("张三", pages.title(screen(corner, heading, forward, page), 2))
+        // A window that is all backdrop, or all containers, has no heading: the page's under it.
+        assertEquals("张三", pages.title(screen(scrim, root, page), 2))
+        assertEquals("张三", pages.title(screen(root, page), 2))
     }
 
     @Test

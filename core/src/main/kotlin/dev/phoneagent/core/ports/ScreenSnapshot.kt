@@ -44,7 +44,9 @@ public enum class SurfaceKind {
  * @property pkg foreground package, or `null` when the window has none (e.g. a system overlay).
  * @property activity the activity of the window [pkg] comes from, by that window's own
  *   window-state change, or `null` when unknown.
- * @property elements accessibility elements in reading order; refs are unique within the snapshot.
+ * @property elements accessibility elements in reading order: window by window, top-most first,
+ *   each window's elements together (the policy takes the windows read after one as under it);
+ *   refs are unique within the snapshot.
  * @property ocr text found by OCR that the tree lacks; `null` = OCR not run, empty = ran and found nothing new.
  * @property quality how much the tree can be trusted; decides whether a frame is attached.
  * @property flags page-level facts the formatter, policy and loop react to.

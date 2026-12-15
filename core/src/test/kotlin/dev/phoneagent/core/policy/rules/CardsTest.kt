@@ -123,10 +123,10 @@ class CardsTest {
         val heading = text("t2", "转发给李四", box(100, 400, 900, 440), window = 2)
         val forward = el("e1", "发送", bounds = box(600, 560, 900, 620)).copy(window = 2)
         val intent = ActionIntent(IntentKind.OUTWARD, APP, forward)
-        val dialog = screen(page, draft, heading, forward)
+        val dialog = screen(heading, forward, page, draft)
         assertEquals("转发给李四 · 张三", cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, dialog).target)
         // A dialog without a heading: the page's title under it, as on a screen of unknown windows.
-        val bare = cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, screen(page, draft, forward))
+        val bare = cards.forCall(tap("e1"), tapSend, intent, ConfirmReason.OUTWARD, screen(forward, page, draft))
         assertEquals("张三", bare.target)
     }
 
@@ -138,7 +138,8 @@ class CardsTest {
         val both = screen(banner, page, draft)
         val intent = ActionIntent(IntentKind.OUTWARD, APP)
         val enter = cards.forCall(call("phone_key"), Step.Key(SystemKey.ENTER), intent, ConfirmReason.OUTWARD, both)
-        assertEquals("张三 · 新消息通知", enter.target)
+        // Not the banner over that window: what it says changes with each notification.
+        assertEquals("张三", enter.target)
         // Typing names its own field, or none: without one, the page's heading alone.
         val typing = Step.Type(null, "明天见", submit = true, append = false, "s1")
         assertEquals("新消息通知", cards.forCall(call("phone_type"), typing, intent, ConfirmReason.OUTWARD, both).target)
