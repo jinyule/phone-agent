@@ -44,7 +44,9 @@ internal class ToolServer(
 
     /**
      * Reads the server's status until it listens, paired and serving, and returns its port. A port
-     * another app holds, or settings the app cannot read, fail at once.
+     * another app holds, settings the app cannot read, or a server the user paused on the phone
+     * (which stays paused, across any start anew, until the user allows it again there), fail at
+     * once.
      */
     fun awaitServing(): Int {
         var last: ServerState? = null
@@ -58,8 +60,10 @@ internal class ToolServer(
 
                 ServerState.SETTINGS_BROKEN -> refuse("the app cannot read the tool server's settings")
 
+                ServerState.PAUSED -> refuse(PAUSED_PROBLEM)
+
                 // Still coming up, or waiting for the page or the pairing: look again.
-                ServerState.STARTING, ServerState.OFF, ServerState.UNPAIRED, ServerState.PAUSED -> Unit
+                ServerState.STARTING, ServerState.OFF, ServerState.UNPAIRED -> Unit
             }
             if (look < LOOKS) pause()
         }
@@ -144,6 +148,8 @@ private const val RESULT = "result"
 private const val OK = "ok"
 private const val TRUE = "true"
 private const val FALSE = "false"
+private const val PAUSED_PROBLEM =
+    "the tool server on the phone is paused: tap \"Allow again\" on the phone, then run the batch again"
 private const val LOOKS = 40
 private const val PAUSE_MS = 250L
 private val PORTS = 1..65_535
