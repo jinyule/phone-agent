@@ -19,10 +19,11 @@ import org.junit.runner.RunWith
  * The pairing tells an element by its identity under its parent, and its bounds only to pick among
  * several alike: an element that is the only one of its identity keeps its ref however its bounds
  * change. A tap at a point is checked by what takes it there, so it goes ahead when the element
- * there only grew, and is stale (MOVED) when another element takes the point now, even though
- * every element kept its ref. The same holds for the pairing past a clock that ticked: the element
- * that only grew is found with the digits left out ([TouchMatch.DIGITS_ONLY]), and the tap is made
- * once the check lets that through.
+ * there only grew, and is stale (MOVED) when another element takes the point now, alone or with
+ * the one that took it, even though every element kept its ref. The same holds for the pairing
+ * past a clock that ticked: the element still at the point, whatever its bounds now, is found with
+ * the digits left out ([TouchMatch.DIGITS_ONLY]), and the tap is made once the check lets that
+ * through.
  */
 @RunWith(AndroidJUnit4::class)
 class PairingBoundsTest {
@@ -100,14 +101,15 @@ class PairingBoundsTest {
         }
 
     @Test
-    fun pastAClockThatTickedATapGoesAheadWhenTheElementAtThePointOnlyGrew() =
+    fun pastAClockThatTickedATapGoesAheadWhenTheElementStillAtThePointChangedItsBounds() =
         runTest {
             // The clock gives everything of the window new refs; left without digits, the window
-            // reads the same, and the button is the only one of its identity.
+            // reads the same, and the button is the only one of its identity. Its new bounds
+            // still hold the point but not all of its old ones.
             val seen =
                 tap(
                     planned = { host.show(clock("09:59"), edit(Rect(450, 480, 550, 520))) },
-                    acted = { host.show(clock("10:00"), edit(Rect(300, 470, 700, 530))) },
+                    acted = { host.show(clock("10:00"), edit(Rect(480, 470, 700, 530))) },
                 )
 
             assertEquals("refs kept false, asked [DIGITS_ONLY], $made", seen)
@@ -122,6 +124,22 @@ class PairingBoundsTest {
                 tap(
                     planned = { host.show(edit(Rect(450, 480, 550, 520)), share(Rect(600, 480, 700, 520))) },
                     acted = { host.show(edit(Rect(300, 480, 400, 520)), share(Rect(450, 480, 700, 520))) },
+                )
+
+            assertEquals(
+                "refs kept true, asked [], ${ActionOutcome.Status.StaleRef(StaleReason.MOVED)}, gestures []",
+                seen,
+            )
+        }
+
+    @Test
+    fun aTapIsStaleWhenAnotherElementComesToThePointBesideTheOneThere() =
+        runTest {
+            // "Share" grows over the point, where "Edit" stays: both take the tap there now.
+            val seen =
+                tap(
+                    planned = { host.show(edit(Rect(450, 480, 550, 520)), share(Rect(600, 480, 700, 520))) },
+                    acted = { host.show(edit(Rect(450, 480, 550, 520)), share(Rect(450, 480, 700, 520))) },
                 )
 
             assertEquals(
