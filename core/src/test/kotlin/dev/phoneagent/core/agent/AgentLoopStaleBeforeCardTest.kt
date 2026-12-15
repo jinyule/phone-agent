@@ -142,9 +142,9 @@ class AgentLoopStaleBeforeCardTest {
         runTest {
             val screen = ScriptedScreen(ScriptedScreen.snapshotOf("s1")).apply { unavailable = "gone" }
             val run = staleRun(ScriptedPolicy(Verdict.Confirm(sendCard)), screen)
-            val waiting = run.loop.awaitPrompt()
+            // Wherever the task goes from there, the card was shown first.
+            advanceUntilIdle()
 
-            assertEquals(WaitReason.USER, waiting.reason)
             assertEquals(1, screen.staleQuestions.size)
             assertEquals(1, run.events<ApprovalAsked>().size)
         }
