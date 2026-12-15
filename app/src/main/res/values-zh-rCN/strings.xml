@@ -109,7 +109,7 @@
     <string name="settings_clear_keys_confirm">这会删掉本机保存的所有 API key。模型设置会保留，之后要重新填写 key。如果只是系统暂时读不到，等一会再保存也可能成功。</string>
     <string name="settings_clear_keys_action">清除</string>
     <string name="settings_clear_keys_cancel">取消</string>
-    <string name="keys_cleared">已删除本机保存的 API key。请重新填写 key，再测试并保存。</string>
+    <string name="keys_cleared">已删除本机保存的 API key。现在再测试并保存一次，就会保存表单里的 key。</string>
     <string name="keys_cleared_left">有些已保存的 API key 没能删掉，保存可能仍会失败。可以再清除一次。</string>
     <string name="result_nothing_saved">没有保存任何内容。</string>
     <string name="result_settings_broken">已保存的设置损坏了。请先重置，再保存新的设置。</string>

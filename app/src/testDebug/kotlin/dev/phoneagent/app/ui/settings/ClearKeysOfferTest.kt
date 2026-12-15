@@ -55,6 +55,7 @@ class ClearKeysOfferTest {
                     "nothing run" to RunState.Idle,
                     "nothing saved" to RunState.Done(SetupOutcome.Failed(emptyList())),
                     "keys cleared" to RunState.KeysCleared(emptySet()),
+                    "keys left" to RunState.KeysCleared(setOf(ResetLeftover.KEYS)),
                 )
         val screen = FakeSettingsScreen(compose, ProviderForm.start(null))
         val shown =
@@ -63,9 +64,14 @@ class ClearKeysOfferTest {
                 compose.waitForIdle()
                 listOf(count(text(R.string.settings_clear_keys)), count(text(R.string.settings_clear_keys_explain)))
             }
+        // After a clear that left keys, the button without the explanation: the result says what is left.
         assertEquals(
             runs.mapValues { (name, _) ->
-                if (name == SaveFailure.SEALING_KEY_MISSING.name) listOf(1, 1) else listOf(0, 0)
+                when (name) {
+                    SaveFailure.SEALING_KEY_MISSING.name -> listOf(1, 1)
+                    "keys left" -> listOf(1, 0)
+                    else -> listOf(0, 0)
+                }
             },
             shown,
         )
@@ -115,6 +121,24 @@ class ClearKeysOfferTest {
         compose.waitForIdle()
 
         assertEquals(listOf(1, 0, 0), listOf(asked, count(text(R.string.settings_clear_keys_confirm)), screen.clears))
+    }
+
+    @Test
+    fun aClearThatLeftKeysCanBeRunAgainAndOneThatLeftNoneIsNotOfferedAgain() {
+        val screen =
+            FakeSettingsScreen(compose, ProviderForm.start(null), run = notSaved(SaveFailure.SEALING_KEY_MISSING))
+        val clears = mutableListOf<Int>()
+
+        for (run in listOf(RunState.KeysCleared(setOf(ResetLeftover.KEYS)), RunState.KeysCleared(emptySet()))) {
+            click(text(R.string.settings_clear_keys))
+            clickInDialog(compose.onNodeWithTag(SettingsTags.CLEAR_KEYS_CONFIRM))
+            clears += screen.clears
+            screen.run = run
+            compose.waitForIdle()
+        }
+        clears += count(text(R.string.settings_clear_keys))
+
+        assertEquals(listOf(1, 2, 0), clears)
     }
 
     @Test

@@ -13,24 +13,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.setup.SaveFailure
 import dev.phoneagent.app.model.setup.SetupOutcome
 
 /**
- * After a "test and save" whose key was not stored because the Keystore key that sealed the saved
- * keys reads as missing ([SaveFailure.SEALING_KEY_MISSING]), and only then: what clearing the saved
- * API keys does, and a button for it. The button asks first; only the confirmation clears
- * ([SettingsActions.clearKeys]), cancelling does nothing.
+ * A button that clears the saved API keys, offered after a "test and save" whose key was not stored
+ * because the Keystore key that sealed the saved keys reads as missing
+ * ([SaveFailure.SEALING_KEY_MISSING]), with what clearing does, and again after a clear that left
+ * some ([ResetLeftover.KEYS]), whose result already says so; never otherwise. The button asks
+ * first; only the confirmation clears ([SettingsActions.clearKeys]), cancelling does nothing.
  */
 @Composable
 internal fun ClearKeysOffer(
     run: RunState,
     actions: SettingsActions,
 ) {
-    val outcome = (run as? RunState.Done)?.outcome as? SetupOutcome.NotSaved
-    if (outcome?.what != SaveFailure.SEALING_KEY_MISSING) return
+    val keyMissing =
+        ((run as? RunState.Done)?.outcome as? SetupOutcome.NotSaved)?.what == SaveFailure.SEALING_KEY_MISSING
+    val keysLeft = (run as? RunState.KeysCleared)?.left.orEmpty().contains(ResetLeftover.KEYS)
+    if (!keyMissing && !keysLeft) return
     var confirming by rememberSaveable { mutableStateOf(false) }
-    Text(stringResource(R.string.settings_clear_keys_explain))
+    if (keyMissing) Text(stringResource(R.string.settings_clear_keys_explain))
     OutlinedButton(onClick = { confirming = true }) { Text(stringResource(R.string.settings_clear_keys)) }
     if (confirming) {
         AlertDialog(

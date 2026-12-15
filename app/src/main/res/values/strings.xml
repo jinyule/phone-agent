@@ -111,7 +111,7 @@
     <string name="settings_clear_keys_confirm">This deletes every API key saved on this phone. The model settings stay; enter the keys again afterwards. If Android only failed to read its key for now, saving again a little later may also work.</string>
     <string name="settings_clear_keys_action">Clear</string>
     <string name="settings_clear_keys_cancel">Cancel</string>
-    <string name="keys_cleared">The saved API keys are deleted. Enter the key again, then test and save.</string>
+    <string name="keys_cleared">The saved API keys are deleted. Test and save again now to store the key in the form.</string>
     <string name="keys_cleared_left">Some saved API keys could not be deleted, so saving may still fail. Try clearing them again.</string>
     <string name="result_nothing_saved">Nothing was saved.</string>
     <string name="result_settings_broken">The saved settings are damaged. Reset them before saving new ones.</string>
