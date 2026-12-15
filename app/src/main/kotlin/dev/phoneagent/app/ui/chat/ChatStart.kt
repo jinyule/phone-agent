@@ -96,14 +96,43 @@ private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, CONTR
  * That the task runs on the main display, in front of the user, and why when it was not chosen.
  * [compact]: on one line, cut short where it does not fit there, with "Details" on one line beside
  * it; a tap on it opens the whole of it in a dialog, which scrolls where the window is too short for
- * it.
+ * it. The dialog stays open until the user closes it, also once the banner shows whole again (the
+ * keyboard closed), and goes with the banner.
  */
 @Composable
 internal fun MainBanner(
     main: SurfacePlan.Main,
     compact: Boolean = false,
 ) {
-    if (!compact) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (compact) {
+        Card(
+            onClick = { open = true },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    stringResource(R.string.main_banner),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(R.string.main_banner_more),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    } else {
         Card(
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -111,34 +140,6 @@ internal fun MainBanner(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MainBannerText(main)
             }
-        }
-        return
-    }
-    var open by rememberSaveable { mutableStateOf(false) }
-    Card(
-        onClick = { open = true },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                stringResource(R.string.main_banner),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                stringResource(R.string.main_banner_more),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                softWrap = false,
-            )
         }
     }
     if (open) {

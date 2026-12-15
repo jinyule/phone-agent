@@ -44,7 +44,8 @@ import org.robolectric.annotation.GraphicsMode
  * the task runs on the main display. The dialog is a window of its own, laid out at the phone's
  * font scale and in the height of the window, so these set both rather than the chat's density.
  * However short the window (the keyboard open), all of that text can be read, scrolled into view
- * where it does not fit, and the button that closes it is whole.
+ * where it does not fit, and the button that closes it is whole; the dialog stays until it is
+ * closed, also once the banner shows whole again.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -111,6 +112,29 @@ class ChatBannerDialogTest {
     @Test
     @Config(qualifiers = "w360dp-h340dp")
     fun theDialogCanBeReadAndClosedOnAWindowABitTaller() = theDialogCanBeReadAndClosed(LESS_SHORT)
+
+    /** Once the keyboard is gone the banner shows whole again; the dialog opened from one line stays until closed. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theDialogStaysOpenOnceTheBannerShowsWhole() {
+        height = SHORT
+        show()
+        assertEquals(emptyList<String>(), openFromOneLine())
+
+        height = TALL
+        compose.waitForIdle()
+        val banner = compose.outsideDialog(context.getString(R.string.main_banner))
+        val more = compose.outsideDialog(context.getString(R.string.main_banner_more))
+        assertEquals(
+            "banner whole, no details beside it, the dialog still open",
+            listOf(true, false, 1),
+            listOf(banner?.textLayout()?.hasVisualOverflow == false, more != null, compose.dialogs()),
+        )
+
+        closeButton().onFirst().performClick()
+        compose.waitForIdle()
+        assertEquals("dialogs once closed", 0, compose.dialogs())
+    }
 
     /** "Details" stays on one line however narrow the banner, so the banner on one line is no taller. */
     @Test
@@ -190,6 +214,7 @@ private const val WIDTH = 360
 /** Heights of the window with the keyboard open, at the largest font scale the banner is on one line. */
 private const val SHORT = 260
 private const val LESS_SHORT = 340
+private const val TALL = 800
 
 /** Narrower than "Details" at the largest font scale. */
 private const val NARROW = 80
