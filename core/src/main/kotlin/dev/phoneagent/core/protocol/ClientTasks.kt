@@ -176,6 +176,9 @@ public interface ClientCall {
  *   opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the launcher
  *   may see the pause too); queued, it does not run either, and the pause then ends that task as
  *   above. A pause cancelled before it has the lock refuses nothing more, and the queue goes on.
+ * - Begun paused ([pausedAtStart]: the user paused the computer on the tasks of a server before,
+ *   and has not allowed it since), the tasks are as paused from the first call on: every call is
+ *   answered [ClientTexts.paused], `task_run` too, and no task opens until [allow].
  * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
  *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
  *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
@@ -207,11 +210,17 @@ public class ClientTasks(
     internal val config: ClientConfig = ClientConfig(),
     /** The fixed texts of the tasks and their calls; the server's progress messages too. */
     public val texts: ClientTexts = ClientTexts(),
+    /**
+     * Whether the tasks begin paused: the user paused the computer on tasks before these (a
+     * server started anew), and has not allowed it since. Calls are refused as for a pause until
+     * [allow]; no pause is counted for it ([pauseRequests]) and none is pending.
+     */
+    pausedAtStart: Boolean = false,
 ) {
     private val mutex = Mutex()
 
     /** The user's pause requests and whether the computer's calls are paused. */
-    internal val pauses = PauseRequests()
+    internal val pauses = PauseRequests(pausedAtStart)
     private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null

@@ -74,6 +74,8 @@ internal class ClientRig(
     val wrapModel: (ChatModel) -> ChatModel = { it },
     /** What the tasks' session files are read and written through, over [storage]. */
     sessionStorage: (StoragePort) -> StoragePort = { it },
+    /** Whether the tasks begin paused ([ClientTasks] `pausedAtStart`). */
+    pausedAtStart: Boolean = false,
 ) {
     val storage = InMemoryStoragePort()
     private val sessions = sessionStorage(storage)
@@ -155,7 +157,7 @@ internal class ClientRig(
     /** The one audit of [storage], as the storage's owner creates it. */
     val audit = McpAudit(storage, clock)
 
-    val tasks = ClientTasks(launcher, loopScope, audit, config, texts)
+    val tasks = ClientTasks(launcher, loopScope, audit, config, texts, pausedAtStart)
 
     /** Task [n]'s files (from 1). */
     fun files(n: Int): SessionFiles = launches[n - 1].setup.files

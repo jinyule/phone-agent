@@ -16,9 +16,12 @@ import kotlinx.coroutines.flow.updateAndGet
  * tasks' lock that the user's stop asked for ([PauseSource.STOP]); one a command on the phone
  * asked for ([PauseSource.COMMAND]) stays pending and goes through. A request already applying
  * keeps the driver gated until it has requested the task to stop and refused its queued calls.
- * The request count includes withdrawn requests.
+ * The request count includes withdrawn requests. Paused from the start when [pausedAtStart]: no
+ * request is pending then, nor counted, and [allow] lets calls go as for any pause.
  */
-internal class PauseRequests {
+internal class PauseRequests(
+    pausedAtStart: Boolean = false,
+) {
     private data class Requests(
         val asked: Long = 0,
         val pending: Set<Long> = emptySet(),
@@ -28,7 +31,7 @@ internal class PauseRequests {
     )
 
     private val requests = MutableStateFlow(Requests())
-    private val pausedFlow = MutableStateFlow(false)
+    private val pausedFlow = MutableStateFlow(pausedAtStart)
 
     val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
 
