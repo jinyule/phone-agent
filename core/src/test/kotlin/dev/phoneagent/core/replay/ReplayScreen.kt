@@ -23,7 +23,8 @@ import kotlinx.coroutines.delay
  * target. Then, after the step's delay in virtual time, it returns what was recorded, throws what
  * was recorded, or hangs until cancelled. An action whose check the recording asked
  * ([DeviceStep.checked]) asks its check on the same read first, which must answer as the
- * recording's did: `false` exactly when the action was not made (stale, REJUDGED).
+ * recording's did: `false` exactly when the action was not made (stale, REJUDGED). What the
+ * recording's port answered before a card ([staleBeforeCheck]) comes from the log as well.
  *
  * Snapshots (and an outcome's `after`) get their fingerprint and quality from [analyzer], the
  * current one, so a change of the analysis shows in replay; diffs are given as recorded (they
@@ -33,6 +34,8 @@ import kotlinx.coroutines.delay
  * the runtime turns an error into a tool result.
  *
  * @param surface the recording's display ([Device.surface]).
+ * @param staleBeforeCards the calls the recording's port answered stale before a card
+ *   ([staleBeforeCards] of its log).
  * @param currentCall the call being executed, from the replayed log ([OpenCall]).
  */
 class ReplayScreen(
@@ -40,9 +43,11 @@ class ReplayScreen(
     script: Map<ToolCallId?, List<DeviceStep>>,
     private val blobs: Map<BlobRef, ByteArray>,
     private val analyzer: SnapshotAnalyzer,
+    private val staleBeforeCards: Map<ToolCallId, StaleBeforeCard> = emptyMap(),
     private val currentCall: suspend () -> ToolCallId?,
 ) : ScreenPort {
     private val queues = script.mapValues { ArrayDeque(it.value) }
+    private val staleAsked = HashMap<ToolCallId?, Int>()
     private val failed = mutableListOf<String>()
 
     /** The mismatches so far. */
@@ -84,6 +89,23 @@ class ReplayScreen(
             }
         }
         return finish(step) { analyzer.analyzed((it as DeviceResult.Outcome).outcome) }
+    }
+
+    /**
+     * The recording's answer, from the log ([staleBeforeCards]): asked for a call answered stale
+     * before a card, [StaleBeforeCard.reason] the time after the cards it showed; `null` every
+     * other time. Not a step of the call's queue: the recording kept no step for it.
+     */
+    override suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? {
+        val call = currentCall()
+        val asked = (staleAsked[call] ?: 0) + 1
+        staleAsked[call] = asked
+        val stale = call?.let(staleBeforeCards::get)
+        return stale?.takeIf { asked == it.cardsBefore + 1 }?.reason
     }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome {
@@ -181,6 +203,7 @@ class ReplayScreen(
                 DeviceScript.of(fixture.log.records, fixture.override),
                 fixture.blobs,
                 analyzer,
+                staleBeforeCards(fixture.log.records),
                 currentCall,
             )
     }

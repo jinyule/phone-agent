@@ -2,12 +2,14 @@ package dev.phoneagent.core.tools
 
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionCheck
+import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ScreenCoordinates
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ScreenPresenter
+import dev.phoneagent.core.tool.StaleQuery
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolContext
 import dev.phoneagent.core.tool.ToolGroup
@@ -59,17 +61,36 @@ internal abstract class ScreenActionTool(
         // the runtime passes its own in place of these.
         val acted = screenCall { screen.act(plan.action, plan.on, judged = null, check = ActionCheck.UNCHECKED) }
         return when (acted) {
-            is ScreenCall.Done -> {
-                // A stale result names where a swipe starts, or the point a tap was aimed at.
-                val swiped = (plan.action as? UiAction.Swipe)?.let { swipeFrom(it.from) }
-                val aimed = swiped ?: ((plan.action as? UiAction.Tap)?.target as? Target.Point)?.let(::tapAt)
-                ToolResults.outcome(plan.done, acted.value, plan.on, presenter, aimed)
-            }
-
-            is ScreenCall.Unavailable -> {
-                ToolResults.unavailable(acted.error, presenter)
-            }
+            is ScreenCall.Done -> outcome(plan, acted.value)
+            is ScreenCall.Unavailable -> ToolResults.unavailable(acted.error, presenter)
         }
+    }
+
+    /**
+     * The result [execute] gives when the port answers the action with a stale outcome of the
+     * reason [query] gives: nothing done, no screen after it. `null` when [query] gives none or
+     * the arguments cannot be read.
+     */
+    final override suspend fun staleOnScreen(
+        call: ToolCall,
+        query: StaleQuery,
+    ): ToolResult? {
+        val args = reader(call)
+        val plan = (args.finish(usage, plan(args)) as? Parsed.Ok)?.value ?: return null
+        return query.reasonFor(plan.action, plan.on)?.let { reason ->
+            outcome(plan, ActionOutcome(ActionOutcome.Status.StaleRef(reason), ActionOutcome.Effect.UNKNOWN))
+        }
+    }
+
+    /** [outcome] of [plan]'s action as the model is told it. */
+    private fun outcome(
+        plan: ScreenPlan,
+        outcome: ActionOutcome,
+    ): ToolResult {
+        // A stale result names where a swipe starts, or the point a tap was aimed at.
+        val swiped = (plan.action as? UiAction.Swipe)?.let { swipeFrom(it.from) }
+        val aimed = swiped ?: ((plan.action as? UiAction.Tap)?.target as? Target.Point)?.let(::tapAt)
+        return ToolResults.outcome(plan.done, outcome, plan.on, presenter, aimed)
     }
 }
 

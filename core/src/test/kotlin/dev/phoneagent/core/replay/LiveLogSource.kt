@@ -182,7 +182,7 @@ class LiveLogSource private constructor(
     override val expected: String,
     private val requests: List<RecordedRequest>,
     private val script: List<ScriptedOutcome>,
-    private val steps: Map<ToolCallId?, List<DeviceStep>>,
+    private val logged: LoggedDevice,
     private val blobs: Map<BlobRef, ByteArray>,
 ) : RecordingSource {
     override val recording: Recording get() = Recording.LIVE
@@ -194,7 +194,7 @@ class LiveLogSource private constructor(
     override fun screen(
         analyzer: SnapshotAnalyzer,
         currentCall: suspend () -> ToolCallId?,
-    ): ScreenPort = ReplayScreen(device.surface, steps, blobs, analyzer, currentCall)
+    ): ScreenPort = ReplayScreen(device.surface, logged.steps, blobs, analyzer, logged.staleBeforeCards, currentCall)
 
     companion object {
         /** The manifest's file name in an import directory. */
@@ -768,7 +768,7 @@ class LiveLogSource private constructor(
                     },
                 requests = requests,
                 script = LiveDiagnostics.script(MODEL_SIDE) { ModelScript.of(records, requests) },
-                steps = LiveDiagnostics.script(DEVICE_SIDE) { DeviceScript.of(records, ReplayOverride()) },
+                logged = LiveDiagnostics.script(DEVICE_SIDE) { LoggedDevice.of(records) },
                 blobs = blobs(blobFiles, references(raw, records)),
             )
         }

@@ -26,6 +26,7 @@ import kotlinx.serialization.Serializable
  * logged, not written, not sent; equal texts have equal digests on the screens one port reads, and
  * on another port's they differ.
  */
+@JvmDefaultWithoutCompatibility // Only Kotlin implements it: no bridge class for older callers.
 public interface ScreenPort {
     /** The display this port drives. */
     public val surface: SurfaceRef
@@ -72,6 +73,26 @@ public interface ScreenPort {
         judged: SnapshotId?,
         check: ActionCheck,
     ): ActionOutcome
+
+    /**
+     * What [act] would end with for [action], planned [on] a snapshot and allowed on [judged] (as
+     * [act] takes them), were the display to stay as it is now, when the port finds that before it
+     * would ask its check: the [ActionOutcome.StaleReason] of the [ActionOutcome.Status.StaleRef] it
+     * would give without touching the device. `null` when [act] would go on to ask its check, or
+     * end otherwise (made, failed, refused, on this app's UI), or the port cannot tell, as a port
+     * that does not override this. Never [ActionOutcome.StaleReason.REJUDGED].
+     *
+     * The runtime asks it before it shows a confirmation card for the action, so that the user is
+     * not asked to approve what the port would not make (phase1 §3.8). A port may read the display
+     * for it, as [act] does first; nothing reaches the device, no snapshot is registered (no id is
+     * taken, refs are not carried) and nothing of the screen is returned. It throws only as
+     * [snapshot] does ([ScreenUnavailableException]), and is cancellable.
+     */
+    public suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? = null
 
     /** Opens [target] on this surface. */
     public suspend fun launch(target: LaunchTarget): ActionOutcome

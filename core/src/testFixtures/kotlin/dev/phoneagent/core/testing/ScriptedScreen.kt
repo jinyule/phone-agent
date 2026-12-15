@@ -77,8 +77,26 @@ class ScriptedScreen(
     /** When set, [snapshot] throws [ScreenUnavailableException] with this message. */
     var unavailable: String? = null
 
+    /**
+     * What [staleBeforeCheck] answers, in order, one each time it is asked; `null` once none is left.
+     */
+    val staleAnswers = ArrayDeque<ActionOutcome.StaleReason?>()
+
+    /** Every [staleBeforeCheck] question: the action, the snapshot it was planned on and the one judged. */
+    val staleQuestions = mutableListOf<Triple<UiAction, SnapshotId?, SnapshotId?>>()
+
     /** Queues [outcome] for the next action or launch. */
     fun answers(outcome: ActionOutcome): ScriptedScreen = apply { outcomes.addLast(outcome) }
+
+    override suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? {
+        staleQuestions += Triple(action, on, judged)
+        unavailable?.let { throw ScreenUnavailableException(it) }
+        return staleAnswers.removeFirstOrNull()
+    }
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot {
         snapshotOptions += options

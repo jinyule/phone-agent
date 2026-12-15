@@ -170,6 +170,16 @@ class FactRecorder(
             analyzer.analyzed(port.act(action, on, judged, analyzed))
         }
 
+    /**
+     * Not counted as a port call nor kept as a fact: replay gives the answer again from the log
+     * ([staleBeforeCards]).
+     */
+    override suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? = port.staleBeforeCheck(action, on, judged)
+
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         call(DevicePort.LAUNCH) { analyzer.analyzed(port.launch(target)) }
 

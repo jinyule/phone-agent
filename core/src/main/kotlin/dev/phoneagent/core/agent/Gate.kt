@@ -15,6 +15,7 @@ import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.UserInteraction
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.ScreenObserved
+import dev.phoneagent.core.tool.StaleQuery
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
@@ -46,6 +47,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the handoff (never, when handOff threw). A new Confirm (the screen changed under the approval) is
  * shown again, at most [LoopConfig.maxReconfirmations] times per call, after which the call is
  * refused and the model told to observe and try again.
+ *
+ * Just before a card is shown, the first one or one shown again, the screen port is asked whether
+ * it would find the action the call makes stale before judging it again ([staleOnScreen]): when it
+ * would, the card is not shown, the call does not run, and its result is the stale outcome as the
+ * tool tells it. This only ever keeps a call from running: the verdict that asked for the card is
+ * recorded first, and whatever the port answers, a call runs only on an Allow.
  *
  * S' is read at the plan screen's detail so that the policy counts elements on S' as the executor
  * counts them on the screen the call names. A tap, typing or scrolling names the plan screen, by
@@ -103,14 +110,60 @@ internal class Gate(
             }
 
             is Verdict.Confirm -> {
-                when (interaction.confirm(verdict.card)) {
-                    ConfirmResult.APPROVED -> recheck(call, tool, Approval(verdict.card, judged), interaction, rechecks)
-                    ConfirmResult.REJECTED -> refused(loop.texts.rejected)
-                    ConfirmResult.EXPIRED -> refused(loop.texts.confirmExpired)
-                    ConfirmResult.UNAVAILABLE -> refused(loop.texts.confirmUnavailable)
+                val stale = staleOnScreen(call, tool, judged)
+                if (stale !=
+                    null
+                ) {
+                    Ruling.Answered(stale)
+                } else {
+                    confirmed(call, tool, verdict, judged, interaction, rechecks)
                 }
             }
         }
+
+    /** Shows [verdict]'s card for [call] and carries out the answer. */
+    @Suppress("LongParameterList") // decided()'s, the verdict narrowed.
+    private suspend fun confirmed(
+        call: ToolCall,
+        tool: Tool,
+        verdict: Verdict.Confirm,
+        judged: Judged,
+        interaction: UserInteraction,
+        rechecks: Rechecks,
+    ): Ruling =
+        when (interaction.confirm(verdict.card)) {
+            ConfirmResult.APPROVED -> recheck(call, tool, Approval(verdict.card, judged), interaction, rechecks)
+            ConfirmResult.REJECTED -> refused(loop.texts.rejected)
+            ConfirmResult.EXPIRED -> refused(loop.texts.confirmExpired)
+            ConfirmResult.UNAVAILABLE -> refused(loop.texts.confirmUnavailable)
+        }
+
+    /**
+     * Just before [judged]'s card for [call] would be shown: the result standing in for [call] when
+     * the screen port would find the action it makes stale before judging it again
+     * ([Tool.staleOnScreen], `ScreenPort.staleBeforeCheck` with [judged]'s screen as `judged`), so
+     * the user is not asked to approve what would not be made; the call then does not run. `null`,
+     * and the card is shown, when it would not, or the port cannot tell: no screen port, a surface
+     * that is unusable, or an answer slower than [LoopConfig.recheckScreenTimeoutMs]. Not asked when
+     * the task is unattended: nobody is asked then, and the card is refused as unavailable as
+     * before. A cancellation goes on.
+     */
+    private suspend fun staleOnScreen(
+        call: ToolCall,
+        tool: Tool,
+        judged: Judged,
+    ): ToolResult? {
+        val port = loop.setup.screen
+        if (port == null || loop.unattended) return null
+        val allowedOn = judged.context.screen?.id
+        val query = StaleQuery { action, on -> port.staleBeforeCheck(action, on, allowedOn) }
+        return try {
+            withTimeoutOrNull(loop.config.recheckScreenTimeoutMs) { tool.staleOnScreen(call, query) }
+        } catch (ignored: ScreenUnavailableException) {
+            // The port cannot tell on an unusable surface: the card is shown, as before.
+            null
+        }
+    }
 
     private suspend fun recheck(
         call: ToolCall,

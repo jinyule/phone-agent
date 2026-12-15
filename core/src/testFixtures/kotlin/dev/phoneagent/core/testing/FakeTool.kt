@@ -2,6 +2,7 @@ package dev.phoneagent.core.testing
 
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.StaleQuery
 import dev.phoneagent.core.tool.StepCard
 import dev.phoneagent.core.tool.StepState
 import dev.phoneagent.core.tool.Tool
@@ -18,7 +19,8 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * A [Tool] for loop tests: an object schema with the required `reason` plus [properties] (all
- * optional unless listed in [required]); [run] decides the result. Records every call it runs.
+ * optional unless listed in [required]); [run] decides the result, and [stale] what it answers
+ * before a card ([Tool.staleOnScreen]). Records every call it runs.
  */
 @Suppress("LongParameterList") // Every parameter but the name has a default.
 class FakeTool(
@@ -28,6 +30,7 @@ class FakeTool(
     override val group: ToolGroup = ToolGroup.GENERAL,
     properties: Map<String, JsonObject> = emptyMap(),
     required: List<String> = emptyList(),
+    private val stale: (suspend (ToolCall, StaleQuery) -> ToolResult?)? = null,
     private val run: suspend (ToolCall, ToolContext) -> ToolResult = { _, _ -> ToolResult.ok("done") },
 ) : Tool {
     override val def: ToolDef = ToolDef(name, "Test tool $name.", schemaOf(properties, required))
@@ -42,6 +45,18 @@ class FakeTool(
     ): ToolResult {
         calls += call
         return run(call, ctx)
+    }
+
+    /** Calls [Tool.staleOnScreen] was asked about, in order. */
+    val staleAsked = mutableListOf<ToolCall>()
+
+    /** [stale]'s answer; `null` without one, as a tool that makes no action on the screen. */
+    override suspend fun staleOnScreen(
+        call: ToolCall,
+        query: StaleQuery,
+    ): ToolResult? {
+        staleAsked += call
+        return stale?.invoke(call, query)
     }
 
     override fun presentCall(call: ToolCall): StepCard = StepCard(def.name, call.reason)
