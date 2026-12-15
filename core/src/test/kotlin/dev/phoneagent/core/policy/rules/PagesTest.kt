@@ -6,8 +6,10 @@ import dev.phoneagent.core.policy.rules.Fx.field
 import dev.phoneagent.core.policy.rules.Fx.ocr
 import dev.phoneagent.core.policy.rules.Fx.screen
 import dev.phoneagent.core.policy.rules.Fx.text
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ScreenFlag
+import dev.phoneagent.core.ports.UiElement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -231,6 +233,27 @@ class PagesTest {
         assertEquals(expected, pages.title(screen(scrim, heading, forward, page), 2), "brief")
         assertEquals(expected, pages.title(screen(root, scrim, heading, forward, page), 2), "full")
     }
+
+    @Test
+    fun `a window starts at what is neither an unnamed container nor covers it all`() {
+        val heading = text("t2", "转发给李四", box(50, 560, 950, 600), window = 2)
+        val forward = el("e1", "发送", bounds = box(600, 860, 950, 920)).copy(window = 2)
+        val page = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val sheet = { extra: UiElement -> pages.title(screen(extra, heading, forward, page), 2) }
+        // Unnamed containers that cover only part of the window: a frame a band and more above the
+        // heading, a strip at the top.
+        assertEquals("转发给李四 · 张三", sheet(container("e11", box(50, 400, 950, 700))))
+        assertEquals("转发给李四 · 张三", sheet(container("e12", box(0, 0, 999, 100))))
+        // Unnamed controls that leave a side of the window out start it: a scrim that stops short
+        // of the sheet, one that leaves its left edge out.
+        assertEquals("张三", sheet(el("e13", null, ElementRole.BUTTON, box(0, 0, 999, 580)).copy(window = 2)))
+        assertEquals("张三", sheet(el("e14", null, ElementRole.BUTTON, box(100, 0, 999, 999)).copy(window = 2)))
+    }
+
+    private fun container(
+        ref: String,
+        bounds: Bounds,
+    ): UiElement = el(ref, null, ElementRole.CONTAINER, bounds, emptySet()).copy(window = 2)
 
     @Test
     fun `without a heading of its own a window lower down has the screen's band, not its own`() {

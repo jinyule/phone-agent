@@ -111,6 +111,29 @@ class RenumberedPairingTest {
         assertEquals(null to true, again.target to again.unverifiable)
     }
 
+    /** A dialog saying [said] (window 2, read first) with 确定 ([ref]) over a chat with a draft. */
+    private fun confirming(
+        said: String,
+        ref: String,
+        id: String,
+    ): ScreenSnapshot =
+        screen(
+            text("t2", said, box(100, 400, 900, 440), window = 2),
+            el(ref, "确定", bounds = box(550, 560, 900, 620)).copy(window = 2),
+            title,
+            field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1),
+            id = id,
+        )
+
+    @Test
+    fun `a send whose element pairs with one that no longer sends is marked unverifiable, though it has a label`() {
+        val planned = confirming("确定发送给张三吗？", "e1", "s1")
+        assertEquals("明天见", Sends.asked(tap("e1"), planned).content)
+        val fresh = confirming("确定退出吗？", "e9", "s2")
+        val again = card(judge(tap("e1"), approvedIn(tap("e1"), planned, fresh)))
+        assertEquals("确定" to true, again.target to again.unverifiable)
+    }
+
     @Test
     fun `a send of a tool that reaches out, paired and still sending, is not marked unverifiable without a title`() {
         val bare = { ref: String, id: String ->

@@ -124,8 +124,8 @@ internal class Cards(
     /**
      * [card] built again for [step] on [screen], as the call would be resolved there at least of the
      * kind of [floor], with [card]'s reason; marked unverifiable when the call [sent] where it was
-     * asked but neither sends there nor names anything: the element it is paired with is not what
-     * was sent with.
+     * asked but does not send there: whatever the element it is paired with says, the card no
+     * longer names what was sent or to whom.
      */
     @Suppress("LongParameterList") // The card asked again, and the call, its floor and its screen.
     private fun rebuilt(
@@ -139,7 +139,7 @@ internal class Cards(
         val resolved = raised(intents.resolve(step, screen), floor.kind)
         val intent = resolved.copy(amount = reading.price(step, resolved, screen).money)
         val built = forCall(call, step, intent, card.reason, screen)
-        val lost = sent && built.target == null && !sends(step, intent, screen)
+        val lost = sent && !sends(step, intent, screen)
         return if (lost) built.copy(unverifiable = true) else built
     }
 
