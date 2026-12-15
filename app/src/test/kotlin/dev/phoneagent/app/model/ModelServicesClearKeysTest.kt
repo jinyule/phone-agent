@@ -6,6 +6,7 @@ import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.SealingKeyMissing
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.credential.SoftwareSlot
+import dev.phoneagent.app.model.credential.chatGptVaultDir
 import dev.phoneagent.app.model.credential.storedKeysIn
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
@@ -59,8 +60,11 @@ class ModelServicesClearKeysTest {
     @Config(sdk = [30])
     fun onApi30AKeyEnteredAgainIsStoredOnceTheSavedKeysAreCleared() {
         val services = withSavedKey(keystoreServices)
-        val vaultRecord = File(noBackup, "chatgpt/synthetic-record.bin").apply { parentFile!!.mkdirs() }
-        vaultRecord.writeBytes(byteArrayOf(1, 2, 3))
+        // A sign-in record the vault knows, sealed by the key about to go, and a file it does not.
+        services.chatGptVault.store(SIGN_IN, "synthetic-sign-in".toByteArray())
+        val vaultDir = chatGptVaultDir(noBackup)
+        File(vaultDir, "synthetic-record.bin").writeBytes(byteArrayOf(1, 2, 3))
+        val vault = vaultDir.listFiles().orEmpty().associate { it.name to it.readBytes().toList() }
         val settings = settingsFile.readBytes()
         slot.delete()
         var keystoreDeletes = 0
@@ -83,8 +87,15 @@ class ModelServicesClearKeysTest {
         assertEquals(Result.success(Unit), stored)
         assertEquals(CredentialStatus.PRESENT, services.credentials.status(again))
         assertEquals(listOf(2, 0), listOf(slot.creates, keystoreDeletes))
-        assertEquals(settings.toList(), settingsFile.readBytes().toList())
-        assertEquals(listOf<Byte>(1, 2, 3), vaultRecord.readBytes().toList())
+        assertEquals(settings.toList(), settingsFile.takeIf(File::isFile)?.readBytes()?.toList())
+        // Byte for byte: their key is gone, so the record cannot be opened to compare.
+        assertEquals(listOf(2, setOf(SIGN_IN)), listOf(vault.size, services.chatGptVault.refs()))
+        assertEquals(
+            vault,
+            vault.mapValues { (name, _) ->
+                File(vaultDir, name).takeIf(File::isFile)?.readBytes()?.toList()
+            },
+        )
     }
 
     /** A Keystore that fails for now, its key still there, is not taken for a key that is gone. */
@@ -185,5 +196,6 @@ class ModelServicesClearKeysTest {
     private companion object {
         const val OLD_KEY = "sk-test-not-a-real-key-1"
         const val NEW_KEY = "sk-test-not-a-real-key-2"
+        val SIGN_IN = SecretRef("chatgpt/synthetic-sign-in")
     }
 }
