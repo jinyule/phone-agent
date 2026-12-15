@@ -46,6 +46,12 @@ internal class LeasedScreen(
         check: ActionCheck,
     ): ActionOutcome = leased { port.act(action, on, judged, check) }
 
+    override suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? = leased { port.staleBeforeCheck(action, on, judged) }
+
     override suspend fun launch(target: LaunchTarget): ActionOutcome = leased { port.launch(target) }
 
     override suspend fun frame(

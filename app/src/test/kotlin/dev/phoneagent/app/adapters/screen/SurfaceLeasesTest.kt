@@ -36,7 +36,8 @@ class SurfaceLeasesTest {
 
     /**
      * A port on display [display] whose awaitChange runs [wait]; an act is listed in [planned], with
-     * the screens it was planned and allowed on, and fails; its other calls are not used.
+     * the screens it was planned and allowed on, and fails; a stale question is listed there too and
+     * answered MOVED; its other calls are not used.
      */
     private class Port(
         display: Int,
@@ -56,6 +57,15 @@ class SurfaceLeasesTest {
         ): ActionOutcome {
             planned += on to judged
             throw ScreenUnavailableException("acted")
+        }
+
+        override suspend fun staleBeforeCheck(
+            action: UiAction,
+            on: SnapshotId?,
+            judged: SnapshotId?,
+        ): ActionOutcome.StaleReason {
+            planned += on to judged
+            return ActionOutcome.StaleReason.MOVED
         }
 
         override suspend fun launch(target: LaunchTarget): ActionOutcome = error("not used")
@@ -124,6 +134,31 @@ class SurfaceLeasesTest {
             val refused = refusal { leased.act(tap, SnapshotId("s1"), SnapshotId("s2")).let { true } }
 
             assertEquals("acted", refused)
+            assertEquals(listOf(SnapshotId("s1") to SnapshotId("s2")), port.planned)
+        }
+
+    @Test
+    fun aStaleQuestionGoesToThePortUnderTheLeaseAndIsRefusedWhileAnotherCallHoldsTheDisplay() =
+        runTest {
+            val port = Port(0) { true }
+            val tap = UiAction.Tap(Target.Point(500, 500))
+            val leased = LeasedScreen(port, leases)
+            val answer = leased.staleBeforeCheck(tap, SnapshotId("s1"), SnapshotId("s2"))
+            assertTrue("given back once it answered", LeasedScreen(port, leases).awaitChange(1))
+
+            val release = CompletableDeferred<Unit>()
+            val first =
+                Port(0) {
+                    release.await()
+                    true
+                }
+            val holding = launch(start = CoroutineStart.UNDISPATCHED) { LeasedScreen(first, leases).awaitChange(1) }
+            val refused = refusal { leased.staleBeforeCheck(tap, SnapshotId("s3"), null).let { true } }
+            release.complete(Unit)
+            holding.join()
+
+            assertEquals(ActionOutcome.StaleReason.MOVED, answer)
+            assertEquals("display 0 is in use by another call", refused)
             assertEquals(listOf(SnapshotId("s1") to SnapshotId("s2")), port.planned)
         }
 

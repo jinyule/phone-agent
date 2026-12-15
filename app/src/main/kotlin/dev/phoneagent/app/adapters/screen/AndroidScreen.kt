@@ -68,6 +68,7 @@ import kotlin.time.TimeSource
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
+@Suppress("TooManyFunctions") // One override per ScreenPort member, and the steps act shares with its question.
 internal class AndroidScreen(
     override val surface: SurfaceRef,
     private val connection: () -> ScreenHost?,
@@ -131,40 +132,90 @@ internal class AndroidScreen(
         check: ActionCheck,
     ): ActionOutcome =
         withContext(options.io) {
-            val started = options.clock.markNow()
-            val host = host()
-            val geometry = geometry(host)
-            val planned = on?.let(parts.observer.history::get)
-            val allowed = JudgedScreen.of(on, judged, parts.observer.history)
-            // The screen the action was planned on; only without one named, the latest. A named
-            // screen that was forgotten gives no diff rather than a diff against another screen.
-            val base = if (on == null) parts.observer.history.newest() else planned
-            val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF, started)
-            if (action is UiAction.SetWheel) {
-                Outcomes.failed("set_wheel is not supported on this screen yet")
-            } else {
-                val screens = NamedScreens(on, planned, allowed)
-                val presses = pressesOf(action, screens, parts, baseline, geometry)
-                when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
-                    is Resolution.Aimed -> {
-                        val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
-                        val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn, check)
-                        numberedOtherwise(resolved.aim, baseline) ?: run.perform(action, resolved.aim)
-                    }
-
-                    is Resolution.Stale -> {
-                        // Only the ref or the point, the screen id and the reason: nothing of what the screen shows.
-                        val what = targetOf(action)?.let(::named)
-                        Log.i(TAG, "$what planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
-                        Outcomes.stale(resolved.reason)
-                    }
-
-                    is Resolution.Invalid -> {
-                        Outcomes.failed(resolved.reason)
-                    }
-                }
+            when (val prepared = prepared(action, on, judged, check)) {
+                is Prepared.Ended -> prepared.outcome
+                is Prepared.Aimed -> prepared.run.perform(action, prepared.aim)
             }
         }
+
+    /**
+     * Reads the display as [act] does first and takes the steps it takes before it asks its check
+     * ([prepared], [ActionRun.staleBeforeCheck]): the reason of a stale outcome found there. No
+     * snapshot is registered and nothing reaches the device.
+     */
+    override suspend fun staleBeforeCheck(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+    ): ActionOutcome.StaleReason? =
+        withContext(options.io) {
+            val reason =
+                when (val prepared = prepared(action, on, judged, ActionCheck.UNCHECKED)) {
+                    is Prepared.Ended -> (prepared.outcome.status as? ActionOutcome.Status.StaleRef)?.reason
+                    is Prepared.Aimed -> prepared.run.staleBeforeCheck(action, prepared.aim)
+                }
+            // Only the screen ids and the reason: nothing of what the screen shows.
+            reason?.also { Log.i(TAG, "an action planned on $on${allowedOn(on, judged)} would be stale: $it") }
+        }
+
+    /**
+     * [act]'s first steps: reads the display (its baseline), finds the action's target there
+     * ([Aims.resolve]) and makes sure an element keeps its ref ([numberedOtherwise]); what the
+     * action ends with when one of them ends it, else its run, to be made with [check].
+     */
+    private suspend fun prepared(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+        check: ActionCheck,
+    ): Prepared {
+        val started = options.clock.markNow()
+        val host = host()
+        val geometry = geometry(host)
+        val planned = on?.let(parts.observer.history::get)
+        val allowed = JudgedScreen.of(on, judged, parts.observer.history)
+        // The screen the action was planned on; only without one named, the latest. A named
+        // screen that was forgotten gives no diff rather than a diff against another screen.
+        val base = if (on == null) parts.observer.history.newest() else planned
+        val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF, started)
+        if (action is UiAction.SetWheel) {
+            return Prepared.Ended(
+                Outcomes.failed("set_wheel is not supported on this screen yet"),
+            )
+        }
+        val screens = NamedScreens(on, planned, allowed)
+        val presses = pressesOf(action, screens, parts, baseline, geometry)
+        return when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
+            is Resolution.Aimed -> {
+                val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
+                val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn, check)
+                numberedOtherwise(resolved.aim, baseline)?.let(Prepared::Ended) ?: Prepared.Aimed(run, resolved.aim)
+            }
+
+            is Resolution.Stale -> {
+                // Only the ref or the point, the screen id and the reason: nothing of what the screen shows.
+                val what = targetOf(action)?.let(::named)
+                Log.i(TAG, "$what planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
+                Prepared.Ended(Outcomes.stale(resolved.reason))
+            }
+
+            is Resolution.Invalid -> {
+                Prepared.Ended(Outcomes.failed(resolved.reason))
+            }
+        }
+    }
+
+    /** What [prepared] leaves: the action's outcome, or its [run] aimed at [aim]. */
+    private sealed interface Prepared {
+        class Ended(
+            val outcome: ActionOutcome,
+        ) : Prepared
+
+        class Aimed(
+            val run: ActionRun,
+            val aim: Aim,
+        ) : Prepared
+    }
 
     /**
      * Stale (MOVED) when [aim] is an element that the read the action is made on ([baseline]),

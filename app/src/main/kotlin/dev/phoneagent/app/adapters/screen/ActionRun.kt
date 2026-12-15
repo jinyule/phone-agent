@@ -90,7 +90,10 @@ internal class PortParts(
  * it is the field of that snapshot the policy judged them by ([FocusedField.enteredIn],
  * [FocusedField.typedInto], [FocusedField.kept]); else they are stale (MOVED), nothing done.
  */
-@Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
+@Suppress(
+    "LongParameterList", // The run's port, display and read, the screens it is checked against, and its check.
+    "TooManyFunctions", // One run's steps on one read; what it finds before its check is shared with the question.
+)
 internal class ActionRun(
     private val parts: PortParts,
     private val host: ScreenHost,
@@ -135,18 +138,77 @@ internal class ActionRun(
     suspend fun perform(
         action: UiAction,
         aim: Aim,
-    ): ActionOutcome {
+    ): ActionOutcome =
+        when (val early = early(action, aim)) {
+            Early.OwnUi -> {
+                Outcomes.OWN_UI
+            }
+
+            is Early.Typing -> {
+                type(early.action, aim)
+            }
+
+            is Early.Stale -> {
+                staleBy(early.subject, early.reason, early.why)
+            }
+
+            is Early.Pressing -> {
+                pressed(early.action, early.aim, early.press)
+            }
+
+            is Early.Unmade -> {
+                ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                    watch.ignore(before.systemBars)
+                    finish(early.result, watch, timings.settleCapMs)
+                }
+            }
+
+            is Early.Checked -> {
+                judgedAgain(parts.observer, baseline, check, aim, early.match)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
+                    }
+            }
+        }
+
+    /**
+     * The reason [perform] would give [action], aimed at [aim], as stale before it asks its check,
+     * on this run's read; `null` when it would ask it, or end otherwise. It is found by the very
+     * step [perform] takes first ([early]); nothing is logged, registered or done on the device.
+     */
+    fun staleBeforeCheck(
+        action: UiAction,
+        aim: Aim,
+    ): StaleReason? =
+        when (val early = early(action, aim)) {
+            is Early.Stale -> early.reason
+            is Early.Unmade -> (early.result as? Actuator.Result.Stale)?.reason
+            Early.OwnUi, is Early.Typing, is Early.Pressing, is Early.Checked -> null
+        }
+
+    /**
+     * What [perform] finds of [action], aimed at [aim], before it asks its check: on this app's
+     * UI; typing, which [type] checks; stale (a press by ref the fresh read gives elsewhere, or a
+     * touch at its center on a [resized] display; a touch at a point on a resized display, or that
+     * something else would take there now); a press by ref to make; an action the port does not
+     * make ([unmade]); or one to judge again and make.
+     */
+    private fun early(
+        action: UiAction,
+        aim: Aim,
+    ): Early {
         // A tap at a point, or a swipe that presses where it starts.
         val point = (aim as? Aim.AtPixel)?.takeIf { it.presses.isNotEmpty() }
         val found = foundAt(point, before, ownPackage)
         val stale = found.stale
         return when {
             Aims.onOwnUi(aim, before, ownPackage) -> {
-                Outcomes.OWN_UI
+                Early.OwnUi
             }
 
             action is UiAction.Type -> {
-                type(action, aim)
+                Early.Typing(action)
             }
 
             action is UiAction.Tap && aim is Aim.AtElement -> {
@@ -154,29 +216,21 @@ internal class ActionRun(
             }
 
             resized && (action is UiAction.Tap || action is UiAction.Swipe) -> {
-                moved("a point planned on ${compareWith?.id}", resizedFrom(compareWith, geometry))
+                Early.Stale(
+                    "a point planned on ${compareWith?.id}",
+                    StaleReason.MOVED,
+                    resizedFrom(compareWith, geometry),
+                )
             }
 
             point != null && stale != null -> {
                 // Only the coordinates and the reason: nothing of what the screen shows.
                 val what = if (action is UiAction.Swipe) "the swipe from" else "the tap at"
-                staleBy("$what (${point.point.x},${point.point.y})", stale, "what takes it there")
+                Early.Stale("$what (${point.point.x},${point.point.y})", stale, "what takes it there")
             }
 
             else -> {
-                val unmade = unmade(action, aim)
-                if (unmade != null) {
-                    ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                        watch.ignore(before.systemBars)
-                        finish(unmade, watch, timings.settleCapMs)
-                    }
-                } else {
-                    judgedAgain(parts.observer, baseline, check, aim, found.match)
-                        ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                            watch.ignore(before.systemBars)
-                            finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
-                        }
-                }
+                unmade(action, aim)?.let(Early::Unmade) ?: Early.Checked(found.match)
             }
         }
     }
@@ -331,37 +385,49 @@ internal class ActionRun(
      * made ([PointCheck.center], [DisplayGeometry.toPixel]): the touch the policy judged the press
      * by, checked at that pixel, and not made when the display was [resized].
      */
-    private suspend fun press(
+    private fun press(
         action: UiAction.Tap,
         aim: Aim.AtElement,
-    ): ActionOutcome {
+    ): Early {
+        val subject = "@${aim.planned.ref} planned on ${aim.planned.on}"
         // No node takes it: a touch at the center, which a turned display puts elsewhere.
         if (resized && NodeActions.pressTarget(aim.element, before, baseline.detail, action.long) == null) {
-            val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
-            return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
+            return Early.Stale(
+                subject,
+                StaleReason.MOVED,
+                "the touch at its center, ${resizedFrom(compareWith, geometry)}",
+            )
         }
         val center = PointCheck.center(aim.element, action.long, geometry)
         return when (val press = NodeActions.press(aim, before, baseline.detail, center, ownPackage)) {
             is Press.Elsewhere -> {
                 // Only the ref, the screen id and the reason: nothing of what the screen shows.
                 val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
-                staleBy("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", press.reason, "the press")
+                Early.Stale("$subject$allowed", press.reason, "the press")
             }
 
             is Press.To -> {
-                judgedAgain(parts.observer, baseline, check, aim)
-                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                        watch.ignore(before.systemBars)
-                        val probe =
-                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                                host.windowsOn(displayId)
-                            }
-                        val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
-                        finish(result, watch, timings.settleCapMs, late = true)
-                    }
+                Early.Pressing(action, aim, press)
             }
         }
     }
+
+    /** Makes [press] of [aim] once its check lets it. */
+    private suspend fun pressed(
+        action: UiAction.Tap,
+        aim: Aim.AtElement,
+        press: Press.To,
+    ): ActionOutcome =
+        judgedAgain(parts.observer, baseline, check, aim)
+            ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                watch.ignore(before.systemBars)
+                val probe =
+                    WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                        host.windowsOn(displayId)
+                    }
+                val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
+                finish(result, watch, timings.settleCapMs, late = true)
+            }
 
     private fun fieldFor(aim: Aim): Pair<AccessibilityNodeInfo?, String> =
         when (aim) {
@@ -806,4 +872,39 @@ private suspend fun judgedAgain(
     val subject = (aim as? Aim.AtElement)?.let { "@${it.planned.ref} planned on ${it.planned.on}" } ?: "the action"
     Log.i(AndroidScreen.TAG, "$subject is stale: ${StaleReason.REJUDGED} (judged again on ${read.id})")
     return ActionOutcome(ActionOutcome.Status.StaleRef(StaleReason.REJUDGED), ActionOutcome.Effect.UNKNOWN, read)
+}
+
+/** What [ActionRun] finds of an action before it asks its check ([ActionRun.perform]). */
+private sealed interface Early {
+    /** It would land on this app's UI. */
+    data object OwnUi : Early
+
+    /** Typing, [action], which finds its field and checks it itself. */
+    class Typing(
+        val action: UiAction.Type,
+    ) : Early
+
+    /** Stale for [reason]: what [subject] names, logged with [why] (refs, ids and coordinates only). */
+    class Stale(
+        val subject: String,
+        val reason: StaleReason,
+        val why: String,
+    ) : Early
+
+    /** [action], a press by ref of [aim] to make as [press], once judged again. */
+    class Pressing(
+        val action: UiAction.Tap,
+        val aim: Aim.AtElement,
+        val press: Press.To,
+    ) : Early
+
+    /** Not made, as [result] says, before it is judged again. */
+    class Unmade(
+        val result: Actuator.Result,
+    ) : Early
+
+    /** To judge again, told [match], and make. */
+    class Checked(
+        val match: TouchMatch,
+    ) : Early
 }
