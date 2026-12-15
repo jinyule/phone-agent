@@ -53,10 +53,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import java.lang.ref.WeakReference
 
 /**
  * On the main display a swipe is an accessibility gesture, whose moves the system sends at the
@@ -75,6 +77,15 @@ class MainDisplaySampleTest {
     private val fake = FakeHost(sizes = mapOf(MAIN_DISPLAY to SIZE, HELPER_DISPLAY to SIZE))
     private val real = ServiceScreenHost(service, viewTouch = { ViewTouch(32, 400) })
     private val policy = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
+
+    /**
+     * The service's main display, held for the whole test: the display manager keeps a display
+     * only weakly, and a refresh rate set here lives on this one display's shadow. Let go, a
+     * collection between setting the rate and the port reading it would hand the port a new
+     * display at Robolectric's default 60 Hz.
+     */
+    private val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+
     private val held = UiAction.Swipe(Target.Point(50, 425), Target.Point(960, 425), 315)
 
     /** Whether the service says how often its main display samples a gesture. */
@@ -190,6 +201,15 @@ class MainDisplaySampleTest {
             assertEquals(1, helper.strokes.size)
         }
 
+    @Test(timeout = 60_000)
+    fun theRefreshRateSetHoldsAcrossAGarbageCollection() {
+        refreshRate(120f)
+
+        collectGarbage()
+
+        assertEquals(8, real.gestureSampleMs(MAIN_DISPLAY))
+    }
+
     /**
      * What becomes of [held] planned on a fresh port's snapshot of the main display at [planned]
      * Hz, which says [plannedMs] (`null`: the service did not say), and made at [now] Hz: its
@@ -214,8 +234,16 @@ class MainDisplaySampleTest {
     }
 
     private fun refreshRate(hz: Float) {
-        val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         shadowOf(display).setRefreshRate(hz)
+    }
+
+    /** Runs the collector until an object only weakly reachable is gone, as one may at any time. */
+    @Suppress("ExplicitGarbageCollectionCall") // What is only weakly held must be gone for the test to mean anything.
+    private fun collectGarbage() {
+        val sentinel = WeakReference(Any())
+        var tries = 0
+        while (sentinel.get() != null && tries++ < GC_TRIES) System.gc()
+        assertNull("no garbage collection happened", sentinel.get())
     }
 
     /** The item on [displayId] of [fake]. */
@@ -324,3 +352,5 @@ private const val MAIN_DISPLAY = Display.DEFAULT_DISPLAY
 
 /** A background display the helper injects into, which the service does not know. */
 private const val HELPER_DISPLAY = 11
+
+private const val GC_TRIES = 20
