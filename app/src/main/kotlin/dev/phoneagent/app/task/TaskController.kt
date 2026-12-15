@@ -497,10 +497,12 @@ internal class TaskController(
      * the computer starts no task in its place until the user allows it again. A pause is asked
      * for ([ExternalTasks.pauseRequests]) before this returns. Once the server served starts
      * closing ([closing]), and while no server is served and such a task is kept for the next
-     * ([serve]), there is no computer left to pause: the user's stop makes it the phone's own as
-     * well, which no computer finds again. While a server closes, that is as soon as the stop is
-     * given for following it, and once that server is let go for the rest ([serve]), so its
-     * closing still waits for the stop to be recorded.
+     * ([serve]), the user's stop makes it the phone's own as well, which no computer finds again.
+     * While a server closes, that is as soon as the stop is given for following it, and once that
+     * server is let go for the rest ([serve]), so its closing still waits for the stop to be
+     * recorded; until it is let go, the stop still pauses it, and the server's next start begins
+     * paused. Once it is let go, with such a task kept for the next, there is no computer left to
+     * pause.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
