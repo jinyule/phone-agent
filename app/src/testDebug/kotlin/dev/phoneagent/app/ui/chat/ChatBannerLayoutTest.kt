@@ -117,7 +117,7 @@ class ChatBannerLayoutTest {
      * The main display's banner alone, from the tallest screen down to what the keyboard leaves:
      * the composer keeps at least one whole line of what is typed, whole on the screen, and the stop
      * button its full size. Once the composer gives up any height, the banner is down to one line,
-     * and cut short it opens to its whole text; the reminder itself always shows, whole on the
+     * and cut short it shows "Details" and opens to its whole text; the reminder itself always shows, whole on the
      * screen, and all of it on the tallest screen.
      */
     private fun theMainBannerLeavesTheComposerALineAndTheStopButton() {
@@ -149,6 +149,8 @@ class ChatBannerLayoutTest {
                             },
                             "banner on ${banner?.lines} lines with the composer at ${input?.first} of $tallInput"
                                 .takeUnless { (input?.first ?: 0f) >= tallInput || banner?.lines == 1 },
+                            "no details beside the banner cut short"
+                                .takeUnless { banner?.cut != true || compose.showsDetails(context) },
                             "the banner cut short does not open to its whole text"
                                 .takeUnless { banner?.cut != true || compose.opensWholeBanner(context) },
                         )
@@ -284,6 +286,15 @@ private fun ComposeContentTestRule.mainBanner(context: Context): BannerText? =
                 text?.hasVisualOverflow ?: true,
             )
         }
+
+/** Whether "Details" is whole on the chat, beside the main display's banner on one line. */
+private fun ComposeContentTestRule.showsDetails(context: Context): Boolean =
+    onAllNodes(
+        hasText(context.getString(R.string.main_banner_more)) and !hasAnyAncestor(isDialog()),
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes()
+        .singleOrNull { it.layoutInfo.isPlaced }
+        ?.let { it.layoutInfo.height > 0 && it.layoutInfo.height.toFloat() == it.boundsInRoot.height } == true
 
 /** Whether a tap on the main display's banner opens its whole text, which then closes again. */
 private fun ComposeContentTestRule.opensWholeBanner(context: Context): Boolean {
