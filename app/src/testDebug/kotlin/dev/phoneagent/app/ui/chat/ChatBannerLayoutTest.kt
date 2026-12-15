@@ -121,7 +121,8 @@ class ChatBannerLayoutTest {
      * The main display's banner alone, from the tallest screen down to what the keyboard leaves:
      * the composer keeps at least one whole line of what is typed, whole on the screen, and the stop
      * button its full size. Once the composer gives up any height, the banner is down to one line,
-     * and cut short it opens to its whole text; the reminder itself always shows, whole on the screen.
+     * and cut short it opens to its whole text; the reminder itself always shows, whole on the
+     * screen, and all of it on the tallest screen.
      */
     private fun theMainBannerLeavesTheComposerALineAndTheStopButton() {
         show()
@@ -147,6 +148,9 @@ class ChatBannerLayoutTest {
                             },
                             "stop $stop, $tallStop on the tallest screen".takeUnless { stop == tallStop },
                             "banner $banner".takeUnless { banner != null && banner.shown > 0 && banner.whole },
+                            "banner cut short on the tallest screen".takeUnless {
+                                tall < TALLEST || banner?.cut == false
+                            },
                             "banner on ${banner?.lines} lines with the composer at ${input?.first} of $tallInput"
                                 .takeUnless { (input?.first ?: 0f) >= tallInput || banner?.lines == 1 },
                             "the banner cut short does not open to its whole text"
@@ -300,7 +304,9 @@ private fun ComposeContentTestRule.opensWholeBanner(context: Context): Boolean {
         onAllNodes(hasText(text) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
             .fetchSemanticsNodes()
             .any { it.textLayout()?.hasVisualOverflow == false }
-    onAllNodes(hasClickAction() and hasAnyAncestor(isDialog())).onFirst().performClick()
+    val close = onAllNodes(hasClickAction() and hasAnyAncestor(isDialog()))
+    if (close.fetchSemanticsNodes().isEmpty()) return false
+    close.onFirst().performClick()
     waitForIdle()
     return whole && onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
 }
