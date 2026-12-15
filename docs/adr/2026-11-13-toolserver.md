@@ -87,7 +87,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 正在执行的调用：这次运行以 `StopCause.USER` 停止，调用记 CANCELLED。任务保留，下一个调用来时 resume；`session/resumed` 让 policy 忘掉屏幕，屏幕动作要先 observe。
   - 两种情况下，这个调用都不再有回答，它的流直接结束。旧版取消原文是 "SHOULD Not send a response"。这也包括流以别的方式结束、却还没有回答的时候，比如 `ToolServer.close()` 取消了连接：结束前照样放弃这个调用，确认卡撤回。
 - **结束**：空闲（默认 10 分钟，ClientDriver 给出最终回答）、到步数上限（默认 400）、工具结束了这一轮、失败，或别的停止。还在排队的调用回"没有执行"，下一个调用开新任务。
-- **暂停**：用户在手机上停止电脑任务（`task_run` 开的也算，见第 8 节），或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。
+- **暂停**：用户在手机上停止电脑任务（`task_run` 开的也算，见第 8 节），或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。暂停跨过服务器的重启（2026-12-15 修订，ADR `2026-12-15-toolserver-pause-across-restarts`）：`ClientTasks` 可以一开始就是暂停的（`pausedAtStart`），Hub 按上一次开始的暂停建下一次开始的任务。
 - **拒绝的审计**（`McpAudit`）：回"队列已满""已暂停""没有执行""另一个任务在进行"这四种固定文字之前，服务器先往自己的审计文件 `mcp/audit.jsonl`（走 StoragePort）追加一行，再发送；写不进去就回 `-32603`，不发那段文字。
   - 一行记时间、JSON-RPC id、工具名、文字的键（`queueFull`、`paused`、`notRun`、`busy`，不是全文）和 taskId（没有任务时为 null）。不记参数：参数里可能有要输入的文字。
   - 不写进 session 日志：回 paused、notRun 的时候，那个任务的日志通常已经关了；回 queueFull 的时候，日志在 AgentLoop 手里；要写进去就得改 agent 包，还会碰到 SessionInvariants。

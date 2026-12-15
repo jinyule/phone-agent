@@ -1,0 +1,172 @@
+package dev.phoneagent.app.server
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.protocol.ClientTexts
+import dev.phoneagent.core.protocol.TaskTools
+import dev.phoneagent.core.protocol.http.ToolServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+
+/**
+ * The user's pause of the computer outlives a start of the server anew (its port, its screenshots
+ * or its pairing changed, or the setting turned off and on): the next start is paused too, so the
+ * computer's `task_run` is refused until the user allows it again; a pause asked for, or the
+ * computer allowed again, while a start closes counts for the next start too.
+ */
+@RunWith(AndroidJUnit4::class)
+class ToolServerPauseRestartTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val store = ToolServerStore(context.filesDir, context.noBackupFilesDir)
+    private val slot = RecordingSlot()
+
+    /** Set to hold the next closing once its server ended its connections, until [letClose]. */
+    @Volatile
+    private var holdClosing = false
+    private val closingHeld = CountDownLatch(1)
+    private val letClose = CompletableDeferred<Unit>()
+
+    private val parts =
+        object : ServerParts() {
+            override suspend fun closed(server: ToolServer) {
+                super.closed(server)
+                if (holdClosing) {
+                    closingHeld.countDown()
+                    letClose.await()
+                }
+            }
+        }
+    private val hub = ToolServerHub(context, store, slot, parts = parts)
+    private val serving = Serving(hub)
+    private val port = freePort()
+    private val paused = ClientTexts().paused
+
+    @Before
+    fun listening() {
+        store.save(ToolServerSettings(enabled = true, port = port))
+        store.pair(digestOf(TOKEN))
+        serving.start()
+        awaitListening(port)
+    }
+
+    @After
+    fun stop() {
+        letClose.complete(Unit)
+        serving.close()
+    }
+
+    private fun listeningOn(port: Int): ServerState.Listening? =
+        (hub.state.value as? ServerState.Listening)?.takeIf { it.port == port }
+
+    /** Waits until the server listens on [port], paused or not. */
+    private fun awaitListening(port: Int) {
+        awaitUntil("listening on $port") { listeningOn(port) != null }
+    }
+
+    private fun taskRun(
+        port: Int,
+        token: String = TOKEN,
+    ) = toolCall(port, token, TaskTools.RUN, """{"prompt":"open settings"}""")
+
+    /** The computer's `task_run` on [port] with [token] is refused as paused, and asks the slot for nothing. */
+    private fun assertRunRefusedAsPaused(
+        port: Int,
+        token: String = TOKEN,
+    ) {
+        val refused = taskRun(port, token)
+        assertEquals("refused as paused: $refused", paused, refused.text())
+        assertTrue(refused.isError())
+        assertEquals("nothing asked of the slot", 0, slot.runs.size)
+        assertEquals(ServerState.Listening(port, paused = true), hub.state.value)
+    }
+
+    /** Allowed again, the computer's `task_run` on [port] asks the slot for its task. */
+    private fun assertRunGoesOnOnceAllowed(
+        port: Int,
+        token: String = TOKEN,
+    ) {
+        hub.allow()
+        awaitUntil("allowed") { listeningOn(port)?.paused == false }
+        val answered = taskRun(port, token)
+        assertFalse("not refused as paused: $answered", answered.text() == paused)
+        assertEquals("asked of the slot", 1, slot.runs.size)
+    }
+
+    private fun pauseAndRestartWith(settings: ToolServerSettings) {
+        runBlocking { hub.pause() }
+        awaitUntil("paused") { listeningOn(port)?.paused == true }
+        store.save(settings)
+        awaitListening(settings.port)
+    }
+
+    @Test
+    fun aPauseOutlivesAChangeOfPort() {
+        val other = freePort()
+        pauseAndRestartWith(ToolServerSettings(enabled = true, port = other))
+        assertRunRefusedAsPaused(other)
+        assertRunGoesOnOnceAllowed(other)
+    }
+
+    @Test
+    fun aPauseOutlivesAChangeOfScreenshots() {
+        val before = slot.servings.get()
+        pauseAndRestartWith(ToolServerSettings(enabled = true, port = port, screenshots = false))
+        awaitUntil("started anew") { slot.servings.get() > before && listeningOn(port) != null }
+        assertRunRefusedAsPaused(port)
+        assertRunGoesOnOnceAllowed(port)
+    }
+
+    @Test
+    fun aPauseOutlivesANewPairingAndTheSettingTurnedOffAndOn() {
+        val before = slot.servings.get()
+        runBlocking { hub.pause() }
+        awaitUntil("paused") { listeningOn(port)?.paused == true }
+        store.pair(digestOf(OTHER))
+        awaitUntil("started anew for the new pairing") { slot.servings.get() > before && listeningOn(port) != null }
+        assertRunRefusedAsPaused(port, OTHER)
+        store.save(ToolServerSettings(enabled = false, port = port))
+        awaitUntil("off") { hub.state.value == ServerState.Off }
+        store.save(ToolServerSettings(enabled = true, port = port))
+        awaitUntil("on again") { slot.servings.get() > before + 1 && listeningOn(port) != null }
+        assertRunRefusedAsPaused(port, OTHER)
+        assertRunGoesOnOnceAllowed(port, OTHER)
+    }
+
+    @Test
+    fun aPauseAskedForWhileTheServerClosesCountsForTheNextStart() {
+        val other = freePort()
+        holdClosing = true
+        store.save(ToolServerSettings(enabled = true, port = other))
+        awaitUntil("closing") { closingHeld.count == 0L }
+        runBlocking { hub.pause() }
+        letClose.complete(Unit)
+        awaitListening(other)
+        assertRunRefusedAsPaused(other)
+        assertRunGoesOnOnceAllowed(other)
+    }
+
+    @Test
+    fun allowedAgainWhileTheServerClosesTheNextStartIsNotPaused() {
+        val other = freePort()
+        runBlocking { hub.pause() }
+        awaitUntil("paused") { listeningOn(port)?.paused == true }
+        holdClosing = true
+        store.save(ToolServerSettings(enabled = true, port = other))
+        awaitUntil("closing") { closingHeld.count == 0L }
+        hub.allow()
+        letClose.complete(Unit)
+        awaitListening(other)
+        assertEquals(ServerState.Listening(other, paused = false), hub.state.value)
+        taskRun(other)
+        assertEquals("asked of the slot", 1, slot.runs.size)
+    }
+}
