@@ -7,6 +7,10 @@ import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.protocol.http.ToolServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -16,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 
 /**
  * The user's pause of the computer outlives a start of the server anew (its port, its screenshots
@@ -123,6 +128,18 @@ class ToolServerPauseRestartTest {
         awaitUntil("started anew") { slot.servings.get() > before && listeningOn(port) != null }
         assertRunRefusedAsPaused(port)
         assertRunGoesOnOnceAllowed(port)
+    }
+
+    @Test
+    fun aPauseIsCountedBeforeThePauseFirstSuspends() {
+        val served = requireNotNull(slot.served) { "the computer's tasks are served" }
+        val before = served.pauseRequests
+        val queued = ArrayDeque<Runnable>()
+        val held = CoroutineScope(Executor { queued.addLast(it) }.asCoroutineDispatcher())
+        held.launch(start = CoroutineStart.UNDISPATCHED) { hub.pause() }
+        assertEquals("counted at once, nothing dispatched yet", before + 1, served.pauseRequests)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        awaitUntil("paused") { listeningOn(port)?.paused == true }
     }
 
     @Test
