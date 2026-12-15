@@ -135,6 +135,36 @@ class PageUnderWindowsTest {
     }
 
     @Test
+    fun `a dialog titled as the chat under it is stopped when the chat's title goes`() {
+        val alike = { to: String?, id: String ->
+            screen(
+                text("t2", "张三", box(100, 400, 900, 440), window = 2),
+                el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2),
+                *listOfNotNull(to?.let { text("t1", it, box(0, 40, 500, 80), window = 1) }).toTypedArray(),
+                field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1),
+                id = id,
+            )
+        }
+        assertEquals("张三", asked(send, alike("张三", "s1")).target)
+        assertStopped(alike("张三", "s1"), alike(null, "s2"))
+    }
+
+    @Test
+    fun `a dialog of buttons only under a banner names the chat under it, and the chat is bound`() {
+        val buttons = { to: String, id: String, n: String ->
+            screen(
+                text("t9", "新消息通知", box(0, 10, 999, 40), window = 3),
+                el("b8", "取消", bounds = box(100, 560, 450, 620)).copy(window = 2),
+                el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2),
+                *chat(to, n),
+                id = id,
+            )
+        }
+        assertEquals("张三", asked(send, buttons("张三", "s1", "")).target)
+        assertStopped(buttons("张三", "s1", ""), buttons("李四", "s2", "1"))
+    }
+
+    @Test
     fun `a banner that changes or goes, over the dialog, changes nothing of the send`() {
         val planned = bannered("张三", "s1")
         for (fresh in listOf(bannered("张三", "s2", banner = "王五：在吗"), bannered("张三", "s2", banner = null))) {

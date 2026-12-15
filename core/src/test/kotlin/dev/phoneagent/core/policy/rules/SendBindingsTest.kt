@@ -66,6 +66,22 @@ class SendBindingsTest {
         val loose = text("t4", "工作群", box(0, 20, 500, 50))
         val more = bound(tap("e1"), outward, banner, heading, send, sheet, title, draft, loose)
         assertEquals(listOf(of(heading), of(sheet), of(title), of(loose)), more.headings)
+        // Headings that say the same are each bound, though the card says it once.
+        val named = heading.copy(name = "张三")
+        assertEquals(listOf(of(named), of(title)), bound(tap("e1"), outward, named, send, title, draft).headings)
+    }
+
+    @Test
+    fun `a send of no known window binds the screen's heading alone`() {
+        val title = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val status = text("t5", "在线", box(0, 110, 500, 140), window = 1)
+        val draft = field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1)
+        val send = el("e1", "发送", bounds = box(820, 900, 999, 960))
+        val outward = ActionIntent(IntentKind.OUTWARD, APP, send)
+
+        val binding = bound(tap("e1"), outward, title, status, draft, send)
+
+        assertEquals(listOf(of(title)), binding.headings)
     }
 
     @Test
