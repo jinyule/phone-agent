@@ -11,9 +11,7 @@ package dev.phoneagent.privileged.helper
 
 import android.content.Context
 import android.os.Handler
-import android.os.IBinder
 import android.os.Process
-import android.os.RemoteException
 import android.util.Log
 import dev.phoneagent.privileged.cap.AndroidCapabilities
 import dev.phoneagent.privileged.cap.Capabilities
@@ -44,6 +42,7 @@ internal class HelperRuntime(
         LifecycleDriver(HelperLifecycle(launchNonce, args.orphanGraceMs, args.packageCheckMs), handler, this)
     private val handoff = ProviderHandoff(HandoffContract.authority(pinned.packageName), pinned.packageName, pinned.uid)
     private val appProcess = AppProcessWatcher(context, handler, pinned.uid) { driver.dispatch(Event.AppStarted) }
+    private val appDeath = AppDeathWatch { session -> driver.postAppDied(session) }
     private var sessions = 0
 
     /** Starts watching the app and makes the first delivery. */
@@ -100,13 +99,7 @@ internal class HelperRuntime(
 
     private fun attached(reply: HandoffBundles.Reply.Accepted): Outcome {
         val session = ++sessions
-        val died = IBinder.DeathRecipient { driver.postAppDied(session) }
-        try {
-            reply.token.linkToDeath(died, 0)
-        } catch (e: RemoteException) {
-            Log.w(TAG, "app died during the handoff", e)
-            driver.postAppDied(session)
-        }
+        appDeath.watch(session, reply.token)
         Log.i(TAG, "handed off to ${pinned.packageName} (session $session)")
         return Outcome.Accepted(session, reply.nextNonce)
     }
