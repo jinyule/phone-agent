@@ -491,4 +491,5 @@
     <string name="task_problem_plan_disabled">You are signed in to ChatGPT, but this app may not use your plan yet. Sign in again in the model settings and allow it, then send your message again.</string>
     <string name="task_problem_sign_in_unreadable">The ChatGPT sign-in cannot be read right now. Send your message again later; if this keeps happening, restart the phone.</string>
     <string name="sign_in_page_message">PhoneAgent received the answer. Go back to the app to see how the sign-in went.</string>
+    <string name="settings_problem_sign_in_does_not_fit">The ChatGPT sign-in is set for a provider or address that is not ChatGPT\'s.</string>
 </resources>

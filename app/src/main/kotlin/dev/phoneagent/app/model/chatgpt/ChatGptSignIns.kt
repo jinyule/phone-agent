@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The app's ChatGPT sign-ins: core's sign-in code over the sealed [records] and this install's host
@@ -43,6 +44,19 @@ internal class ChatGptSignIns(
 
     /** The sessions of [chatGpt]. */
     suspend fun sessions(): ChatGptSessions = chatGpt().sessions
+
+    private val attempts = ConcurrentHashMap<SecretRef, Int>()
+
+    /**
+     * How often signing in under [ref] began or ended in this process: a count that differs from an
+     * earlier one tells that what the sign-in allows may have changed since.
+     */
+    fun signInsOf(ref: SecretRef): Int = attempts[ref] ?: 0
+
+    /** Signing in under [ref] begins or ends ([signInsOf]). */
+    fun signingIn(ref: SecretRef) {
+        attempts.merge(ref, 1, Int::plus)
+    }
 
     /** Whether requests with the sign-in [ref] can go out now, as this phone knows it. */
     suspend fun access(ref: SecretRef): PlanAccess =

@@ -132,7 +132,13 @@ internal class SignInRuns(
                 ?: SecretRef(REF_PREFIX + UUID.randomUUID()).let { Page(null, it, chatGpt.newRegistration(it)) }
         page = at
         val text = callback()
-        val outcome = at.page.signIn(browser, CallbackPage(text.title, text.message), consent)
+        signIns.signingIn(at.ref)
+        val outcome =
+            try {
+                at.page.signIn(browser, CallbackPage(text.title, text.message), consent)
+            } finally {
+                signIns.signingIn(at.ref)
+            }
         if (outcome.result.signedIn) page = null
         return SignInRun.Ended(endOf(outcome, browser.refused), at.ref, outcome.unfinishedConnection)
     }

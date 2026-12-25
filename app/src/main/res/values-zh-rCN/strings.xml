@@ -489,4 +489,5 @@
     <string name="task_problem_plan_disabled">已经登录 ChatGPT，但还没有允许本应用使用套餐。请在模型设置里重新登录并允许，再发这条消息。</string>
     <string name="task_problem_sign_in_unreadable">暂时读不到 ChatGPT 的登录信息。请稍后再发这条消息；一直这样，就重启手机再试。</string>
     <string name="sign_in_page_message">PhoneAgent 已收到结果。请回到应用查看是否登录成功。</string>
+    <string name="settings_problem_sign_in_does_not_fit">ChatGPT 登录被用在了不是 ChatGPT 的服务商或地址上。</string>
 </resources>

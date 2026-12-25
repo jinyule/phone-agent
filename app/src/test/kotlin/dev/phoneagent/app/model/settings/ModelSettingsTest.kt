@@ -1,5 +1,7 @@
 package dev.phoneagent.app.model.settings
 
+import dev.phoneagent.app.model.chatgpt.PLAN_REF
+import dev.phoneagent.app.model.chatgpt.planSettings
 import dev.phoneagent.app.model.settings.SettingsFixtures.DEEPSEEK
 import dev.phoneagent.app.model.settings.SettingsFixtures.MAIN
 import dev.phoneagent.app.model.settings.SettingsFixtures.REF
@@ -9,14 +11,18 @@ import dev.phoneagent.app.model.settings.SettingsFixtures.profile
 import dev.phoneagent.app.model.settings.SettingsFixtures.provider
 import dev.phoneagent.app.model.settings.SettingsFixtures.settings
 import dev.phoneagent.app.model.settings.SettingsFixtures.verified
+import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.openai.ChatQuirks
 import dev.phoneagent.core.model.openai.LeakedCallFormat
+import dev.phoneagent.core.model.openai.ProviderPresets
 import dev.phoneagent.core.model.openai.WireOptions
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -137,6 +143,45 @@ class ModelSettingsTest {
             SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
             problemOf(settings(listOf(provider().copy(wire = null)))),
         )
+    }
+
+    @Test
+    fun aChatGptSignInGoesWithChatGptsOwnPresetAndAddressOnly() {
+        val plan = planSettings()
+        val chatGpt = plan.providers.single()
+
+        fun with(change: (ProviderProfile) -> ProviderProfile) =
+            problemOf(plan.copy(providers = listOf(chatGpt.copy(profile = change(chatGpt.profile)))))?.kind
+
+        fun ref(value: String) = Credential.ChatGptPlan(SecretRef(value))
+
+        assertNull(problemOf(plan))
+        assertEquals(
+            mapOf(
+                "another address" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "no preset" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "another preset" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "an API key" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "nothing" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "the longest ref" to null,
+                "a ref too long for a record" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+            ),
+            mapOf(
+                "another address" to with { it.copy(baseUrl = "https://api.example.test/v1") },
+                "no preset" to with { it.copy(preset = null) },
+                "another preset" to with { it.copy(preset = ProviderPresets.OPENAI.id) },
+                "an API key" to with { it.copy(credential = Credential.ApiKey(PLAN_REF)) },
+                "nothing" to with { it.copy(credential = Credential.None) },
+                "the longest ref" to with { it.copy(credential = ref("r".repeat(100))) },
+                "a ref too long for a record" to with { it.copy(credential = ref("r".repeat(101))) },
+            ),
+        )
+    }
+
+    /** No form edits a sign-in: shown as one, it would be saved as a custom provider that asks for a key. */
+    @Test
+    fun theFormOfAChatGptPlanIsANewOne() {
+        assertEquals(ProviderForm.start(null), ProviderForm.of(planSettings()))
     }
 
     @Test

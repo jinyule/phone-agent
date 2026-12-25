@@ -112,12 +112,13 @@ internal data class ProviderForm(
         /**
          * The form that edits [settings]' main provider, with an empty key field (keeping the stored
          * key) and the main model's stored context window unless it is the default ([typedWindow]),
-         * or a new custom form when there are none. Saving it unchanged saves the same capabilities
-         * again.
+         * or a new custom form when there are none, or when the main model is a ChatGPT plan's, which
+         * no form edits ([PlanSetup]). Saving it unchanged saves the same capabilities again.
          */
         fun of(settings: ModelSettings?): ProviderForm {
             val main = settings?.binding(ModelRole.MAIN)
-            val provider = main?.let { settings.target(it) }?.first
+            val saved = main?.let { settings.target(it) }?.first
+            val provider = saved?.takeIf { it.profile.credential !is Credential.ChatGptPlan }
             return if (settings == null || main == null ||
                 provider == null
             ) {

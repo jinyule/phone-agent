@@ -335,6 +335,28 @@ class SignInRunsTest {
             assertEquals(listOf(false, true), phone.opened.map { "prompt=consent" in it })
         }
 
+    /** A save under way tells from the count that the user signed in again meanwhile. */
+    @Test
+    fun signingInAgainIsCountedAsItBeginsAndAsItEnds() =
+        onMain {
+            var again: SecretRef? = null
+            var begun: Int? = null
+            val phone =
+                Phone(this) {
+                    begun = again?.let(signIns::signInsOf)
+                    shows(it).also { _ -> issuer.approve(opened.last()) }
+                }
+            phone.runs.start()
+            phone.endedOnceBack { settled { issuer.requests.any { "authorization_code" in it } } }
+            val ref = checkNotNull((phone.runs.state.value as SignInRun.Ended).ref)
+            val before = phone.signIns.signInsOf(ref)
+
+            again = ref
+            phone.runs.start(again = ref)
+            phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == 2 } }
+            assertEquals(listOf(before + 1, before + 2), listOf(begun, phone.signIns.signInsOf(ref)))
+        }
+
     @Test
     fun leavingEndsTheAttemptAndForgetsHowTheLastWent() =
         onMain {

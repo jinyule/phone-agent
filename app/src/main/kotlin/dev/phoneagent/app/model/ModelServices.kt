@@ -21,6 +21,10 @@ import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredProvider
 import dev.phoneagent.app.model.settings.providerAt
 import dev.phoneagent.app.model.setup.ModelSetup
+import dev.phoneagent.app.model.setup.PlanChoice
+import dev.phoneagent.app.model.setup.PlanModels
+import dev.phoneagent.app.model.setup.PlanOutcome
+import dev.phoneagent.app.model.setup.PlanSetup
 import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
@@ -60,9 +64,10 @@ import java.io.IOException
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
- * Two locks, always taken in this order. [reload], [reset], [clearKeys] and [testAndSave] hold the
- * outer [lock] from start to end, a save's provider checks included: the UI and the debug injection
- * cannot interleave them, and the settings cannot change while a save checks. A task takes its
+ * Two locks, always taken in this order. [reload], [reset], [clearKeys], [testAndSave] and
+ * [testAndSavePlan] hold the outer [lock] from start to end, a save's provider checks included: the
+ * UI and the debug injection cannot interleave them, and the settings cannot change while a save
+ * checks. A task takes its
  * snapshot under it too, so a task opening while a save checks waits for the save and gets what it
  * saved. The inner keys lock guards what is on disk against the holds of open tasks: every load and
  * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset,
@@ -115,22 +120,22 @@ internal class ModelServices(
     /** The settings as last loaded or saved. */
     val state: StateFlow<SettingsState> = current.asStateFlow()
 
+    private val resolver = AppCredentials(credentials, chatGptSignIns)
+
     /** The adapters tasks use: their requests get each credential from the store of its kind ([AppCredentials]). */
-    val adapters: ModelAdapters by lazy { adaptersOn(AppCredentials(credentials, chatGptSignIns)) }
+    val adapters: ModelAdapters by lazy { adaptersOn(resolver) }
+
+    private val plans = PlanSetup(chatGptSignIns, resolver, file, checks, io)
+
+    /** The models the plan of a ChatGPT sign-in offers ([PlanSetup.models]); waits for no save. */
+    val planModels: suspend (SecretRef) -> PlanModels = plans::models
 
     /** Reads the settings again, and on success deletes keys neither they nor open tasks use. */
     suspend fun reload(): SettingsState = lock.withLock { keysLock.withLock { load() } }
 
     private suspend fun load(): SettingsState =
         withContext(io) {
-            publish(read())
-        }
-
-    private fun read(): SettingsState =
-        when (val load = file.load()) {
-            SettingsLoad.Empty -> ready(null)
-            is SettingsLoad.Loaded -> ready(load.settings)
-            is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
+            publish(credentials.read(file))
         }
 
     private fun publish(next: SettingsState): SettingsState {
@@ -209,8 +214,23 @@ internal class ModelServices(
                 form,
                 (now as? SettingsState.Ready)?.settings,
                 onModel,
-                onSaved = { saved -> publish(ready(saved)) },
+                onSaved = { saved -> publish(credentials.ready(saved)) },
                 writing = WriteSection { writes -> keysLock.withLock { writes() } },
+            )
+        }
+
+    /**
+     * "Test and save" of a ChatGPT plan's model ([PlanSetup.testAndSave]), as [testAndSave] does for
+     * a form: it replaces the saved provider, whose key is deleted once no open task uses it.
+     */
+    suspend fun testAndSavePlan(choice: PlanChoice): PlanOutcome =
+        lock.withLock {
+            val now = keysLock.withLock { current.value.takeUnless { it == SettingsState.Loading } ?: load() }
+            if (now is SettingsState.Broken) return@withLock PlanOutcome.SettingsBroken
+            plans.testAndSave(
+                choice,
+                onSaved = { saved -> publish(credentials.ready(saved)) },
+                writing = { writes -> keysLock.withLock { writes() } },
             )
         }
 
@@ -226,7 +246,7 @@ internal class ModelServices(
                 withContext(io + NonCancellable) {
                     val settingsGone = deleted(file)
                     if (settingsGone) taskKeys.clear()
-                    val next = read()
+                    val next = credentials.read(file)
                     val keysGone =
                         next !is SettingsState.Ready || credentials.retainOnly(next.settings?.refs().orEmpty())
                     current.value = next
@@ -256,44 +276,12 @@ internal class ModelServices(
                 withContext(io + NonCancellable) {
                     taskKeys.clear()
                     val keysGone = credentials.retainOnly(emptySet())
-                    val next = read()
+                    val next = credentials.read(file)
                     current.value = next
                     ResetResult(next, setOfNotNull(ResetLeftover.KEYS.takeUnless { keysGone }))
                 }
             }
         }
-
-    /**
-     * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
-     * when a key is part of its provider's other fields ([keyInFields]). Each key is decrypted once
-     * for both: one that cannot be read now is not compared, and is not shown usable either, so a
-     * later load reads it again and compares it before it is.
-     */
-    private fun ready(settings: ModelSettings?): SettingsState {
-        val keys = LinkedHashMap<ProviderId, CredentialStatus>()
-        for ((index, provider) in settings?.providers.orEmpty().withIndex()) {
-            val ref = (provider.profile.credential as? Credential.ApiKey)?.secretRef ?: continue
-            val (status, leaking) = credentials.statusAnd(ref) { stored -> keyIn(provider, stored) }
-            if (leaking) {
-                return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(index)))
-            }
-            keys[provider.profile.id] = status
-        }
-        return SettingsState.Ready(settings, keys)
-    }
-
-    /**
-     * Whether [stored], [provider]'s key, is part of its address, a header or one of its models'
-     * names ([keyInFields]); every role names one of those models (checked on load).
-     */
-    private fun keyIn(
-        provider: StoredProvider,
-        stored: String,
-    ): Boolean {
-        val profile = provider.profile
-        val names = provider.models.map { it.id.value }
-        return asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
-    }
 
     companion object {
         @Volatile
@@ -311,6 +299,46 @@ internal class ModelServices(
                 }
         }
     }
+}
+
+/** The settings in [file] as [ready] shows them. */
+private fun CredentialStore.read(file: ModelSettingsFile): SettingsState =
+    when (val load = file.load()) {
+        SettingsLoad.Empty -> ready(null)
+        is SettingsLoad.Loaded -> ready(load.settings)
+        is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
+    }
+
+/**
+ * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
+ * when a key is part of its provider's other fields ([keyInFields]). Each key is decrypted once
+ * for both: one that cannot be read now is not compared, and is not shown usable either, so a
+ * later load reads it again and compares it before it is.
+ */
+private fun CredentialStore.ready(settings: ModelSettings?): SettingsState {
+    val keys = LinkedHashMap<ProviderId, CredentialStatus>()
+    for ((index, provider) in settings?.providers.orEmpty().withIndex()) {
+        val ref = (provider.profile.credential as? Credential.ApiKey)?.secretRef ?: continue
+        val (status, leaking) = statusAnd(ref) { stored -> keyIn(provider, stored) }
+        if (leaking) {
+            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(index)))
+        }
+        keys[provider.profile.id] = status
+    }
+    return SettingsState.Ready(settings, keys)
+}
+
+/**
+ * Whether [stored], [provider]'s key, is part of its address, a header or one of its models'
+ * names ([keyInFields]); every role names one of those models (checked on load).
+ */
+private fun keyIn(
+    provider: StoredProvider,
+    stored: String,
+): Boolean {
+    val profile = provider.profile
+    val names = provider.models.map { it.id.value }
+    return asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
 }
 
 /** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
