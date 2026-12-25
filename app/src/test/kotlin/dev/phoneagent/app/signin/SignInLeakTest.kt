@@ -304,7 +304,7 @@ class SignInLeakTest {
     private fun emails(): List<String> {
         val listed = pages.flatMap { it.signIns.orEmpty() }.map { it.email }
         return issuer.issued
-            .map { emailIn(it.id) }
+            .mapNotNull { emailIn(it.id) }
             .distinct()
             .filter { it in listed }
     }
@@ -441,14 +441,15 @@ class SignInLeakTest {
 /** What stands in [outlet] to be found there. */
 private fun mark(outlet: String) = "looked at the $outlet"
 
-/** The account's address the ID token [id] names. */
-private fun emailIn(id: String): String {
+/** The account's address the ID token [id] names, `null` when it names none. */
+private fun emailIn(id: String): String? {
     val claims = String(Base64.getUrlDecoder().decode(id.split('.')[1]), Charsets.UTF_8)
     return Json
         .parseToJsonElement(claims)
         .jsonObject
-        .getValue("email")
-        .jsonPrimitive.content
+        .get("email")
+        ?.jsonPrimitive
+        ?.content
 }
 
 /** Every value in a saved state, also inside what holds others. */
