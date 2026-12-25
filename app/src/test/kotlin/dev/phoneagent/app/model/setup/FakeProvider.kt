@@ -51,6 +51,9 @@ internal class FakeProvider : AutoCloseable {
 
     @Volatile var retryAfter: String? = null
 
+    /** Whether every error quotes the request's Authorization header, as some providers do. */
+    @Volatile var quoting: Boolean = false
+
     /** Tokens the server takes from nobody. */
     @Volatile var refusedTokens: Set<String> = emptySet()
 
@@ -112,6 +115,9 @@ internal class FakeProvider : AutoCloseable {
     /** Every request: method, path, Authorization header and model asked for. */
     val requests: MutableList<Seen> = CopyOnWriteArrayList()
 
+    /** The body of each request that had one, in order. */
+    val bodies: MutableList<String> = CopyOnWriteArrayList()
+
     data class Seen(
         val method: String,
         val path: String,
@@ -141,9 +147,11 @@ internal class FakeProvider : AutoCloseable {
                 sent?.get("model")?.jsonPrimitive?.content,
             )
         requests += seen
+        body?.let(bodies::add)
+        val quoted = if (quoting) ": ${seen.authorization}" else ""
         return when {
             seen.authorization?.removePrefix("Bearer ") in refusedTokens -> {
-                error(UNAUTHORIZED, "The token was refused")
+                error(UNAUTHORIZED, "The token was refused$quoted")
             }
 
             request.url.encodedPath.endsWith("/models") -> {
@@ -157,7 +165,7 @@ internal class FakeProvider : AutoCloseable {
             }
 
             trialStatus != 200 -> {
-                error(trialStatus, "The model does not exist")
+                error(trialStatus, "The model does not exist$quoted")
             }
 
             else -> {
