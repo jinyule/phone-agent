@@ -16,11 +16,10 @@ import android.provider.Settings
 import android.util.AndroidRuntimeException
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adapters.screen.FakeHost
-import dev.phoneagent.app.adapters.screen.SpillJudge
-import dev.phoneagent.app.adapters.surface.SurfaceConfig
 import dev.phoneagent.app.helper.FakeHelperCore
-import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.app.service.connectedHost
+import dev.phoneagent.app.service.vouchesFor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -281,7 +280,7 @@ class SettingsLinksTest {
     @Test
     fun `a page opened is told to the accessibility service as this app's start for the user, timed before it`() {
         handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        val host = connected()
+        val host = connectedHost()
         val before = SystemClock.uptimeMillis()
         // The page comes up while its start runs: a start timed after it returned would not cover it.
         val starts =
@@ -305,7 +304,7 @@ class SettingsLinksTest {
             )
         val rows =
             failures.flatMap { (label, failure) ->
-                val host = connected()
+                val host = connectedHost()
                 val at = SystemClock.uptimeMillis()
                 val starts = Starts(activity) { if (it.action == DEVELOPMENT) failure(it) else null }
                 listOf(
@@ -321,7 +320,7 @@ class SettingsLinksTest {
     fun `when the settings home fails to start too, neither start is left told`() {
         handles(DEVELOPMENT)
         handles(Settings.ACTION_SETTINGS, owner = HOME)
-        val host = connected()
+        val host = connectedHost()
         val at = SystemClock.uptimeMillis()
         val starts = Starts(activity) { SecurityException("not exported") }
         assertFalse(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
@@ -331,7 +330,7 @@ class SettingsLinksTest {
     @Test
     fun `with no accessibility service connected the page still opens, and one gone by then is told nothing`() {
         handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        val gone = connected()
+        val gone = connectedHost()
         AgentAccessibility.detach(gone)
         val at = SystemClock.uptimeMillis()
         assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
@@ -342,40 +341,16 @@ class SettingsLinksTest {
     @Test
     fun `with a service connected but no app for the page nor the settings home, nothing breaks`() {
         shadowOf(app).checkActivities(true)
-        connected()
+        connectedHost()
         assertFalse(SettingsLinks.open(activity, SetupAction.OPEN_WIFI_SETTINGS))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
-    /** A new accessibility service connection, in place of any before it. */
-    private fun connected(): FakeHost {
-        AgentAccessibility.host.value?.let(AgentAccessibility::detach)
-        return FakeHost().also(AgentAccessibility::attach)
-    }
-
-    /**
-     * Whether this host takes an arrival of [app] at [at] (the helper's [seq]-th) for one of this
-     * app's starts for the user, as a watch of the main display asks.
-     */
     private fun FakeHost.vouchesFor(
         app: String,
         at: Long,
         seq: Long,
-    ): Boolean {
-        val arrival =
-            MainArrival(
-                1,
-                app,
-                0,
-                at = at,
-                from = SpillJudge.NEW,
-                sameTask = false,
-                standard = true,
-                now = 0,
-                seq = seq,
-            )
-        return userTaps.launchedForUser(arrival, helper, SurfaceConfig().ownLaunchValidMs)
-    }
+    ): Boolean = vouchesFor(app, at, seq, helper)
 
     /**
      * What the framework makes of a start the system cancelled (ActivityManager.START_CANCELED):

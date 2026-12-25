@@ -4,16 +4,23 @@ import android.app.Activity
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.os.SystemClock
 import android.util.AndroidRuntimeException
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.browser.customtabs.CustomTabsService
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.app.service.connectedHost
+import dev.phoneagent.app.service.vouchesFor
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -23,15 +30,19 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(AndroidJUnit4::class)
 class BrowserPagesTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val controller: ActivityController<Activity> = Robolectric.buildActivity(Activity::class.java).setup()
     private val activity: Activity = controller.get()
+    private val helper = FakeHelperCore(pid = 4242)
 
     @After
     fun close() {
+        AgentAccessibility.host.value?.let(AgentAccessibility::detach)
         controller.close()
     }
 
@@ -260,6 +271,53 @@ class BrowserPagesTest {
         BrowserPages(app).open(activity, PAGE)
 
         assertTrue(ShadowLog.getLogs().none { TOKEN in "${it.msg} ${it.throwable}" })
+    }
+
+    @Test
+    fun theBrowserOpenedIsThisAppsStartForTheUserFromBeforeItStarts() {
+        for (tabs in listOf(true, false)) {
+            val host = connectedHost()
+            val before = SystemClock.uptimeMillis()
+            // The page comes up while its start runs: a start told once it returned would not cover it.
+            val slow =
+                object : ContextWrapper(app) {
+                    override fun startActivity(intent: Intent?) = ShadowSystemClock.advanceBy(Duration.ofMillis(500))
+                }
+            val facts = BrowserFacts(CHROME, listOf(CHROME), if (tabs) setOf(CHROME) else emptySet())
+
+            assertEquals(OpenResult.OPENED, BrowserPages(app).open(slow, PAGE, facts))
+
+            assertFalse("another app, tabs: $tabs", host.vouchesFor(FIREFOX, before + 250, 0, helper))
+            assertTrue("the browser, tabs: $tabs", host.vouchesFor(CHROME, before + 250, 1, helper))
+        }
+    }
+
+    @Test
+    fun aBrowserThatDidNotStartIsVouchedForNoMore() {
+        val failures =
+            listOf(
+                ActivityNotFoundException("gone"),
+                SecurityException("refused"),
+                AndroidRuntimeException("canceled"),
+                IllegalStateException("not a start failure"),
+            )
+        val vouched =
+            failures.map { failure ->
+                val host = connectedHost()
+                val before = SystemClock.uptimeMillis()
+                try {
+                    BrowserPages(app).open(
+                        RefusingActivity(failure),
+                        PAGE,
+                        BrowserFacts(CHROME, listOf(CHROME), setOf(CHROME)),
+                    )
+                } catch (expected: IllegalStateException) {
+                    // The last failure goes on to the caller.
+                    assertEquals(failures.last(), expected)
+                }
+                host.vouchesFor(CHROME, before, 0, helper)
+            }
+        assertEquals(failures.map { false }, vouched)
     }
 
     private fun browser(
