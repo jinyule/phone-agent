@@ -58,12 +58,13 @@ class PhoneModeRunnerTest {
         records: List<SessionRecord>?,
         vararg reports: TaskReport = arrayOf(done(4), done(4)),
         listedAfter: AdbOutput? = null,
+        tar: AdbOutput? = null,
         phone: (FakeTaskTools) -> Unit = {},
     ): Pair<RunOutcome, Path> {
         val adb = FakeAdb()
         // No log: no session is made in the meantime.
         adb.answer(LS, out("old\n"), listedAfter ?: out(if (records == null) "old\n" else "old\nnew\n"))
-        if (records != null) adb.answer(TAR, AdbOutput(0, session(records), ""))
+        if (records != null) adb.answer(TAR, tar ?: AdbOutput(0, session(records), ""))
         tools = FakeTaskTools()
         reports.forEach(tools::next)
         phone(tools)
@@ -346,7 +347,11 @@ class PhoneModeRunnerTest {
         assertEquals(null, outcome.record.harnessInvalid)
         assertFalse(dir.resolve("$PHONE_SESSION/$IMPORT_MANIFEST").exists())
         val said = writer.root.resolve(HARNESS_LOG).readText()
-        assertEquals("live.json of t was not written: wm size printed no size\n", said)
+        assertEquals(
+            "the phone reported 1 requests of its task $TASK\n" +
+                "live.json of t was not written: wm size printed no size\n",
+            said,
+        )
     }
 
     @Test
@@ -389,6 +394,13 @@ class PhoneModeRunnerTest {
                 }
             }
         assertEquals(listOf("no answer"), unanswered.cause.suppressed.map { it.message })
+    }
+
+    @Test
+    fun `the requests the phone reported are in the harness log when its log is no tar`() {
+        assertThrows<HarnessException> { run(log { start() }, tar = out("run-as: unknown package\n")) }
+        val log = runs.resolve("20261122T010203Z-a1b2c0/$HARNESS_LOG").readText()
+        assertTrue("the phone reported 4 requests of its task $TASK" in log, log)
     }
 
     @Test

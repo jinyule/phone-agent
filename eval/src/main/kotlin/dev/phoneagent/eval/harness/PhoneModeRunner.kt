@@ -65,6 +65,8 @@ internal class PhoneModeRunner(
         val result = counting(seen) { PhoneRun(tools, runs.standIn(task), waitMs, time).run(phoneTask, seen) }
         val wallMs = started.elapsedNow().inWholeMilliseconds
         val id = result.taskId
+        // In the log before anything can fail: a log that cannot be pulled leaves no other count.
+        runs.writer.log("the phone reported ${seen.most} requests of its task ${id.value}")
         val session = counting(seen) { keepingTasks(id, null) { runs.logs.session(id, before) } }
         val log = session?.get(SessionFiles.LOG_FILE)?.let(::logOf)
         val logged = log?.let { TaskReport.of(it, Phase.Done) }
