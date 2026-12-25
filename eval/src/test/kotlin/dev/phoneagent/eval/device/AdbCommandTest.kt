@@ -65,6 +65,16 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `the device reads the words of an exec-out as they are, though adb quotes its arguments`() {
+        val tar = RunAsTar(AppFile.Session(SessionId("s-1")))
+        assertEquals(
+            listOf("run-as", "dev.phoneagent", "tar", "-c", "-f", "-", "-C", "files", "sessions/s-1"),
+            deviceWords(tar.args),
+        )
+        assertEquals(listOf("screencap", "-p"), deviceWords(Screencap.args))
+    }
+
+    @Test
     fun `only an answer has a text, and not a blank one`() {
         assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE, "yes") }
         assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE, "no") }

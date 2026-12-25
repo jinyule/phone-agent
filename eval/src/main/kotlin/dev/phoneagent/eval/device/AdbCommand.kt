@@ -28,7 +28,8 @@ import java.nio.file.Path
 internal sealed class AdbCommand {
     /**
      * The arguments after `adb -s <serial>`. A device's shell reads the words of `shell` and
-     * `exec-out` as one line, so each of them is [shQuote]d; host-side commands (`push`, `reverse`,
+     * `exec-out` as one line, so each of them is [shQuote]d; those of `exec-out` are one argument,
+     * as adb quotes each one after the first itself. Host-side commands (`push`, `reverse`,
      * `forward`) pass theirs as they are.
      */
     abstract val args: List<String>
@@ -651,7 +652,8 @@ private fun shell(vararg words: String): List<String> = shell(words.asList())
 
 private fun shell(words: List<String>): List<String> = listOf("shell") + words.map(::shQuote)
 
-private fun execOut(vararg words: String): List<String> = listOf("exec-out") + words.map(::shQuote)
+private fun execOut(vararg words: String): List<String> =
+    listOf("exec-out", words.joinToString(" ", transform = ::shQuote))
 
 private fun contentCall(
     uri: String,

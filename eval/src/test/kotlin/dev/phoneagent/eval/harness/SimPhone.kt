@@ -49,6 +49,7 @@ import dev.phoneagent.core.tools.SystemPrompt
 import dev.phoneagent.eval.device.Adb
 import dev.phoneagent.eval.device.AdbCommand
 import dev.phoneagent.eval.device.AdbOutput
+import dev.phoneagent.eval.device.deviceWords
 import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.mcp.JvmPhone
 import dev.phoneagent.eval.mcp.JvmPorts
@@ -161,7 +162,7 @@ internal class SimPhone(
         args: List<String>,
         stdin: ByteArray?,
     ): AdbOutput {
-        val words = if (args[0] in DEVICE_SIDE) args.drop(1).map(::unquoted) else args
+        val words = if (args[0] in DEVICE_SIDE) deviceWords(args) else args
         commands += words
         return when (words[0]) {
             "reverse", "forward" -> port(words)
@@ -458,12 +459,6 @@ internal class SimPhone(
             }.toString()
 
         private fun bundle(vararg values: String) = out("Result: Bundle[{${values.joinToString(", ")}}]\n")
-
-        /** The word [shQuote][dev.phoneagent.eval.device.shQuote] made of it, read back. */
-        private fun unquoted(word: String): String {
-            check(word.startsWith("'") && word.endsWith("'")) { "a device word is not quoted: $word" }
-            return word.substring(1, word.length - 1).replace("'\\''", "'")
-        }
 
         /** The model the app builds of the saved [config], reading [files]' blobs. */
         private fun chatModel(
