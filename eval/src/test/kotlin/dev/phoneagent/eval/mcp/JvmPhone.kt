@@ -15,8 +15,10 @@ import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.protocol.ClientConfig
@@ -59,10 +61,10 @@ import java.util.concurrent.TimeUnit
 /**
  * The phone in a JVM: core's real [ToolServer] on a free loopback port, its computer tasks
  * assembled the way the product assembles its agent (the policy and the phase-1 tools the computer
- * is given), driving [screen], in real time. Task n lives in `sessions/pc<n>` of [storage], as
- * task `pc-<n>`; [unattended] is its attendance. It tells a computer [instructions] and takes
- * [token]. With [phoneTasks] it also serves the task-level tools over them, listed last. Close it
- * after each test.
+ * is given), driving [screen], in real time. Task n lives in `sessions/pc<n>` of the storage, as
+ * task `pc-<n>`; [unattended] is its attendance. It tells a computer [instructions]; [ports] give its
+ * display, token and storage. With [phoneTasks] it also serves the task-level tools over them, listed
+ * last. Close it after each test.
  */
 @Suppress("InjectDispatcher") // Real sockets: the server, the loop and the client need real threads.
 internal class JvmPhone(
@@ -71,16 +73,14 @@ internal class JvmPhone(
     config: ClientConfig = ClientConfig(vision = false),
     instructions: String = INSTRUCTIONS,
     phoneTasks: PhoneTasks? = null,
-    token: Secret = TOKEN,
+    ports: JvmPorts = JvmPorts(screen, TOKEN),
 ) : AutoCloseable {
+    private val storage = ports.storage
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val parts = assemble(FakeChatModel(info = NO_VISION), PRODUCT)
 
     /** The tools the computer is given, as the phone builds them. */
     val tools: List<Tool> = parts.registry.tools.filter { it.group == ToolGroup.PHONE || it.def.name == "hand_to_user" }
-
-    /** What the tasks' logs and the audit are written to. */
-    val storage = InMemoryStoragePort()
 
     /** Every task launched, in order. */
     val launches = mutableListOf<ClientLaunch>()
@@ -102,7 +102,7 @@ internal class JvmPhone(
                         registry = ToolRegistry(tools, ToolGroup.entries),
                         policy = parts.policy,
                         intents = parts.intents,
-                        screen = screen,
+                        screen = ports.display,
                         clock = Clock { System.currentTimeMillis() },
                         config = config.loopConfig(),
                         rules = parts.policyRules,
@@ -125,7 +125,7 @@ internal class JvmPhone(
     private val server =
         ToolServer(
             ToolServerConfig(port = port),
-            TokenDigest(TokenDigest.digestOf(token.reveal())),
+            TokenDigest(TokenDigest.digestOf(ports.token.reveal())),
             McpDispatcher(listed(phoneTasks, config), instructions, Implementation("phoneagent", "test")),
             tasks,
             phoneTasks = phoneTasks,
@@ -214,3 +214,13 @@ internal class JvmPhone(
                 ).copy(id = SnapshotId("s12"), quality = TreeQuality.GOOD)
     }
 }
+
+/**
+ * What a [JvmPhone]'s tasks read and act on ([display]), the [token] it takes, and where its logs and
+ * audit go ([storage]).
+ */
+internal class JvmPorts(
+    val display: ScreenPort,
+    val token: Secret,
+    val storage: StoragePort = InMemoryStoragePort(),
+)
