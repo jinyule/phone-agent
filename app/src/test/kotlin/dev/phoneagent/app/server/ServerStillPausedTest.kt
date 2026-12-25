@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -121,18 +122,8 @@ class ServerStillPausedTest {
     @Test
     fun theServicesNotificationSaysThePauseCouldNotBeSavedUntilItIs() {
         val unsaved = context.getString(R.string.toolserver_pause_unsaved)
-        var full = true
-        start(
-            object : FakeParts() {
-                override fun pauseRecord(context: Context): PauseRecord =
-                    object : PauseRecord(context.noBackupFilesDir) {
-                        override fun write(paused: Boolean) {
-                            if (full) throw IOException("test: no space left")
-                            super.write(paused)
-                        }
-                    }
-            },
-        )
+        val storage = FullStorage()
+        start(storage)
         send(ToolServerService.ACTION_PAUSE)
         val posted = checkNotNull(notification())
         assertEquals(context.getString(R.string.toolserver_paused, FAKE_PORT), text(posted))
@@ -140,7 +131,7 @@ class ServerStillPausedTest {
         assertEquals(listOf(allowAgain, turnOff), actions(posted))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertSame("tried again in vain: nothing new to say", posted, notification())
-        full = false
+        storage.full = false
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
         assertEquals(
             "saved, asked for nothing",
@@ -148,6 +139,18 @@ class ServerStillPausedTest {
             PauseRecord(context.noBackupFilesDir).read(),
         )
         assertFalse(checkNotNull(notification()).extras.containsKey(Notification.EXTRA_BIG_TEXT))
+    }
+
+    @Test
+    fun aPauseTheServiceWasNotAskedForIsSaidUnsavedToo() {
+        val hub = start(FullStorage())
+        taskScope.launch { hub.pause() }
+        idle()
+        val posted = checkNotNull(notification())
+        assertEquals(
+            text(posted) + "\n" + context.getString(R.string.toolserver_pause_unsaved),
+            bigText(posted),
+        )
     }
 
     @Test
@@ -170,6 +173,19 @@ class ServerStillPausedTest {
     fun notPausedThePortTakenOffersOnlyTurnOff() {
         startWithThePortTaken()
         assertEquals(listOf(turnOff), actions(checkNotNull(notification())))
+    }
+
+    /** The parts of a server whose pause cannot be written while [full]. */
+    private class FullStorage : FakeParts() {
+        var full = true
+
+        override fun pauseRecord(context: Context): PauseRecord =
+            object : PauseRecord(context.noBackupFilesDir) {
+                override fun write(paused: Boolean) {
+                    if (full) throw IOException("test: no space left")
+                    super.write(paused)
+                }
+            }
     }
 
     private val allowAgain get() = context.getString(R.string.toolserver_allow)
