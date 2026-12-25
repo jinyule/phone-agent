@@ -7,6 +7,8 @@ import kotlinx.serialization.serializer
  * A device the task set runs on, `eval/devices/<id>.yaml` (design §2.1): what the probe checks
  * ([sdk], [locale]) and the package of each role tasks name ([apps]).
  *
+ * @property parts per role, the other packages whose pages open inside its app's own task, as the
+ *   settings app's search does: a force-stop of the app leaves them there for the next task to find.
  * @property launcher the home app's package, for the focus checks.
  */
 @Serializable
@@ -16,6 +18,7 @@ internal data class DeviceProfile(
     val locale: String,
     val apps: Map<String, String>,
     val launcher: String,
+    val parts: Map<String, List<String>> = emptyMap(),
 ) {
     /** The package of [role], which a loaded task only names when the profile has it. */
     fun packageOf(role: String): String = apps.getValue(role)
@@ -44,7 +47,15 @@ internal data class DeviceProfile(
         }
         if (apps.values.distinct().size != apps.size) at("$.apps", "two roles have the same package")
         packageName(launcher)?.let { at("$.launcher", it) }
+        partProblems(::at)
         return found
+    }
+
+    private fun partProblems(at: (path: String, problem: String) -> Unit) {
+        for ((role, packages) in parts) {
+            if (role !in apps) at("$.parts.$role", "'$role' is not a role of this profile")
+            packages.forEachIndexed { i, pkg -> packageName(pkg)?.let { at("$.parts.$role[$i]", it) } }
+        }
     }
 
     companion object {

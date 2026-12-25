@@ -130,6 +130,19 @@ class DeviceProfileTest {
             problems(sample("launcher: com.google.android.apps.nexuslauncher", "launcher: launcher")),
         )
     }
+
+    @Test
+    fun theOtherPartsOfAnAppAreKnownRolesPackages() {
+        val search = "com.google.android.settings.intelligence"
+        assertEquals(mapOf("settings" to listOf(search)), load(SAMPLE + "parts: {settings: [$search]}\n").parts)
+        assertEquals(
+            listOf(
+                "d.yaml:11:34: parts.settings[1]: 'dev.phoneagent' is this app; tasks never drive it",
+                "d.yaml:11:57: parts.mail: 'mail' is not a role of this profile",
+            ),
+            problems(SAMPLE + "parts: {settings: [com.a.search, dev.phoneagent], mail: [com.a.mail]}\n"),
+        )
+    }
 }
 
 private val APPS =

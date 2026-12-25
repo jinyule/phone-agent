@@ -15,8 +15,8 @@ internal class TaskApps(
     task: Task,
     profile: DeviceProfile,
 ) {
-    /** The packages of all the task's roles. */
-    val packages: List<String> = task.apps.map(profile::packageOf)
+    /** The packages of all the task's roles, each with its app's other parts ([DeviceProfile.parts]). */
+    val packages: List<String> = task.apps.flatMap { listOf(profile.packageOf(it)) + profile.parts[it].orEmpty() }
 
     /** The packages of the task's roles that the reset clears. */
     val cleared: List<String> = task.apps.filter { it in CLEARED_ROLES }.map(profile::packageOf)

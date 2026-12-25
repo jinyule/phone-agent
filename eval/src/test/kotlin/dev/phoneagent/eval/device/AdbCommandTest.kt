@@ -215,6 +215,14 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `the other parts of the task's apps are force-stopped with them`() {
+        val parts = mapOf("clock" to listOf("com.a.bedtime"), "settings" to listOf("com.a.search"))
+        val apps = TaskApps(appsTask("clock", "browser"), TEST_DEVICE.copy(parts = parts))
+        assertEquals(listOf(CLOCK_PKG, "com.a.bedtime", BROWSER_PKG), apps.packages)
+        assertEquals(listOf(CLOCK_PKG), apps.cleared)
+    }
+
+    @Test
     fun `this app is refused even where a profile names it as a task's app`() {
         // A loaded profile cannot name this app; one built in code can, and the commands still refuse it.
         for (own in listOf("dev.phoneagent", "dev.phoneagent.test")) {
