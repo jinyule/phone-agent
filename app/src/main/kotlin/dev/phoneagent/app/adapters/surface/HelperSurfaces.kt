@@ -208,6 +208,7 @@ internal class HelperSurfaces(
         changes.trySend(Unit)
         scope.launch(io) { device.accessibility.collect { changes.trySend(Unit) } }
         scope.launch(io) { changes.consumeEach { followed() } }
+        scope.launch(io) { MainDisplaySounds(this@HelperSurfaces, device).follow(this) }
     }
 
     override suspend fun agentDisplay(task: TaskId): SurfaceAllocation {
@@ -540,15 +541,25 @@ internal class HelperSurfaces(
     }
 
     /**
-     * Unmutes and forgets [packageName] when a window of it shows on the main display: the user
-     * opened it there. Not while a handoff is open, its take-back's move included: the take-back
-     * mutes the task's packages again.
+     * Unmutes and forgets [packageName] when a window of it showed on the main display at [at]
+     * (`uptimeMillis`): the user opened it there. Not when it was muted since
+     * ([HeldDisplay.forget]), nor while a handoff is open, its take-back's move included: the
+     * take-back mutes the task's packages again. [MainDisplaySounds] calls it.
      */
-    fun shownOnMain(packageName: String) {
+    fun shownOnMain(
+        packageName: String,
+        at: Long,
+    ) {
         held.values
             .filter { it.acceptsCalls && it !== moving && it.handed == null }
-            .forEach { it.forget(packageName) }
+            .forEach { it.forget(packageName, shownAt = at) }
     }
+
+    /**
+     * When the window of an action [at] falls in ends ([SpillLedger.endOfWindow]), the latest of the
+     * displays'; `null` for none. An app that shows on the main display until then may be moved back.
+     */
+    fun spillWindowEnd(at: Long): Long? = held.values.mapNotNull { it.spills.endOfWindow(at) }.maxOrNull()
 
     /**
      * Probes the helper and the service connected now again, also when they were probed already:
