@@ -26,11 +26,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -51,6 +53,7 @@ class SignInRunsTest {
     val folder = TemporaryFolder()
 
     private val issuer = LocalIssuer()
+    private val phones = mutableListOf<Phone>()
 
     @After
     fun close() = issuer.close()
@@ -68,6 +71,9 @@ class SignInRunsTest {
         val task = FakeTask()
         val tasks = TaskController(scope) { _, _ -> task.started }
 
+        /** Tells the attempt that the browser was started, before the opening returns. */
+        var started: () -> Unit = {}
+
         /** The addresses the browser was opened with. */
         val opened = mutableListOf<String>()
         private val leases = SurfaceLeases()
@@ -80,6 +86,7 @@ class SignInRunsTest {
                 signIns,
                 hold = { tasks.holdPhoneForSignIn(leases) },
                 opener = { url, started ->
+                    this.started = started
                     assertFalse("the phone is taken before the browser opens", free())
                     browser(url).also { if (it == OpenResult.OPENED) started() }
                 },
@@ -87,6 +94,10 @@ class SignInRunsTest {
                 callback = { CallbackText("PhoneAgent", "Go back to the app") },
                 leaving = leaving,
             )
+
+        init {
+            phones += this
+        }
 
         /** Whether a task may use the main display and start. */
         fun free(): Boolean {
@@ -133,6 +144,11 @@ class SignInRunsTest {
             try {
                 withTimeout(60.seconds) { scope.block() }
             } finally {
+                // An attempt still waiting for its user would keep a failed test from ending.
+                for (phone in phones) {
+                    phone.covered()
+                    phone.back()
+                }
                 checkNotNull(scope.coroutineContext[Job]).cancelAndJoin()
             }
         }
@@ -270,6 +286,21 @@ class SignInRunsTest {
             assertEquals(SignInRun.None, phone.endedOnceBack { phone.runs.cancel() })
         }
 
+    /** An opening cut short after it started the browser returns nothing, and the browser is there. */
+    @Test
+    fun cancelledWhileTheOpeningReturnsTheTasksGetThePhoneBackOnceTheUserIsBack() =
+        onMain {
+            val phone =
+                Phone(this) {
+                    shows(it)
+                    started()
+                    awaitCancellation()
+                }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            assertEquals(SignInRun.None, phone.endedOnceBack { phone.runs.cancel() })
+        }
+
     /** The activity is still resumed for a moment after the browser was started. */
     @Test
     fun anAttemptOverBeforeTheBrowserCoveredTheAppWaitsForIt() =
@@ -299,7 +330,7 @@ class SignInRunsTest {
             phone.runs.start()
             settled { phone.opened.isNotEmpty() }
             phone.runs.cancel()
-            phone.ended()
+            assertNotNull("the wait ends", withTimeoutOrNull(30.seconds) { phone.ended() })
             assertTrue(phone.free())
         }
 
