@@ -104,6 +104,35 @@ class PauseRecordTest {
     }
 
     @Test
+    fun aVersionSpeltOtherwiseThanItIsWrittenIsReadAsPaused() {
+        for (version in listOf("1e0", "1E0", "10e-1", "01", "1.0", "+1", "4294967297", "true", "null")) {
+            stored("""{"version":$version,"paused":false}""")
+            assertEquals("version $version", RecordedPause.Unreadable("version"), record().read())
+        }
+    }
+
+    @Test
+    fun aPauseSpeltOtherwiseThanItIsWrittenIsReadAsPaused() {
+        for (paused in listOf("False", "FALSE", "fAlSe", "TRUE", "null", "no")) {
+            stored("""{"version":1,"paused":$paused}""")
+            assertEquals("paused $paused", RecordedPause.Unreadable("paused"), record().read())
+        }
+    }
+
+    @Test
+    fun aFileThatSaysAFieldTwiceIsReadAsPausedWhicheverComesLast() {
+        for (fields in listOf(
+            """"version":1,"paused":true,"paused":false""",
+            """"version":1,"paused":false,"paused":true""",
+            """"version":1,"paused":false,"paused":false""",
+            """"version":2,"version":1,"paused":false""",
+        )) {
+            stored("{$fields}")
+            assertEquals(fields, RecordedPause.Unreadable("repeated"), record().read())
+        }
+    }
+
+    @Test
     fun aDirectoryInPlaceOfTheFileIsReadAsPausedAndCannotBeWritten() {
         assertTrue(pauseFile.mkdirs())
         assertUnreadable(record().read())

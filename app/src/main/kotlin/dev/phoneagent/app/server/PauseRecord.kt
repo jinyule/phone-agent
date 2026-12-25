@@ -4,8 +4,6 @@ import dev.phoneagent.app.model.writeAtomically
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.serializer
 import java.io.File
 import java.io.IOException
@@ -19,8 +17,8 @@ import java.nio.file.NoSuchFileException
  * - [write] replaces the file atomically ([writeAtomically]), a pause and an allow alike; a write
  *   that fails throws [IOException] and leaves the file as it was.
  * - [read]: no file is no pause; a file of [PAUSE_FORMAT_VERSION] says what it holds; any other
- *   file (one that cannot be read, is not JSON, lacks a field, or is of a version this app does
- *   not read) is read as paused ([RecordedPause.Unreadable]): whether the user paused cannot be
+ *   file (one that cannot be read, is not JSON, lacks a field or says one twice, or is of a
+ *   version this app does not read) is read as paused ([RecordedPause.Unreadable]): whether the user paused cannot be
  *   told, and a pause wrongly kept costs a tap on Allow again, a pause wrongly dropped hands the
  *   phone back to the computer unseen.
  * - [PAUSE_FORMAT_VERSION] is the file's format: a change of its fields means a new version, and
@@ -93,34 +91,46 @@ internal sealed interface RecordedPause {
 /** What a file of [text] says ([fromFields]); unreadable when it is not a JSON object, told by the class of why. */
 private fun decoded(text: String): RecordedPause =
     try {
-        fromFields(Json.decodeFromString(serializer<JsonObject>(), text))
+        fromFields(Json.decodeFromString(serializer<JsonObject>(), text), text)
     } catch (e: IllegalArgumentException) {
         // Not a JSON object (SerializationException is one).
         RecordedPause.Unreadable(e.javaClass.name)
     }
 
 /**
- * What a file with [fields] says: those of [PAUSE_FORMAT_VERSION] and none more, its pause `true`
- * or `false` itself, not a string; anything else unreadable.
+ * What a file of [text] with [fields] says: those of [PAUSE_FORMAT_VERSION] and none more, each
+ * once, as [PauseRecord.write] spells them (spaces and their order aside): the version `1`, not
+ * `1e0` or `01`, the pause `true` or `false`, not `False` or a string; anything else unreadable.
  */
-private fun fromFields(fields: JsonObject): RecordedPause {
-    val version = fields.literal(VERSION_FIELD)?.intOrNull
-    val paused = fields.literal(PAUSED_FIELD)?.booleanOrNull
+private fun fromFields(
+    fields: JsonObject,
+    text: String,
+): RecordedPause {
+    val paused = fields.literal(PAUSED_FIELD)?.toBooleanStrictOrNull()
     return when {
-        version != PAUSE_FORMAT_VERSION -> RecordedPause.Unreadable(VERSION_FIELD)
+        fields.literal(VERSION_FIELD) != PAUSE_FORMAT_VERSION.toString() -> RecordedPause.Unreadable(VERSION_FIELD)
+
         paused == null || fields.keys != V1_FIELDS -> RecordedPause.Unreadable(PAUSED_FIELD)
+
+        // The fields keep the last of a name said twice only: written again, they are not the file.
+        fields.toString() != text.filterNot(Char::isWhitespace) -> RecordedPause.Unreadable(SAID_TWICE)
+
         else -> RecordedPause.Recorded(paused)
     }
 }
 
-/** A field of this object that is a number or `true` or `false`, not a string; `null` otherwise. */
-private fun JsonObject.literal(name: String): JsonPrimitive? = (get(name) as? JsonPrimitive)?.takeUnless { it.isString }
+/** A field of this object as the file spells it, when it is a number or `true` or `false`; `null` for a string. */
+private fun JsonObject.literal(name: String): String? =
+    (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.content
 
 /** The version of the file [PauseRecord] writes, and the only one it reads. */
 internal const val PAUSE_FORMAT_VERSION: Int = 1
 
 private const val VERSION_FIELD = "version"
 private const val PAUSED_FIELD = "paused"
+
+/** Why a file whose fields are not each there once, spelt as written, is unreadable. */
+private const val SAID_TWICE = "repeated"
 
 /** The fields of a file of version 1: they are the format. */
 private val V1_FIELDS = setOf(VERSION_FIELD, PAUSED_FIELD)
