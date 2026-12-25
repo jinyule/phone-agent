@@ -20,6 +20,7 @@ import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.anthropic.AnthropicAdapters
 import dev.phoneagent.core.model.chatgpt.CallbackPage
 import dev.phoneagent.core.model.chatgpt.SessionState
@@ -34,6 +35,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,16 +67,19 @@ class ChatGptTaskTest {
         openAi.close()
     }
 
-    @Test
-    fun itsRequestsCarryTheSignInsToken() =
+    private suspend fun signIn() {
+        val page = services.chatGptSignIns.chatGpt().newRegistration(PLAN_REF)
+        val outcome = page.signIn(issuer.browser, CallbackPage("Sign-in", "Go back to PhoneAgent"))
+        assertEquals(SignInResult.SIGNED_IN, outcome.result)
+    }
+
+    /** Starts a task of the app with the plan's settings, and gives [use] its main model. */
+    private fun withTask(use: suspend (ChatModel) -> Unit) =
         runBlocking {
             withTimeout(60.seconds) {
                 File(context.filesDir, ModelSettingsFile.NAME)
                     .writeText(Json.encodeToString(serializer<ModelSettings>(), planSettings()))
-                val page = services.chatGptSignIns.chatGpt().newRegistration(PLAN_REF)
-                val outcome = page.signIn(issuer.browser, CallbackPage("Sign-in", "Go back to PhoneAgent"))
-                assertEquals(SignInResult.SIGNED_IN, outcome.result)
-                assertTrue("never in a backup", File(context.noBackupFilesDir, "chatgpt-host-id").isFile)
+                signIn()
                 var main: ChatModel? = null
                 val job = SupervisorJob()
                 AppTaskLauncher(
@@ -82,32 +87,53 @@ class ChatGptTaskTest {
                     services,
                     assembler = { model, config -> assemble(model, config).also { main = model } },
                 ).start(CoroutineScope(job), TaskOptions())
-
                 openAi.trialBody = REPLY
-                val model = checkNotNull(main)
-                val settings = model.prepare(null)
-                val request =
-                    ChatRequest(
-                        system = emptyList(),
-                        tools = emptyList(),
-                        messages = listOf(Message(Role.USER, listOf(Part.Text("hello")))),
-                        wire = settings.wire,
-                    )
-                val failure =
-                    try {
-                        model.complete(request) {}
-                        null
-                    } catch (refused: ModelError) {
-                        refused
-                    }
+                use(checkNotNull(main))
                 job.cancelAndJoin()
-
-                assertNull(failure)
-                assertEquals(
-                    listOf(FakeProvider.Seen("POST", "/v1/responses", "Bearer test-access-1", PLAN_MODEL.value)),
-                    openAi.requests.toList(),
-                )
             }
+        }
+
+    /** What one request of [model] failed with, `null` when it was answered. */
+    private suspend fun failureOf(model: ChatModel): ModelError? {
+        val request =
+            ChatRequest(
+                system = emptyList(),
+                tools = emptyList(),
+                messages = listOf(Message(Role.USER, listOf(Part.Text("hello")))),
+                wire = model.prepare(null).wire,
+            )
+        return try {
+            model.complete(request) {}
+            null
+        } catch (refused: ModelError) {
+            refused
+        }
+    }
+
+    @Test
+    fun itsRequestsCarryTheSignInsToken() =
+        withTask { model ->
+            assertNull(failureOf(model))
+            assertEquals(
+                listOf(FakeProvider.Seen("POST", "/v1/responses", "Bearer test-access-1", PLAN_MODEL.value)),
+                openAi.requests.toList(),
+            )
+            assertTrue("never in a backup", File(context.noBackupFilesDir, "chatgpt-host-id").isFile)
+        }
+
+    /** The task renews and stops with the one sign-in the rest of the app uses. */
+    @Test
+    fun whatTheAppLearnsOfTheSignInHoldsForTheTasksNextRequest() =
+        withTask { model ->
+            assertNull(failureOf(model))
+            services.chatGptSignIns.sessions().refused(PLAN_REF, SecretValue("test-access-1"))
+            assertNull(failureOf(model))
+            services.chatGptSignIns.signOut(PLAN_REF)
+            assertNotNull("signed out", failureOf(model))
+            assertEquals(
+                listOf("Bearer test-access-1", "Bearer test-access-2"),
+                openAi.requests.map { it.authorization },
+            )
         }
 
     @Test

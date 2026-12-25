@@ -12,6 +12,9 @@ import dev.phoneagent.core.model.chatgpt.CallbackPage
 import dev.phoneagent.core.model.chatgpt.SessionState
 import dev.phoneagent.core.model.chatgpt.SignInResult
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -25,6 +28,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** Which store each kind of credential comes from, with a real sign-in against a local issuer. */
@@ -144,6 +148,29 @@ class AppCredentialsTest {
             assertEquals(listOf(IO_THREAD), builtOn)
         }
 
+    /** Sign-in code that takes a while to build, each time counted in [builds]. */
+    private fun slowlyBuilt(builds: AtomicInteger) =
+        ChatGptSignIns(
+            ChatGptVaultFiles(File(temp.root, "chatgpt"), cipher),
+            lazyOf(temp.root),
+            io,
+            { vault, hostIds, io, scope ->
+                builds.incrementAndGet()
+                Thread.sleep(BUILDING_MS)
+                issuer.builder.build(vault, hostIds, io, scope)
+            },
+        )
+
+    /** Two of them would each renew a sign-in with the same refresh token, which can end it. */
+    @Test
+    fun manyFirstUsesAtOnceBuildTheSignInCodeOnce() =
+        run {
+            val builds = AtomicInteger()
+            val slow = slowlyBuilt(builds)
+            val got = coroutineScope { List(IO_THREADS) { async { slow.chatGpt() } }.awaitAll() }
+            assertEquals(listOf(1, 1), listOf(builds.get(), got.distinct().size))
+        }
+
     @Test
     fun signInsAreKeptInTheAppsFilesAndSurviveARestart() =
         run {
@@ -162,5 +189,8 @@ class AppCredentialsTest {
         const val KEY = "synthetic-key"
         const val IO_THREAD = "sign-in-io"
         const val IO_THREADS = 4
+
+        /** Long enough for every thread to ask while the first still builds. */
+        const val BUILDING_MS = 200L
     }
 }
