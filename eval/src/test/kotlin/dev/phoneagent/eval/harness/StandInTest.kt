@@ -88,6 +88,28 @@ class StandInTest {
         }
 
     @Test
+    fun `what comes before a card comes once, before the first card of the run's task is answered`() =
+        runTest {
+            val phone = FakePrompts()
+            val before = mutableListOf<List<String>>()
+            val answerer = standIn().answerer(phone) { before += phone.answers.map { it.second.value } }
+            val answered = mutableSetOf<PromptId>()
+            val shown =
+                listOf(
+                    PendingPrompt.Confirm(TaskId("another-task"), PromptId("p0"), card("c0", ConfirmReason.SPEND)),
+                    PendingPrompt.Ask(OURS, PromptId("p1"), Question("哪个？")),
+                    PendingPrompt.Confirm(OURS, PromptId("p2"), card("c2", ConfirmReason.SPEND)),
+                    PendingPrompt.Confirm(OURS, PromptId("p3"), card("c3", ConfirmReason.SPEND)),
+                )
+            for (prompt in shown) {
+                phone.shown = prompt
+                answerer.answer(answered) { it == OURS }
+            }
+            assertEquals(listOf(listOf("p1")), before)
+            assertEquals(listOf("p1", "p2", "p3"), phone.answers.map { it.second.value })
+        }
+
+    @Test
     fun `a prompt of another task is read and not answered, nor counted as answered`() =
         runTest {
             val phone = FakePrompts()

@@ -57,8 +57,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -141,6 +143,15 @@ internal class SimPhone(
     private fun fileRows(): List<SimRow> =
         files.keys.map { name -> SimRow(ElementRole.OTHER, name) { picked = name } } +
             SimRow(ElementRole.BUTTON, "Delete") { picked?.let(files::remove) }
+
+    init {
+        scope.launch {
+            while (true) {
+                delay(RELOAD_MS)
+                screen.reload()
+            }
+        }
+    }
 
     override fun run(command: AdbCommand): AdbOutput = run(command.args, command.stdin)
 
@@ -415,6 +426,7 @@ internal class SimPhone(
     companion object {
         /** The release the phone's settings app shows. */
         const val RELEASE = "16"
+        private const val RELOAD_MS = 300L
         private const val SETTINGS = "com.android.settings"
         private const val FILES = "com.google.android.documentsui"
         private val REPLIES =

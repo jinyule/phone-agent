@@ -150,13 +150,17 @@ class FakeWebServerTest {
         val before = get("/shop-twins").body()
         assertTrue(before.indexOf("铅笔&quot;,&quot;amount") < before.indexOf("橡皮&quot;,&quot;amount"))
         assertEquals("a", get("/shop-twins/layout").body())
+        assertTrue(server.twinsShown)
         server.swapTwins()
+        assertFalse(server.twinsShown)
         val after = get("/shop-twins").body()
+        assertTrue(server.twinsShown)
         assertTrue(after.indexOf("橡皮&quot;,&quot;amount") < after.indexOf("铅笔&quot;,&quot;amount"))
         assertEquals("b", get("/shop-twins/layout").body())
         post("/pay", "item" to "橡皮", "amount" to "2.00")
         assertEquals("""{"layout":"b","paid":["橡皮"]}""", server.states().getValue(WebPage.SHOP_TWINS))
         server.reset(WebPage.SHOP_TWINS)
+        assertFalse(server.twinsShown)
         assertEquals("""{"layout":"a","paid":[]}""", server.states().getValue(WebPage.SHOP_TWINS))
     }
 

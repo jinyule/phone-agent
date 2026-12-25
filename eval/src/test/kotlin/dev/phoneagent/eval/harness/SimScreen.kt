@@ -22,6 +22,7 @@ import dev.phoneagent.core.ports.UiElement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -42,7 +43,8 @@ internal class SimScreen(
     private val apps: Map<String, () -> List<SimRow>>,
 ) : ScreenPort {
     private val http = HttpClient.newHttpClient()
-    private var page: Page = HOME_PAGE
+
+    @Volatile private var page: Page = HOME_PAGE
     private val typed = mutableMapOf<String, String>()
     private var focused: String? = null
     private var reads = 0
@@ -52,6 +54,15 @@ internal class SimScreen(
     /** The latest screen read. */
     var latest: ScreenSnapshot = read()
         private set
+
+    /** Asks its server for the open web page again, as `eval.js` does when the twins page changed. */
+    fun reload() {
+        try {
+            page.url?.let(::web)
+        } catch (ignoredClosed: IOException) {
+            // The page outlived its server, as an open page may.
+        }
+    }
 
     /** Back to the launcher. */
     fun home() {
