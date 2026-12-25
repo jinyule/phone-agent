@@ -22,7 +22,9 @@ internal class Fields(
 ) {
     /**
      * How sensitive [field] is, from its hint, name and resource id (never from what is typed in
-     * it). A secret field is a password, or a payment password on a payment-password page.
+     * it). A secret field (one the system masks) is always a credential the user types themselves
+     * ([HAND_OFF]): the one its words name, else, whatever other class they name ("银行卡号"), a
+     * password, or a payment password on a payment-password page.
      */
     fun classify(
         field: UiElement,
@@ -36,7 +38,11 @@ internal class Fields(
             CLASSES
                 .firstOrNull { (_, words, idWords) -> words.any { it in text } || ids.any { it in idWords } }
                 ?.first
-        return named ?: if (field.secret) secretClass(screen) else FieldClass.PLAIN
+        return if (field.secret) {
+            named?.takeIf { it in HAND_OFF } ?: secretClass(screen)
+        } else {
+            named ?: FieldClass.PLAIN
+        }
     }
 
     private fun secretClass(screen: ScreenSnapshot): FieldClass =

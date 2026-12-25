@@ -66,6 +66,24 @@ class FieldsTest {
     }
 
     @Test
+    fun `a secret field is a credential whatever its hint, name and id say, and one not masked is what they say`() {
+        val payPage = text("t1", "请输入支付密码")
+        for ((said, says) in LABELLED) {
+            val secret = said.copy(secret = true)
+            assertEquals(says, fields.classify(said, screen(said)), "$said")
+            assertEquals(FieldClass.PASSWORD, fields.classify(secret, screen(secret)), "$said")
+            assertEquals(FieldClass.PAYMENT_PASSWORD, fields.classify(secret, screen(payPage, secret)), "$said")
+        }
+        // The credential its own words name is kept, on a payment-password page too.
+        val code = field("f1", hint = "短信验证码", secret = true)
+        assertEquals(FieldClass.VERIFICATION_CODE, fields.classify(code, screen(payPage, code)))
+        val login = field("f1", hint = "登录密码", secret = true)
+        assertEquals(FieldClass.PASSWORD, fields.classify(login, screen(payPage, login)))
+        val pay = field("f1", hint = "支付密码", secret = true)
+        assertEquals(FieldClass.PAYMENT_PASSWORD, fields.classify(pay, screen(pay)))
+    }
+
+    @Test
     fun `search fields are recognized unless something on their row sends`() {
         val byHint = field("f1", hint = "搜索联系人")
         assertTrue(searches.isSearch(byHint, screen(byHint)))
@@ -153,5 +171,19 @@ class FieldsTest {
         assertEquals(a, fields.typingTarget(screen(a, text("t1", "x"))))
         assertNull(fields.typingTarget(screen(a, field("f3"))))
         assertNull(fields.typingTarget(plain))
+    }
+
+    private companion object {
+        /** Fields whose hint, name or resource id says they hold no credential, and what it says they hold. */
+        val LABELLED =
+            listOf(
+                field("f1", hint = "银行卡号") to FieldClass.BANK_CARD,
+                field("f1").copy(name = "Card number") to FieldClass.BANK_CARD,
+                field("f1").copy(resourceId = "com.x:id/et_card_no") to FieldClass.BANK_CARD,
+                field("f1", hint = "身份证号码") to FieldClass.ID_NUMBER,
+                field("f1").copy(resourceId = "com.x:id/idNumber") to FieldClass.ID_NUMBER,
+                field("f1", hint = "搜索") to FieldClass.PLAIN,
+                field("f1", hint = "收款人姓名") to FieldClass.PLAIN,
+            )
     }
 }
