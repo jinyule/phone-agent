@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
-import dev.phoneagent.app.model.ModelAdapters
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.ModelServices.TaskKey
 import dev.phoneagent.app.model.ModelServices.TaskModelSettings
@@ -105,7 +104,7 @@ internal class AppTaskLauncher(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val assembler: (ChatModel, ProductConfig) -> ProductAssembly = ::assemble,
 ) : TaskLauncher {
-    private val adapters = ModelAdapters(services.credentials)
+    private val adapters = services.adapters
     private val storage = lazy { sessionStorage(context) }
 
     override suspend fun start(

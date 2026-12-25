@@ -1,0 +1,147 @@
+package dev.phoneagent.app.model.chatgpt
+
+import dev.phoneagent.core.model.chatgpt.BrowserOpener
+import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
+import dev.phoneagent.core.testing.chatGptAt
+import dev.phoneagent.core.testing.idTokenAtHash
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.math.BigInteger
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URI
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.RSAPublicKey
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+/**
+ * A sign-in service on loopback, standing in for OpenAI's: [builder] makes the app's sign-in code
+ * against it, and [browser] approves every authorization at once, as a user who agrees would. The
+ * n-th tokens it issues are `test-access-n` and `test-refresh-n`, for an hour. Nothing here is a
+ * real account, key or token.
+ */
+internal class LocalIssuer : AutoCloseable {
+    private val server = MockWebServer()
+    private val keys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
+    private val issued = AtomicInteger()
+
+    @Volatile
+    private var nonce: String? = null
+
+    /** The path and form body of each request, in order. */
+    val requests: MutableList<String> = CopyOnWriteArrayList()
+
+    init {
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = answer(request)
+            }
+        server.start(InetAddress.getByName(LOOPBACK), 0)
+    }
+
+    private val origin = "http://$LOOPBACK:${server.port}"
+
+    /** Builds the app's sign-in code against this issuer. */
+    val builder: ChatGptBuilder =
+        ChatGptBuilder { vault, hostIds, io, scope -> chatGptAt(origin, vault, hostIds, io, scope) }
+
+    /** Follows the authorization to the app's callback at once, on a thread of its own. */
+    val browser: BrowserOpener =
+        BrowserOpener { url ->
+            val callback = callbackOf(url.toHttpUrl())
+            thread {
+                val connection = callback.openConnection() as HttpURLConnection
+                connection.connectTimeout = TIMEOUT_MS
+                connection.readTimeout = TIMEOUT_MS
+                connection.responseCode
+                connection.disconnect()
+            }
+            true
+        }
+
+    private fun callbackOf(authorize: HttpUrl) =
+        authorize.let {
+            nonce = it.queryParameter("nonce")
+            val first = it.queryParameter("client_id") != CLIENT
+            URI(
+                "${it.queryParameter("redirect_uri")}?code=test-code&state=${it.queryParameter("state")}" +
+                    if (first) "&client_id=$CLIENT" else "",
+            ).toURL()
+        }
+
+    private fun answer(request: RecordedRequest): MockResponse {
+        val form = request.body?.utf8().orEmpty()
+        requests += "${request.url.encodedPath} $form".trim()
+        return when (request.url.encodedPath) {
+            "/.well-known/jwks.json" -> json(jwks())
+            "/.well-known/openid-configuration" -> json(discovery())
+            "/api/accounts/oauth/token" -> json(grant(exchange = "grant_type=authorization_code" in form))
+            "/oauth/revoke" -> MockResponse.Builder().code(OK).build()
+            else -> MockResponse.Builder().code(NOT_FOUND).build()
+        }
+    }
+
+    private fun discovery() = """{"issuer":"$origin","revocation_endpoint":"$origin/oauth/revoke"}"""
+
+    private fun jwks(): String {
+        val key = keys.public as RSAPublicKey
+        return """{"keys":[{"kty":"RSA","kid":"$KID","use":"sig","alg":"RS256","n":"${b64(key.modulus)}",""" +
+            """"e":"${b64(key.publicExponent)}"}]}"""
+    }
+
+    private fun grant(exchange: Boolean): String {
+        val n = issued.incrementAndGet()
+        val access = "test-access-$n"
+        val now = System.currentTimeMillis() / MS_PER_S
+        val claims =
+            """{"iss":"$origin","aud":"$CLIENT","sub":"user-test-1","iat":$now,"exp":${now + HOUR_S},""" +
+                """"email":"someone@example.test","email_verified":true,"at_hash":"${idTokenAtHash(access)}"""" +
+                (if (exchange) ""","nonce":"$nonce"""" else "") + "}"
+        return """{"access_token":"$access","refresh_token":"test-refresh-$n","id_token":"${signed(claims)}",""" +
+            """"token_type":"Bearer","expires_in":$HOUR_S,"scope":"${ChatGptEndpoints.SCOPES}"}"""
+    }
+
+    private fun signed(claims: String): String {
+        val input = b64("""{"alg":"RS256","kid":"$KID","typ":"JWT"}""".toByteArray()) + "." + b64(claims.toByteArray())
+        val signer = Signature.getInstance("SHA256withRSA")
+        signer.initSign(keys.private)
+        signer.update(input.toByteArray())
+        return input + "." + b64(signer.sign())
+    }
+
+    private fun json(body: String) =
+        MockResponse
+            .Builder()
+            .addHeader("Content-Type", "application/json")
+            .body(body)
+            .build()
+
+    override fun close() = server.close()
+
+    private companion object {
+        const val LOOPBACK = "127.0.0.1"
+        const val CLIENT = "oaiapp_test-client"
+        const val KID = "test-kid"
+        const val KEY_BITS = 2048
+        const val TIMEOUT_MS = 10_000
+        const val MS_PER_S = 1000L
+        const val HOUR_S = 3600
+        const val OK = 200
+        const val NOT_FOUND = 404
+    }
+}
+
+/** base64url without padding, as JOSE writes it. */
+private fun b64(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+/** The unsigned big-endian bytes of [value], as JWK `n` and `e` hold them. */
+private fun b64(value: BigInteger): String = b64(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
