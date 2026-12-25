@@ -7,15 +7,15 @@ import dev.phoneagent.core.ports.ElementRef
 /**
  * One node of a screen the port showed, as [RefCarrier] remembers it: every node the read walked
  * ([TreeRead.nodes]), whatever the detail shown. [ref] is the element's ref, `null` for a node the
- * read left out; [parent] is the index in the tree of the node above; [twin] is the node itself
- * where the read held on to it ([ReadNode.twin]), `null` for every other node.
+ * read left out; [parent] is the index in the tree of the node above; [held] is the node itself
+ * where the read held on to it ([ReadNode.held]), `null` for every other node.
  */
 internal class TreeEntry(
     val ref: ElementRef?,
     val identity: ElementIdentity,
     val bounds: Bounds?,
     val parent: Int?,
-    val twin: AccessibilityNodeInfo? = null,
+    val held: HeldNode? = null,
 )
 
 /**
@@ -27,7 +27,7 @@ internal class TreeEntry(
  * (window, role, view id, name, its context: every label of its window outside lists, or every
  * label of its row) under the same parent, and that combination occurs exactly once in each
  * screen; among several, only the one at the same place in both screens keeps its ref; among
- * several at that same place too, only a bare container ([ReadNode.twin]) that the system says is
+ * several at that same place too, only a bare container ([HeldNode.twin]) that the system says is
  * the same node in both screens is told (below). Parents
  * are paired first, so an element whose parent got a new ref gets one too. Anything ambiguous,
  * and any element whose identity is not [ElementIdentity.reliable] (read only in part, or a row
@@ -49,7 +49,9 @@ internal class TreeEntry(
  * accessibility id, which its process never hands out twice, with the id of the virtual node the
  * view's app gives (a web page, a Compose tree). A view of a process started anew may have the
  * id of an old one; its window has another id. Only a container that has no label and does not
- * react to the user is told so; layers that do are numbered anew as before.
+ * react to the user is told so; layers that do are numbered anew as before. The container may
+ * stay and hold something else (a tab that went to another page, or loaded the same one again, and
+ * shows the same), so directly below it a node keeps its ref only when it is the same node too.
  *
  * It renumbers rather than guess: any changed label outside lists (a clock, a carousel, a banner)
  * gives everything of that window outside lists new refs, the lists and their rows with it; any
@@ -69,8 +71,11 @@ internal class TreeEntry(
  *   with the text before it); a text wrapped alone in a layout that takes no clicks (the layout is
  *   a row by itself); the second control of an item and those after it (share after like); and
  *   controls with generic text between them (a quantity stepper);
- * - containers told by the node itself, as above, in a tree of virtual nodes whose app numbers
- *   them by their place rather than by what they are: they are told by that place;
+ * - nodes told by the node itself, as above, in a tree of virtual nodes whose app numbers them by
+ *   their place rather than by what they are: they are told by that place;
+ * - a page in a container that nothing else is like (a WebView alone in its app's screen): the
+ *   container is told without the node, and a page that shows the same as the one before it, at
+ *   another address too, keeps its refs;
  * - a row the list's edge cut where the text left still tells nothing apart: rule 4 catches only
  *   rows cut down to their controls (Compose may take clipped nodes out of the tree).
  *
@@ -107,11 +112,17 @@ internal object RefCarrier {
         val bounds: Bounds?,
     )
 
-    /** One of several nodes alike in [exact], told by the [node] itself. */
-    private data class Itself(
-        val exact: Exact,
-        val node: AccessibilityNodeInfo,
-    )
+    /** The nodes two reads held on to, matched by the node itself. */
+    private class HeldNodes(
+        previous: List<TreeEntry>,
+        private val fresh: List<ReadNode>,
+    ) {
+        private val old = previous.indices.groupBy { previous[it].held?.node }
+        private val new = fresh.groupingBy { it.held?.node }.eachCount()
+
+        /** The old node that fresh node [i] is, there once in each read. */
+        fun same(i: Int): Int? = fresh[i].held?.node?.let { sole(old[it], new[it]) }
+    }
 
     /**
      * Refs for the elements of [fresh] (the nodes of one read, [TreeRead.nodes]) carried from
@@ -127,7 +138,7 @@ internal object RefCarrier {
         val carried = refsOf(old, fresh, pair(old, fresh))
         var next = maxOf(lastUsed, old.maxOfOrNull(::numberOf) ?: 0)
         val refs = carried.map { it ?: ElementRef("$PREFIX${++next}") }
-        val tree = fresh.map { TreeEntry(it.element?.let(refs::get), it.identity, it.bounds, it.parent, it.twin) }
+        val tree = fresh.map { TreeEntry(it.element?.let(refs::get), it.identity, it.bounds, it.parent, it.held) }
         return Carried(refs, tree, next)
     }
 
@@ -157,19 +168,15 @@ internal object RefCarrier {
         val trusted = previous.indices.filter { previous[it].identity.reliable }
         val oldIdentities = trusted.associateWith { identity(previous[it].identity) }
         val looseOld = trusted.groupBy { Loose(oldIdentities.getValue(it), previous[it].parent) }
-        val exactOld =
-            trusted.groupBy {
-                Exact(
-                    Loose(oldIdentities.getValue(it), previous[it].parent),
-                    previous[it].bounds,
-                )
+        val oldExact =
+            trusted.associateWith {
+                Exact(Loose(oldIdentities.getValue(it), previous[it].parent), previous[it].bounds)
             }
-        val twinsOld =
-            exactOld.entries
-                .flatMap { (exact, nodes) ->
-                    nodes.mapNotNull { i -> previous[i].twin?.let { Itself(exact, it) to i } }
-                }.groupBy({ it.first }, { it.second })
+        val exactOld = trusted.groupBy(oldExact::getValue)
+        val held = HeldNodes(previous, fresh)
         val paired = IntArray(fresh.size) { NONE }
+        // The fresh containers told by the node itself.
+        val byNode = BooleanArray(fresh.size)
         val looseOf = { i: Int ->
             Loose(
                 identity(fresh[i].identity),
@@ -187,18 +194,29 @@ internal object RefCarrier {
             val exact = level.associateWith { Exact(loose.getValue(it), fresh[it].bounds) }
             val looseCount = loose.values.groupingBy { it }.eachCount()
             val exactCount = exact.values.groupingBy { it }.eachCount()
-            val twins = level.associateWith { i -> fresh[i].twin?.let { Itself(exact.getValue(i), it) } }
-            val twinCount = twins.values.groupingBy { it }.eachCount()
             for (i in level.filter { fresh[it].identity.reliable }) {
-                val same =
+                val parent = fresh[i].parent
+                val same = held.same(i)
+                val alike =
                     sole(exactOld[exact.getValue(i)], exactCount[exact.getValue(i)])
                         ?: sole(looseOld[loose.getValue(i)], looseCount[loose.getValue(i)])
-                        ?: twins[i]?.let { sole(twinsOld[it], twinCount[it]) }
-                paired[i] = same ?: NONE
+                if (alike == null) {
+                    val twin = same?.takeIf { areTwins(previous[it], fresh[i]) && oldExact[it] == exact[i] }
+                    byNode[i] = twin != null
+                    paired[i] = twin ?: NONE
+                }
+                // What a container told by the node holds has to be the same node too.
+                val stayed = parent == null || !byNode[parent] || same == alike
+                if (alike != null && stayed) paired[i] = alike
             }
         }
         return paired
     }
+
+    private fun areTwins(
+        old: TreeEntry,
+        new: ReadNode,
+    ): Boolean = old.held?.twin == true && new.held?.twin == true
 
     /** The only old node, when it is also the only fresh one. */
     private fun sole(

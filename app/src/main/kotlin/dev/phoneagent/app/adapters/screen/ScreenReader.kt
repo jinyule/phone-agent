@@ -92,11 +92,7 @@ internal class WholeTexts(
  * @property parent index in [TreeRead.nodes] of the node above it, or `null` for a window's root.
  * @property depth how many nodes are above it in its window.
  * @property element its index in [TreeRead.elements], or `null` when the read leaves it out.
- * @property twin the node itself, held only when it has no label, does not react to the user
- *   ([NodeFacts.interactive]) and another node of the read has the same identity, parent and
- *   bounds, so that nothing else tells the two apart; `null` for every other node. It outlives the
- *   read, to be compared with the nodes of later ones ([RefCarrier]). No node may be recycled:
- *   before API 33 a recycled one is handed out again as another.
+ * @property held the node itself, for the few nodes the read holds on to; `null` for every other.
  */
 internal class ReadNode(
     val identity: ElementIdentity,
@@ -104,7 +100,21 @@ internal class ReadNode(
     val parent: Int?,
     val depth: Int,
     val element: Int?,
-    val twin: AccessibilityNodeInfo? = null,
+    val held: HeldNode? = null,
+)
+
+/**
+ * A node a read holds on to because its identity, parent and bounds do not tell enough about it. It
+ * outlives the read, to be compared with the nodes of later ones ([RefCarrier]). No node may be
+ * recycled: before API 33 a recycled one is handed out again as another.
+ *
+ * @property twin whether the node is a container only it can tell: it has no label, does not react to
+ *   the user ([NodeFacts.interactive]), and another node of the read has the same identity, parent
+ *   and bounds. If not, it is directly below such a container and tells what that one holds now.
+ */
+internal class HeldNode(
+    val node: AccessibilityNodeInfo,
+    val twin: Boolean,
 )
 
 /** The nodes of a read that leaves out none of its nodes: [elements] themselves. */
@@ -573,8 +583,10 @@ internal object ScreenReader {
             var bounds: Bounds? = null
             var depth = 0
 
-            /** The node, when it has no label and does not react to the user. */
-            var bare: AccessibilityNodeInfo? = null
+            var node: AccessibilityNodeInfo? = null
+
+            /** It has no label and does not react to the user. */
+            var bare = false
             var cut = false
 
             /** For a child of a list, as [Identities.Loss.clipped]. */
@@ -674,7 +686,8 @@ internal object ScreenReader {
             walked += Walked(identity, label, shape, above, index, viewport)
             walked[me].bounds = geometry.clip(rect)?.let(geometry::normalize)
             walked[me].depth = treeDepth
-            walked[me].bare = node.takeIf { label == null && !NodeFacts.interactive(it) }
+            walked[me].node = node
+            walked[me].bare = label == null && !NodeFacts.interactive(node)
             list?.let {
                 walked[me].clipped = it.viewport?.clips(rect, first = it.children == 0) == true
                 it.children++
@@ -753,10 +766,12 @@ internal object ScreenReader {
                 }
             val placeOf = { i: Int -> Triple(identities[i], walked[i].parent, walked[i].bounds) }
             val alike = walked.indices.groupingBy(placeOf).eachCount()
+            val twin = walked.indices.map { walked[it].bare && alike.getValue(placeOf(it)) > 1 }
             val nodes =
                 walked.mapIndexed { i, w ->
-                    val twin = w.bare?.takeIf { alike.getValue(placeOf(i)) > 1 }
-                    ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept, twin)
+                    val below = w.parent != null && twin[w.parent]
+                    val held = w.node?.takeIf { twin[i] || below }?.let { HeldNode(it, twin[i]) }
+                    ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept, held)
                 }
             return elements to nodes
         }

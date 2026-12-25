@@ -27,8 +27,9 @@ private val FULL = SnapshotOptions(detail = SnapshotDetail.FULL)
 /**
  * Two containers of one box under one parent that nothing tells apart but the nodes themselves, as
  * Chrome has them: one holds the surface the page is drawn on, the other the page. What is below
- * them keeps its refs while the system says they are the same nodes, and gets new ones as soon as
- * one is another node, whatever it holds, or when the containers have a label or react to the user.
+ * them keeps its refs while the system says that they, and the nodes directly below them, are the
+ * same nodes, and gets new ones as soon as one is another node, whatever it holds, or when the
+ * containers have a label or react to the user.
  */
 @RunWith(AndroidJUnit4::class)
 class SameBoxContainersTest {
@@ -50,7 +51,10 @@ class SameBoxContainersTest {
         title: String = "Chat",
         bounds: Rect = BOX,
         setup: AccessibilityNodeInfo.() -> Unit = {},
-    ) = container(bounds, setup).with(
+    ) = container(bounds, setup).with(web(title))
+
+    /** A page titled [title] with a text field and a button. */
+    private fun web(title: String = "Chat") =
         node("android.webkit.WebView", Rect(0, 200, 1000, 1900)).with(
             node("android.widget.TextView", Rect(20, 300, 980, 400)) { text = title },
             node("android.widget.EditText", Rect(20, 500, 500, 600)) {
@@ -59,8 +63,12 @@ class SameBoxContainersTest {
                 isClickable = true
             },
             button("Send", Rect(600, 500, 800, 600)),
-        ),
-    )
+        )
+
+    /** The same node as this one, as a later read has it: what is below it is given anew. */
+    @Suppress("DEPRECATION") // The copy Robolectric shadows, as in [node].
+    private fun AccessibilityNodeInfo.again(setup: AccessibilityNodeInfo.() -> Unit = {}) =
+        AccessibilityNodeInfo.obtain(this).apply(setup)
 
     /** The window with [containers] in the holder of view id [id]. */
     private fun screen(
@@ -176,6 +184,61 @@ class SameBoxContainersTest {
     }
 
     @Test
+    fun anotherPageInTheSameContainerGetsNewRefs() {
+        // A link to a page that looks the same, or the same address loaded again: the container
+        // stays, the page in it is another node.
+        val surface = surface()
+        val host = container()
+
+        val seen = seen(screen(surface, host.again().with(web())), screen(surface, host.again().with(web())))
+
+        assertEquals(stale(StaleReason.AMBIGUOUS, surface = true), seen)
+    }
+
+    @Test
+    fun theSamePageInTheSameContainerKeepsItsRefsWhenItsContentIsDrawnAnew() {
+        val surface = surface()
+        val host = container()
+        val web = node("android.webkit.WebView", Rect(0, 200, 1000, 1900))
+        val shown = {
+            val field = node("android.widget.EditText", Rect(20, 500, 500, 600)) { viewIdResourceName = FIELD }
+            screen(surface, host.again().with(web.again().with(field)))
+        }
+
+        val seen = seen(shown(), shown())
+
+        assertEquals(true to true, seen.field to seen.surface)
+    }
+
+    @Test
+    fun contentThatIsNotOneNodeInEachReadGetsNewRefs() {
+        val surface = surface()
+        val host = container()
+        val content = node("android.view.View", Rect(0, 200, 1000, 900))
+        val like = content.again { className = "android.widget.ListView" }
+        val other = node("android.widget.ListView", Rect(0, 200, 1000, 900))
+        val pressed = List(2) { node("android.view.View", Rect(0, 200, 1000, 900)) { isClickable = true } }
+        val read = { below: List<AccessibilityNodeInfo> ->
+            val windows = screen(surface, host.again().with(*below.toTypedArray()))
+            ScreenReader.read(windows, GEOMETRY, OWN).nodes
+        }
+        // Whether the container and what it holds after are paired.
+        val pairs = { before: List<AccessibilityNodeInfo>, after: List<AccessibilityNodeInfo> ->
+            val fresh = read(after)
+            val paired = RefCarrier.pair(RefCarrier.carry(null, read(before), lastUsed = 0).tree, fresh)
+            val container = fresh.indices.last { fresh[it].held?.twin == true }
+            fresh.indices.filter { it >= container }.map { paired[it] != RefCarrier.NONE }
+        }
+
+        assertEquals("the same", listOf(true, true, true), pairs(listOf(content, other), listOf(content, other)))
+        assertEquals("twice in both", listOf(true, false, false), pairs(listOf(content, like), listOf(content, like)))
+        assertEquals("twice before", listOf(true, false), pairs(listOf(content, like), listOf(content)))
+        assertEquals("twice after", listOf(true, false, false), pairs(listOf(content), listOf(content, like)))
+        assertEquals("another now", listOf(true, false), pairs(listOf(other), listOf(like)))
+        assertEquals("two alike that react", listOf(true, false, false), pairs(pressed, pressed))
+    }
+
+    @Test
     fun bothContainersNewGetNewRefs() {
         val seen = seen(screen(surface(), page()), screen(surface(), page()))
 
@@ -231,7 +294,7 @@ class SameBoxContainersTest {
         val fresh = port(twice)
         val paired = RefCarrier.pair(planned, fresh)
 
-        val containers = fresh.indices.filter { fresh[it].twin != null }
+        val containers = fresh.indices.filter { fresh[it].held?.twin == true }
         assertEquals(3, containers.size)
         assertEquals(listOf(containers[0], RefCarrier.NONE, RefCarrier.NONE), containers.map { paired[it] })
     }
@@ -246,7 +309,7 @@ class SameBoxContainersTest {
         val twice = read(screen(surface, page, page))
         val pairs = { before: List<ReadNode>, after: List<ReadNode> ->
             val paired = RefCarrier.pair(RefCarrier.carry(null, before, lastUsed = 0).tree, after)
-            after.indices.filter { after[it].twin != null }.map { paired[it] != RefCarrier.NONE }
+            after.indices.filter { after[it].held?.twin == true }.map { paired[it] != RefCarrier.NONE }
         }
 
         assertEquals("twice after", listOf(true, false, false), pairs(once, twice))
@@ -302,38 +365,40 @@ class SameBoxContainersTest {
 
         assertEquals(
             listOf(RefCarrier.NONE, RefCarrier.NONE),
-            fresh.indices.filter { fresh[it].twin != null }.map { paired[it] },
+            fresh.indices.filter { fresh[it].held?.twin == true }.map { paired[it] },
         )
     }
 
     @Test
-    fun aReadHoldsOnlyTheContainersNothingElseTellsApart() {
-        val surface = surface()
-        val page = page()
+    fun aReadHoldsOnlyTheContainersNothingElseTellsApartAndWhatIsDirectlyBelowThem() {
+        val drawn = node("android.view.SurfaceView", BOX) { viewIdResourceName = SURFACE }
+        val web = web()
+        val first = container().with(drawn)
+        val second = container().with(web)
+        val labelled: AccessibilityNodeInfo.() -> Unit = { text = "Layer" }
         val held = { windows: List<AccessibilityWindowInfo> ->
-            ScreenReader.read(windows, GEOMETRY, OWN).nodes.mapNotNull { it.twin }
+            ScreenReader.read(windows, GEOMETRY, OWN).nodes.mapNotNull { it.held }
         }
 
-        assertEquals("the two alike", listOf(surface, page), held(screen(surface, page)))
-        assertEquals("one alone", emptyList<Any>(), held(screen(page)))
         assertEquals(
-            "of two boxes",
-            emptyList<Any>(),
-            held(screen(surface(Rect(0, 100, 1000, 1500)), page)),
+            "the two alike",
+            listOf(first to true, drawn to false, second to true, web to false),
+            held(screen(first, second)).map { it.node to it.twin },
         )
-        assertEquals(
-            "with labels",
-            emptyList<Any>(),
-            held(screen(surface { text = "Layer" }, page { text = "Layer" })),
-        )
+        assertEquals("one alone", emptyList<Any>(), held(screen(second)))
+        assertEquals("of two boxes", emptyList<Any>(), held(screen(surface(Rect(0, 100, 1000, 1500)), page())))
+        assertEquals("with labels", emptyList<Any>(), held(screen(surface(setup = labelled), page(setup = labelled))))
         assertEquals(
             "the tree of a screen",
-            listOf(null, null, surface, null, page, null, null, null, null),
-            tree(screen(surface, page)),
+            listOf(null, null, first, drawn, second, web, null, null, null),
+            tree(screen(first, second)),
         )
     }
 
     /** The nodes the tree of a snapshot of [windows] holds, node by node. */
     private fun tree(windows: List<AccessibilityWindowInfo>): List<AccessibilityNodeInfo?> =
-        RefCarrier.carry(null, ScreenReader.read(windows, GEOMETRY, OWN).nodes, lastUsed = 0).tree.map { it.twin }
+        RefCarrier
+            .carry(null, ScreenReader.read(windows, GEOMETRY, OWN).nodes, lastUsed = 0)
+            .tree
+            .map { it.held?.node }
 }
