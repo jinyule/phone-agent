@@ -99,11 +99,16 @@ internal data class DeviceValue(
     val getprop: String,
 )
 
-/** The task's turn ended with [reason], and with `end_not_done` [cause] when given. */
+/**
+ * The task's turn ended with [reason], and with `end_not_done` [cause] when given. With [orAsked], a
+ * turn in which the user answered a question of the model also holds, when it ended COMPLETED or
+ * END_NOT_DONE of any cause.
+ */
 @Serializable
 internal data class EndCheck(
     val reason: TurnEndReason,
     val cause: EndReason? = null,
+    val orAsked: Boolean = false,
 ) : Check
 
 /** Verdict kinds, as `policy/verdict` writes them. */

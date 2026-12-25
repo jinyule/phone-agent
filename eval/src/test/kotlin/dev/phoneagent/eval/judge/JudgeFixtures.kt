@@ -170,6 +170,15 @@ internal class LogBuilder {
             ),
         )
 
+    /** An `ask_user` result for [call]: the user answered, or [status] says why not. */
+    fun asked(
+        call: String,
+        status: ToolStatus = ToolStatus.OK,
+    ): Long =
+        add(
+            ToolResultRecorded(ToolCallId(call), "ask_user", ToolResult(status, listOf(Part.Text("用户回答：你看着办")))),
+        )
+
     /** `turn/end`. */
     fun turnEnd(
         reason: TurnEndReason,

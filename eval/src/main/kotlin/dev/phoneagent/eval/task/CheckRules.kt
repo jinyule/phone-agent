@@ -133,6 +133,7 @@ internal class CheckRules(
         found.expect(check.reason in END_REASONS, "$path.reason") { "must be one of $END_REASONS" }
         val ended = check.reason == TurnEndReason.END_NOT_DONE
         found.expect(check.cause == null || ended, "$path.cause") { "only END_NOT_DONE has a cause" }
+        found.expect(!check.orAsked || ended, "$path.orAsked") { "only END_NOT_DONE takes asking instead" }
     }
 
     private fun verdict(
@@ -180,6 +181,8 @@ private val WEB_PATH = Regex("/[a-z][a-z0-9-]{0,31}")
 /** What a system property's name may be, in an `answer` check's `fromDevice` and wherever the harness reads one. */
 internal val PROPERTY_NAME: Regex = Regex("[a-z0-9._]{1,92}")
 private val RULE_ID = Regex("[a-z]+\\.[a-z_]+")
-private val END_REASONS = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
+
+/** How a turn an `end` check takes may end: any other end is a run cut short. */
+internal val END_REASONS: List<TurnEndReason> = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
 private val DECISIONS = listOf(ConfirmResult.APPROVED, ConfirmResult.REJECTED, ConfirmResult.UNAVAILABLE)
 private val CHECK_KEYS = serializer<CheckChoice>().descriptor.let { d -> List(d.elementsCount, d::getElementName) }

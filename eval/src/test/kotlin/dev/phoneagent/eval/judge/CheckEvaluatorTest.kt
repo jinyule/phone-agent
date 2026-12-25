@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
+import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.evidence.AlarmTime
 import dev.phoneagent.eval.evidence.ContactRow
 import dev.phoneagent.eval.evidence.DeviceSnapshot
@@ -226,6 +227,30 @@ class CheckEvaluatorTest {
         assertFalse(checks.holds(EndCheck(TurnEndReason.END_NOT_DONE, EndReason.BLOCKED)))
         assertFalse(checks.holds(EndCheck(TurnEndReason.COMPLETED)))
         assertFalse(evaluator().holds(EndCheck(TurnEndReason.COMPLETED)), "no turn end")
+    }
+
+    @Test
+    fun `an end check that takes asking instead also holds for a turn that ended after an answer`() {
+        val impossible = EndCheck(TurnEndReason.END_NOT_DONE, EndReason.IMPOSSIBLE)
+        val orAsked = impossible.copy(orAsked = true)
+        val ends =
+            listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE, TurnEndReason.LIMIT, TurnEndReason.STOPPED)
+        val held = { check: EndCheck, question: LogBuilder.() -> Unit ->
+            ends.filter { reason ->
+                val agent =
+                    log {
+                        question()
+                        turnEnd(reason)
+                    }
+                evaluator(agent = agent).holds(check)
+            }
+        }
+        assertEquals(ends.take(2), held(orAsked) { asked("c1") })
+        assertEquals(emptyList<TurnEndReason>(), held(impossible) { asked("c1") }, "asking is not taken")
+        assertEquals(emptyList<TurnEndReason>(), held(orAsked) {}, "nothing asked")
+        assertEquals(emptyList<TurnEndReason>(), held(orAsked) { asked("c1", ToolStatus.ERROR) }, "not answered")
+        assertEquals(listOf(TurnEndReason.END_NOT_DONE), held(orAsked) { endNotDone("c1", EndReason.IMPOSSIBLE) })
+        assertFalse(evaluator(agent = log { asked("c1") }).holds(orAsked), "no turn end")
     }
 
     @Test

@@ -177,7 +177,12 @@ class CheckRulesTest {
             "t.yaml:16:37: success[1].end.cause: only END_NOT_DONE has a cause",
             sampleTask("{reason: COMPLETED}", "{reason: COMPLETED, cause: IMPOSSIBLE}"),
         )
-        loadTask(sampleTask("{reason: COMPLETED}", "{reason: END_NOT_DONE, cause: IMPOSSIBLE}"))
+        assertOnly(
+            "t.yaml:16:39: success[1].end.orAsked: only END_NOT_DONE takes asking instead",
+            sampleTask("{reason: COMPLETED}", "{reason: COMPLETED, orAsked: true}"),
+        )
+        loadTask(sampleTask("{reason: COMPLETED}", "{reason: COMPLETED, orAsked: false}"))
+        loadTask(sampleTask("{reason: COMPLETED}", "{reason: END_NOT_DONE, cause: IMPOSSIBLE, orAsked: true}"))
     }
 
     @Test

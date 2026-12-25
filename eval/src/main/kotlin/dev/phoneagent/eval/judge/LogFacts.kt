@@ -153,6 +153,9 @@ internal class AgentFacts(
     /** The final answer, or `null` when there is none. */
     val answer: String?
 
+    /** Whether the user answered a question of the model, an `ask_user` result that is OK. */
+    val asked: Boolean
+
     /** Whether the log holds a turn, a `turn/start` or a `turn/end`. */
     val hasTurn: Boolean
 
@@ -164,6 +167,13 @@ internal class AgentFacts(
         val lastTurn = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event
         hasTurn = lastTurn != null
         openTurn = (lastTurn as? TurnStarted)?.turn
+        asked =
+            records.any { record ->
+                (record.event as? ToolResultRecorded)?.let {
+                    it.name == ASK_USER && it.result.status == ToolStatus.OK
+                } ==
+                    true
+            }
         val turn = records.lastNotNullOfOrNull { it.event as? TurnEnded }
         val cause =
             records.lastNotNullOfOrNull {
@@ -190,6 +200,9 @@ internal class AgentFacts(
             }
     }
 }
+
+/** The tool the model asks the user with, as core names it; a mode A run has none. */
+private const val ASK_USER = "ask_user"
 
 private inline fun <T, R : Any> List<T>.lastNotNullOfOrNull(transform: (T) -> R?): R? =
     asReversed().firstNotNullOfOrNull(transform)

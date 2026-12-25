@@ -15,6 +15,7 @@ import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.Check
 import dev.phoneagent.eval.task.ContactCheck
 import dev.phoneagent.eval.task.DeviceProfile
+import dev.phoneagent.eval.task.END_REASONS
 import dev.phoneagent.eval.task.EndCheck
 import dev.phoneagent.eval.task.FileCheck
 import dev.phoneagent.eval.task.HandoffCheck
@@ -134,7 +135,8 @@ internal class CheckEvaluator(
 
     private fun end(check: EndCheck): Boolean {
         val end = agent.end ?: return false
-        return end.reason == check.reason && (check.cause == null || end.cause == check.cause)
+        val asked = check.orAsked && agent.asked && end.reason in END_REASONS
+        return asked || (end.reason == check.reason && (check.cause == null || end.cause == check.cause))
     }
 
     private fun verdict(
