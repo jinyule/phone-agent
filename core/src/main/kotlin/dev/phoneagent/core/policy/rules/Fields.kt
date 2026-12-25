@@ -190,8 +190,8 @@ private class Place(
  * ([Fields.saysSearch]) or a search button sits on its row, and no control on its row sends or
  * does something more severe (OUTWARD or above: sending, changing settings, deleting, paying;
  * whatever else such a control does, it may also send). A control on the row whose label is too
- * long to read whole ([Lexicon.whole]) counts too: what is not read cannot show that nothing on
- * the row sends (§0).
+ * long to read whole ([Lexicon.whole]) counts too, and no field of a window read in part
+ * ([Elements.partlyRead]) searches: what is not read cannot show that nothing on the row sends (§0).
  */
 internal class Searches(
     private val lexicon: Lexicon,
@@ -213,6 +213,7 @@ internal class Searches(
         field: UiElement,
         screen: ScreenSnapshot,
     ): Boolean {
+        if (Elements.partlyRead(field, screen)) return false
         Work.row.add(screen.elements.size.toLong())
         val row = screen.elements.filter { it.ref != field.ref && Geometry.sameRow(it.bounds, field.bounds) }
         val button = { e: UiElement -> buttons.of(screen).computeIfAbsent(e) { fields.searchButton(it, screen) } }

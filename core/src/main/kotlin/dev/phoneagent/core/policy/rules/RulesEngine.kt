@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.JudgedRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
@@ -26,13 +27,13 @@ import dev.phoneagent.core.tool.ToolCall
  * The re-check ([PolicyContext.approved] set) is its own branch after step 2: whatever the level
  * and the history ask now, the card for the call on the fresh screen is built (from the kind when
  * the level would not ask) and runs only when it equals the approved card as a whole, its
- * amount is not unclear and what it sends is bound as on the screen the card was asked on
- * ([Cards.sendsAsApproved]); otherwise the user is asked again.
+ * amount is not unclear and it does and sends the same as on the screen the card was asked on
+ * ([Cards.asApproved]); otherwise the user is asked again.
  *
  * At execution ([PolicyContext.execution] set, the screen being the port's read for the action)
  * the call is judged as any other, but the step's screen is not checked against it, and a risky
  * kind the level lets through without an approval runs only as it was allowed: of the same kind,
- * and with the card that kind asks for and what it sends ([Cards.binding]) equal on both screens;
+ * and with the card that kind asks for and what it does and sends ([Cards.sameCall]) equal on both screens;
  * otherwise it is refused
  * ([Refusal.CHANGED_AT_EXECUTION]; its hint does not reach the model, as the action is then not made
  * and the screen port says so). A touch the port found only once digits were left out runs only
@@ -169,7 +170,7 @@ internal class RulesEngine(
 
     /**
      * Asks for [card], unless it equals the card the user just approved, its amount is not unclear
-     * and what the call sends is bound as when it was approved ([Cards.sendsAsApproved]).
+     * and the call does and sends the same as when it was approved ([Cards.asApproved]).
      */
     private fun confirm(
         card: ConfirmCard,
@@ -179,7 +180,7 @@ internal class RulesEngine(
     ): Verdict =
         if (ctx.approved == card &&
             reading.price(step, intent, ctx.screen) != Price.Unclear &&
-            cards.sendsAsApproved(step, intent, ctx)
+            cards.asApproved(step, intent, ctx)
         ) {
             Verdict.Allow
         } else {
@@ -238,32 +239,44 @@ private fun Cards.unbound(
     }
 
 /**
- * Whether what [step] sends now is bound as it was on the screen it was approved for
- * ([sameSend]): at execution the port's read against the screen the call's Allow was judged on
- * (S', where the approved card was found again), on the re-check S' against the screen the card
- * was asked on ([PolicyContext.approvedOn]). Without that screen, only a call that sends nothing.
+ * Whether [step], a call of the same kind on both reads, does and sends the same on [now] as on
+ * [before]: by what the port read of the two screens ([Cards.readAlike]), and with what it sends
+ * bound alike ([Cards.binding], [sameSend]).
  */
-private fun Cards.sendsAsApproved(
+private fun Cards.sameCall(
+    step: Step,
+    before: JudgedRead,
+    now: JudgedRead,
+    approved: Boolean,
+): Boolean =
+    readAlike(step, before.screen, now.screen) &&
+        sameSend(binding(step, before.intent, before.screen), binding(step, now.intent, now.screen), approved)
+
+/**
+ * Whether [step] does and sends now what it did on the screen it was approved for ([sameCall]):
+ * at execution the port's read against the screen the call's Allow was judged on (S', where the
+ * approved card was found again), on the re-check S' against the screen the card was asked on
+ * ([PolicyContext.approvedOn]). Without that screen, only a call that sends nothing.
+ */
+private fun Cards.asApproved(
     step: Step,
     intent: ActionIntent,
     ctx: PolicyContext,
 ): Boolean {
     val execution = ctx.execution
-    val approvedOn = ctx.approvedOn
-    val before =
-        when {
-            execution != null -> binding(step, execution.intent, execution.judged)
-            approvedOn != null -> binding(step, approvedOn.intent, approvedOn.screen)
-            else -> Binding.None
-        }
-    return sameSend(before, binding(step, intent, ctx.screen), approved = true)
+    val before = if (execution != null) JudgedRead(execution.judged, execution.intent) else ctx.approvedOn
+    return if (before == null) {
+        binding(step, intent, ctx.screen) == Binding.None
+    } else {
+        sameCall(step, before, JudgedRead(ctx.screen, intent), approved = true)
+    }
 }
 
 /**
  * At execution without an approval, a risky kind ([KIND_REASONS]) that would run: the refusal when
  * the call does not run as it was allowed, of another kind, with another card for its kind, or
- * with what it sends bound otherwise ([Cards.binding], [sameSend]) on the port's read than on the
- * screen it was allowed on. `null` otherwise.
+ * doing or sending something else ([sameCall]) on the port's read than on the screen it was
+ * allowed on. `null` otherwise.
  */
 private fun Cards.unchanged(
     call: ToolCall,
@@ -279,9 +292,10 @@ private fun Cards.unchanged(
                 allowed.intent.kind == intent.kind &&
                     forCall(call, step, allowed.intent, reason, allowed.judged) ==
                     forCall(call, step, intent, reason, ctx.screen) &&
-                    sameSend(
-                        binding(step, allowed.intent, allowed.judged),
-                        binding(step, intent, ctx.screen),
+                    sameCall(
+                        step,
+                        JudgedRead(allowed.judged, allowed.intent),
+                        JudgedRead(ctx.screen, intent),
                         approved = false,
                     )
             )

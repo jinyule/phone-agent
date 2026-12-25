@@ -43,6 +43,15 @@ internal class ScreenIntents(
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
     /**
+     * What [step] does on [screen] taken as read whole, whatever the port left out
+     * ([ScreenSnapshot.partialWindows]).
+     */
+    fun asRead(
+        step: ScreenStep,
+        screen: ScreenSnapshot,
+    ): IntentKind = resolve(step, screen.copy(partialWindows = emptySet())).kind
+
+    /**
      * What a tap, Enter on a focused control, or a swipe that presses where it starts activates
      * (for the swipe every press it may be, [Reading.presses]); `null` for other steps.
      */
