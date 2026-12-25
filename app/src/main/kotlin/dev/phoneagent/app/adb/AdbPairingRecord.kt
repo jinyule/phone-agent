@@ -33,11 +33,12 @@ internal enum class NotPairedReason {
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
  * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
  * times in a row adbd refused it; the port a helper last handed off through; and whether the user
- * stopped automatic launches ([stopLaunches], written at once). The rest is written with `apply`: a
- * write lost with the process only makes the next search longer, asks for one pairing more, or
- * counts one refusal less. Each change reads what it changes and writes it under
- * one lock per [prefs], which every record on them shares: the preferences make a single read or
- * `apply` safe, not the two together, and a search, a launch and a pairing may end at once.
+ * stopped automatic launches. What the user takes back is written at once ([stopLaunches],
+ * [forget]). The rest is written with `apply`: a write lost with the process only makes the next
+ * search longer, asks for one pairing more, or counts one refusal less. Each change reads what it
+ * changes and writes it under one lock per [prefs], which every record on them shares: the
+ * preferences make a single read or `apply` safe, not the two together, and a search, a launch and
+ * a pairing may end at once.
  *
  * Anything on this device can pose as adbd (ADR 2026-11-03-adb-trust-model), so nothing it can
  * answer is taken as final: a refusal keeps the pairing, and a port is cached only after a helper,
@@ -167,11 +168,14 @@ internal class AdbPairingRecord(
 
     /**
      * The user unpaired: nothing of the pairing stays on record, its refusals and port included,
-     * but that they did, until a pairing succeeds.
+     * but that they did, until a pairing succeeds. Written before this returns, as the key is
+     * deleted next: a process that finds itself paired with no key would make one and connect with
+     * it. `false` when it did not reach the disk: then only this process has it, and calling this
+     * again tries once more.
      */
-    fun forget(): Unit =
+    fun forget(): Boolean =
         lock.withLock {
-            prefs.edit {
+            prefs.editNow {
                 putBoolean(KEY_PAIRED, false)
                 putString(KEY_NOT_PAIRED, NotPairedReason.USER_UNPAIRED.name)
                 remove(KEY_FINGERPRINT)

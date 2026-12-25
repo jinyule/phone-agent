@@ -155,16 +155,16 @@ internal class BuiltinAdb(
      * Forgets the pairing, for when the user unpairs: the identity, in memory and stored, with what
      * sealed it ([AsideKeyStore.delete]), and the record ([AdbPairingRecord.forget]). Waits for a
      * pairing under way (adb's pairing timeout at most, 15 s) and forgets that one too; the next
-     * pairing makes a new identity. `false` when some of the stored key is still there: the pairing
-     * is forgotten all the same. Launches must be stopped before ([unpair]). Reads and writes the
-     * disk and calls the Keystore: not on the main thread.
+     * pairing makes a new identity. `false` when the record did not reach the disk or some of the
+     * stored key is still there: the rest is forgotten all the same. Launches must be stopped before
+     * ([unpair]). Reads and writes the disk and calls the Keystore: not on the main thread.
      */
     suspend fun forget(): Boolean =
         pairLock.withLock {
             identityLock.withLock {
                 identity = null
-                record.forget()
-                deleteAll(store)
+                val kept = record.forget()
+                deleteAll(store) && kept
             }
         }
 

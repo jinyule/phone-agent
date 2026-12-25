@@ -418,8 +418,8 @@ internal class HelperAutoLaunch(
         }
 
         /**
-         * The user unpairs ([dev.phoneagent.app.adb.unpair]). `false` when some of the stored key is
-         * still there. Suspends while a launch is cut off and a pairing under way ends, and blocks
+         * The user unpairs ([dev.phoneagent.app.adb.unpair]). `false` when some of it did not get
+         * done. Suspends while a launch is cut off and a pairing under way ends, and blocks
          * on the helper, the disk and the Keystore: not on the main thread.
          */
         suspend fun unpair(context: Context): Boolean {

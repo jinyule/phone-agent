@@ -50,12 +50,10 @@ class UnpairTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val record =
-        AdbPairingRecord(
-            ApplicationProvider
-                .getApplicationContext<Context>()
-                .getSharedPreferences("test_unpair", Context.MODE_PRIVATE),
-        )
+    private val app = ApplicationProvider.getApplicationContext<Context>()
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefsDir = File(app.dataDir, "shared_prefs")
+    private val record = AdbPairingRecord(prefs)
     private val config =
         LaunchConfig(orphanResumeMs = ORPHAN_MS, handoffTimeoutMs = 1_000, minLaunchIntervalMs = INTERVAL_MS)
     private val helper = FakeHelperPort()
@@ -285,6 +283,39 @@ class UnpairTest {
             assertEquals(listOf<NotPairedReason?>(NotPairedReason.USER_UNPAIRED), then)
         }
 
+    @Test
+    fun `the record is on the disk as it is forgotten, before the key is deleted`() {
+        val watched = WatchedPrefs(prefs)
+        assertTrue(AdbPairingRecord(watched).forget())
+        assertEquals(listOf("commit"), watched.writes)
+    }
+
+    @Test
+    fun `a record the disk does not take is told, forgotten in this process, with the key deleted`() =
+        runTest {
+            pair()
+            prefs.edit().putInt("flushed", 1).commit()
+            check(prefsDir.setWritable(false))
+            val forgotten =
+                try {
+                    adb.forget()
+                } finally {
+                    check(prefsDir.setWritable(true))
+                }
+            assertFalse("said to be done", forgotten)
+            assertEquals(NotPairedReason.USER_UNPAIRED, record.notPaired)
+            assertFalse("the key", file.exists())
+            assertTrue("the next process", nextProcess("not_saved").isPaired)
+            assertTrue("tried again", adb.forget())
+            assertEquals(NotPairedReason.USER_UNPAIRED, nextProcess("saved").notPaired)
+        }
+
+    /** The record as a process that starts now reads it; [copy] names it, as a file is read once. */
+    private fun nextProcess(copy: String): AdbPairingRecord {
+        File(prefsDir, "$PREFS.xml").copyTo(File(prefsDir, "$copy.xml"))
+        return AdbPairingRecord(app.getSharedPreferences(copy, Context.MODE_PRIVATE))
+    }
+
     /** The identity is loaded first, as each load is on another thread: the rest is on the test's. */
     @Test
     fun `forgetting waits for the pairing under way, which a launch reading the identity does not`() =
@@ -361,6 +392,7 @@ class UnpairTest {
     }
 }
 
+private const val PREFS = "test_unpair"
 private const val ORPHAN_MS = 5_000L
 private const val INTERVAL_MS = 10_000L
 private const val ENDING_MS = 300L
