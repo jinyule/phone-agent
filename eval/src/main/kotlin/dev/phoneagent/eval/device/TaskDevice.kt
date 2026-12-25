@@ -38,8 +38,17 @@ internal class TaskDevice(
     private val apps = TaskApps(task, profile)
     private val contacts = Contacts(adb)
 
-    /** Runs the task's setup steps in order; [DeviceStateException] when the launcher gets no focus at a [HomeStep]. */
-    fun setUp(): Unit = task.steps.forEach(::apply)
+    /**
+     * Grants the apps the reset clears the notification permission, then runs the task's setup steps in
+     * order; [DeviceStateException] when the launcher gets no focus at a [HomeStep]. A cleared app asks
+     * for that permission when it is next opened, in a system dialog no accessibility service can read.
+     */
+    fun setUp() {
+        if (profile.sdk >= NOTIFICATIONS_ASKED_SDK) {
+            for (pkg in apps.cleared) adb.ok(GrantNotifications(pkg, apps))
+        }
+        task.steps.forEach(::apply)
+    }
 
     /** The tracked state now, with [pages], the fake server's ([DeviceSnapshot.pages]). */
     fun snapshot(pages: Map<WebPage, String>): DeviceSnapshot {
@@ -149,3 +158,6 @@ internal fun trackedSettings(adb: Adb): Map<SettingKey, String?> =
 /** How many times [TaskDevice] looks at the focus after going home. */
 private const val FOCUS_LOOKS = 10
 private const val FOCUS_PAUSE_MS = 300L
+
+/** Android 13, the first where an app asks before it may post notifications. */
+private const val NOTIFICATIONS_ASKED_SDK = 33

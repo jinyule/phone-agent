@@ -45,17 +45,18 @@ class TaskDeviceTest {
             )
         device(task).setUp()
         assertEquals(
-            listOf(
-                sh("settings", "put", "system", "screen_off_timeout", "30000"),
-                RAW_QUERY,
-                sh("content", "insert", "--uri", RAW, "--bind", "account_type:n:", "--bind", "account_name:n:"),
-                RAW_QUERY,
-                dataInsert("5", NAME_ITEM, "测试-李四"),
-                "push /eval/tasks/files/temp-1.txt /sdcard/Download/eval/临时-1.txt",
-                line(SetAlarm(CLOCK_PKG, 6, 45, "起床")),
-                HOME,
-                FOCUS,
-            ),
+            GRANTS +
+                listOf(
+                    sh("settings", "put", "system", "screen_off_timeout", "30000"),
+                    RAW_QUERY,
+                    sh("content", "insert", "--uri", RAW, "--bind", "account_type:n:", "--bind", "account_name:n:"),
+                    RAW_QUERY,
+                    dataInsert("5", NAME_ITEM, "测试-李四"),
+                    "push /eval/tasks/files/temp-1.txt /sdcard/Download/eval/临时-1.txt",
+                    line(SetAlarm(CLOCK_PKG, 6, 45, "起床")),
+                    HOME,
+                    FOCUS,
+                ),
             adb.lines,
         )
         assertEquals(0, pauses)
@@ -65,7 +66,7 @@ class TaskDeviceTest {
     fun `going home waits for the launcher's focus, a bounded number of looks`() {
         adb.answer(FOCUS, out(OTHER_FOCUS), out(OTHER_FOCUS), out(LAUNCHER_FOCUS))
         device(task(StepChoice(home = HomeStep))).setUp()
-        assertEquals(listOf(HOME, FOCUS, FOCUS, FOCUS), adb.lines)
+        assertEquals(GRANTS + listOf(HOME, FOCUS, FOCUS, FOCUS), adb.lines)
         assertEquals(2, pauses)
 
         val stuck = FakeAdb()
@@ -73,8 +74,20 @@ class TaskDeviceTest {
         pauses = 0
         val failure = assertThrows<DeviceStateException> { device(task(StepChoice(home = HomeStep)), stuck).setUp() }
         assertEquals("the launcher ${TEST_DEVICE.launcher} did not get the focus after going home", failure.message)
-        assertEquals(listOf(HOME) + List(10) { FOCUS }, stuck.lines)
+        assertEquals(GRANTS + HOME + List(10) { FOCUS }, stuck.lines)
         assertEquals(9, pauses)
+    }
+
+    @Test
+    fun `setup lets the cleared apps post notifications, from the Android version that asks`() {
+        for ((sdk, grants) in listOf(32 to emptyList(), 33 to GRANTS)) {
+            val phone = FakeAdb()
+            TaskDevice(phone, task(), TEST_DEVICE.copy(sdk = sdk), { Path.of(it) }).setUp()
+            assertEquals(grants, phone.lines, "sdk $sdk")
+        }
+        val refusing = FakeAdb()
+        refusing.answer(GRANTS.first(), out("", 255, "java.lang.SecurityException"))
+        assertThrows<AdbException> { device(task(), refusing).setUp() }
     }
 
     @Test
@@ -221,5 +234,7 @@ private fun ones(): Map<SettingKey, String?> = TRACKED_SETTINGS.associateWith { 
 private val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
 private val HOME = sh("input", "keyevent", "KEYCODE_HOME")
 private val FOCUS = line(DumpsysWindowFocus)
+private val GRANTS =
+    listOf(CLOCK_PKG, CONTACTS_PKG).map { sh("pm", "grant", it, "android.permission.POST_NOTIFICATIONS") }
 private val LAUNCHER_FOCUS = "  mCurrentFocus=Window{1 u0 ${TEST_DEVICE.launcher}/.Launcher}\n"
 private const val OTHER_FOCUS = "  mCurrentFocus=Window{2 u0 com.android.chrome/com.google.android.apps.chrome.Main}\n"

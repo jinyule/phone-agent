@@ -334,6 +334,24 @@ internal class PmClear(
 }
 
 /**
+ * `pm grant` of the notification permission to one of the apps the reset clears ([TaskApps.cleared]);
+ * never this app. Only from Android 13 on: an older one does not know the permission.
+ */
+internal class GrantNotifications(
+    val pkg: String,
+    apps: TaskApps,
+) : AdbCommand() {
+    init {
+        require(!isOwnPackage(pkg)) { "never grant $pkg a permission: its own setup asks for what it needs" }
+        require(pkg in apps.cleared) { "$pkg is not one of the apps the reset clears ${apps.cleared}" }
+    }
+
+    override val args: List<String> = shell("pm", "grant", pkg, "android.permission.POST_NOTIFICATIONS")
+
+    override fun toString(): String = "GrantNotifications($pkg)"
+}
+
+/**
  * `pm clear` of this app, which deletes its saved key and logs: only at the end of a batch, once the
  * logs are pulled and accessibility is off (design §5.5).
  */

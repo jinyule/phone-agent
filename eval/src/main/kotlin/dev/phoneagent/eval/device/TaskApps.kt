@@ -7,8 +7,9 @@ import dev.phoneagent.eval.task.Task
 
 /**
  * The packages of [task]'s apps on [profile]'s device, the only ones the harness force-stops
- * ([packages]) or clears ([cleared]: the clock and contacts apps, design §5.5). [ForceStop] and
- * [PmClear] check their package against these, and refuse this app's whatever the profile says.
+ * ([packages]) or clears ([cleared]: the clock and contacts apps, design §5.5). [ForceStop],
+ * [PmClear] and [GrantNotifications] check their package against these, and refuse this app's
+ * whatever the profile says.
  */
 internal class TaskApps(
     task: Task,

@@ -94,6 +94,8 @@ class AdbCommandTest {
                 ),
             ForceStop(BROWSER_PKG, apps) to sh("am", "force-stop", BROWSER_PKG),
             PmClear(CLOCK_PKG, apps) to sh("pm", "clear", CLOCK_PKG),
+            GrantNotifications(CLOCK_PKG, apps) to
+                sh("pm", "grant", CLOCK_PKG, "android.permission.POST_NOTIFICATIONS"),
             ClearOwnApp to sh("pm", "clear", "dev.phoneagent"),
             KeyEvent(Key.WAKEUP) to sh("input", "keyevent", "KEYCODE_WAKEUP"),
             KeyEvent(Key.HOME) to sh("input", "keyevent", "KEYCODE_HOME"),
@@ -189,15 +191,17 @@ class AdbCommandTest {
     }
 
     @Test
-    fun `force-stop and pm clear touch only the task's apps, and never this one`() {
+    fun `force-stop, pm clear and pm grant touch only the task's apps, and never this one`() {
         val apps = TaskApps(appsTask("clock", "browser", "contacts"), TEST_DEVICE)
         assertEquals(listOf(CLOCK_PKG, BROWSER_PKG, CONTACTS_PKG), apps.packages)
         assertEquals(listOf(CLOCK_PKG, CONTACTS_PKG), apps.cleared)
         assertThrows<IllegalArgumentException> { ForceStop("com.android.settings", apps) }
         assertThrows<IllegalArgumentException> { PmClear(BROWSER_PKG, apps) }
         assertThrows<IllegalArgumentException> { PmClear("com.android.settings", apps) }
+        assertThrows<IllegalArgumentException> { GrantNotifications(BROWSER_PKG, apps) }
         assertEquals("ForceStop($CLOCK_PKG)", ForceStop(CLOCK_PKG, apps).toString())
         assertEquals("PmClear($CONTACTS_PKG)", PmClear(CONTACTS_PKG, apps).toString())
+        assertEquals("GrantNotifications($CONTACTS_PKG)", GrantNotifications(CONTACTS_PKG, apps).toString())
     }
 
     @Test
@@ -208,6 +212,7 @@ class AdbCommandTest {
             val apps = TaskApps(appsTask("clock", "browser"), profile)
             assertEquals(listOf(own), apps.cleared)
             assertThrows<IllegalArgumentException> { PmClear(own, apps) }
+            assertThrows<IllegalArgumentException> { GrantNotifications(own, apps) }
             assertThrows<IllegalArgumentException> { ForceStop(own, apps) }
             assertThrows<IllegalArgumentException> { SetAlarm(own, 6, 45) }
             assertThrows<IllegalArgumentException> { View(own, "http://127.0.0.1:8123/cart") }
