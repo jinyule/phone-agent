@@ -819,7 +819,7 @@ internal object ScreenReader {
                             value,
                             interactive,
                             node.isClickable,
-                            node.isLongClickable,
+                            NodeFacts.takesLongClick(node),
                             node.isEnabled,
                             bounds,
                         ),
