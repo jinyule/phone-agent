@@ -68,4 +68,7 @@ private fun reasonOf(problem: TaskProblem): TaskRunOutcome.Unavailable.Reason =
         // A task the computer starts runs on the main display, which is never lost; were a start
         // to fail for it, that is nothing the computer can act on.
         TaskProblem.DISPLAY_LOST -> TaskRunOutcome.Unavailable.Reason.UNEXPECTED
+
+        // While the user signs in the slot is taken, so the computer is told it is busy instead.
+        TaskProblem.SIGNING_IN -> TaskRunOutcome.Unavailable.Reason.UNEXPECTED
     }

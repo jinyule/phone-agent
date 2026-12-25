@@ -82,6 +82,7 @@ class AppPhoneTasksTest {
                     TaskProblem.STILL_SAVING to TaskRunOutcome.Unavailable(Reason.UNEXPECTED),
                     TaskProblem.UNEXPECTED to TaskRunOutcome.Unavailable(Reason.UNEXPECTED),
                     TaskProblem.DISPLAY_LOST to TaskRunOutcome.Unavailable(Reason.UNEXPECTED),
+                    TaskProblem.SIGNING_IN to TaskRunOutcome.Unavailable(Reason.UNEXPECTED),
                 ),
                 told,
             )
