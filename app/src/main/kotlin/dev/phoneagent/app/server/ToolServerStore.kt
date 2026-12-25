@@ -23,8 +23,9 @@ import kotlin.io.encoding.Base64
  *   the server checks it by its digest ([TokenDigest]).
  *
  * Files are replaced atomically ([writeAtomically]); a write that fails throws [IOException] and
- * leaves the file and [state] as they were. The methods do their file IO on the calling thread, one
- * at a time, and publish what they read or wrote before they return.
+ * leaves [state] as it was, and the file too unless only the last sync failed. The methods do their
+ * file IO on the calling thread, one at a time, and publish what they read or wrote before they
+ * return.
  *
  * Making it does no disk I/O, so it may be made on the main thread: [filesDir] and [noBackupDir]
  * are resolved by the first method that reads or writes a file, on its thread (getting either

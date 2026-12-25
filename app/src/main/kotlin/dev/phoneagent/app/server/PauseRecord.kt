@@ -15,7 +15,8 @@ import java.nio.file.NoSuchFileException
  * process: `noBackupFilesDir/toolserver/pause.json`, `{"version":1,"paused":true}` or `false`.
  *
  * - [write] replaces the file atomically ([writeAtomically]), a pause and an allow alike; a write
- *   that fails throws [IOException] and leaves the file as it was.
+ *   that fails throws [IOException] and leaves the file as it was, or replaced but not known to
+ *   outlast a loss of power.
  * - [read]: no file is no pause; a file of [PAUSE_FORMAT_VERSION] says what it holds; any other
  *   file (one that cannot be read, is not JSON, lacks a field or says one twice, or is of a
  *   version this app does not read) is read as paused ([RecordedPause.Unreadable]): whether the user paused cannot be
@@ -46,7 +47,7 @@ internal open class PauseRecord(
             else -> text.fold(::decoded) { RecordedPause.Unreadable(it.javaClass.name) }
         }
 
-    /** Saves [paused], or throws the [IOException] the write failed with, changing nothing. */
+    /** Saves [paused], or throws the [IOException] the write failed with ([writeAtomically]). */
     @Synchronized
     open fun write(paused: Boolean) {
         val fields = mapOf(VERSION_FIELD to JsonPrimitive(PAUSE_FORMAT_VERSION), PAUSED_FIELD to JsonPrimitive(paused))
