@@ -119,6 +119,14 @@ class ChatColumnTest {
             heights(tall = 300, status = 200, composer = 50, prompts = 50),
         )
 
+    /** Both the status row and the composer need more than their share: what the prompts leave is the status row's. */
+    @Test
+    fun whatIsLeftOverGoesToTheStatusRowBeforeTheComposer() =
+        assertEquals(
+            Heights(status = 200, composer = 100, prompts = 0),
+            heights(tall = 300, status = 250, composer = 250, prompts = 0),
+        )
+
     /** Prompts whose intrinsic height says less than they are measured to need still get all they need. */
     @Test
     fun thePromptsTakeWhatTheyNeedWhereTheirIntrinsicHeightSaysLess() =

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,8 +54,9 @@ internal class LowChat(
     private var height by mutableIntStateOf(TALL)
     var scale: Float by mutableFloatStateOf(1f)
 
-    fun show() {
-        compose.setContent {
+    /** Shows the chat through [setContent]. */
+    fun show(setContent: (@Composable () -> Unit) -> Unit = compose::setContent) {
+        setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 MaterialTheme {
                     Box(Modifier.size(WIDTH.dp, height.dp)) { ChatScreen(view, actions, actions::openModels) }
