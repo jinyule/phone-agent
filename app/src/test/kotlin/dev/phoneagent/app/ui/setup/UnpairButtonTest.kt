@@ -114,6 +114,30 @@ class UnpairButtonTest {
         compose.onNodeWithTag(unpair).assertDoesNotExist()
     }
 
+    /** One that failed says [words] at the page's foot, how to go on, and no path; the button is there. */
+    private fun assertSaysFailed(vararg words: String) {
+        val facts = SET_UP.copy(helperConnected = false, notPaired = NotPairedReason.USER_UNPAIRED)
+        state.value = stateOf(facts.copy(unpairing = UnpairStage.FAILED))
+        show()
+        val said = context.getString(R.string.setup_issue_unpair_failed)
+        compose.onNodeWithTag(SetupTags.NOTICE).assert(hasText(said))
+        compose.onNodeWithTag(unpair).assertIsEnabled()
+        val expected = words.toList() + context.getString(R.string.setup_action_unpair)
+        assertEquals(emptyList<String>(), expected.filterNot { it in said })
+        assertFalse("no path: $said", '/' in said)
+    }
+
+    @Test
+    fun `an unpairing that failed says that some is left, and to try again`() {
+        assertSaysFailed("Not everything was unpaired", "to try again")
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese an unpairing that failed says that some is left, and to try again`() {
+        assertSaysFailed("没有全部解除", "请再点一次")
+    }
+
     /** What the user must know before, and is told after: [before] and [after] are the words for it. */
     private fun assertSaysWhatStays(
         before: List<String>,

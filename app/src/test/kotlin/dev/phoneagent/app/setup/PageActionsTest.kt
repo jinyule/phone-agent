@@ -66,13 +66,14 @@ class PageActionsTest {
     }
 
     @Test
-    fun `once unpaired, what is left of the key can be unpaired again, but for a code being paired with`() {
+    fun `once unpaired, what that left can be unpaired again, but while a code is paired with`() {
         val unpaired = setUp.copy(notPaired = NotPairedReason.USER_UNPAIRED, helperConnected = false)
         val left = unpaired.copy(keyLeft = true)
         val rows =
             listOf(
                 Triple("nothing left", unpaired, probe),
                 Triple("key left", left, probe + SetupAction.UNPAIR),
+                Triple("failed", unpaired.copy(unpairing = UnpairStage.FAILED), probe + SetupAction.UNPAIR),
                 Triple("pairing", left.copy(pairing = PairingState(PairingStage.PAIRING, null)), probe),
                 Triple("paired since", left.copy(notPaired = null), paired),
                 Triple("paired since, replaced", left.copy(notPaired = NotPairedReason.IDENTITY_REPLACED), probe),
@@ -88,7 +89,7 @@ class PageActionsTest {
             listOf(
                 Triple("recorded", unpairing, shown to true),
                 Triple("record cleared", unpairing.copy(notPaired = NotPairedReason.USER_UNPAIRED), shown to true),
-                Triple("paired since, key left", setUp.copy(unpairing = UnpairStage.KEY_LEFT), paired to false),
+                Triple("failed, still paired", setUp.copy(unpairing = UnpairStage.FAILED), paired to false),
                 Triple("none", setUp, paired to false),
             ).map { (label, facts, want) ->
                 val view = STEPS.evaluate(facts)

@@ -55,6 +55,12 @@ internal enum class SetupIssue {
     /** [USER_UNPAIRED], and some of the app's key is still stored ([SetupFacts.keyLeft]). */
     USER_UNPAIRED_KEY_LEFT,
 
+    /**
+     * The last unpairing did not get all of it done ([UnpairStage.FAILED]): on the pairing step
+     * unless [USER_UNPAIRED_KEY_LEFT] says more, and at the page's foot, by the button to unpair again.
+     */
+    UNPAIR_FAILED,
+
     /** The pairing the user asked for did not pair ([PairingProblem], one each). */
     PAIRING_NO_SERVICE,
     PAIRING_UNREACHABLE,
@@ -292,7 +298,7 @@ internal data class PairingView(
  *
  * [pageActions] are the page's own, at its foot beside "copy diagnostics"; none below Android 14.
  * [SetupAction.REPROBE] always, [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing
- * record says paired, the latter also while some of the key is left to delete, and
+ * record says paired, the latter also while the last unpairing left something to do, and
  * [SetupAction.STOP_AUTO_SETUP] while the user agrees, or stopped them and that was not saved.
  * While a code is paired with there is no unpairing, and while the app unpairs ([unpairing]) only
  * that shows of the two, under way. [notices] say there what one of those actions did not get done.
@@ -491,7 +497,7 @@ internal class SetupSteps(
                 reason,
                 askAgreement = !facts.autoSetupAgreed && toDo,
                 pageActions = pageActions(facts),
-                notices = listOfNotNull(SetupIssue.STOP_NOT_SAVED.takeIf { facts.stopUnsaved }),
+                notices = facts.notices,
                 automatic = true,
                 unpairing = facts.unpairing == UnpairStage.UNPAIRING,
             )
@@ -806,13 +812,22 @@ private fun pageActions(facts: SetupFacts): List<SetupAction> {
     val unpairing = facts.unpairing == UnpairStage.UNPAIRING
     val paired = facts.notPaired == null && !unpairing
     val pairingNow = facts.pairing.stage == PairingStage.PAIRING
+    val leftToDo = facts.unpairing == UnpairStage.FAILED || facts.unpairedKeyLeft
     return listOfNotNull(
         SetupAction.REPROBE,
         SetupAction.RE_PAIR.takeIf { paired },
-        SetupAction.UNPAIR.takeIf { unpairing || ((paired || facts.unpairedKeyLeft) && !pairingNow) },
+        SetupAction.UNPAIR.takeIf { unpairing || ((paired || leftToDo) && !pairingNow) },
         SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed || facts.stopUnsaved },
     )
 }
+
+/** What the page's own actions did not get done ([SetupView.notices]). */
+private val SetupFacts.notices: List<SetupIssue>
+    get() =
+        listOfNotNull(
+            SetupIssue.UNPAIR_FAILED.takeIf { unpairing == UnpairStage.FAILED },
+            SetupIssue.STOP_NOT_SAVED.takeIf { stopUnsaved },
+        )
 
 /** Why there is no pairing, on the pairing step. */
 private fun unpaired(facts: SetupFacts): SetupIssue =
@@ -822,7 +837,11 @@ private fun unpaired(facts: SetupFacts): SetupIssue =
         }
 
         NotPairedReason.USER_UNPAIRED -> {
-            if (facts.unpairedKeyLeft) SetupIssue.USER_UNPAIRED_KEY_LEFT else SetupIssue.USER_UNPAIRED
+            when {
+                facts.unpairedKeyLeft -> SetupIssue.USER_UNPAIRED_KEY_LEFT
+                facts.unpairing == UnpairStage.FAILED -> SetupIssue.UNPAIR_FAILED
+                else -> SetupIssue.USER_UNPAIRED
+            }
         }
 
         NotPairedReason.NEVER_PAIRED, null -> {
@@ -1022,7 +1041,7 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         }
 
         // The system's own list of paired devices, where only the user removes this app.
-        SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT -> {
+        SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT, SetupIssue.UNPAIR_FAILED -> {
             listOf(SetupAction.START_PAIRING, SetupAction.OPEN_DEVELOPER_OPTIONS)
         }
 

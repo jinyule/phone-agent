@@ -26,7 +26,7 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
  * @property unpairing where the last unpairing the user asked for in this process stands
- *   ([Unpairing]); `null` before any, and after one that left nothing.
+ *   ([Unpairing]); `null` before any, after one that got all of it done, and once paired again.
  * @property keyLeft some of the key the user unpaired is still stored, as the disk has it, so across
  *   processes; of no meaning while [notPaired] is not [NotPairedReason.USER_UNPAIRED].
  * @property notificationsOn this app may post notifications: from Android 13 its permission, and
@@ -96,6 +96,5 @@ internal data class SetupFacts(
     val probeLate: Boolean,
 ) {
     /** Whether the user unpaired, and some of the key is still there: unpairing again deletes it. */
-    val unpairedKeyLeft: Boolean
-        get() = (keyLeft || unpairing == UnpairStage.KEY_LEFT) && notPaired == NotPairedReason.USER_UNPAIRED
+    val unpairedKeyLeft: Boolean get() = keyLeft && notPaired == NotPairedReason.USER_UNPAIRED
 }

@@ -172,7 +172,7 @@ class AndroidFactsTest {
         Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.other/.S:$ours")
         accessibility.value = Any()
-        unpairing.value = UnpairStage.KEY_LEFT
+        unpairing.value = UnpairStage.FAILED
         keyLeft.value = true
         val read = facts.read()
         assertRows(
@@ -180,7 +180,7 @@ class AndroidFactsTest {
                 Triple("developer options", read.developerOptions, DeveloperOptionsRead.ON),
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
-                Triple("unpairing", read.unpairing, UnpairStage.KEY_LEFT),
+                Triple("unpairing", read.unpairing, UnpairStage.FAILED),
                 Triple("key left", read.keyLeft, true),
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),

@@ -226,13 +226,15 @@ class HelperClient internal constructor(
     }
 
     /**
-     * Forgets every helper, for when the user unpairs: every nonce goes, so no running helper can
-     * hand off again until a new launch nonce is issued or armed; the connected helper is told to
-     * shut down, neither its death nor [checkAlive] asks for a launch, and the state becomes
-     * [HelperState.NotConnected] (no change is delivered when it already was). Waits for a handoff
-     * in progress and returns once the helper that handoff replaced was told to shut down too.
-     * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded`, before it
-     * changes anything (see the class comment).
+     * Forgets every helper, for when the user unpairs: the connected helper is told to shut down,
+     * neither its death nor [checkAlive] asks for a launch, and the state becomes
+     * [HelperState.NotConnected] (no change is delivered when it already was); then every nonce
+     * goes, so no running helper can hand off again until a new launch nonce is issued or armed.
+     * No handoff comes in between: it waits for one in progress, and returns once the helper that
+     * handoff replaced was told to shut down too. Nonces that cannot be cleared on the disk fail it
+     * with [IllegalStateException], with all else done; calling it again clears them. Throws the
+     * same when called from a listener or `onLaunchNeeded`, before it changes anything (see the
+     * class comment).
      *
      * Blocks: it waits for both locks, held by a handoff while it asks the offered helper over
      * Binder, and tells the dropped helper to shut down over Binder itself. Do not call it on the
@@ -241,16 +243,20 @@ class HelperClient internal constructor(
     fun forgetHelpers() {
         check(inCallback.get() != true) { "helpers cannot be forgotten from a listener or onLaunchNeeded" }
         synchronized(admitting) {
-            val dropped =
-                synchronized(lock) {
-                    nonces.clear()
-                    connection.also {
-                        connection = null
-                        if (state != HelperState.NotConnected) change(HelperState.NotConnected)
+            try {
+                val dropped =
+                    synchronized(lock) {
+                        connection.also {
+                            connection = null
+                            if (state != HelperState.NotConnected) change(HelperState.NotConnected)
+                        }
                     }
-                }
-            deliverChanges()
-            dropped?.let { retire(it, "forgotten") }
+                deliverChanges()
+                dropped?.let { retire(it, "forgotten") }
+            } finally {
+                // Also when telling it failed: a helper that goes on must not hand off again.
+                synchronized(lock) { nonces.clear() }
+            }
         }
     }
 

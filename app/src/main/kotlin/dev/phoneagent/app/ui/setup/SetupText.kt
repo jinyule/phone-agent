@@ -88,6 +88,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
         SetupIssue.USER_UNPAIRED to R.string.setup_issue_user_unpaired,
         SetupIssue.USER_UNPAIRED_KEY_LEFT to R.string.setup_issue_user_unpaired_key_left,
+        SetupIssue.UNPAIR_FAILED to R.string.setup_issue_unpair_failed,
         SetupIssue.PAIRING_NO_SERVICE to R.string.setup_issue_pairing_no_service,
         SetupIssue.PAIRING_UNREACHABLE to R.string.setup_issue_pairing_unreachable,
         SetupIssue.PAIRING_REJECTED to R.string.setup_issue_pairing_rejected,

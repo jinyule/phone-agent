@@ -26,12 +26,12 @@ class SetupDiagnosticsTest {
                 notificationsOn = false,
                 pairingChannelQuiet = true,
                 pairingChannelOff = true,
-                unpairing = UnpairStage.KEY_LEFT,
+                unpairing = UnpairStage.FAILED,
                 keyLeft = true,
             )
         val pairing =
             "pairing=SEARCHING pairing_problem=WRONG_CODE pairing_without_notifications=true notifications=false " +
-                "pairing_channel_quiet=true pairing_channel_off=true unpairing=KEY_LEFT"
+                "pairing_channel_quiet=true pairing_channel_off=true unpairing=FAILED"
         assertEquals(
             """
             phoneagent-setup 1

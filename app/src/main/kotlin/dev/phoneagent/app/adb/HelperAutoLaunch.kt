@@ -349,8 +349,6 @@ internal class HelperAutoLaunch(
         }
 
     companion object {
-        private const val TAG = "PhoneAgentHelperLaunch"
-
         private val slot = AutoLaunchSlot()
 
         private val reported = MutableStateFlow<LaunchReport?>(null)
@@ -470,12 +468,13 @@ internal class HelperAutoLaunch(
 
 /**
  * The user unpairs: nothing of ours reaches this device's adbd again until a pairing succeeds. In
- * order, as each step would undo the one before it: automatic launches in [slot] stop, the one
- * under way included, which may still have a helper hand off or cache its port; every helper goes
- * ([forgetHelpers]: `HelperClient.forgetHelpers`, which its death would have launched again); then
- * [adb] forgets the pairing and its key ([BuiltinAdb.forget], whose result this returns). A pairing
- * that ends meanwhile is forgotten too, and starts no launches. What the system keeps, the app in
- * its list of paired devices, only the user can remove.
+ * order, as each step could be undone by what the ones before it end: automatic launches in [slot]
+ * stop, the one under way included, which may still have a helper hand off or cache its port; every
+ * helper goes ([forgetHelpers]: `HelperClient.forgetHelpers`, which its death would have launched
+ * again); then [adb] forgets the pairing and its key ([BuiltinAdb.forget]). A step that fails,
+ * logged by its classes, does not keep the next from being done: `false` then, and unpairing again
+ * does what is left. A pairing that ends meanwhile is forgotten too, and starts no launches. What the system
+ * keeps, the app in its list of paired devices, only the user can remove.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 internal suspend fun unpair(
@@ -484,8 +483,20 @@ internal suspend fun unpair(
     forgetHelpers: () -> Unit,
 ): Boolean =
     slot.whileStopped {
+        val helpersForgotten = succeeded(forgetHelpers)
+        adb.forget() && helpersForgotten
+    }
+
+/** Whether [forgetHelpers] went through. */
+@Suppress("TooGenericExceptionCaught") // The preferences or the Binder: whichever it is, the pairing must still go.
+private fun succeeded(forgetHelpers: () -> Unit): Boolean =
+    try {
         forgetHelpers()
-        adb.forget()
+        true
+    } catch (failed: RuntimeException) {
+        // Only the classes along the causes: a message may hold a path.
+        Log.w(TAG, "not every helper was forgotten: ${failed.causeClasses()}")
+        false
     }
 
 /**
@@ -514,6 +525,8 @@ internal suspend fun stopLaunches(
     noted(record.stopLaunches())
     slot.whileStopped { }
 }
+
+private const val TAG = "PhoneAgentHelperLaunch"
 
 /** Holds the process's one [HelperAutoLaunch]; [startOrRequest] makes and starts it on first use. */
 internal class AutoLaunchSlot {

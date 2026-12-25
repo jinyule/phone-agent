@@ -23,10 +23,17 @@ class UnpairingTest {
     /** What its scope was left to handle. */
     private val failures = mutableListOf<Throwable>()
 
-    private fun TestScope.unpairing(unpair: suspend () -> Boolean): Unpairing {
+    private fun TestScope.unpairing(
+        forgetPairing: () -> Unit = {},
+        unpair: suspend () -> Boolean,
+    ): Unpairing {
         val handler = CoroutineExceptionHandler { _, failure -> failures += failure }
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + handler)
-        return Unpairing(scope, { asked += "pairing" }) {
+        val forget = {
+            asked += "pairing"
+            forgetPairing()
+        }
+        return Unpairing(scope, forget) {
             asked += "app"
             unpair()
         }
@@ -67,13 +74,13 @@ class UnpairingTest {
         }
 
     @Test
-    fun `a key not deleted is kept as such until the next one`() =
+    fun `one that did not get all of it done is kept as failed until the next one`() =
         runTest {
             var deleted = false
             val unpairing = unpairing { deleted }
             unpairing.start()
             runCurrent()
-            assertEquals(UnpairStage.KEY_LEFT, unpairing.state.value)
+            assertEquals(UnpairStage.FAILED, unpairing.state.value)
             deleted = true
             unpairing.start()
             assertEquals(UnpairStage.UNPAIRING, unpairing.state.value)
@@ -82,18 +89,75 @@ class UnpairingTest {
         }
 
     @Test
-    fun `one that fails otherwise is over, and can be asked for again`() =
+    fun `one that throws is over as failed, and can be asked for again`() =
         runTest {
             val failure = IllegalStateException("not foreseen")
             val unpairing = unpairing { throw failure }
             unpairing.start()
             runCurrent()
             assertEquals(listOf<Throwable>(failure), failures)
-            assertNull(unpairing.state.value)
+            assertEquals(UnpairStage.FAILED, unpairing.state.value)
             unpairing.start()
             runCurrent()
             assertEquals(listOf("pairing", "app", "pairing", "app"), asked)
         }
+
+    @Test
+    fun `the app unpairs also when the pairing asked for could not be forgotten, which is a failure`() =
+        runTest {
+            val failure = IllegalStateException("not foreseen")
+            var fails = true
+            val unpairing = unpairing({ if (fails) throw failure }) { true }
+            unpairing.start()
+            runCurrent()
+            assertEquals(listOf("pairing", "app"), asked)
+            assertEquals(listOf<Throwable>(failure), failures)
+            assertEquals(UnpairStage.FAILED, unpairing.state.value)
+            fails = false
+            unpairing.start()
+            runCurrent()
+            assertNull(unpairing.state.value)
+        }
+
+    @Test
+    fun `once paired again a failure no longer matters, while one under way goes on`() =
+        runTest {
+            val over = CompletableDeferred<Boolean>()
+            val unpairing = unpairing { over.await() }
+            unpairing.start()
+            runCurrent()
+            unpairing.paired()
+            assertEquals(UnpairStage.UNPAIRING, unpairing.state.value)
+            over.complete(false)
+            runCurrent()
+            assertEquals(UnpairStage.FAILED, unpairing.state.value)
+            unpairing.paired()
+            assertNull(unpairing.state.value)
+        }
+
+    @Test
+    fun `one that failed is said at the page's foot too, whatever the pairing step says`() {
+        val failed = NO_HELPER.copy(unpairing = UnpairStage.FAILED)
+        val rows =
+            listOf(
+                Triple("unpaired", failed.copy(notPaired = NotPairedReason.USER_UNPAIRED), SetupIssue.UNPAIR_FAILED),
+                Triple(
+                    "some key left",
+                    failed.copy(notPaired = NotPairedReason.USER_UNPAIRED, keyLeft = true),
+                    SetupIssue.USER_UNPAIRED_KEY_LEFT,
+                ),
+                Triple("still paired", failed, null),
+            ).map { (label, facts, step) ->
+                val view = STEPS.evaluate(facts)
+                val said = facts.step(SetupStep.PAIRING).issue to view.notices
+                Triple(label, said, step to listOf(SetupIssue.UNPAIR_FAILED))
+            }
+        assertRows(rows)
+        assertEquals("under way", emptyList<SetupIssue>(), noticesOf(UnpairStage.UNPAIRING))
+        assertEquals("none", emptyList<SetupIssue>(), noticesOf(null))
+    }
+
+    private fun noticesOf(stage: UnpairStage?) = STEPS.evaluate(NO_HELPER.copy(unpairing = stage)).notices
 
     @Test
     fun `the pairing step says the user unpaired, and when some of the key is left, each with its ways on`() {

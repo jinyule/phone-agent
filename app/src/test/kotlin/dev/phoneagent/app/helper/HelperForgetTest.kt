@@ -12,6 +12,7 @@ import dev.phoneagent.privileged.handoff.NonceStore
 import dev.phoneagent.privileged.handoff.Nonces
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,7 +32,11 @@ class HelperForgetTest {
 
         override fun load(): NonceSlots = slots
 
+        /** Called instead of saving, when set. */
+        var saving: (() -> Unit)? = null
+
         override fun save(slots: NonceSlots) {
+            saving?.invoke()
             this.slots = slots
         }
     }
@@ -117,6 +122,40 @@ class HelperForgetTest {
             assertEquals(what, HandoffReject.BAD_NONCE.name, offer(helper(), nonce, to = next).rejected())
         }
         assertEquals(HelperState.NotConnected, next.state)
+    }
+
+    @Test
+    fun theHelperIsToldToStopBeforeTheNoncesGoWhichMayFailAndGoTheNextTime() {
+        val helper = helper()
+        val resume = offer(helper, armed()).accepted().nextNonce
+        val toldToStop = mutableListOf<Boolean>()
+        store.saving = {
+            toldToStop += "shutdown" in helper.calls
+            error("the disk is full")
+        }
+
+        val failed = assertThrows(IllegalStateException::class.java) { client.forgetHelpers() }
+
+        assertEquals("the disk is full", failed.message)
+        assertEquals(listOf(true), toldToStop)
+        assertEquals(HelperState.NotConnected, client.state)
+        helper.die()
+        assertEquals(emptyList<HelperState.NeedsLaunch>(), launches.toList())
+        store.saving = null
+        client.forgetHelpers()
+        assertEquals(NonceSlots(), store.slots)
+        assertEquals(HandoffReject.BAD_NONCE.name, offer(helper(), resume).rejected())
+    }
+
+    @Test
+    fun theNoncesGoAlsoWhenTellingTheHelperToStopFails() {
+        val helper = helper()
+        offer(helper, armed()).accepted()
+        helper.onAsBinder = { error("not foreseen") }
+
+        assertThrows(IllegalStateException::class.java) { client.forgetHelpers() }
+
+        assertEquals(NonceSlots(), store.slots)
     }
 
     @Test

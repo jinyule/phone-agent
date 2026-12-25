@@ -2,6 +2,7 @@ package dev.phoneagent.app.adb
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import dev.phoneagent.app.helper.FakeHelper
 import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.core.adb.AdbCommand
@@ -11,7 +12,10 @@ import dev.phoneagent.core.adb.PairedDevice
 import dev.phoneagent.core.adb.PairingCode
 import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.privileged.handoff.AppBuild
+import dev.phoneagent.privileged.handoff.HandoffBundles
+import dev.phoneagent.privileged.handoff.HandoffContract.SHELL_UID
 import dev.phoneagent.privileged.handoff.HandoffNonces
+import dev.phoneagent.privileged.handoff.HelperOffer
 import dev.phoneagent.privileged.handoff.NonceSlots
 import dev.phoneagent.privileged.handoff.NonceStore
 import kotlinx.coroutines.CompletableDeferred
@@ -207,8 +211,7 @@ class UnpairTest {
     fun `a launch under way when the user unpairs runs no command and leaves nothing on record`() =
         runTest {
             val nonces = MemoryNonces()
-            val client =
-                HelperClient(HandoffNonces(nonces, { 1_000L }, { 7 }), { AppBuild(versionCode = 1, apkPath = "/a") }) {}
+            val client = client(nonces)
             val connecting = CompletableDeferred<Unit>()
             val connected = CompletableDeferred<Unit>()
             val session = FakeSession()
@@ -255,6 +258,45 @@ class UnpairTest {
             assertNull(record.portCache.load())
             assertFalse(file.exists())
         }
+
+    @Test
+    fun `as the pairing is forgotten the helper was told to stop and no nonce is left`() =
+        runTest {
+            val nonces = MemoryNonces()
+            val client = client(nonces)
+            val connected = FakeHelper()
+            val offer = HelperOffer(SHELL_UID, FakeHelper.PID, true, client.issueLaunchNonce(), "/a", 1)
+            client.offer(HandoffBundles.offer(connected, offer), SHELL_UID, FakeHelper.PID)
+            assertTrue("${client.state}", client.state is HelperState.Connected)
+            client.issueLaunchNonce()
+            pair()
+            val then = mutableSetOf<Pair<NonceSlots, Boolean>>()
+            val watching = record.addListener { then += nonces.slots to ("shutdown" in connected.calls) }
+            assertTrue(unpair(AutoLaunchSlot(), adb, client::forgetHelpers))
+            watching.close()
+            assertEquals(setOf(NonceSlots() to true), then)
+        }
+
+    @Test
+    fun `a step that fails is told, by its class only, with the rest done, and unpairing again does it`() =
+        runTest {
+            pair()
+            val slot = AutoLaunchSlot()
+            slot.startOrRequest { autoLaunch() }
+            assertFalse(unpair(slot, adb) { error("cannot write /data/a/file") })
+            assertEquals(NotPairedReason.USER_UNPAIRED, record.notPaired)
+            assertFalse(file.exists())
+            assertFalse("no launches", slot.retry())
+            val logged = ShadowLog.getLogs().filter { "forgotten" in it.msg }.map { it.msg to it.throwable }
+            val said = "not every helper was forgotten: java.lang.IllegalStateException" to null
+            assertEquals(listOf<Pair<String, Throwable?>>(said), logged)
+            var again = 0
+            assertTrue(unpair(slot, adb) { again++ })
+            assertEquals(1, again)
+        }
+
+    private fun client(nonces: NonceStore) =
+        HelperClient(HandoffNonces(nonces, { 1_000L }, { 7 }), { AppBuild(versionCode = 1, apkPath = "/a") }) {}
 
     @Test
     fun `a forgotten identity is not used again, and the next pairing makes and records a new one`() =

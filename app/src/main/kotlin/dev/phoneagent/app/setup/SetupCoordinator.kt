@@ -54,7 +54,10 @@ internal class SetupCoordinator private constructor(
             client = adbClient(app),
             search = search,
             note = PrefsPairingNote(app),
-            paired = { HelperAutoLaunch.startIfPaired(app) },
+            paired = {
+                unpairing.paired()
+                HelperAutoLaunch.startIfPaired(app)
+            },
         )
 
     /** The pairing the user does from the setup and the notification. */

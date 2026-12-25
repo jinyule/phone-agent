@@ -315,8 +315,6 @@ class HelperStepTest {
                 SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.NOT_PAIRED to pair,
                 SetupIssue.IDENTITY_REPLACED to pair,
-                SetupIssue.USER_UNPAIRED to pair + SetupAction.OPEN_DEVELOPER_OPTIONS,
-                SetupIssue.USER_UNPAIRED_KEY_LEFT to pair + SetupAction.OPEN_DEVELOPER_OPTIONS,
                 SetupIssue.PAIRING_NO_SERVICE to pair,
                 SetupIssue.PAIRING_UNREACHABLE to pair,
                 SetupIssue.PAIRING_REJECTED to pair,
@@ -356,11 +354,15 @@ class HelperStepTest {
                     listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_BY_USER to listOf(SetupAction.REOPEN_ACCESSIBILITY),
                 SetupIssue.BACKGROUND_SCREEN_CHECK_LATE to copy,
-            ) + NOTHING_TO_DO.associateWith { emptyList() }
+            ) + UNPAIRED.associateWith { pair + SetupAction.OPEN_DEVELOPER_OPTIONS } +
+                NOTHING_TO_DO.associateWith { emptyList() }
         assertEquals(SetupIssue.entries.toSet(), expected.keys)
         assertRows(expected.map { (issue, want) -> Triple("$issue", actions(issue), want) })
     }
 }
+
+/** Unpaired, all of it or not: pair again, or the system's own list of paired devices. */
+private val UNPAIRED = listOf(SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT, SetupIssue.UNPAIR_FAILED)
 
 /**
  * What the app settles by itself, or not at all, and what is said right where the user acts on it:

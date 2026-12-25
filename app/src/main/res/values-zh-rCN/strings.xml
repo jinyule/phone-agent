@@ -481,6 +481,7 @@
     <string name="setup_confirm_cancel">取消</string>
     <string name="setup_issue_user_unpaired">你已经解除了配对，增强服务不会再启动。如果“无线调试”的“已配对的设备”里还有 phoneagent@ 开头的一条，请在那里删掉。需要增强服务时，重新配对就行。</string>
     <string name="setup_issue_user_unpaired_key_left">你已经解除了配对，但本 App 的配对密钥没有删干净。请再点一次“解除配对”；也请在“无线调试”的“已配对的设备”里删掉 phoneagent@ 开头的那一条，这把密钥就没用了。在系统设置里清除本 App 的数据，可以把剩下的也删掉。</string>
+    <string name="setup_issue_unpair_failed">没有全部解除，请再点一次“解除配对”。做完以前，重启 App 以后增强服务可能还会启动。</string>
     <string name="setup_issue_accessibility_not_saved">无障碍设置没有保存下来。点“重新探测”再试一次，或者在无障碍设置里手动打开。</string>
     <string name="setup_issue_accessibility_off_by_user">无障碍服务已被关闭，需要时可以重新打开。</string>
     <string name="setup_agreement_title">自动设置</string>
