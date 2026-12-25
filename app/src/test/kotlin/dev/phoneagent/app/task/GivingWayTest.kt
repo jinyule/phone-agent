@@ -205,4 +205,27 @@ class GivingWayTest {
             assertTrue(call.getCompleted() is RunStart.Started)
             assertEquals(SurfacePlan.Main(reason = null), started.last().plan)
         }
+
+    @Test
+    fun aTaskTheComputerStartedMeanwhileLeavesTheWaitToThePhonesNextTask() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            val call = async { tasks.run("open settings", TaskOptions()) }
+            runCurrent()
+            assertTrue("started", call.isCompleted)
+            val computers = started.last()
+
+            tasks.send("b")
+            runCurrent()
+            computers.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            val whileClosing = started.size
+            closing.complete(Unit)
+            runCurrent()
+
+            assertEquals("waits for the display still held", 2, whileClosing)
+            assertTrue("on the agent display: ${started.last().plan}", started.last().plan is SurfacePlan.Agent)
+            assertEquals(listOf("b"), started.last().run.followups)
+        }
 }

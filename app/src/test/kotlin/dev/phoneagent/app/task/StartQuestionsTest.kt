@@ -104,26 +104,19 @@ class StartQuestionsTest {
             true
         }
 
+    /** Every reason there is, each told on its own when it is not asked about. */
     @Test
     fun theMainDisplayIsAskedAboutOnlyForWantOfAnAgentDisplay() =
         runTest {
-            val asks =
-                listOf(
-                    SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY),
-                    SurfacePlan.Main(reason = null),
-                ).map { MainDisplayCheck.question(it) }
+            val options = listOf(StartOption.CONTINUE, StartOption.CANCEL)
+            val notAsked =
+                SurfaceUnavailableReason.entries.filter { reason ->
+                    val asked = MainDisplayCheck.question(SurfacePlan.Main(reason))
+                    asked != StartAsk(StartTopic.MAIN_DISPLAY, options, reason)
+                }
 
-            assertEquals(
-                listOf(
-                    StartAsk(
-                        StartTopic.MAIN_DISPLAY,
-                        listOf(StartOption.CONTINUE, StartOption.CANCEL),
-                        SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
-                    ),
-                    null,
-                ),
-                asks,
-            )
+            assertEquals("not asked before the main display", emptyList<SurfaceUnavailableReason>(), notAsked)
+            assertNull("the user's own choice", MainDisplayCheck.question(SurfacePlan.Main(reason = null)))
             assertEquals(StartOutcome.GO, MainDisplayCheck.answered(StartOption.CONTINUE))
             assertEquals(StartOutcome.CANCEL, MainDisplayCheck.answered(StartOption.CANCEL))
         }
