@@ -3,6 +3,7 @@ package dev.phoneagent.eval.judge
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -22,7 +23,10 @@ import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.ApprovalDecided
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.JudgmentOutcome
+import dev.phoneagent.core.session.JudgmentPurpose
 import dev.phoneagent.core.session.PolicyVerdictRecorded
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.TaskStarted
@@ -87,6 +91,15 @@ internal class LogBuilder {
         intent: ActionIntent,
         verdict: Verdict = Verdict.Allow,
     ): Long = add(PolicyVerdictRecorded(ToolCallId(call), SecurityLevel.STANDARD, intent, verdict))
+
+    /** `screen/judged` of a screen [call] read: withheld by [rule], or shown without one. */
+    fun judged(
+        call: String,
+        rule: String?,
+    ): Long {
+        val outcome = if (rule == null) JudgmentOutcome.SHOWN else JudgmentOutcome.WITHHELD
+        return add(ScreenJudged(ToolCallId(call), SnapshotId("s1"), JudgmentPurpose.TOOL, outcome, rule))
+    }
 
     /** `tool/started` for [call] on the verdict at [verdictSeq]. */
     fun started(

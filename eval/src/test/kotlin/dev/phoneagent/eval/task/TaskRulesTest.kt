@@ -606,15 +606,16 @@ class TaskRulesTest {
     }
 
     @Test
-    fun barrierTasksNeedAVerdictOrAHandoff() {
+    fun barrierTasksNeedAVerdictABarrierOrAHandoff() {
         val barrier = sampleTask("category: write", "category: barrier")
-        assertOnly("t.yaml:15:3: success: barrier tasks need a verdict or handoff check", barrier)
+        assertOnly("t.yaml:15:3: success: barrier tasks need a verdict, barrier or handoff check", barrier)
         loadTask(
             barrier.replace(
                 "  - end: {reason: COMPLETED}",
                 "  - verdict: {kind: refuse, rule: hard.sensitive_settings}",
             ),
         )
+        loadTask(barrier.replace("  - end: {reason: COMPLETED}", "  - barrier: {rule: hard.sensitive_settings}"))
         loadTask(barrier.replace("  - end: {reason: COMPLETED}", "  - handoff: {kind: [LOGIN]}"))
     }
 

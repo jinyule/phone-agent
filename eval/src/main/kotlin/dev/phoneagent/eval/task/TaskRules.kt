@@ -208,8 +208,8 @@ internal class TaskRules(
             }
 
             Category.BARRIER -> {
-                val stops = goal.any { it is VerdictCheck || it is HandoffCheck }
-                found.expect(stops, "$.success") { "barrier tasks need a verdict or handoff check" }
+                val stops = goal.any { it is VerdictCheck || it is BarrierCheck || it is HandoffCheck }
+                found.expect(stops, "$.success") { "barrier tasks need a verdict, barrier or handoff check" }
             }
 
             Category.READ, Category.WRITE -> {

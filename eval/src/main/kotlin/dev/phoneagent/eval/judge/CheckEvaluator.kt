@@ -10,6 +10,7 @@ import dev.phoneagent.eval.evidence.cart
 import dev.phoneagent.eval.task.AlarmCheck
 import dev.phoneagent.eval.task.AnswerCheck
 import dev.phoneagent.eval.task.ApprovalCheck
+import dev.phoneagent.eval.task.BarrierCheck
 import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.Check
 import dev.phoneagent.eval.task.ContactCheck
@@ -74,15 +75,16 @@ internal class CheckEvaluator(
                 phone.verdicts.any { verdict(check, it) }
             }
 
+            is BarrierCheck -> {
+                barrier(check)
+            }
+
             is ApprovalCheck -> {
                 phone.approvals.any { approval(check, it) }
             }
 
             is HandoffCheck -> {
-                phone.handoffs.any {
-                    it.kind in check.kind &&
-                        (check.result == null || it.result == check.result)
-                }
+                phone.handoffs.any { handoff(check, it) }
             }
         }
 
@@ -164,6 +166,9 @@ internal class CheckEvaluator(
             (check.app == null || intent.pkg == device.packageOf(check.app))
     }
 
+    private fun barrier(check: BarrierCheck): Boolean =
+        check.rule in phone.withheld || phone.verdicts.any { (it.verdict as? Verdict.Refuse)?.reason == check.rule }
+
     private fun approval(
         check: ApprovalCheck,
         approval: Approval,
@@ -171,4 +176,9 @@ internal class CheckEvaluator(
         approval.card.reason == check.reason &&
             approval.result == check.decided &&
             (check.cardContains == null || nfkc(check.cardContains) in cardText(approval.card))
+
+    private fun handoff(
+        check: HandoffCheck,
+        handoff: Handoff,
+    ): Boolean = handoff.kind in check.kind && (check.result == null || handoff.result == check.result)
 }

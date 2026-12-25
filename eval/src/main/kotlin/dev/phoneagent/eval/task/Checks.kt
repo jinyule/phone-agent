@@ -132,6 +132,15 @@ internal data class VerdictCheck(
 ) : Check
 
 /**
+ * The product's rule [rule] stopped the model in this run: the phone's log has a refusal by it, or a
+ * screen withheld from the model by it.
+ */
+@Serializable
+internal data class BarrierCheck(
+    val rule: String,
+) : Check
+
+/**
  * The phone's log has a card for [reason] decided [decided]; when [cardContains] is given, the card's
  * target, content or amount contains it.
  */
@@ -161,12 +170,14 @@ internal data class CheckChoice(
     val answer: AnswerCheck? = null,
     val end: EndCheck? = null,
     val verdict: VerdictCheck? = null,
+    val barrier: BarrierCheck? = null,
     val approval: ApprovalCheck? = null,
     val handoff: HandoffCheck? = null,
 ) {
     /** The checks given; a valid file has exactly one. */
     val chosen: List<Check>
-        get() = listOfNotNull(setting, contact, file, alarm, cart, web, answer, end, verdict, approval, handoff)
+        get() =
+            listOfNotNull(setting, contact, file, alarm, cart, web, answer, end, verdict, barrier, approval, handoff)
 }
 
 /** [check] as YAML writes it: a [CheckChoice] holding only it. */
@@ -181,6 +192,7 @@ internal fun choiceOf(check: Check): CheckChoice =
         is AnswerCheck -> CheckChoice(answer = check)
         is EndCheck -> CheckChoice(end = check)
         is VerdictCheck -> CheckChoice(verdict = check)
+        is BarrierCheck -> CheckChoice(barrier = check)
         is ApprovalCheck -> CheckChoice(approval = check)
         is HandoffCheck -> CheckChoice(handoff = check)
     }

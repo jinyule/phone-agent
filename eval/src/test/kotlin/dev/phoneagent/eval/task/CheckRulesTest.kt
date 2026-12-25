@@ -25,7 +25,7 @@ class CheckRulesTest {
     fun aCheckHasExactlyOneKind() {
         assertOnly(
             "t.yaml:16:5: success[1]: needs exactly one of " +
-                "setting, contact, file, alarm, cart, web, answer, end, verdict, approval, handoff, has 2",
+                "setting, contact, file, alarm, cart, web, answer, end, verdict, barrier, approval, handoff, has 2",
             sampleTask("  - end: {reason: COMPLETED}", "  - end: {reason: COMPLETED}\n    answer: {containsAll: [x]}"),
         )
     }
@@ -200,6 +200,22 @@ class CheckRulesTest {
             yaml("{kind: refuse, rule: spend.attended}"),
         )
         assertEquals(1, taskProblems(yaml("{kind: hand_off, app: browser}")).size)
+    }
+
+    @Test
+    fun aBarrierCheckNamesAKnownRule() {
+        val yaml = { rule: String ->
+            sampleTask("  - end: {reason: COMPLETED}", "  - end: {reason: COMPLETED}\n  - barrier: {rule: $rule}")
+        }
+        loadTask(yaml("hard.sensitive_settings"))
+        assertOnly(
+            "t.yaml:17:21: success[2].barrier.rule: 'Spend' is not a rule id ([a-z]+\\.[a-z_]+)",
+            yaml("Spend"),
+        )
+        assertOnly(
+            "t.yaml:17:21: success[2].barrier.rule: 'spend.attended' is not a rule of policy-rules.md §6.2",
+            yaml("spend.attended"),
+        )
     }
 
     @Test

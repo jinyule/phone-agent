@@ -14,6 +14,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PolicyVerdictRecorded
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolExecuted
@@ -28,8 +29,8 @@ import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.PhoneLog
 
 /**
- * What the phone's log says happened (design §4.1): the task's start, verdicts, calls that started
- * and were executed, cards and their decisions, handoffs and how they ended.
+ * What the phone's log says happened (design §4.1): the task's start, verdicts, withheld screens,
+ * calls that started and were executed, cards and their decisions, handoffs and how they ended.
  */
 internal class PhoneFacts(
     log: PhoneLog,
@@ -44,6 +45,9 @@ internal class PhoneFacts(
 
     /** Every verdict, in log order. */
     val verdicts: List<PolicyVerdictRecorded> = records.mapNotNull { it.event as? PolicyVerdictRecorded }
+
+    /** The rule of every screen that was withheld from the model. */
+    val withheld: Set<String> = records.mapNotNullTo(mutableSetOf()) { (it.event as? ScreenJudged)?.rule }
 
     /** Every call that started, in log order, with the verdict its `verdictSeq` points at. */
     val started: List<StartedCall>
