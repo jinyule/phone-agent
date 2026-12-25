@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.R
@@ -53,11 +55,15 @@ internal class LowChat(
     private var view by mutableStateOf(RUNNING_ON_MAIN)
     private var height by mutableIntStateOf(TALL)
     var scale: Float by mutableFloatStateOf(1f)
+    var direction: LayoutDirection by mutableStateOf(LayoutDirection.Ltr)
 
     /** Shows the chat through [setContent]. */
     fun show(setContent: (@Composable () -> Unit) -> Unit = compose::setContent) {
         setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, scale),
+                LocalLayoutDirection provides direction,
+            ) {
                 MaterialTheme {
                     Box(Modifier.size(WIDTH.dp, height.dp)) { ChatScreen(view, actions, actions::openModels) }
                 }

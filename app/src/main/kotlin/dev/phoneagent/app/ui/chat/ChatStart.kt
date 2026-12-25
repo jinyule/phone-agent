@@ -195,8 +195,9 @@ internal fun ChatPrompts(
 /**
  * While [scroll] can go on down, draws a line in [color] along the bottom edge and an arrow down
  * above its end: a card cut between two lines looks whole, its buttons missing. Drawn only, so there
- * is nothing to touch or to read out; screen readers have the scroll semantics. The arrow keeps to
- * the space at a card's end, clear of its text and its buttons.
+ * is nothing to touch or to read out; screen readers have the scroll semantics. On a card the arrow
+ * keeps to the space at its end, clear of its text and its buttons; text as wide as the area (a
+ * problem) it may cross.
  */
 private fun Modifier.marksMoreBelow(
     scroll: ScrollState,
