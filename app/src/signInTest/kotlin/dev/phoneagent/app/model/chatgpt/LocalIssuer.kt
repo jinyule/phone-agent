@@ -76,6 +76,9 @@ internal class LocalIssuer : AutoCloseable {
     private val origin = "http://$LOOPBACK:${server.port}"
     private val tokens = LocalTokens(origin)
 
+    /** The tokens issued so far, in order. */
+    val issued: List<IssuedTokens> get() = tokens.issued
+
     /** The scopes the next tokens are granted. */
     var scopes: String by tokens::scopes
 
@@ -135,7 +138,7 @@ internal class LocalIssuer : AutoCloseable {
         val form = request.body?.utf8().orEmpty()
         requests += "${request.url.encodedPath} $form".trim()
         return when (request.url.encodedPath) {
-            "/api/accounts/authorize" -> page(request.url)
+            SIGN_IN_PAGE -> page(request.url)
             "/.well-known/jwks.json" -> json(tokens.jwks())
             "/.well-known/openid-configuration" -> json(discovery())
             "/api/accounts/oauth/token" -> token(exchange = "grant_type=authorization_code" in form)
@@ -156,6 +159,11 @@ internal class LocalIssuer : AutoCloseable {
 
     override fun close() = server.close()
 
+    companion object {
+        /** The path of the authorization page, with which the [requests] of a browser that opened it start. */
+        const val SIGN_IN_PAGE = "/api/accounts/authorize"
+    }
+
     /** What a user does on the authorization page. */
     enum class Consent {
         /** Agrees at once. */
@@ -169,12 +177,21 @@ internal class LocalIssuer : AutoCloseable {
     }
 }
 
+/** What one answer of [LocalIssuer]'s token endpoint gave. */
+internal data class IssuedTokens(
+    val access: String,
+    val refresh: String,
+    val id: String,
+)
+
 /** The tokens and the signing key of the issuer at [origin]. */
 private class LocalTokens(
     private val origin: String,
 ) {
     private val keys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
-    private val issued = AtomicInteger()
+    private val count = AtomicInteger()
+
+    val issued: MutableList<IssuedTokens> = CopyOnWriteArrayList()
 
     /** The nonce of the authorization whose code is exchanged next. */
     @Volatile
@@ -190,14 +207,15 @@ private class LocalTokens(
     }
 
     fun grant(exchange: Boolean): String {
-        val n = issued.incrementAndGet()
+        val n = count.incrementAndGet()
         val access = "test-access-$n"
         val now = System.currentTimeMillis() / MS_PER_S
         val claims =
             """{"iss":"$origin","aud":"$CLIENT","sub":"user-test-1","iat":$now,"exp":${now + HOUR_S},""" +
                 """"email":"someone@example.test","email_verified":true,"at_hash":"${idTokenAtHash(access)}"""" +
                 (if (exchange) ""","nonce":"$nonce"""" else "") + "}"
-        return """{"access_token":"$access","refresh_token":"test-refresh-$n","id_token":"${signed(claims)}",""" +
+        val given = IssuedTokens(access, "test-refresh-$n", signed(claims)).also { issued += it }
+        return """{"access_token":"$access","refresh_token":"${given.refresh}","id_token":"${given.id}",""" +
             """"token_type":"Bearer","expires_in":$HOUR_S,"scope":"$scopes"}"""
     }
 
