@@ -1,17 +1,7 @@
 package dev.phoneagent.app.model.chatgpt
 
-import dev.phoneagent.app.model.settings.ModelSettings
-import dev.phoneagent.app.model.settings.RoleBinding
-import dev.phoneagent.app.model.settings.SettingsFixtures
-import dev.phoneagent.app.model.settings.StoredModel
-import dev.phoneagent.core.ids.ModelId
-import dev.phoneagent.core.ids.ProviderId
-import dev.phoneagent.core.model.Credential
-import dev.phoneagent.core.model.ModelRole
-import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.chatgpt.BrowserOpener
 import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
-import dev.phoneagent.core.model.openai.ProviderPresets
 import dev.phoneagent.core.testing.chatGptAt
 import dev.phoneagent.core.testing.idTokenAtHash
 import mockwebserver3.Dispatcher
@@ -38,27 +28,35 @@ import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
+private const val LOOPBACK = "127.0.0.1"
+private const val CLIENT = "oaiapp_test-client"
+private const val KID = "test-kid"
+private const val KEY_BITS = 2048
+private const val TIMEOUT_MS = 10_000
+private const val MS_PER_S = 1000L
+private const val HOUR_S = 3600
+private const val OK = 200
+private const val FOUND = 302
+private const val BAD_REQUEST = 400
+private const val NOT_FOUND = 404
+
 /**
  * A sign-in service on loopback, standing in for OpenAI's: [builder] makes the app's sign-in code
- * against it, and [browser] approves every authorization at once, as a user who agrees would. The
+ * against it, and [browser] approves every authorization at once, as a user who agrees would; a
+ * real browser that opens the authorization page gets what [consent] says. The
  * n-th tokens it issues are `test-access-n` and `test-refresh-n`, for an hour. Nothing here is a
  * real account, key or token.
  */
 internal class LocalIssuer : AutoCloseable {
     private val server = MockWebServer()
-    private val keys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
-    private val issued = AtomicInteger()
-
-    @Volatile
-    private var nonce: String? = null
-
-    /** The scopes the next tokens are granted. */
-    @Volatile
-    var scopes: String = ChatGptEndpoints.SCOPES
 
     /** Whether renewals are refused for good, as for a sign-in the user ended in ChatGPT's settings. */
     @Volatile
     var ended: Boolean = false
+
+    /** What the authorization page does in a real browser. */
+    @Volatile
+    var consent: Consent = Consent.APPROVE
 
     /** Holds the answer to each revocation until it is open. */
     @Volatile
@@ -76,6 +74,10 @@ internal class LocalIssuer : AutoCloseable {
     }
 
     private val origin = "http://$LOOPBACK:${server.port}"
+    private val tokens = LocalTokens(origin)
+
+    /** The scopes the next tokens are granted. */
+    var scopes: String by tokens::scopes
 
     /** Builds the app's sign-in code against this issuer. */
     val builder: ChatGptBuilder = builderWaiting(10.minutes)
@@ -96,24 +98,12 @@ internal class LocalIssuer : AutoCloseable {
 
     /** The user refuses the authorization [url]. */
     fun deny(url: String) {
-        val authorize = url.toHttpUrl()
-        val state = authorize.queryParameter("state")
-        follow(URI("${authorize.queryParameter("redirect_uri")}?error=access_denied&state=$state").toURL())
-    }
-
-    private fun follow(callback: URL) {
-        thread {
-            val connection = callback.openConnection() as HttpURLConnection
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
-            connection.responseCode
-            connection.disconnect()
-        }
+        follow(refusalOf(url.toHttpUrl()))
     }
 
     private fun callbackOf(authorize: HttpUrl) =
         authorize.let {
-            nonce = it.queryParameter("nonce")
+            tokens.nonce = it.queryParameter("nonce")
             val first = it.queryParameter("client_id") != CLIENT
             URI(
                 "${it.queryParameter("redirect_uri")}?code=test-code&state=${it.queryParameter("state")}" +
@@ -121,11 +111,32 @@ internal class LocalIssuer : AutoCloseable {
             ).toURL()
         }
 
+    /** The authorization page: straight back to the app with the user's answer, or a page that waits for it. */
+    private fun page(authorize: HttpUrl): MockResponse =
+        when (consent) {
+            Consent.APPROVE -> {
+                sendTo(callbackOf(authorize))
+            }
+
+            Consent.DENY -> {
+                sendTo(refusalOf(authorize))
+            }
+
+            Consent.WAIT -> {
+                MockResponse
+                    .Builder()
+                    .code(OK)
+                    .body("Sign-in page")
+                    .build()
+            }
+        }
+
     private fun answer(request: RecordedRequest): MockResponse {
         val form = request.body?.utf8().orEmpty()
         requests += "${request.url.encodedPath} $form".trim()
         return when (request.url.encodedPath) {
-            "/.well-known/jwks.json" -> json(jwks())
+            "/api/accounts/authorize" -> page(request.url)
+            "/.well-known/jwks.json" -> json(tokens.jwks())
             "/.well-known/openid-configuration" -> json(discovery())
             "/api/accounts/oauth/token" -> token(exchange = "grant_type=authorization_code" in form)
             "/oauth/revoke" -> revoked()
@@ -134,7 +145,7 @@ internal class LocalIssuer : AutoCloseable {
     }
 
     private fun token(exchange: Boolean): MockResponse =
-        if (ended && !exchange) json("""{"error":"invalid_grant"}""", BAD_REQUEST) else json(grant(exchange))
+        if (ended && !exchange) json("""{"error":"invalid_grant"}""", BAD_REQUEST) else json(tokens.grant(exchange))
 
     private fun revoked(): MockResponse {
         revoking.await(TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
@@ -143,13 +154,42 @@ internal class LocalIssuer : AutoCloseable {
 
     private fun discovery() = """{"issuer":"$origin","revocation_endpoint":"$origin/oauth/revoke"}"""
 
-    private fun jwks(): String {
+    override fun close() = server.close()
+
+    /** What a user does on the authorization page. */
+    enum class Consent {
+        /** Agrees at once. */
+        APPROVE,
+
+        /** Refuses at once. */
+        DENY,
+
+        /** Has not answered yet. */
+        WAIT,
+    }
+}
+
+/** The tokens and the signing key of the issuer at [origin]. */
+private class LocalTokens(
+    private val origin: String,
+) {
+    private val keys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
+    private val issued = AtomicInteger()
+
+    /** The nonce of the authorization whose code is exchanged next. */
+    @Volatile
+    var nonce: String? = null
+
+    @Volatile
+    var scopes: String = ChatGptEndpoints.SCOPES
+
+    fun jwks(): String {
         val key = keys.public as RSAPublicKey
         return """{"keys":[{"kty":"RSA","kid":"$KID","use":"sig","alg":"RS256","n":"${b64(key.modulus)}",""" +
             """"e":"${b64(key.publicExponent)}"}]}"""
     }
 
-    private fun grant(exchange: Boolean): String {
+    fun grant(exchange: Boolean): String {
         val n = issued.incrementAndGet()
         val access = "test-access-$n"
         val now = System.currentTimeMillis() / MS_PER_S
@@ -168,49 +208,42 @@ internal class LocalIssuer : AutoCloseable {
         signer.update(input.toByteArray())
         return input + "." + b64(signer.sign())
     }
+}
 
-    private fun json(
-        body: String,
-        code: Int = OK,
-    ) = MockResponse
-        .Builder()
-        .code(code)
-        .addHeader("Content-Type", "application/json")
-        .body(body)
-        .build()
-
-    override fun close() = server.close()
-
-    private companion object {
-        const val LOOPBACK = "127.0.0.1"
-        const val CLIENT = "oaiapp_test-client"
-        const val KID = "test-kid"
-        const val KEY_BITS = 2048
-        const val TIMEOUT_MS = 10_000
-        const val MS_PER_S = 1000L
-        const val HOUR_S = 3600
-        const val OK = 200
-        const val BAD_REQUEST = 400
-        const val NOT_FOUND = 404
+/** Calls the app back, on a thread of its own. */
+private fun follow(callback: URL) {
+    thread {
+        val connection = callback.openConnection() as HttpURLConnection
+        connection.connectTimeout = TIMEOUT_MS
+        connection.readTimeout = TIMEOUT_MS
+        connection.responseCode
+        connection.disconnect()
     }
 }
 
-/** Where the tests keep their sign-in. */
-internal val PLAN_REF = SecretRef("chatgpt/test-1")
+private fun refusalOf(authorize: HttpUrl) =
+    URI(
+        "${authorize.queryParameter(
+            "redirect_uri",
+        )}?error=access_denied&state=${authorize.queryParameter("state")}",
+    ).toURL()
 
-/** The main model of [planSettings]. */
-internal val PLAN_MODEL = ModelId("test-plan-model")
+private fun sendTo(callback: URL) =
+    MockResponse
+        .Builder()
+        .code(FOUND)
+        .addHeader("Location", callback.toString())
+        .build()
 
-/** Settings whose main model is a ChatGPT plan's, signed in under [PLAN_REF]. */
-internal fun planSettings(): ModelSettings {
-    val id = ProviderId("chatgpt")
-    val profile = ProviderPresets.CHATGPT.profile(id, Credential.ChatGptPlan(PLAN_REF))
-    val models = listOf(StoredModel(PLAN_MODEL, SettingsFixtures.verified))
-    return SettingsFixtures.settings(
-        providers = listOf(SettingsFixtures.provider(profile, models)),
-        roles = mapOf(ModelRole.MAIN to RoleBinding(id, PLAN_MODEL)),
-    )
-}
+private fun json(
+    body: String,
+    code: Int = OK,
+) = MockResponse
+    .Builder()
+    .code(code)
+    .addHeader("Content-Type", "application/json")
+    .body(body)
+    .build()
 
 /** base64url without padding, as JOSE writes it. */
 private fun b64(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
