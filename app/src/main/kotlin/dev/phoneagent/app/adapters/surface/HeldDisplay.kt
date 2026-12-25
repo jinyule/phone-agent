@@ -187,9 +187,10 @@ internal class HeldDisplay(
 
     /**
      * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
-     * it stays in [maybeMuted] until the helper confirms the unmute. With [shownAt], when a window
-     * of it showed on the main display ([uptimeMs]), not when it was last muted then or later: what
-     * showed was moved back here since, or showed before the agent used the app.
+     * it stays in [maybeMuted] until the helper confirms the unmute, and until then each call asks
+     * the helper again. With [shownAt], when a window of it showed on the main display
+     * ([uptimeMs]), not when it was last muted then or later: what showed was moved back here
+     * since, or showed before the agent used the app.
      */
     fun forget(
         packageName: String,
@@ -197,7 +198,7 @@ internal class HeldDisplay(
     ): Boolean =
         synchronized(muted) {
             val mutedSince = shownAt != null && shownAt <= (mutedAt[packageName] ?: 0)
-            val was = !mutedSince && muted.remove(packageName)
+            val was = !mutedSince && (muted.remove(packageName) || packageName in maybeMuted())
             if (was) setMuted(packageName, false)
             was
         }
