@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
  *
  * [changed] is called after each change of [paused] a pause makes: once it is asked for (before
  * it first suspends) and once it is over (gone through, withdrawn or cancelled); so the hub saves
- * the pause whichever way it came, the slot's included. An allow comes only through the hub
+ * the pause whichever way it came, the slot's included. A pause the tasks take on by themselves,
+ * asked for by none of these, is told by [tellPauses]. An allow comes only through the hub
  * ([LatestTasks.allow]), which tells it itself.
  */
 internal class ServerTasks(
@@ -47,6 +48,13 @@ internal class ServerTasks(
     fun allow(): Unit = tasks.allow()
 
     override suspend fun end(id: TaskId): TaskRuntime? = tasks.end(id)
+
+    /**
+     * Calls [changed] as [ClientTasks.paused] is and at each change of it, whatever made it (the
+     * task's run stopped straight by the user, say, which pauses the server with no pause asked
+     * for), until cancelled: run for as long as the tasks' own work.
+     */
+    suspend fun tellPauses(): Nothing = tasks.paused.collect { changed() }
 
     /** Runs [pause], undispatched: [changed] once it is asked for, and again once it is over. */
     private suspend fun told(pause: suspend () -> Unit): Unit =

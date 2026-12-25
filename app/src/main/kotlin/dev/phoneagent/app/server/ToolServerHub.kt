@@ -282,6 +282,8 @@ internal class ToolServerHub(
             latest.next { paused ->
                 ClientTasks(parts.launcher(launcher), work, audit, settings.client(), pausedAtStart = paused)
             }
+        // In the tasks' own scope: whatever pauses them is saved, for as long as they can be.
+        work.launch { served.tellPauses() }
         val running = served.tasks
         val assembly = launcher.assembly
         val listed = assembly.listed + TaskTools.listed(settings.client())
