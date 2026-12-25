@@ -31,8 +31,13 @@ internal sealed interface Binding {
         val headings: List<BoundElement>,
     ) : Binding
 
-    /** The screen does not let the policy read what is sent or to whom. */
-    data object Unknown : Binding
+    /**
+     * The screen does not let the policy read what is sent or to whom. The [headings] it did read
+     * are those [Bound] would hold.
+     */
+    data class Unknown(
+        val headings: List<BoundElement>,
+    ) : Binding
 }
 
 /**
@@ -57,19 +62,15 @@ internal data class BoundElement(
 /**
  * Whether [before] and [now] bind a send alike. [Binding.Unknown] is like nothing, itself
  * included, unless [approved]: once the user approved a card saying that the send cannot be
- * checked, two screens that cannot be read leave only the cards to compare. A screen that can be
- * read and one that cannot are never alike.
+ * checked, two screens that cannot be read are alike when their headings are, one by one: a card
+ * writes a text once and joins the headings, so other headings can make an equal card. A screen
+ * that can be read and one that cannot are never alike.
  */
 internal fun sameSend(
     before: Binding,
     now: Binding,
     approved: Boolean,
-): Boolean =
-    if (before == Binding.Unknown || now == Binding.Unknown) {
-        approved && before == now
-    } else {
-        before == now
-    }
+): Boolean = before == now && (approved || before !is Binding.Unknown)
 
 /**
  * Binds a call that may send to [Binding.Bound] on a screen (policy-rules.md §6.5):
@@ -99,7 +100,8 @@ internal fun sameSend(
  * ([ScreenSnapshot.partialWindows]; any window, when the anchor's is not known or no sure draft
  * field is found, the field typed into by ref or a focused one: a field taken for being the only
  * one read, typing without a ref into it included, may stand before the draft field in what was
- * not read): the draft, or what says to whom, may be in what it did not read.
+ * not read): the draft, or what says to whom, may be in what it did not read. It holds the headings
+ * all the same.
  */
 internal class SendBindings(
     private val reading: Reading,
@@ -121,54 +123,61 @@ internal class SendBindings(
         intent: ActionIntent,
         screen: ScreenSnapshot,
     ): Binding {
-        if (!reading.readable(screen)) return Binding.Unknown
         val typed = step as? Step.Type
         val draft = if (typed != null) intent.target else reading.fields.typingTarget(screen)
-        val window = (intent.target ?: draft)?.window
+        val anchor = intent.target ?: draft
+        val window = anchor?.window
+        val boundOf = held(screen, draft, typed)
+        val headings = reading.pages.headings(screen, window).map(boundOf)
         // Only the field typed into by ref or a focused one is the draft field for sure. Without one, or
         // with one taken for being the only field read (typing without a ref included), the draft may
         // be in what the port did not read of any window.
         val sure = draft != null && (typed?.aim != null || ElementState.FOCUSED in draft.states)
         val partial =
             screen.partialWindows.let { if (window == null || !sure) it.isNotEmpty() else window in it }
-        return if (partial || (!sure && screen.quality != TreeQuality.GOOD)) {
-            Binding.Unknown
+        val guessed = !sure && screen.quality != TreeQuality.GOOD
+        return if (!reading.readable(screen) || partial || guessed) {
+            Binding.Unknown(headings)
         } else {
-            bound(intent, screen, draft, typed)
+            Binding.Bound(draft?.let(boundOf), scope(screen, anchor).map(boundOf), headings)
         }
     }
 
-    /** The binding on a [screen] it can be read on, with the [draft] field as [typed] leaves it. */
-    private fun bound(
-        intent: ActionIntent,
+    /** The elements of [screen] around a send at [anchor] that may say to whom, in reading order. */
+    private fun scope(
         screen: ScreenSnapshot,
-        draft: UiElement?,
-        typed: Step.Type?,
-    ): Binding.Bound {
+        anchor: UiElement?,
+    ): List<UiElement> {
         val index = ScreenIndex.of(screen)
-        val anchor = intent.target ?: draft
         val window = anchor?.window
         val placesOf = places(screen, index)
         val forms = index.editables.flatMapTo(HashSet()) { placesOf(it).map(ListRow::list) }
         val rows = anchor?.let(placesOf).orEmpty().associate { it.list to it.row }
-        val scope =
-            screen.elements.filter { element ->
-                (window == null || element.window == window) && inScope(element, placesOf(element), forms, rows)
-            }
+        return screen.elements.filter { element ->
+            (window == null || element.window == window) && inScope(element, placesOf(element), forms, rows)
+        }
+    }
+
+    /** Each element of [screen] as it is bound, the [draft] field as [typed] leaves it. */
+    private fun held(
+        screen: ScreenSnapshot,
+        draft: UiElement?,
+        typed: Step.Type?,
+    ): (UiElement) -> BoundElement {
         // A masked field's text is never read: it is bound by being masked, its hint and its name,
         // whatever is typed into it.
         val typedText = if (typed == null || draft == null || draft.secret) null else typedValue(typed, draft)
         // Typed over, the field's old value and its digest are gone; typed after, they are part of it.
         val replaced = typed != null && !typed.append
-
-        fun boundOf(element: UiElement): BoundElement {
+        return { element ->
             val cut = screen.cut[element.ref]
-            if (typed == null || element.ref != draft?.ref) return bound(element, cut)
-            val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
-            return if (typedText == null) held else held.copy(value = typedText)
+            if (typed == null || element.ref != draft?.ref) {
+                bound(element, cut)
+            } else {
+                val held = bound(element, if (replaced) cut?.copy(value = null) else cut)
+                if (typedText == null) held else held.copy(value = typedText)
+            }
         }
-        val headings = reading.pages.headings(screen, window)
-        return Binding.Bound(draft?.let(::boundOf), scope.map(::boundOf), headings.map(::boundOf))
     }
 
     /** What [field] will hold once [typed] typed into it ([Cards.forCall]'s content). */

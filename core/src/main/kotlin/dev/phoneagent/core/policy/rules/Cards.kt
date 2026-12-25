@@ -67,7 +67,7 @@ internal class Cards(
             content = content?.let { Masking.mask(it, intent.fieldClass) },
             amount = intent.amount,
             pkg = intent.pkg,
-            unverifiable = binding(step, intent, screen) == Binding.Unknown,
+            unverifiable = binding(step, intent, screen) is Binding.Unknown,
         )
     }
 

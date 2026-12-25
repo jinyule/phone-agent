@@ -123,18 +123,17 @@ class SendScopeTest {
 
     @Test
     fun `a page beyond what the policy reads cannot bind a send`() {
-        // The rules refuse such a screen before any comparison (screen.unreadable); the binding
-        // does not read it either.
+        // The rules refuse such a screen before any comparison (screen.unreadable).
         val cards = Cards(Reading(PolicyTuning(maxElements = 2)))
         val page = chat("明天见")
         val intent = Sends.intentOf(send, page)
         val step = Steps.parse(send)
-        assertEquals(Binding.Unknown, cards.binding(step, intent, page))
+        assertInstanceOf(Binding.Unknown::class.java, cards.binding(step, intent, page))
         assertInstanceOf(Binding.Bound::class.java, Cards(Reading(PolicyTuning())).binding(step, intent, page))
     }
 
     @Test
-    fun `once approved two pages that cannot bind compare by the card, one that can and one that cannot never`() {
+    fun `approved, two pages that cannot bind compare by card and headings, one that can and one that cannot never`() {
         val sparse = chat("明天见").copy(quality = TreeQuality.SPARSE)
         val unbound = sparse.copy(elements = sparse.elements.filterNot { it.ref == ElementRef("e2") })
         val readWell = unbound.copy(quality = TreeQuality.GOOD)
@@ -154,25 +153,23 @@ class SendScopeTest {
     }
 
     @Test
-    fun `binding compares alike only what can be bound, and two unknowns only once approved`() {
+    fun `binding compares alike only what can be bound, and two unknowns only once approved with the same headings`() {
+        val element = BoundElement(ElementRole.TEXT, "甲", null, null, false, false, false)
         val bound = Binding.Bound(null, emptyList(), emptyList())
-        val other =
-            Binding.Bound(
-                null,
-                listOf(BoundElement(ElementRole.TEXT, "甲", null, null, false, false, false)),
-                emptyList(),
-            )
+        val other = Binding.Bound(null, listOf(element), emptyList())
+        val unknown = Binding.Unknown(listOf(element))
         val cases =
             listOf(
                 Triple(Binding.None, Binding.None, false) to true,
                 Triple(bound, bound, false) to true,
                 Triple(bound, other, true) to false,
                 Triple(Binding.None, bound, true) to false,
-                Triple(Binding.Unknown, Binding.Unknown, true) to true,
-                Triple(Binding.Unknown, Binding.Unknown, false) to false,
-                Triple(Binding.Unknown, bound, true) to false,
-                Triple(bound, Binding.Unknown, true) to false,
-                Triple(Binding.None, Binding.Unknown, true) to false,
+                Triple(unknown, Binding.Unknown(listOf(element)), true) to true,
+                Triple(unknown, Binding.Unknown(listOf(element, element)), true) to false,
+                Triple(unknown, unknown, false) to false,
+                Triple(unknown, bound, true) to false,
+                Triple(bound, unknown, true) to false,
+                Triple(Binding.None, unknown, true) to false,
             )
         val wrong = cases.filter { (args, same) -> sameSend(args.first, args.second, args.third) != same }
         assertEquals(emptyList<Any>(), wrong)

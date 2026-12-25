@@ -231,7 +231,7 @@ private fun Cards.unbound(
     intent: ActionIntent,
     ctx: PolicyContext,
 ): ConfirmReason? =
-    if (binding(step, intent, ctx.screen) == Binding.Unknown) {
+    if (binding(step, intent, ctx.screen) is Binding.Unknown) {
         KIND_REASONS[intent.kind] ?: ConfirmReason.OUTWARD
     } else {
         null

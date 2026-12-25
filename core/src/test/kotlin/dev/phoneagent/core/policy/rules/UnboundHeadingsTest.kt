@@ -1,0 +1,153 @@
+package dev.phoneagent.core.policy.rules
+
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.policy.rules.Fx.box
+import dev.phoneagent.core.policy.rules.Fx.el
+import dev.phoneagent.core.policy.rules.Fx.field
+import dev.phoneagent.core.policy.rules.Fx.screen
+import dev.phoneagent.core.policy.rules.Fx.tap
+import dev.phoneagent.core.policy.rules.Fx.text
+import dev.phoneagent.core.policy.rules.Sends.again
+import dev.phoneagent.core.policy.rules.Sends.approvedIn
+import dev.phoneagent.core.policy.rules.Sends.asked
+import dev.phoneagent.core.policy.rules.Sends.atExecution
+import dev.phoneagent.core.policy.rules.Sends.judge
+import dev.phoneagent.core.ports.CutText
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ScreenSnapshot
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * A send on two screens it cannot be bound on, its card approved (policy-rules.md §6.5): besides
+ * the cards, the headings of its window and of those under it are compared as they are read. A
+ * card writes a text once and joins the headings by " · ", so other headings can make an equal card.
+ */
+class UnboundHeadingsTest {
+    private val send = tap("e1")
+
+    /**
+     * A dialog headed [dialog] (window 4, read in part: the send cannot be bound) over a sheet
+     * headed [sheet] (window 3) over the chat headed [chat] (window 2) over another app headed
+     * [app] (window 1); `null`: no such text. The refs of all but the send end in the
+     * number of [id]: every page numbers them anew.
+     */
+    private fun page(
+        id: String,
+        dialog: String,
+        chat: String?,
+        app: String? = null,
+        sheet: String? = null,
+    ): ScreenSnapshot {
+        val n = id.drop(1)
+        return screen(
+            *listOfNotNull(
+                text("t4$n", dialog, box(550, 400, 950, 440), window = 4),
+                el("e1", "发送", bounds = box(750, 560, 950, 620)).copy(window = 4),
+                sheet?.let { text("t3$n", it, box(0, 60, 999, 100), window = 3) },
+                chat?.let { text("t2$n", it, box(500, 40, 999, 100), window = 2) },
+                field("e2$n", hint = "发消息", focused = true)
+                    .copy(value = "明天见", window = 2, bounds = box(500, 900, 900, 960)),
+                app?.let { text("t1$n", it, box(0, 40, 499, 100), window = 1) },
+            ).toTypedArray(),
+            id = id,
+        ).copy(partialWindows = setOf(4))
+    }
+
+    /** This page under a banner saying [banner] (window 5). */
+    private fun ScreenSnapshot.under(banner: String): ScreenSnapshot =
+        copy(elements = listOf(text("t5", banner, box(0, 10, 999, 40), window = 5)) + elements)
+
+    /**
+     * The verdicts on [fresh] once the card asked on [planned] is approved: the re-check, and at
+     * execution after a re-check on a screen like [planned].
+     */
+    private fun approved(
+        planned: ScreenSnapshot,
+        fresh: ScreenSnapshot,
+    ): Pair<Verdict, Verdict> {
+        assertTrue(asked(send, planned).unverifiable)
+        val rechecked = approvedIn(send, planned, again(planned, "s8"))
+        assertEquals(Verdict.Allow, judge(send, rechecked))
+        return judge(send, approvedIn(send, planned, fresh)) to atExecution(send, rechecked, fresh)
+    }
+
+    /** The cards of [planned] and [fresh] are equal, titled [title], and the send is asked again. */
+    private fun assertAskedAgain(
+        title: String,
+        planned: ScreenSnapshot,
+        fresh: ScreenSnapshot,
+    ) {
+        val card = asked(send, planned)
+        assertEquals(title, card.target)
+        assertEquals(card, asked(send, fresh.copy(id = planned.id)))
+        val (recheck, execution) = approved(planned, fresh)
+        assertInstanceOf(Verdict.Confirm::class.java, recheck)
+        assertInstanceOf(Verdict.Confirm::class.java, execution)
+    }
+
+    @Test
+    fun `the chat under a dialog titled alike switches to the name the app under it shows`() =
+        assertAskedAgain(
+            "张三 · 李四",
+            page("s1", dialog = "张三", chat = "张三", app = "李四"),
+            page("s2", dialog = "张三", chat = "李四", app = "李四"),
+        )
+
+    @Test
+    fun `the chat under a dialog titled alike and the app under it swap titles`() =
+        assertAskedAgain(
+            "张三 · 李四",
+            page("s1", dialog = "张三", chat = "张三", app = "李四"),
+            page("s2", dialog = "张三", chat = "李四", app = "张三"),
+        )
+
+    @Test
+    fun `the title of the chat under a dialog titled alike goes`() =
+        assertAskedAgain(
+            "张三",
+            page("s1", dialog = "张三", chat = "张三"),
+            page("s2", dialog = "张三", chat = null),
+        )
+
+    @Test
+    fun `the title of the chat under a sheet titled alike goes`() =
+        assertAskedAgain(
+            "确定发送吗？ · 张三",
+            page("s1", dialog = "确定发送吗？", sheet = "张三", chat = "张三"),
+            page("s2", dialog = "确定发送吗？", sheet = "张三", chat = null),
+        )
+
+    @Test
+    fun `a chat titled with the joiner becomes a chat and an app that split its title`() =
+        assertAskedAgain(
+            "确定发送吗？ · 项目组 · 张三",
+            page("s1", dialog = "确定发送吗？", chat = "项目组 · 张三"),
+            page("s2", dialog = "确定发送吗？", chat = "项目组", app = "张三"),
+        )
+
+    @Test
+    fun `the chat's title changes only past where the port cut it`() {
+        val cut = { id: String, digest: String ->
+            page(id, dialog = "确定发送吗？", chat = "张三").copy(
+                cut =
+                    mapOf(ElementRef("t2${id.drop(1)}") to CutText(name = digest)),
+            )
+        }
+        assertAskedAgain("确定发送吗？ · 张三", cut("s1", "d1"), cut("s2", "d2"))
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(cut("s1", "d1"), cut("s2", "d1")))
+    }
+
+    @Test
+    fun `with the same headings, numbered anew or under another banner, the approved send is made`() {
+        val same = { id: String, banner: String ->
+            page(id, dialog = "张三", sheet = "分享到", chat = "张三", app = "李四").under(banner)
+        }
+        val planned = same("s1", "新消息通知")
+        assertEquals("张三 · 分享到 · 李四", asked(send, planned).target)
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(planned, same("s2", "新消息通知")))
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(planned, same("s2", "王五：在吗")))
+    }
+}
