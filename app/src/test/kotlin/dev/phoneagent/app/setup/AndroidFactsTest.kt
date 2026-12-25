@@ -435,6 +435,9 @@ class AndroidFactsTest {
             screen.value = SurfaceCapability.Available(concurrentTasks = false)
             runCurrent()
             val ended = withScreens.read().probeLate
+            val told = seen
+            advanceTimeBy(config.probeWaitMs + 1)
+            val stays = withScreens.read().probeLate to seen - told
             screen.value = SurfaceCapability.Unknown
             advanceTimeBy(config.probeWaitMs)
             val anew = withScreens.read().probeLate
@@ -448,6 +451,7 @@ class AndroidFactsTest {
                     Triple("until the wait is over", before.first, false),
                     Triple("once it is", after, true to 1),
                     Triple("with a result", ended, false),
+                    Triple("a wait after the result", stays, false to 0),
                     Triple("the next check, until its own wait is over", anew, false),
                     Triple("the next check, once it is", lateAgain, true),
                     Triple("while nothing watches", withScreens.read().probeLate, false),

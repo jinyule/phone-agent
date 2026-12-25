@@ -14,6 +14,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.STEPS
+import dev.phoneagent.app.setup.SetupAction
+import dev.phoneagent.app.setup.SetupFacts
 import dev.phoneagent.app.setup.SetupState
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.core.ports.SurfaceCapability
@@ -31,8 +33,10 @@ class BackgroundScreenShownTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val card = SetupTags.step(SetupStep.BACKGROUND_SCREEN)
 
-    private fun show(reason: SurfaceUnavailableReason) {
-        val facts = SET_UP.copy(capability = SurfaceCapability.Unavailable(reason, DETAIL))
+    private fun show(reason: SurfaceUnavailableReason) =
+        show(SET_UP.copy(capability = SurfaceCapability.Unavailable(reason, DETAIL)))
+
+    private fun show(facts: SetupFacts) {
         compose.setContent {
             SetupScreen(SetupState(facts, STEPS.evaluate(facts)), copied = false, onAction = {}, onCopy = {})
         }
@@ -79,6 +83,21 @@ class BackgroundScreenShownTest {
         assertOnCard(R.string.setup_issue_background_screen_in_use)
         scrollTo(SetupTags.COPY)
         compose.onNodeWithText(context.getString(R.string.setup_mode_main_screen)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `before the helper runs the step says the check comes once it does`() {
+        val waits = SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, DETAIL)
+        show(SET_UP.copy(helperConnected = false, capability = waits))
+        assertOnCard(R.string.setup_issue_background_screen_not_ready)
+    }
+
+    @Test
+    fun `a check that does not end says so, with the diagnostics to copy`() {
+        show(SET_UP.copy(capability = SurfaceCapability.Unknown, probeLate = true))
+        assertOnCard(R.string.setup_issue_background_screen_check_late)
+        val copy = SetupTags.action(SetupStep.BACKGROUND_SCREEN, SetupAction.COPY_DIAGNOSTICS)
+        compose.onNodeWithTag(copy).assertExists()
     }
 }
 
