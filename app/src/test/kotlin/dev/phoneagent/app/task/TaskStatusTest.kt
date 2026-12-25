@@ -10,6 +10,7 @@ import org.junit.Test
 /** What the task is doing, as the chat's status row and the notification tell it, and whether it can be stopped. */
 class TaskStatusTest {
     private val prompt = PromptId("prompt-1")
+    private val question = StartQuestion(1, StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE)))
 
     private fun inPhase(phase: Phase) = ChatState().phase(phase)
 
@@ -29,6 +30,7 @@ class TaskStatusTest {
                 TaskView(chat = inPhase(Phase.Running(1, 1))) to TaskStatus.WORKING,
                 TaskView(starting = true, queued = 1) to TaskStatus.STARTING,
                 TaskView(chat = inPhase(Phase.Stopped(StopCause.USER)), starting = true) to TaskStatus.STARTING,
+                TaskView(starting = true, queued = 1, question = question) to TaskStatus.WAITING_ANSWER,
                 TaskView(chat = inPhase(Phase.Waiting(WaitReason.USER, prompt))) to TaskStatus.WAITING_ANSWER,
                 TaskView(chat = inPhase(Phase.Waiting(WaitReason.USER, prompt)), queued = 1) to
                     TaskStatus.WAITING_ANSWER,

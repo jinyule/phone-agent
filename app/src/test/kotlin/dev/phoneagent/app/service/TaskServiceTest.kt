@@ -11,6 +11,11 @@ import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.FakeExternal
 import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.StartAsk
+import dev.phoneagent.app.task.StartCancelledException
+import dev.phoneagent.app.task.StartOption
+import dev.phoneagent.app.task.StartQuestions
+import dev.phoneagent.app.task.StartTopic
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.Tasks
@@ -136,6 +141,28 @@ class TaskServiceTest {
         assertTrue(shadow.isStoppedBySelf)
         assertTrue(shadow.isForegroundStopped)
         assertFalse(wake.isHeld)
+    }
+
+    @Test
+    fun theNotificationSaysTheTaskWaitsForTheUserWhileItsStartAsks() {
+        val questions = StartQuestions()
+        val ask = StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE, StartOption.CANCEL))
+        val asking =
+            TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), questions) { _, _ ->
+                if (questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
+                task.started
+            }
+        Tasks.install(context, asking)
+        asking.send("a")
+        idle()
+        started()
+        val whileAsked = shown()?.text()
+
+        asking.answerStart(1, StartOption.CONTINUE)
+        idle()
+
+        assertEquals(context.getString(R.string.task_waiting_user), whileAsked)
+        assertEquals("answered, it works", context.getString(R.string.task_running), shown()?.text())
     }
 
     @Test

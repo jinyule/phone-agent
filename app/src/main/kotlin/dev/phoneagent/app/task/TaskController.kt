@@ -277,11 +277,15 @@ internal data class TaskView(
     val retryingModel: Boolean
         get() = chat?.let { it.retrying && it.phase is Phase.Running } == true
 
-    /** What the task is doing; the chat's status row and the task's notification both say this. */
+    /**
+     * What the task is doing; the chat's status row and the task's notification both say this. A
+     * start whose question waits ([question]) waits for the user: nothing is done until the answer.
+     */
     val status: TaskStatus
         get() {
             val waiting = (chat?.phase as? Phase.Waiting)?.reason
             return when {
+                question != null -> TaskStatus.WAITING_ANSWER
                 starting -> TaskStatus.STARTING
                 waiting != null -> waitingStatus(waiting)
                 busy -> TaskStatus.WORKING
@@ -301,7 +305,7 @@ internal enum class TaskStatus {
     /** A command is on its way, or the run works. */
     WORKING,
 
-    /** The run waits for the user's answer to a prompt. */
+    /** The run waits for the user's answer to a prompt, or a start for the answer to its question. */
     WAITING_ANSWER,
 
     /** The run waits for the user to do a step on the phone. */
