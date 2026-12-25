@@ -165,8 +165,10 @@ private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, PROMP
  * What [view] waits for and its problems, scrolled in the height the chat gives them, which screen
  * readers scroll too. Each new prompt or question shows from its top, so what it asks about shows
  * before its buttons do; so do the ones there once the chat has height for them again after it had
- * none, and a confirmation is armed anew then ([LocalPromptsShown]). While there is more below, a
- * line with an arrow marks it along the bottom edge ([marksMoreBelow]).
+ * none, and a confirmation is armed anew then ([LocalPromptsShown]). Only a touch inside that height
+ * answers: one beside it is no tap on a button scrolled near its edge, however low it is
+ * ([dropTapsBegunOutside]). While there is more below, a line with an arrow marks it along the
+ * bottom edge ([marksMoreBelow]).
  */
 @Composable
 internal fun ChatPrompts(
@@ -180,6 +182,7 @@ internal fun ChatPrompts(
             Modifier
                 .fillMaxWidth()
                 .onSizeChanged { shown = it.height > 0 }
+                .dropTapsBegunOutside()
                 .marksMoreBelow(scroll, MaterialTheme.colorScheme.onSurfaceVariant)
                 .verticalScroll(scroll),
             content = content,
