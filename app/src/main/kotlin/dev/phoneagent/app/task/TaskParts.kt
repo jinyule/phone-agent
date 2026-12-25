@@ -4,6 +4,7 @@ import android.content.Context
 import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
 import dev.phoneagent.app.adapters.screen.LeasedScreen
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.policy.rules.PolicyTuning
@@ -61,9 +62,10 @@ internal class TaskDevice(
          * The parts of [task] where [plan] puts it, its screen text analysed by [analyzer], its
          * swipes judged by [tuning], the task's policy's own ([screenPort]), and its screen calls
          * under the leases of [leases] (the process's: the app's tasks and the computer's share
-         * the displays).
+         * the displays). [loop] is the task's loop's own limits, which an agent display must fit
+         * ([screenPort]); the main display does not read them.
          */
-        @Suppress("LongParameterList") // The task, where it runs, and the two parts its assembly gives the port.
+        @Suppress("LongParameterList") // The task, where it runs, and the parts its assembly gives the port.
         fun of(
             context: Context,
             plan: SurfacePlan,
@@ -71,10 +73,12 @@ internal class TaskDevice(
             analyzer: SnapshotAnalyzer,
             tuning: PolicyTuning,
             leases: SurfaceLeases = SurfaceLeases.PROCESS,
+            loop: LoopConfig = LoopConfig(),
         ): TaskDevice {
             val surfaces = (plan as? SurfacePlan.Agent)?.surfaces
+            val port = screenPort(context, plan, task, analyzer, tuning, loop)
             return TaskDevice(
-                LeasedScreen(screenPort(context, plan, task, analyzer, tuning), leases, surfaces?.taskLease(task)),
+                LeasedScreen(port, leases, surfaces?.taskLease(task)),
                 surfaces = surfaces,
                 apps = AndroidAppCatalog(context),
             )

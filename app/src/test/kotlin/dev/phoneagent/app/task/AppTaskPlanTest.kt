@@ -20,6 +20,8 @@ import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.ports.ScreenPort
@@ -152,7 +154,7 @@ class AppTaskPlanTest {
         }
 
     @Test
-    fun noTaskRunsOnAnAgentDisplayYetNorIsToldItRunsOnTheMainOneAsAFallback() =
+    fun aLauncherGivenNoPlannerRunsItsTasksOnTheMainDisplayNotAsAFallback() =
         runTest {
             val session =
                 AppTaskLauncher(
@@ -161,6 +163,83 @@ class AppTaskPlanTest {
                 ).start(CoroutineScope(job), TaskOptions()).session as AppTaskSession
 
             assertEquals(SurfacePlan.Main(reason = null), session.plan)
+            job.cancelAndJoin()
+        }
+
+    /**
+     * How the start of a task whose loop has the limits [loop] ends, on an agent display or, not
+     * [planned], on the main one: "started", or what refused it. The display is given back after both.
+     */
+    private suspend fun TestScope.startedWith(
+        loop: LoopConfig,
+        planned: Boolean = true,
+    ): String {
+        val surfaces = surfaces()
+        val launcher =
+            AppTaskLauncher(
+                context,
+                services,
+                steps = StartSteps(planner = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler))),
+                assembler = { model, config -> assemble(model, config.copy(loop = loop)) },
+            )
+        val before = sessions().size
+        val ended =
+            try {
+                launcher.start(CoroutineScope(job), TaskOptions(planned = planned)).session.close()
+                "started"
+            } catch (refused: IllegalArgumentException) {
+                assertEquals("no session of a refused start", before, sessions().size)
+                "${refused.message}"
+            }
+        assertEquals(emptySet<TaskId>(), surfaces.holders)
+        return ended
+    }
+
+    /** The app's wait for an app the user gives back is 2 s; the loop must still be waiting then. */
+    @Test
+    fun aTaskStartsOnAnAgentDisplayOnlyWhenItsLoopWaitsLongerForATakeBackThanTheDisplayDoes() =
+        runTest {
+            val ended =
+                mapOf(
+                    "as long" to startedWith(LoopConfig(takeBackTimeoutMs = 2_000)),
+                    "longer" to startedWith(LoopConfig(takeBackTimeoutMs = 2_001)),
+                    "as long, on the main display" to
+                        startedWith(LoopConfig(takeBackTimeoutMs = 2_000), planned = false),
+                )
+
+            assertEquals(
+                mapOf(
+                    "as long" to
+                        "the display's takeBackWaitMs (2000) must be shorter than the loop's takeBackTimeoutMs (2000)",
+                    "longer" to "started",
+                    "as long, on the main display" to "started",
+                ),
+                ended,
+            )
+            job.cancelAndJoin()
+        }
+
+    /** A read of the agent display waits up to 2 s for a window and needs 1.5 s more. */
+    @Test
+    fun aTaskStartsOnAnAgentDisplayOnlyWhenItsLoopsOwnLookLeavesTimeForARead() =
+        runTest {
+            val ended =
+                mapOf(
+                    "too short" to startedWith(LoopConfig(recheckScreenTimeoutMs = 3_499)),
+                    "long enough" to startedWith(LoopConfig(recheckScreenTimeoutMs = 3_500)),
+                    "too short, on the main display" to
+                        startedWith(LoopConfig(recheckScreenTimeoutMs = 3_499), planned = false),
+                )
+
+            assertEquals(
+                mapOf(
+                    "too short" to
+                        "noWindowWaitMs (2000) must leave 1500 ms of readDeadlineMs (3499) for the reads",
+                    "long enough" to "started",
+                    "too short, on the main display" to "started",
+                ),
+                ended,
+            )
             job.cancelAndJoin()
         }
 

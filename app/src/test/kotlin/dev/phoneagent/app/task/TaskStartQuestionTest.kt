@@ -146,7 +146,7 @@ class TaskStartQuestionTest {
         }
 
     /**
-     * A start that asks nothing (the app's today) and is stopped while it prepares; "b", sent after
+     * A start that asks nothing (one on an agent display) and is stopped while it prepares; "b", sent after
      * the stop and before the start ends, starts the next task. The launcher checks the start goes
      * on before its session, as the app's does.
      */

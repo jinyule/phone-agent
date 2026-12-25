@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  *   density with it (design §3.5). Within the helper's display bounds.
  * @property appearWaitMs how long a created display may take to show in the display manager.
  * @property takeBackWaitMs how long a take-back waits for the app to be on top of the agent display
- *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which the wiring checks. An app
+ *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which a task's start checks. An app
  *   that spilled onto the main display and is moved back is waited for as long ([SpillWatch]).
  * @property probeWindowWaitMs how long the probe waits, twice: for the accessibility service to show
  *   its window on the probe display (its requests, the first one included), then for accessibility

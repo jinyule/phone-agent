@@ -70,7 +70,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * The status stays the action's. Apps on the policy's lists are moved back too. The runtime
  * withholds their screens when it judges the resulting screen. An app this app started for the user
- * ([UserTaps.ownLaunch], whose caller is not wired yet) is no spill: its first arrival within
+ * ([UserTaps.ownLaunch], as for a settings page) is no spill: its first arrival within
  * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
  * top, whether or not a watch was open as it started.
  *

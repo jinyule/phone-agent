@@ -3,6 +3,7 @@ package dev.phoneagent.app.task
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.service.ModelFailureNotice
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -58,16 +59,17 @@ internal object Tasks {
         synchronized(this) { use(context.applicationContext, controller, scope()) }
     }
 
-    /** A controller whose launcher asks its questions where the controller shows them. */
+    /**
+     * A controller whose launcher asks its questions where the controller shows them, and puts each
+     * task on an agent display of the app's ([AppSurfaces]) unless the user has chosen to have tasks
+     * in front of them as it starts ([TaskPrefs.onMain]).
+     */
     private fun controller(app: Context): TaskController {
         val questions = StartQuestions()
         val scope = scope()
-        val controller =
-            TaskController(
-                scope,
-                questions,
-                AppTaskLauncher(app, ModelServices.of(app), steps = StartSteps(questions = questions)),
-            )
+        val planner = DisplayPlanner(AppSurfaces.of(app), onMain = { TaskPrefs(app).onMain })
+        val steps = StartSteps(planner = planner, questions = questions)
+        val controller = TaskController(scope, questions, AppTaskLauncher(app, ModelServices.of(app), steps = steps))
         use(app, controller, scope)
         return controller
     }

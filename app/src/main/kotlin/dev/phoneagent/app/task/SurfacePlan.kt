@@ -11,7 +11,9 @@ import dev.phoneagent.app.adapters.screen.ScreenTimings
 import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.adapters.surface.SpillWatch
+import dev.phoneagent.app.adapters.surface.SurfaceConfig
 import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ScreenPort
@@ -145,13 +147,18 @@ internal class DisplayPlanner(
  * display's (its frames, the helper's input, the packages it starts muted) behind a [SpillWatch].
  * It judges swipes by [tuning], which must be the one the task's policy has
  * ([AndroidScreen.Options.tuning]).
+ *
+ * An agent display's port must fit the limits of the task's [loop]; the main display's reads none
+ * of them. Throws [IllegalArgumentException] when it does not ([agentTimings]).
  */
+@Suppress("LongParameterList") // The task, where it runs, and the parts its assembly gives the port.
 internal fun screenPort(
     context: Context,
     plan: SurfacePlan,
     task: TaskId,
     analyzer: SnapshotAnalyzer,
     tuning: PolicyTuning,
+    loop: LoopConfig = LoopConfig(),
 ): ScreenPort {
     val system = AndroidScreenSystem(context)
     if (plan !is SurfacePlan.Agent) {
@@ -164,7 +171,7 @@ internal fun screenPort(
         )
     }
     val held = plan.held
-    val timings = ScreenTimings()
+    val timings = agentTimings(plan.surfaces.config, loop)
     val port =
         AndroidScreen(
             surface = held.ref,
@@ -175,4 +182,22 @@ internal fun screenPort(
         )
     val options = SpillWatch.Options(config = plan.surfaces.config, timings = timings)
     return SpillWatch(port, held, { AgentAccessibility.host.value }, system, options)
+}
+
+/**
+ * How the port of a display of [surfaces] waits in a task whose loop has the limits [loop]. Throws
+ * [IllegalArgumentException] when the two do not fit: the display's wait for an app the user gives
+ * back must end before the loop gives the take-back up ([LoopConfig.takeBackTimeoutMs]), which
+ * would leave a move that was going to settle as failed; and the port's wait for a window must
+ * leave time for the read within the loop's own look ([ScreenTimings.readDeadlineMs]).
+ */
+private fun agentTimings(
+    surfaces: SurfaceConfig,
+    loop: LoopConfig,
+): ScreenTimings {
+    require(surfaces.takeBackWaitMs < loop.takeBackTimeoutMs) {
+        "the display's takeBackWaitMs (${surfaces.takeBackWaitMs}) must be shorter than the loop's " +
+            "takeBackTimeoutMs (${loop.takeBackTimeoutMs})"
+    }
+    return ScreenTimings(readDeadlineMs = loop.recheckScreenTimeoutMs)
 }
