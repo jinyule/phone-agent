@@ -155,6 +155,34 @@ class PlanSetupTest {
             assertEquals(null, onDisk())
         }
 
+    private fun tokensSent() = openAi.requests.map { it.authorization?.removePrefix("Bearer ") }
+
+    @Test
+    fun aTokenRefusedDuringTheTestIsRenewedAndNotSentAgain() =
+        test {
+            signIn()
+            openAi.refusedTokens = setOf("test-access-1")
+            val outcome = services.testAndSavePlan(CHOICE)
+            val renewed = List(tokensSent().size - 1) { "test-access-2" }
+            assertEquals(listOf("test-access-1") + renewed, tokensSent())
+            saved(outcome)
+        }
+
+    /** The renewed token is refused too: the test fails, and the next one starts with a new token. */
+    @Test
+    fun aTokenRefusedForGoodInATestIsNotSentInTheNext() =
+        test {
+            signIn()
+            openAi.refusedTokens = setOf("test-access-1", "test-access-2")
+            val refused = services.testAndSavePlan(CHOICE)
+            assertTrue("$refused", refused is PlanOutcome.Failed)
+            assertEquals(listOf("test-access-1", "test-access-2"), tokensSent())
+
+            val outcome = services.testAndSavePlan(CHOICE)
+            assertEquals(setOf("test-access-3"), tokensSent().drop(2).toSet())
+            saved(outcome)
+        }
+
     @Test
     fun brokenSettingsAreLeftAsTheyAre() =
         test {
