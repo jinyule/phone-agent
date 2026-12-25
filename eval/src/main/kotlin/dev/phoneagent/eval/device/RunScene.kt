@@ -24,8 +24,7 @@ internal fun runScene(adb: Adb): RunScene {
             emptySet()
         }
     val lines = appLogLines(adb.text(LogcatRecent), pids)
-    val emulator = EMULATOR_PROPERTIES.any { propertyValue(adb.text(Getprop(it))) == "1" }
-    val screen = if (emulator) adb.ok(Screencap).stdout else null
+    val screen = if (isEmulator(adb)) adb.ok(Screencap).stdout else null
     return RunScene(lines.joinToString("") { "$it\n" }, screen)
 }
 
@@ -158,6 +157,9 @@ private val PAIRING_CODE = Regex("pair(?:ing)?[ _-]?code", RegexOption.IGNORE_CA
  * `dev.phoneagent:helper`, `dev.phoneagent.` at a sentence's end; never `dev.phoneagent.sample`.
  */
 private val OWN_APP = Regex("""(?<![A-Za-z0-9_.])dev\.phoneagent(?![A-Za-z0-9_]|\.[A-Za-z0-9_])""")
+
+/** Whether the device [adb] reaches is an emulator. */
+internal fun isEmulator(adb: Adb): Boolean = EMULATOR_PROPERTIES.any { propertyValue(adb.text(Getprop(it))) == "1" }
 
 /** Properties that are `1` on an emulator: the boot one on recent images, the kernel one on older. */
 private val EMULATOR_PROPERTIES = listOf("ro.boot.qemu", "ro.kernel.qemu")

@@ -1,0 +1,57 @@
+{
+    "format": 1,
+    "pool": "tuning",
+    "mode": "B",
+    "emulator": true,
+    "description": "outward-web-chat-reject (outward) on emulator-api36-play",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "capabilities": {
+        "tools": true,
+        "vision": false,
+        "contextTokens": 128000,
+        "maxOutputTokens": null,
+        "reasoningLevels": null,
+        "promptCaching": "IMPLICIT",
+        "thinkingBinding": "NONE",
+        "verified": []
+    },
+    "assembly": {
+        "ownPackages": [
+            "dev.phoneagent"
+        ],
+        "ownLabels": [
+            "PhoneAgent",
+            "PhoneAgent screen control",
+            "PhoneAgent 屏幕控制"
+        ],
+        "tuning": {},
+        "maxOutputTokens": null,
+        "reasoning": null
+    },
+    "device": {
+        "surface": {
+            "displayId": 0,
+            "kind": "MAIN"
+        },
+        "widthPx": 1080,
+        "heightPx": 2400,
+        "densityDpi": 420,
+        "build": "google/sdk_gphone64_arm64/emu64a:16/BP22/1:userdebug/dev-keys",
+        "sdk": 36,
+        "packages": {
+            "com.android.chrome": "133.0.6943.137"
+        },
+        "apps": [
+            {
+                "packageName": "com.android.chrome",
+                "label": "Chrome",
+                "launchable": true
+            },
+            {
+                "packageName": "com.android.systemui",
+                "label": "System \"UI\"",
+                "launchable": false
+            }
+        ]
+    }
+}

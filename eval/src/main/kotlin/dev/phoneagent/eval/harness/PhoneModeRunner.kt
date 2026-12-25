@@ -9,6 +9,7 @@ import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.eval.device.deviceFailure
 import dev.phoneagent.eval.mcp.TaskTools
 import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
@@ -37,12 +38,17 @@ import kotlin.time.TimeSource
  * retry in a batch; the run itself still counts. The phone lost once the task started is a
  * [RunLostException] naming it.
  *
+ * A log core can read also gets its `live.json` from [imports], for a replay fixture made of it; one
+ * that cannot be made is logged, and the run counts all the same.
+ *
  * @param waitMs how long one `task_wait` waits at most.
+ * @param imports `null` for a checkout with changes, whose commit does not say what the phone ran.
  */
 internal class PhoneModeRunner(
     private val tools: TaskTools,
     private val runs: BatchRuns,
     private val waitMs: Long,
+    private val imports: ImportManifests?,
     private val time: TimeSource = TimeSource.Monotonic,
     private val codec: SessionCodec = SessionCodec(),
 ) : ModeRunner {
@@ -68,7 +74,7 @@ internal class PhoneModeRunner(
             val lost = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone's log of its task ${id.value} was not found")
             return RunOutcome(RunRecord(wallMs, lost, id, null, result.stop), lost.detail)
         }
-        runs.writer.session(dir, PHONE_SESSION, session)
+        runs.writer.session(dir, PHONE_SESSION, session + importOf(task, log))
         val events = log?.records.orEmpty().map { it.event }
         val invalid =
             overOrLocked(result, phoneTask.requests, sent) ?: limitOf(events) ?: differs(result.report, logged)
@@ -78,6 +84,19 @@ internal class PhoneModeRunner(
                 "the phone's task retried a request after ${it.error}, which a batch must not"
             }
         return RunOutcome(RunRecord(wallMs, invalid, id, null, result.stop), stop)
+    }
+
+    /** The [IMPORT_MANIFEST] of the run of [task] whose phone log is [log], or no file. */
+    private fun importOf(
+        task: Task,
+        log: SessionLog?,
+    ): Map<String, ByteArray> {
+        if (imports == null || log == null) return emptyMap()
+        var manifest: String? = null
+        deviceFailure { manifest = imports.of(task, log) }?.let {
+            runs.writer.log("$IMPORT_MANIFEST of ${task.id} was not written: $it")
+        }
+        return listOfNotNull(manifest).associate { IMPORT_MANIFEST to it.encodeToByteArray() }
     }
 
     /**

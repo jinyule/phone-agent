@@ -429,6 +429,16 @@ internal data class ForwardRemove(
     override val args: List<String> = listOf("forward", "--remove", "tcp:$port")
 }
 
+/** `wm size`: the main display's size in pixels ([displaySize]). */
+internal data object WmSize : AdbCommand() {
+    override val args: List<String> = shell("wm", "size")
+}
+
+/** `wm density`: the main display's density ([displayDensity]). */
+internal data object WmDensity : AdbCommand() {
+    override val args: List<String> = shell("wm", "density")
+}
+
 /** `getprop` of [name]: its value, or an empty line when unset ([propertyValue]). */
 internal data class Getprop(
     val name: String,

@@ -129,6 +129,8 @@ class AdbCommandTest {
             Getprop("ro.build.version.release") to sh("getprop", "ro.build.version.release"),
             DumpsysPackage("dev.phoneagent") to sh("dumpsys", "package", "dev.phoneagent"),
             DumpsysAlarm to sh("dumpsys", "alarm"),
+            WmSize to sh("wm", "size"),
+            WmDensity to sh("wm", "density"),
             DumpsysAccessibility to sh("dumpsys", "accessibility"),
             DumpsysWindowFocus to sh("dumpsys", "window"),
             PidofHelper to sh("pidof", "dev.phoneagent:helper"),

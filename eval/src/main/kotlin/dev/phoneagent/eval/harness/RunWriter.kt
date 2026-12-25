@@ -209,6 +209,9 @@ private inline fun io(
 /** The tool server's audit lines written while a mode A run ran. */
 internal const val MCP_AUDIT: String = "audit.jsonl"
 
+/** What core's live import needs beside the phone's log ([ImportManifest]). */
+internal const val IMPORT_MANIFEST: String = "live.json"
+
 /** This app's lines of the device's log after a run that went wrong ([RunScene.logcat]). */
 internal const val LOGCAT: String = "logcat.txt"
 

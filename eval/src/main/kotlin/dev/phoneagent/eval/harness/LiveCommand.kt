@@ -173,11 +173,14 @@ internal class LiveCommand(
                         .run(task, log, this)
                 }
             }
+        // A checkout with changes has no commit that says what the phone ran: its runs make no fixture.
+        val imports =
+            ImportManifests(adb, wiring.profile, options.commit, config.capabilities).takeUnless { options.dirty }
         val modes =
             mapOf(
                 RunMode.A to
                     ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
-                RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
+                RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS, imports),
             )
         return BatchRunners(modes, build, slot)
     }

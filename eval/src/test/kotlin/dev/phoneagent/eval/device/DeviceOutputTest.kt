@@ -177,6 +177,30 @@ class DeviceOutputTest {
     }
 
     @Test
+    fun `the display's size and density are the override's when one is set`() {
+        assertEquals(1080 to 2400, displaySize("Physical size: 1080x2400\n"))
+        assertEquals(720 to 1600, displaySize("Physical size: 1080x2400\r\nOverride size: 720x1600\r\n"))
+        assertEquals(420, displayDensity("Physical density: 420\n"))
+        assertEquals(320, displayDensity("Physical density: 420\nOverride density: 320\n"))
+        for (output in listOf("", "Physical size: wide\n", "size: 1x1\n")) {
+            assertEquals("wm size printed no size", assertThrows<AdbException> { displaySize(output) }.message)
+        }
+        val none = assertThrows<AdbException> { displayDensity("Physical size: 1080x2400\n") }
+        assertEquals("wm density printed no density", none.message)
+    }
+
+    @Test
+    fun `a package's version is the installed one's, not that of the system image it replaced`() {
+        val pkg = "com.android.chrome"
+        val dump =
+            "Packages:\n    versionCode=69 minSdk=29\n    versionName=133.0.1 beta\n" +
+                "Hidden system packages:\n    versionName=91.0\n"
+        assertEquals("133.0.1 beta", packageVersion(dump, pkg))
+        val none = assertThrows<AdbException> { packageVersion("Unable to find package: $pkg\n", pkg) }
+        assertEquals("dumpsys package $pkg printed no versionName", none.message)
+    }
+
+    @Test
     fun `the service is bound or crashed as those lines name it, by its label or its class name`() {
         val service = "dev.phoneagent/dev.phoneagent.app.service.AgentAccessibilityService"
 
