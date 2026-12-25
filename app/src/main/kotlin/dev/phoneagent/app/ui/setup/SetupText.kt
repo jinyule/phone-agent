@@ -57,6 +57,7 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.REOPEN_ACCESSIBILITY -> R.string.setup_action_reopen_accessibility
         SetupAction.REPROBE -> R.string.setup_action_reprobe
         SetupAction.UNPAIR -> R.string.setup_action_unpair
+        SetupAction.STOP_AUTO_SETUP -> R.string.setup_action_stop_auto_setup
     }
 
 @StringRes
@@ -101,6 +102,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
         SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,
+        SetupIssue.LAUNCHES_STOPPED to R.string.setup_issue_launches_stopped,
         SetupIssue.HELPER_STOPPED to R.string.setup_issue_helper_stopped,
         SetupIssue.NO_CONNECTION to R.string.setup_issue_no_connection,
         SetupIssue.CONNECTION_ERROR to R.string.setup_issue_connection_error,

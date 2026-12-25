@@ -41,6 +41,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
  * @property launch the last automatic launch in this process, or `null` before the first.
+ * @property launchesStopped the user stopped the automatic launches with the automatic steps, and
+ *   neither agreed again nor paired since (kept across processes).
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
  * @property autoSetupAgreed the user agreed to the automatic steps, the grant and accessibility
  *   (design §2.5; [AutoSetup]).
@@ -76,6 +78,7 @@ internal data class SetupFacts(
     val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,
+    val launchesStopped: Boolean,
     val permissionGranted: Boolean,
     val autoSetupAgreed: Boolean,
     val grant: GrantStage?,

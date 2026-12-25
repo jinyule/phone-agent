@@ -35,6 +35,21 @@ internal fun UnpairButton(
 }
 
 /**
+ * "Stop automatic setup", which first says what that ends and what stays as it is, the helper that
+ * runs among it: only the dialog's own button is [onStop].
+ */
+@Composable
+internal fun StopAutoSetupButton(onStop: () -> Unit) {
+    ConfirmedButton(
+        action = SetupAction.STOP_AUTO_SETUP,
+        title = stringResource(R.string.setup_stop_auto_setup_title),
+        text = stringResource(R.string.setup_stop_auto_setup_text),
+        underWay = null,
+        onConfirmed = onStop,
+    )
+}
+
+/**
  * One of the page's own actions that asks first, with [title] and [text]: its button only opens the
  * dialog, whose own button, named the same, is [onConfirmed]. [underWay], while the app is at it,
  * is what the button says instead, taking no taps.

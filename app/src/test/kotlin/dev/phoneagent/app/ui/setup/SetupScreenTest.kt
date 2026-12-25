@@ -480,6 +480,7 @@ class SetupScreenTest {
                 SetupTags.page(SetupAction.REPROBE) to actionText(SetupAction.REPROBE),
                 SetupTags.page(SetupAction.RE_PAIR) to actionText(SetupAction.RE_PAIR),
                 SetupTags.page(SetupAction.UNPAIR) to actionText(SetupAction.UNPAIR),
+                SetupTags.page(SetupAction.STOP_AUTO_SETUP) to actionText(SetupAction.STOP_AUTO_SETUP),
                 SetupTags.COPY to R.string.setup_copy_diagnostics,
             )
         val wrong =

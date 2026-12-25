@@ -137,6 +137,10 @@ class SetupDestinationTest {
         override fun reprobe() {
             asked += "reprobe"
         }
+
+        override fun withdraw() {
+            asked += "withdraw"
+        }
     }
 
     private val autoSetup = FakeAutoSetup()
@@ -573,6 +577,21 @@ class SetupDestinationTest {
         assertEquals(1, unpairs)
         assertEquals(emptyList<String>(), autoSetup.asked)
         assertEquals(listOf("touch"), pairing.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `stop automatic setup, once confirmed, goes to the automatic steps and opens nothing`() {
+        source.facts = SET_UP
+        show()
+        val stop = SetupTags.page(SetupAction.STOP_AUTO_SETUP)
+        scrollTo(stop)
+        compose.onNodeWithTag(stop).performClick()
+        compose.waitForIdle()
+        assertEquals("not before the answer", emptyList<String>(), autoSetup.asked)
+        compose.onNodeWithTag(SetupTags.CONFIRM).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("withdraw") to 0, autoSetup.asked to unpairs)
         assertNull(shadowOf(app).nextStartedActivity)
     }
 

@@ -277,7 +277,8 @@ private fun Mode(view: SetupView) {
 
 /**
  * The page's own actions ([SetupView.pageActions]) and "copy diagnostics", in one row that wraps
- * rather than cuts a label. Unpairing asks first ([UnpairButton]).
+ * rather than cuts a label. Unpairing and stopping the automatic steps ask first ([UnpairButton],
+ * [StopAutoSetupButton]).
  */
 @Composable
 private fun PageActions(
@@ -292,12 +293,20 @@ private fun PageActions(
             modifier = Modifier.testTag(SetupTags.PAGE_ACTIONS),
         ) {
             view.pageActions.forEach { action ->
-                if (action == SetupAction.UNPAIR) {
-                    UnpairButton(busy = view.unpairing) { onAction(action) }
-                } else {
-                    val tag = Modifier.testTag(SetupTags.page(action))
-                    OutlinedButton(onClick = { onAction(action) }, modifier = tag) {
-                        Text(stringResource(actionText(action)))
+                when {
+                    action == SetupAction.UNPAIR -> {
+                        UnpairButton(busy = view.unpairing) { onAction(action) }
+                    }
+
+                    action == SetupAction.STOP_AUTO_SETUP -> {
+                        StopAutoSetupButton { onAction(action) }
+                    }
+
+                    else -> {
+                        val tag = Modifier.testTag(SetupTags.page(action))
+                        OutlinedButton(onClick = { onAction(action) }, modifier = tag) {
+                            Text(stringResource(actionText(action)))
+                        }
                     }
                 }
             }

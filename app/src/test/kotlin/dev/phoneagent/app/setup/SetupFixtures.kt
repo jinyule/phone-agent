@@ -27,6 +27,7 @@ internal val SET_UP =
         refusals = 0,
         helperConnected = true,
         launch = null,
+        launchesStopped = false,
         permissionGranted = false,
         autoSetupAgreed = true,
         grant = null,

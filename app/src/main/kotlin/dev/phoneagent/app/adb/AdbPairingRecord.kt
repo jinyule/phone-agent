@@ -32,9 +32,10 @@ internal enum class NotPairedReason {
 /**
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
  * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
- * times in a row adbd refused it; and the port a helper last handed off through. All are written
- * with `apply`: a write lost with the process only makes the next search longer, asks for one
- * pairing more, or counts one refusal less. Each change reads what it changes and writes it under
+ * times in a row adbd refused it; the port a helper last handed off through; and whether the user
+ * stopped automatic launches ([stopLaunches], written at once). The rest is written with `apply`: a
+ * write lost with the process only makes the next search longer, asks for one pairing more, or
+ * counts one refusal less. Each change reads what it changes and writes it under
  * one lock per [prefs], which every record on them shares: the preferences make a single read or
  * `apply` safe, not the two together, and a search, a launch and a pairing may end at once.
  *
@@ -73,6 +74,15 @@ internal class AdbPairingRecord(
 
     /** Whether the last search ended on UNAUTHORIZED, with nothing connecting since: [refusals] > 0. */
     val lastRefused: Boolean get() = refusals > 0
+
+    /**
+     * Whether the user stopped automatic launches ([stopLaunches]), with neither [resumeLaunches]
+     * nor a pairing since.
+     */
+    val launchesStopped: Boolean get() = prefs.getBoolean(KEY_LAUNCHES_STOPPED, false)
+
+    /** Whether a helper may be launched without the user asking for it: paired, and not [launchesStopped]. */
+    val launchesAllowed: Boolean get() = isPaired && !launchesStopped
 
     /**
      * Calls [changed] after each change written to the record (on the main thread), until the
@@ -122,7 +132,22 @@ internal class AdbPairingRecord(
             }
         }
 
-    /** A pairing with the identity of [fingerprint] ended as [result]; success records it. */
+    /**
+     * The user stops automatic launches, in later processes too. Written before this returns: lost
+     * with the process, the next one would launch against the user's word.
+     */
+    fun stopLaunches(): Unit = lock.withLock { prefs.edit(commit = true) { putBoolean(KEY_LAUNCHES_STOPPED, true) } }
+
+    /** Takes [stopLaunches] back; `false` when there was nothing to take back. */
+    fun resumeLaunches(): Boolean =
+        lock.withLock {
+            launchesStopped.also { stopped -> if (stopped) prefs.edit { remove(KEY_LAUNCHES_STOPPED) } }
+        }
+
+    /**
+     * A pairing with the identity of [fingerprint] ended as [result]; success records it, and lets
+     * automatic launches go on: the user pairs to have the helper.
+     */
     fun pairingEnded(
         result: PairingResult,
         fingerprint: String,
@@ -133,6 +158,7 @@ internal class AdbPairingRecord(
                 putBoolean(KEY_PAIRED, true)
                 putString(KEY_FINGERPRINT, fingerprint)
                 remove(KEY_NOT_PAIRED)
+                remove(KEY_LAUNCHES_STOPPED)
                 putRefusals(0)
             }
         }
@@ -150,6 +176,7 @@ internal class AdbPairingRecord(
                 remove(KEY_FINGERPRINT)
                 putRefusals(0)
                 remove(KEY_PORT)
+                remove(KEY_LAUNCHES_STOPPED)
             }
         }
 
@@ -248,4 +275,5 @@ private const val KEY_FINGERPRINT = "fingerprint"
 private const val KEY_REFUSALS = "refusals"
 private const val KEY_REFUSED_BEFORE = "refused"
 private const val KEY_PORT = "port"
+private const val KEY_LAUNCHES_STOPPED = "launches_stopped"
 private const val MAX_PORT = 65_535

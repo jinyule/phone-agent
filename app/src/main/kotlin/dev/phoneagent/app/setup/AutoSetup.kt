@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where the grant of WRITE_SECURE_SETTINGS stands for one helper. */
@@ -110,14 +112,17 @@ internal interface AutoSetupActions {
 
     /** The user probes again ([SetupAction.REPROBE]). */
     fun reprobe()
+
+    /** The user takes the agreement back ([SetupAction.STOP_AUTO_SETUP]). */
+    fun withdraw()
 }
 
 /** Whether the user agreed to the automatic steps; kept across processes. */
 internal interface AgreementNote {
     fun read(): Boolean
 
-    /** The user agreed. */
-    fun write()
+    /** The user agreed, or for `false` took that back, which is kept once this returns. */
+    fun write(agreed: Boolean)
 }
 
 /**
@@ -142,6 +147,13 @@ internal interface AgreementNote {
  *   started ([RepairStage.KEEPS_STOPPING]) until the budget allows again.
  * - The background screens: [reprobe] has them probed again too ([probeScreens]), also before the
  *   user agreed, as a probe writes nothing.
+ * - The helper's automatic launches: these are not the agreement's, as a helper is launched once
+ *   paired, agreed or not. But the user who [withdraw]s wants none of it any more: [launches] is
+ *   told `false` then, and `true` as the user agrees again.
+ *
+ * Once the user withdrew, nothing more is asked, written or repaired. A repair under way ends as it
+ * would have, so ours is not left out of the list by it. What was granted and turned on stays: the
+ * app cannot give the permission back, and accessibility on was the user's choice.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
  * [grantOf]'s, [switch] reads and writes the settings, and [budget] the disk. Each returns that
@@ -158,6 +170,8 @@ internal class AutoSetup(
     private val unlocked: () -> Boolean,
     private val budget: RepairBudget,
     private val probeScreens: () -> Unit,
+    /** Lets the helper be launched by itself, or for `false` no more; may suspend. */
+    private val launches: suspend (Boolean) -> Unit,
     private val service: StateFlow<Any?>,
     private val connectTimeoutMs: Long,
     private val scope: CoroutineScope,
@@ -171,6 +185,9 @@ internal class AutoSetup(
 
     /** Guards each step's decision on [state], from its read to its write: one grant asked, one list write at once. */
     private val lock = Any()
+
+    /** One [agreed] at a time, so the launches end up as the user last said. */
+    private val agreeing = Mutex()
 
     /** Where the automatic steps stand. */
     val state: StateFlow<AutoSetupState> get() = current
@@ -188,6 +205,10 @@ internal class AutoSetup(
 
             override fun reprobe() {
                 this@AutoSetup.reprobe()
+            }
+
+            override fun withdraw() {
+                this@AutoSetup.withdraw()
             }
         }
 
@@ -213,9 +234,18 @@ internal class AutoSetup(
      */
     fun agree(): Job =
         scope.launch {
-            note.write()
-            current.update { it.copy(agreed = true) }
+            agreed(true)
             if (held()) switchOn() else ask()
+        }
+
+    /** The user takes the agreement back: nothing is done for them from now on (see the class). */
+    fun withdraw(): Job = scope.launch { agreed(false) }
+
+    private suspend fun agreed(yes: Boolean): Unit =
+        agreeing.withLock {
+            note.write(yes)
+            current.update { it.copy(agreed = yes) }
+            launches(yes)
         }
 
     /**
@@ -327,7 +357,7 @@ internal class AutoSetup(
         var stage = SwitchStage.NOT_KEPT
         var again: Pair<HelperState.Connected, GrantMark>? = null
         try {
-            stage = switched(switch())
+            stage = switched(switch(), service, connectTimeoutMs)
         } finally {
             again = settle(stage)
         }
@@ -357,23 +387,31 @@ internal class AutoSetup(
             current.update { it.copy(accessibility = stage, grant = asked, regranted = connected.pid) }
             connected to asked
         }
-
-    private suspend fun switched(result: SwitchResult): SwitchStage =
-        when (result) {
-            SwitchResult.ON -> {
-                val bound = withTimeoutOrNull(connectTimeoutMs) { service.first { it != null } }
-                if (bound == null) SwitchStage.NOT_BOUND else SwitchStage.CONNECTED
-            }
-
-            SwitchResult.NOT_KEPT -> {
-                SwitchStage.NOT_KEPT
-            }
-
-            SwitchResult.REFUSED -> {
-                SwitchStage.REFUSED
-            }
-        }
 }
+
+/**
+ * Where turning on stands after a write that came to [result]; when it was written, once [service] is
+ * bound or [timeoutMs] is over.
+ */
+private suspend fun switched(
+    result: SwitchResult,
+    service: StateFlow<Any?>,
+    timeoutMs: Long,
+): SwitchStage =
+    when (result) {
+        SwitchResult.ON -> {
+            val bound = withTimeoutOrNull(timeoutMs) { service.first { it != null } }
+            if (bound == null) SwitchStage.NOT_BOUND else SwitchStage.CONNECTED
+        }
+
+        SwitchResult.NOT_KEPT -> {
+            SwitchStage.NOT_KEPT
+        }
+
+        SwitchResult.REFUSED -> {
+            SwitchStage.REFUSED
+        }
+    }
 
 /** The grant's stage for the helper's answer [result] ([GrantResult]); one this release does not know failed. */
 private fun grantStage(result: Int): GrantStage =

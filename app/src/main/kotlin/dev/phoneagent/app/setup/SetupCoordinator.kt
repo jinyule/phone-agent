@@ -97,6 +97,9 @@ internal class SetupCoordinator private constructor(
                     config.a11yRepairWindowMs,
                 ),
             probeScreens = { AppSurfaces.of(app).reprobe() },
+            launches = { on ->
+                if (on) HelperAutoLaunch.resumeLaunches(app) else HelperAutoLaunch.stopLaunches(app)
+            },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,
@@ -189,8 +192,9 @@ internal class PrefsAgreementNote(
 
     override fun read(): Boolean = prefs.getBoolean(AUTO_SETUP_AGREED, false)
 
-    override fun write() {
-        prefs.edit { putBoolean(AUTO_SETUP_AGREED, true) }
+    override fun write(agreed: Boolean) {
+        // Taken back, at once: lost with the process, the next one would act against the user's word.
+        prefs.edit(commit = !agreed) { putBoolean(AUTO_SETUP_AGREED, agreed) }
     }
 }
 

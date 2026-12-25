@@ -371,7 +371,8 @@ internal class HelperAutoLaunch(
             CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed: ${failure.causeClasses()}") }
 
         /**
-         * When the built-in client is supported and paired: the first call starts automatic launches
+         * When the built-in client is supported and paired, and the user did not stop automatic
+         * launches ([stopLaunches]): the first call starts automatic launches
          * in this process, and every later one requests a launch at once ([paired], so still
          * [LaunchConfig.minLaunchIntervalMs] after the previous start). Otherwise does nothing (the
          * developer path stays `scripts/start-helper.sh`). Called at process start and again after
@@ -382,9 +383,8 @@ internal class HelperAutoLaunch(
          */
         fun startIfPaired(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-            val adb = BuiltinAdb.of(context)
-            if (!adb.isPaired) return
-            if (slot.startOrRequest { create(context.applicationContext, adb) }) {
+            val app = context.applicationContext
+            if (startIfAllowed(slot, pairingRecordOf(app)) { create(app, BuiltinAdb.of(app)) }) {
                 Log.i(TAG, "automatic helper launches on")
             }
         }
@@ -396,6 +396,21 @@ internal class HelperAutoLaunch(
          */
         fun retryNow(context: Context) {
             if (!slot.retry()) startIfPaired(context)
+        }
+
+        /**
+         * The user stops automatic launches ([dev.phoneagent.app.adb.stopLaunches]): none in this
+         * process or a later one, until [resumeLaunches] or a pairing. A helper that runs goes on.
+         * Suspends while a launch is cut off, and writes the disk: not on the main thread.
+         */
+        suspend fun stopLaunches(context: Context) = stopLaunches(slot, pairingRecordOf(context))
+
+        /**
+         * The user lets automatic launches go on: when they were stopped ([stopLaunches]), as
+         * [startIfPaired]; otherwise does nothing. Reads and writes the disk: not on the main thread.
+         */
+        fun resumeLaunches(context: Context) {
+            if (pairingRecordOf(context).resumeLaunches()) startIfPaired(context)
         }
 
         /**
@@ -466,6 +481,31 @@ internal suspend fun unpair(
         adb.forget()
     }
 
+/**
+ * [AutoLaunchSlot.startOrRequest] in [slot], while [record] allows it
+ * ([AdbPairingRecord.launchesAllowed]); `false` otherwise too. Read under the slot's lock, so a
+ * start that is under way as the user stops the launches or unpairs is either stopped by that or
+ * finds them not allowed.
+ */
+internal fun startIfAllowed(
+    slot: AutoLaunchSlot,
+    record: AdbPairingRecord,
+    create: () -> HelperAutoLaunch,
+): Boolean = slot.startOrRequest({ record.launchesAllowed }, create)
+
+/**
+ * The user stops automatic launches: noted in [record] first, which later starts read, then those
+ * in [slot] end, the one under way included. No helper is stopped; one that this launch started may
+ * still hand off.
+ */
+internal suspend fun stopLaunches(
+    slot: AutoLaunchSlot,
+    record: AdbPairingRecord,
+) {
+    record.stopLaunches()
+    slot.whileStopped { }
+}
+
 /** Holds the process's one [HelperAutoLaunch]; [startOrRequest] makes and starts it on first use. */
 internal class AutoLaunchSlot {
     private class Started(
@@ -484,15 +524,19 @@ internal class AutoLaunchSlot {
     /**
      * Starts what [create] makes, the first time, and returns `true`; afterwards tells that instance
      * a pairing succeeded ([HelperAutoLaunch.paired]: a launch is requested at once) and returns
-     * `false`. It runs until [whileStopped], during which nothing starts.
+     * `false`. It runs until [whileStopped], during which nothing starts. Not [allowed], by default
+     * always, does neither; that is asked under this slot's lock.
      */
     @Synchronized
-    fun startOrRequest(create: () -> HelperAutoLaunch): Boolean {
+    fun startOrRequest(
+        allowed: () -> Boolean = { true },
+        create: () -> HelperAutoLaunch,
+    ): Boolean {
+        if (!allowed()) return false
         started?.auto?.paired()
-        if (stopped || started != null) return false
-        val auto = create()
-        started = Started(auto, auto.start())
-        return true
+        val starts = !stopped && started == null
+        if (starts) started = create().let { Started(it, it.start()) }
+        return starts
     }
 
     /** Tells the started instance the user asked to try again ([HelperAutoLaunch.retryNow]); `false` when none is. */

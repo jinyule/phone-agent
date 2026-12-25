@@ -93,8 +93,8 @@ class AutoSetupRepairTest {
                 object : AgreementNote {
                     override fun read(): Boolean = agreed
 
-                    override fun write() {
-                        agreed = true
+                    override fun write(agreed: Boolean) {
+                        this@AutoSetupRepairTest.agreed = agreed
                     }
                 },
             helper =
@@ -129,6 +129,7 @@ class AutoSetupRepairTest {
             unlocked = { unlocked },
             budget = budget,
             probeScreens = {},
+            launches = {},
             service = watch,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,

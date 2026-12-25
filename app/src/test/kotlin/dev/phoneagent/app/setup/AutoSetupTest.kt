@@ -77,9 +77,9 @@ class AutoSetupTest {
             return agreed
         }
 
-        override fun write() {
+        override fun write(agreed: Boolean) {
             writes++
-            agreed = true
+            this.agreed = agreed
         }
     }
 
@@ -107,6 +107,7 @@ class AutoSetupTest {
             unlocked = { true },
             budget = noRepairLimit(),
             probeScreens = { screensProbed++ },
+            launches = {},
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,
@@ -588,6 +589,7 @@ class AutoSetupTest {
                     unlocked = { true },
                     budget = noRepairLimit(),
                     probeScreens = {},
+                    launches = {},
                     service = MutableStateFlow(Any()),
                     connectTimeoutMs = CONNECT_MS,
                     scope = scope,
@@ -644,6 +646,7 @@ class AutoSetupTest {
                     unlocked = { true },
                     budget = noRepairLimit(),
                     probeScreens = {},
+                    launches = {},
                     service = MutableStateFlow(null),
                     connectTimeoutMs = CONNECT_MS,
                     scope = scope,

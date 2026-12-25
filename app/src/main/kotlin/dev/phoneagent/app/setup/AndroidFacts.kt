@@ -128,6 +128,7 @@ internal class AndroidFacts(
             refusals = pairing.refusals,
             helperConnected = connected != null,
             launch = reports.value,
+            launchesStopped = pairing.launchesStopped,
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
             autoSetupAgreed = auto.agreed,

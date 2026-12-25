@@ -128,6 +128,7 @@ class AndroidFactsTest {
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
+                launchesStopped = false,
                 permissionGranted = false,
                 autoSetupAgreed = false,
                 grant = null,
@@ -147,6 +148,7 @@ class AndroidFactsTest {
         Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
         pairingRecordOf(app).pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
+        pairingRecordOf(app).stopLaunches()
         helper.set(FakeHelperPort.connected())
         val launch = LaunchReport(LaunchKind.NO_HANDOFF, 1, 2, 3)
         reports.value = launch
@@ -164,6 +166,7 @@ class AndroidFactsTest {
                 Triple("unpairing", read.unpairing, UnpairStage.KEY_LEFT),
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),
+                Triple("launches stopped", read.launchesStopped, true),
                 Triple("permission", read.permissionGranted, true),
                 Triple("listed", read.accessibilityListed, true),
                 Triple("connected", read.accessibilityConnected, true),

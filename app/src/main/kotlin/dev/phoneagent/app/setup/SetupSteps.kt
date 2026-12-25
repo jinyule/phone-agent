@@ -93,6 +93,12 @@ internal enum class SetupIssue {
     /** adbd refused our key [SetupConfig.unauthorizedRepeats] times in a row, across processes: pair again. */
     UNAUTHORIZED_PERSISTENT,
 
+    /**
+     * The helper is not running, and the user stopped its automatic launches with the automatic
+     * steps ([SetupAction.STOP_AUTO_SETUP]): only starting those again, or pairing, launches it.
+     */
+    LAUNCHES_STOPPED,
+
     /** The helper is not running and the last launch says nothing that still holds: try again. */
     HELPER_STOPPED,
     NO_CONNECTION,
@@ -227,6 +233,12 @@ internal enum class SetupAction {
 
     /** Unpair, once the user confirmed it: the helper stops and the pairing and its key go ([Unpairing]). */
     UNPAIR,
+
+    /**
+     * Stop the automatic steps, once the user confirmed it: takes [START_AUTO_SETUP] back, and no
+     * helper is launched by itself any more ([AutoSetup.withdraw]). One that runs goes on.
+     */
+    STOP_AUTO_SETUP,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -269,12 +281,17 @@ internal data class PairingView(
  * The setup as shown: every step in order ([SetupStep]), where tasks run, and the pairing panel
  * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
  * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
- * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
- * page's own, at its foot beside "copy diagnostics": from Android 14, [SetupAction.REPROBE] always,
- * and [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing record says paired; none
- * below 14. While a code is paired with there is no unpairing, and while the app unpairs
- * ([unpairing]) only that shows, under way. [automatic]: this phone has the pairing and the
- * automatic steps (Android 14 on), so the page says what the app changes itself once the user agrees.
+ * on), before they agreed, while the permission or accessibility is to do; or once they took the
+ * agreement back, which stopped the automatic launches ([SetupFacts.launchesStopped]).
+ *
+ * [pageActions] are the page's own, at its foot beside "copy diagnostics"; none below Android 14.
+ * [SetupAction.REPROBE] always, [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing
+ * record says paired, and [SetupAction.STOP_AUTO_SETUP] while the user agrees. While a code is
+ * paired with there is no unpairing, and while the app unpairs ([unpairing]) only that shows of the
+ * two, under way.
+ *
+ * [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the page says
+ * what the app changes itself once the user agrees.
  */
 internal data class SetupView(
     val steps: List<StepView>,
@@ -457,7 +474,8 @@ internal class SetupSteps(
         val capability = facts.capability
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
-        val toDo = permission.status == StepStatus.TODO || accessibility.status == StepStatus.TODO
+        val toDo =
+            permission.status == StepStatus.TODO || accessibility.status == StepStatus.TODO || facts.launchesStopped
         val view =
             SetupView(
                 steps,
@@ -575,6 +593,10 @@ internal class SetupSteps(
             // pairing step says so.
             facts.notPaired != null || identityUnusable(facts) -> {
                 StepView(step, StepStatus.TODO)
+            }
+
+            facts.launchesStopped -> {
+                view(step, StepStatus.TODO, SetupIssue.LAUNCHES_STOPPED)
             }
 
             else -> {
@@ -779,6 +801,7 @@ private fun pageActions(facts: SetupFacts): List<SetupAction> {
         SetupAction.REPROBE,
         SetupAction.RE_PAIR.takeIf { paired },
         SetupAction.UNPAIR.takeIf { unpairing || (paired && !pairingNow) },
+        SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed },
     )
 }
 
@@ -964,6 +987,11 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         // Try the write once more, or turn it on by hand.
         SetupIssue.ACCESSIBILITY_NOT_SAVED -> {
             listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        // Agreeing again lets the helper be launched again too; a retry would go against the user's word.
+        SetupIssue.LAUNCHES_STOPPED -> {
+            listOf(SetupAction.START_AUTO_SETUP)
         }
 
         // Only the user turns it on again.

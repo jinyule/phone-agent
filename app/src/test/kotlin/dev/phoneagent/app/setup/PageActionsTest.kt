@@ -9,6 +9,9 @@ class PageActionsTest {
     private val probe = listOf(SetupAction.REPROBE)
     private val paired = listOf(SetupAction.REPROBE, SetupAction.RE_PAIR, SetupAction.UNPAIR)
 
+    /** [SET_UP], not agreed: what stops the automatic steps has its own cell. */
+    private val setUp = SET_UP.copy(autoSetupAgreed = false)
+
     @Test
     fun `from Android 14 probe again always shows, pair again and unpair only while paired, below 14 none`() {
         val rows =
@@ -27,7 +30,7 @@ class PageActionsTest {
                 Row(36, null, helper = true, paired),
                 Row(36, NotPairedReason.NEVER_PAIRED, helper = false, probe),
             ).map { row ->
-                val facts = SET_UP.copy(sdk = row.sdk, notPaired = row.notPaired, helperConnected = row.helper)
+                val facts = setUp.copy(sdk = row.sdk, notPaired = row.notPaired, helperConnected = row.helper)
                 Triple("$row", STEPS.evaluate(facts).pageActions, row.expected)
             }
         assertRows(rows)
@@ -45,7 +48,7 @@ class PageActionsTest {
                 accessibilityConnected = false,
             )
         assertEquals(paired, STEPS.evaluate(scratch).pageActions)
-        assertEquals(paired, STEPS.evaluate(SET_UP.copy(permissionGranted = true)).pageActions)
+        assertEquals(paired, STEPS.evaluate(setUp.copy(permissionGranted = true)).pageActions)
     }
 
     @Test
@@ -56,7 +59,7 @@ class PageActionsTest {
                 PairingStage.SEARCHING to paired,
                 PairingStage.PAIRING to paired - SetupAction.UNPAIR,
             ).map { (stage, want) ->
-                val facts = SET_UP.copy(pairing = PairingState(stage, null))
+                val facts = setUp.copy(pairing = PairingState(stage, null))
                 Triple("$stage", STEPS.evaluate(facts).pageActions, want)
             }
         assertRows(rows)
@@ -65,17 +68,33 @@ class PageActionsTest {
     @Test
     fun `while the app unpairs only that shows, under way, also once the record is cleared`() {
         val shown = listOf(SetupAction.REPROBE, SetupAction.UNPAIR)
-        val unpairing = SET_UP.copy(unpairing = UnpairStage.UNPAIRING)
+        val unpairing = setUp.copy(unpairing = UnpairStage.UNPAIRING)
         val rows =
             listOf(
                 Triple("recorded", unpairing, shown to true),
                 Triple("record cleared", unpairing.copy(notPaired = NotPairedReason.USER_UNPAIRED), shown to true),
-                Triple("paired since, key left", SET_UP.copy(unpairing = UnpairStage.KEY_LEFT), paired to false),
-                Triple("none", SET_UP, paired to false),
+                Triple("paired since, key left", setUp.copy(unpairing = UnpairStage.KEY_LEFT), paired to false),
+                Triple("none", setUp, paired to false),
             ).map { (label, facts, want) ->
                 val view = STEPS.evaluate(facts)
                 Triple(label, view.pageActions to view.unpairing, want)
             }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `from Android 14 the automatic steps can be stopped while the user agrees to them, paired or not`() {
+        val stop = SetupAction.STOP_AUTO_SETUP
+        val never = SET_UP.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        val rows =
+            listOf(
+                Triple("agreed", SET_UP, paired + stop),
+                Triple("agreed, not paired", never, probe + stop),
+                Triple("agreed on 14", SET_UP.copy(sdk = 34), paired + stop),
+                Triple("agreed on 13", SET_UP.copy(sdk = 33), emptyList()),
+                Triple("not agreed", setUp, paired),
+                Triple("stopped", setUp.copy(launchesStopped = true), paired),
+            ).map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pageActions, want) }
         assertRows(rows)
     }
 

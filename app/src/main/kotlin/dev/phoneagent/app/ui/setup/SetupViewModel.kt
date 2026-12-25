@@ -49,7 +49,7 @@ internal class SetupViewModel(
 
     /**
      * Does [action] when only the view model has a part in it (a retry, one of the automatic
-     * steps', or unpairing, which the page had the user confirm); `false` for any other.
+     * steps', or unpairing; the page had the user confirm those that ask first); `false` for any other.
      */
     fun handled(action: SetupAction): Boolean =
         when {
@@ -71,6 +71,11 @@ internal class SetupViewModel(
             action == SetupAction.REPROBE -> {
                 refresh()
                 autoSetup().reprobe()
+                true
+            }
+
+            action == SetupAction.STOP_AUTO_SETUP -> {
+                autoSetup().withdraw()
                 true
             }
 

@@ -1,5 +1,7 @@
 package dev.phoneagent.app.setup
 
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.NotPairedReason
 import org.junit.Test
 
 /** Where the setup asks the user to agree to the automatic steps, and offers to start them (design §2.5). */
@@ -63,6 +65,53 @@ class AgreementStepTest {
                 Triple("only accessibility", asks(held), true),
                 Triple("listed, not bound", asks(held.copy(accessibilityListed = true)), true),
                 Triple("nothing to do", asks(SET_UP.copy(autoSetupAgreed = false)), false),
+            ),
+        )
+    }
+
+    @Test
+    fun `once the user stopped the automatic steps it asks, also with nothing else to do, until they agree again`() {
+        val stopped = SET_UP.copy(autoSetupAgreed = false, launchesStopped = true)
+        assertRows(
+            listOf(
+                Triple("helper running, accessibility on", asks(stopped), true),
+                Triple("no helper", asks(stopped.copy(helperConnected = false)), true),
+                Triple("agreed, launches not resumed yet", asks(stopped.copy(autoSetupAgreed = true)), false),
+                Triple("on 13", asks(stopped.copy(sdk = BACKGROUND_SCREEN_SDK - 1)), false),
+            ),
+        )
+    }
+
+    @Test
+    fun `with the launches stopped the helper step offers to start, never to retry, and a helper that runs is done`() {
+        val stopped = NO_HELPER.copy(autoSetupAgreed = false, launchesStopped = true)
+        val start =
+            StepView(
+                SetupStep.HELPER,
+                StepStatus.TODO,
+                SetupIssue.LAUNCHES_STOPPED,
+                listOf(SetupAction.START_AUTO_SETUP),
+            )
+        val unpaired = stopped.copy(notPaired = NotPairedReason.USER_UNPAIRED)
+        assertRows(
+            listOf(
+                Triple("no launch in this process", stopped.step(SetupStep.HELPER), start),
+                Triple(
+                    "refused before",
+                    stopped.copy(refusals = 1).step(SetupStep.HELPER),
+                    start,
+                ),
+                Triple(
+                    "a launch that failed",
+                    stopped.copy(launch = report(LaunchKind.NO_HANDOFF)).step(SetupStep.HELPER),
+                    start,
+                ),
+                Triple(
+                    "a helper runs",
+                    stopped.copy(helperConnected = true).step(SetupStep.HELPER),
+                    StepView(SetupStep.HELPER, StepStatus.DONE),
+                ),
+                Triple("not paired", unpaired.step(SetupStep.HELPER), StepView(SetupStep.HELPER, StepStatus.TODO)),
             ),
         )
     }
