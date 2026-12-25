@@ -273,12 +273,13 @@ class HandoffScreenLeaseTest {
             val scope = CoroutineScope(SupervisorJob() + io)
             val helper = FakeHelperCore()
             val host = FakeHost()
-            val source = FakeSource()
+            // Connected before the displays look: they are never without a helper, which is a reason
+            // for the main display.
+            val source = FakeSource().also { it.helper = helper }
             val device = FakeDevice().apply { this.host = host }
             val answer = CountDownLatch(1)
             try {
                 val surfaces = HelperSurfaces(source, device, scope, SurfaceConfig(maxDisplays = 2), io)
-                source.connect(helper)
                 val plan = withTimeout(SETUP_MS) { DisplayPlanner(surfaces, io).plan(task) } as SurfacePlan.Agent
                 helper.top[plan.held.displayId] = ANDROID_TASK
                 host.sizes = host.sizes + (plan.held.displayId to Size(100, 100))
