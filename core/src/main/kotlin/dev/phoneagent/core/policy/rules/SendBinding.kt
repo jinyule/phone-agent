@@ -12,8 +12,9 @@ import dev.phoneagent.core.ports.UiElement
 /**
  * What a call that may send is bound to on one screen (policy-rules.md §6.5): the draft it sends
  * and the part of the page that may say to whom, as the screen holds them, not as a card shows
- * them (masked, and only two headings). Compared between the screen a call was allowed or
- * approved on and the one it is judged on again ([sameSend]).
+ * them (the draft masked, each heading's text once, nothing of what the port cut). Compared
+ * between the screen a call was allowed or approved on and the one it is judged on again
+ * ([sameSend]).
  */
 internal sealed interface Binding {
     /** The call sends nothing on that screen: there is nothing to bind. */
