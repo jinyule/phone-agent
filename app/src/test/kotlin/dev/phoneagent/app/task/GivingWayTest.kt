@@ -126,6 +126,27 @@ class GivingWayTest {
         }
 
     @Test
+    fun everyTaskStillClosingIsWaitedFor() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            val second = CompletableDeferred<Unit>()
+            tool.closeGate = second
+            assertTrue(tasks.claimForClient(otherTool.id, otherTool))
+            runCurrent()
+            assertEquals("the second one is closing", 1, tool.closes.size)
+
+            tasks.send("b")
+            closing.complete(Unit)
+            runCurrent()
+            assertEquals("waits for the second one", 1, started.size)
+            second.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, started.size)
+        }
+
+    @Test
     fun afterAStopEndedTheWaitTheNextCommandStartsWithoutThatDisplay() =
         runTest(timeout = 10.seconds) {
             val tasks = controller()
