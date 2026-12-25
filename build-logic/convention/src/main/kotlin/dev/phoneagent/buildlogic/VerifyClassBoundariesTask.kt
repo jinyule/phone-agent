@@ -45,7 +45,7 @@ abstract class VerifyClassBoundariesTask : DefaultTask() {
         val violations = ClassBoundaries.violations(classes, boundaries.get())
         if (violations.isNotEmpty()) {
             throw GradleException(
-                "Classes reference a package they may not (see ADR 2026-11-03-builtin-adb-app-wiring, decision 9):\n" +
+                "Classes reference a package they may not (APP_CLASS_BOUNDARIES in AppClassBoundaries.kt says why):\n" +
                     violations.joinToString("\n") { "  $it" },
             )
         }

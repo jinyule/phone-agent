@@ -57,7 +57,7 @@ import java.io.IOException
  *
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
  * when settings arrive without their keys); ChatGPT sign-in records in a directory of their own
- * there ([chatGptVault]), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
+ * there (the vault), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
  * which nothing here deletes. Keys neither the settings nor an open task references are deleted
  * only with usable settings: while the file is broken, nothing is saved or deleted until an
  * explicit [reset]. [clearKeys] deletes every key whatever the settings, only when asked.
@@ -107,10 +107,14 @@ internal class ModelServices(
     /** The API keys only; requests get their credentials through [adapters]. */
     val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
 
-    /** The ChatGPT sign-in records, apart from the keys. */
-    val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
+    /**
+     * The ChatGPT sign-in records, apart from the keys. For [chatGptSignIns] alone: a record read
+     * from here holds the sign-in's tokens.
+     */
+    private val chatGptVault: ChatGptVaultFiles =
+        ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
 
-    /** The ChatGPT sign-ins over [chatGptVault]. */
+    /** The ChatGPT sign-ins. Only classes the app's class boundaries name may use them. */
     val chatGptSignIns: ChatGptSignIns = ChatGptSignIns(chatGptVault, noBackupDir, io, chatGpt)
 
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
@@ -270,7 +274,7 @@ internal class ModelServices(
      * Deletes the settings and every key, including ones held by open tasks: the only way out of
      * broken settings. A settings file that could not be deleted loads as before, its keys kept.
      * [ResetResult.left] reports what remains; the next load retries unused keys. ChatGPT sign-ins
-     * stay in [chatGptVault].
+     * stay.
      */
     suspend fun reset(): ResetResult =
         lock.withLock {

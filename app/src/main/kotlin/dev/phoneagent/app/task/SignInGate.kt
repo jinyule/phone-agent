@@ -1,5 +1,6 @@
 package dev.phoneagent.app.task
 
+import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.chatgpt.ChatGptSignIns
 import dev.phoneagent.app.model.chatgpt.PlanAccess
 import dev.phoneagent.core.model.Credential
@@ -10,9 +11,9 @@ import dev.phoneagent.core.model.Credential
  * find out). `null` for any other credential, and for a sign-in that is good. A sign-in that ends
  * later is told by the request that fails.
  */
-internal suspend fun ChatGptSignIns.problemFor(credential: Credential): TaskProblem? {
+internal suspend fun ModelServices.problemFor(credential: Credential): TaskProblem? {
     val plan = credential as? Credential.ChatGptPlan ?: return null
-    return when (access(plan.sessionRef)) {
+    return when (chatGptSignIns.access(plan.sessionRef)) {
         PlanAccess.READY -> null
         PlanAccess.PLAN_OFF -> TaskProblem.PLAN_DISABLED
         PlanAccess.SIGN_IN_NEEDED -> TaskProblem.SIGN_IN_NEEDED

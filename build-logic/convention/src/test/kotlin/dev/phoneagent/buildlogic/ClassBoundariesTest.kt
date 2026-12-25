@@ -27,9 +27,12 @@ class ClassBoundariesTest {
     /** A user of [core] from an allowed place, so the boundary is not reported as unreferenced. */
     private val allowedUser = compiled("dev/phoneagent/app/adb/Launcher", "Ldev/phoneagent/core/adb/AdbClient;")
 
-    /** The sign-in's allowed user, so the app's boundary around it is not reported as unreferenced. */
-    private val signInUser =
-        compiled("dev/phoneagent/app/model/chatgpt/FileVault", "dev/phoneagent/core/model/chatgpt/ChatGptVault")
+    /** The sign-in's allowed users, so the app's boundaries around it are not reported as unreferenced. */
+    private val signInUsers =
+        listOf(
+            compiled("dev/phoneagent/app/model/chatgpt/FileVault", "dev/phoneagent/core/model/chatgpt/ChatGptVault"),
+            compiled("dev/phoneagent/app/model/ModelServices", "dev/phoneagent/app/model/chatgpt/ChatGptSignIns"),
+        )
 
     @Test
     fun `a class outside the allowed places that names the package is a violation, in either form`() {
@@ -114,7 +117,6 @@ class ClassBoundariesTest {
     fun `in the app only the launch package and the self-check use the client, and the application starts launches`() {
         val classes =
             listOf(
-                signInUser,
                 compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
                 compiled("dev/phoneagent/app/PhoneAgentApplication", "dev/phoneagent/app/adb/HelperAutoLaunch"),
                 compiled(
@@ -143,7 +145,7 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.debug.HelperSelfCheck references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.tools.Relay references dev.phoneagent.app.adb",
             ),
-            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+            ClassBoundaries.violations(classes + signInUsers, APP_CLASS_BOUNDARIES),
         )
     }
 
@@ -151,7 +153,6 @@ class ClassBoundariesTest {
     fun `the setup reads the launch package, the screens and activity use the setup, the activity the screens`() {
         val classes =
             listOf(
-                signInUser,
                 compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
                 compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
                 compiled("dev/phoneagent/app/setup/SetupMonitor\$1", "dev/phoneagent/app/adb/HelperAutoLaunch"),
@@ -187,7 +188,7 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.ui.setup.Shortcut references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.ui.setupx.Lookalike references dev.phoneagent.app.ui.setup",
             ),
-            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+            ClassBoundaries.violations(classes + signInUsers, APP_CLASS_BOUNDARIES),
         )
     }
 
@@ -196,7 +197,6 @@ class ClassBoundariesTest {
         // Kotlin compiles a composable lambda that captures nothing into ComposableSingletons$<File>Kt.
         val classes =
             listOf(
-                signInUser,
                 compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
                 compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
                 compiled(
@@ -227,7 +227,7 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.ComposableSingletons\$OtherKt references dev.phoneagent.app.ui.setup",
                 "dev.phoneagent.app.ui.chat.ComposableSingletons\$MainActivityKt references dev.phoneagent.app.ui.setup",
             ),
-            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+            ClassBoundaries.violations(classes + signInUsers, APP_CLASS_BOUNDARIES),
         )
     }
 
@@ -235,7 +235,6 @@ class ClassBoundariesTest {
     fun `only the app's sign-in package uses the ChatGPT sign-in, whose tokens go with model requests only`() {
         val classes =
             listOf(
-                signInUser,
                 compiled(
                     "dev/phoneagent/app/model/chatgpt/ChatGptSignIns\$sessions\$2",
                     "dev/phoneagent/core/model/chatgpt/ChatGpt",
@@ -257,6 +256,44 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.tools.Teller references dev.phoneagent.core.model.chatgpt",
             ),
             ClassBoundaries.violations(classes, signIn),
+        )
+    }
+
+    /** The resolver there hands out tokens and names no class of core's sign-in in doing so. */
+    @Test
+    fun `only the listed classes use the app's sign-in package`() {
+        val signIns = "dev/phoneagent/app/model/chatgpt/ChatGptSignIns"
+        val resolver = "dev/phoneagent/app/model/chatgpt/AppCredentials"
+        val classes =
+            listOf(
+                compiled(resolver, signIns),
+                compiled("dev/phoneagent/app/model/ModelServices", signIns, resolver),
+                compiled("dev/phoneagent/app/model/ModelServices\$planModels\$1", signIns),
+                compiled("dev/phoneagent/app/model/ModelServicesKt", signIns),
+                compiled("dev/phoneagent/app/model/SignInEnded\$SignedOut", signIns),
+                compiled("dev/phoneagent/app/model/setup/PlanOutcome\$NotSignedIn", signIns),
+                compiled("dev/phoneagent/app/model/setup/PlanSetup", signIns),
+                compiled("dev/phoneagent/app/signin/AppSignIns", signIns),
+                compiled("dev/phoneagent/app/signin/AppSignInsKt\$frontOpener\$1", signIns),
+                compiled("dev/phoneagent/app/task/SignInGateKt\$problemFor\$1", signIns),
+                compiled("dev/phoneagent/app/model/ModelAdapters", resolver),
+                compiled("dev/phoneagent/app/model/setup/ModelSetup", resolver),
+                compiled("dev/phoneagent/app/signin/Other", signIns),
+                compiled("dev/phoneagent/app/task/AppTaskLauncher\$start\$1", signIns),
+                compiled("dev/phoneagent/app/tools/Teller", resolver),
+                compiled("dev/phoneagent/app/ui/chat/Reflection", "dev.phoneagent.app.model.chatgpt.AppCredentials"),
+            )
+        val own = APP_CLASS_BOUNDARIES.filter { it.target == "dev.phoneagent.app.model.chatgpt" }
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.model.ModelAdapters references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.model.setup.ModelSetup references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.signin.Other references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.task.AppTaskLauncher\$start\$1 references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.tools.Teller references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.ui.chat.Reflection references dev.phoneagent.app.model.chatgpt",
+            ),
+            ClassBoundaries.violations(classes, own),
         )
     }
 
@@ -305,7 +342,7 @@ class ClassBoundariesTest {
                     "class SetupRelay { void run(dev.phoneagent.app.ui.setup.Screen s) { s.retry(); } }\n",
             )
         val out = javac(sources)
-        val classes = ClassBoundaries.read(listOf(out), emptyList()) + signInUser
+        val classes = ClassBoundaries.read(listOf(out), emptyList()) + signInUsers
         assertEquals(
             listOf(
                 // javac copies the constant's value but keeps its class in the constant pool.

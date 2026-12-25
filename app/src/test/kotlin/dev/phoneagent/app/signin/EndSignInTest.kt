@@ -10,6 +10,8 @@ import dev.phoneagent.app.model.chatgpt.SignInRemoved
 import dev.phoneagent.app.model.chatgpt.SignOutEnd
 import dev.phoneagent.app.model.chatgpt.planSettings
 import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.credential.chatGptVaultDir
+import dev.phoneagent.app.model.credential.storedRecordsIn
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
@@ -53,8 +55,9 @@ class EndSignInTest {
     private val issuer = LocalIssuer()
     private val filesDir by lazy { File(folder.root, "files").apply { mkdirs() } }
     private val settingsFile by lazy { ModelSettingsFile(File(filesDir, ModelSettingsFile.NAME)) }
+    private val noBackupDir by lazy { folder.newFolder() }
     private val services by lazy {
-        ModelServices(lazyOf(filesDir), lazyOf(folder.newFolder()), SoftwareCipher(), chatGpt = issuer.builder)
+        ModelServices(lazyOf(filesDir), lazyOf(noBackupDir), SoftwareCipher(), chatGpt = issuer.builder)
     }
 
     @After
@@ -149,7 +152,7 @@ class EndSignInTest {
             val ended = endSignIn(tasks, services, PLAN_REF, delete = true)
             assertEquals(SignInEnded.Deleted(SignInRemoved(SignOutEnd.CONFIRMED, deleted = true)), ended)
             assertEquals(SettingsLoad.Empty, settingsFile.load())
-            assertEquals(emptySet<SecretRef>(), services.chatGptVault.refs())
+            assertFalse("the record", storedRecordsIn(chatGptVaultDir(noBackupDir)))
         }
 
     @Test

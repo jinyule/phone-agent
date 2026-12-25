@@ -63,7 +63,7 @@ class ModelServicesTest {
         val noBackupDir = lazy { noBackup }
         val made = ModelServices(filesDir, noBackupDir, cipher)
         made.credentials
-        made.chatGptVault
+        made.chatGptSignIns
         made.state.value
         assertFalse(filesDir.isInitialized())
         assertFalse(noBackupDir.isInitialized())

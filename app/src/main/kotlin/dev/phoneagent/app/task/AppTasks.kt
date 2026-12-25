@@ -124,7 +124,7 @@ internal class AppTaskLauncher(
                         pendingKey = taken.key
                         val problem =
                             TaskProblem.KEY_MISSING.takeIf { taken.keyMissing }
-                                ?: services.chatGptSignIns.problemFor(taken.settings.mainCredential())
+                                ?: services.problemFor(taken.settings.mainCredential())
                         if (problem != null) throw TaskUnavailableException(problem)
                         taken
                     },
@@ -195,7 +195,7 @@ internal class AppTaskLauncher(
         val credential = taken.settings.mainCredential()
         val started =
             AppTaskSession(limited, work, plan, taken.key, (credential as? Credential.ChatGptPlan)?.sessionRef) {
-                services.chatGptSignIns.problemFor(credential)
+                services.problemFor(credential)
             }
         return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }

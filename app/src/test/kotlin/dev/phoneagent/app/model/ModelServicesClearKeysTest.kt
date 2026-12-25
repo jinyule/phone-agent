@@ -1,6 +1,7 @@
 package dev.phoneagent.app.model
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.model.credential.ChatGptVaultFiles
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.SealingKeyMissing
@@ -61,7 +62,8 @@ class ModelServicesClearKeysTest {
     fun onApi30AKeyEnteredAgainIsStoredOnceTheSavedKeysAreCleared() {
         val services = withSavedKey(keystoreServices)
         // A sign-in record the vault knows, sealed by the key about to go, and a file it does not.
-        services.chatGptVault.store(SIGN_IN, "synthetic-sign-in".toByteArray())
+        val records = ChatGptVaultFiles(chatGptVaultDir(noBackup), services.credentials.cipher)
+        records.store(SIGN_IN, "synthetic-sign-in".toByteArray())
         val vaultDir = chatGptVaultDir(noBackup)
         File(vaultDir, "synthetic-record.bin").writeBytes(byteArrayOf(1, 2, 3))
         val vault = vaultDir.listFiles().orEmpty().associate { it.name to it.readBytes().toList() }
@@ -89,7 +91,7 @@ class ModelServicesClearKeysTest {
         assertEquals(listOf(2, 0), listOf(slot.creates, keystoreDeletes))
         assertEquals(settings.toList(), settingsFile.takeIf(File::isFile)?.readBytes()?.toList())
         // Byte for byte: their key is gone, so the record cannot be opened to compare.
-        assertEquals(listOf(2, setOf(SIGN_IN)), listOf(vault.size, services.chatGptVault.refs()))
+        assertEquals(listOf(2, setOf(SIGN_IN)), listOf(vault.size, records.refs()))
         assertEquals(
             vault,
             vault.mapValues { (name, _) ->
