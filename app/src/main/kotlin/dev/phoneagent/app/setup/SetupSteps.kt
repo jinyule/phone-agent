@@ -300,8 +300,9 @@ internal data class PairingView(
  * [SetupAction.REPROBE] always, [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing
  * record says paired, the latter also while the last unpairing left something to do, and
  * [SetupAction.STOP_AUTO_SETUP] while the user agrees, or stopped them and that was not saved.
- * While a code is paired with there is no unpairing, and while the app unpairs ([unpairing]) only
- * that shows of the two, under way. [notices] say there what one of those actions did not get done.
+ * While a code is paired with there is no unpairing and no stopping, as a pairing that succeeds has
+ * the helper launched again. While the app unpairs ([unpairing]) only that shows of the two about
+ * the pairing, under way. [notices] say there what one of those actions did not get done.
  *
  * [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the page says
  * what the app changes itself once the user agrees.
@@ -817,7 +818,7 @@ private fun pageActions(facts: SetupFacts): List<SetupAction> {
         SetupAction.REPROBE,
         SetupAction.RE_PAIR.takeIf { paired },
         SetupAction.UNPAIR.takeIf { unpairing || ((paired || leftToDo) && !pairingNow) },
-        SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed || facts.stopUnsaved },
+        SetupAction.STOP_AUTO_SETUP.takeIf { (facts.autoSetupAgreed || facts.stopUnsaved) && !pairingNow },
     )
 }
 

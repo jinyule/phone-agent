@@ -99,9 +99,12 @@ class PageActionsTest {
     }
 
     @Test
-    fun `from Android 14 the automatic steps can be stopped while the user agrees to them, paired or not`() {
+    fun `from Android 14 the automatic steps can be stopped while the user agrees, unless a code is paired with`() {
         val stop = SetupAction.STOP_AUTO_SETUP
         val never = SET_UP.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        val unsaved = setUp.copy(launchesStopped = true, stopUnsaved = true)
+        val pairing = PairingState(PairingStage.PAIRING, null)
+        val searching = PairingState(PairingStage.SEARCHING, null)
         val rows =
             listOf(
                 Triple("agreed", SET_UP, paired + stop),
@@ -110,7 +113,10 @@ class PageActionsTest {
                 Triple("agreed on 13", SET_UP.copy(sdk = 33), emptyList()),
                 Triple("not agreed", setUp, paired),
                 Triple("stopped", setUp.copy(launchesStopped = true), paired),
-                Triple("stopped, not saved", setUp.copy(launchesStopped = true, stopUnsaved = true), paired + stop),
+                Triple("stopped, not saved", unsaved, paired + stop),
+                Triple("agreed, pairing", SET_UP.copy(pairing = pairing), paired - SetupAction.UNPAIR),
+                Triple("not saved, pairing", unsaved.copy(pairing = pairing), paired - SetupAction.UNPAIR),
+                Triple("agreed, searching", SET_UP.copy(pairing = searching), paired + stop),
             ).map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pageActions, want) }
         assertRows(rows)
     }
