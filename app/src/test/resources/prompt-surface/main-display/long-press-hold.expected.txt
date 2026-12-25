@@ -1,0 +1,1 @@
+a long press the display would take for a tap: Failed(reason=the device's touch-and-hold delay is longer than a touch can be held here, so a long press would be a tap; it was not made)

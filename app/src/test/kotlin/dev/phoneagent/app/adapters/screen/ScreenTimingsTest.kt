@@ -63,4 +63,13 @@ class ScreenTimingsTest {
         rejects("longPressMs") { ScreenTimings(tapMs = 800, longPressMs = 800) }
         rejects("snapshotsKept") { ScreenTimings(snapshotsKept = 0) }
     }
+
+    @Test
+    fun aLongPressIsHeldForAtMostTheTenSecondsTheHelperInjects() {
+        ScreenTimings(longPressMs = 800, longPressCapMs = 800)
+        ScreenTimings(longPressCapMs = 10_000)
+        rejects("longPressCapMs") { ScreenTimings(longPressMs = 800, longPressCapMs = 799) }
+        rejects("longPressCapMs") { ScreenTimings(longPressCapMs = 10_001) }
+        rejects("longPressMarginMs") { ScreenTimings(longPressMarginMs = 0) }
+    }
 }

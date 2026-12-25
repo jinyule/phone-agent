@@ -138,14 +138,17 @@ internal class Actuator(
     /**
      * Taps (or long-presses) the pixel [point] with a gesture, after [look] found it still
      * reaches what was checked there, just before the touch and again before the helper makes it
-     * for a gesture the system refused.
+     * for a gesture the system refused. A long press is held for longer than the display takes to
+     * long-press ([ScreenTimings.holdOf]); where that is longer than a touch may be held, none is
+     * made ([HELD_TOO_LONG]): let go sooner it would be a tap, which the policy did not judge.
      */
     suspend fun tapAt(
         point: PixelPoint,
         long: Boolean,
         look: LastLook,
     ): Result {
-        val hold = if (long) timings.longPressMs else timings.tapMs
+        val hold =
+            (if (long) timings.holdOf(geometry.touch) else timings.tapMs) ?: return Result.NotDone(HELD_TOO_LONG)
         return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap", look)
     }
 
@@ -355,6 +358,11 @@ internal class Actuator(
         const val SWIPE_IN_SLOP =
             "on the display this swipe ends within the touch slop of where it starts, which makes it a " +
                 "tap or a long press there, so it was not made; use phone_tap for those"
+
+        /** A long press the display would take for a tap ([tapAt]): fixed text, saying nothing of the screen. */
+        const val HELD_TOO_LONG =
+            "the device's touch-and-hold delay is longer than a touch can be held here, so a long press " +
+                "would be a tap; it was not made"
     }
 }
 
