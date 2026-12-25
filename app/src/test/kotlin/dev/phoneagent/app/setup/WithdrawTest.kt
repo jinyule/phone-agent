@@ -46,6 +46,7 @@ class WithdrawTest {
 
     private val note = Note()
     private var granting: () -> Int = { GrantResult.FAILED }
+    private var switching: () -> SwitchResult = { SwitchResult.ON }
     private var repairing: suspend () -> RepairResult = { RepairResult.REPAIRED }
 
     /** Whether the launches go on, and what ending those under way takes. */
@@ -65,7 +66,7 @@ class WithdrawTest {
             },
             switch = {
                 done += "switch"
-                SwitchResult.ON
+                switching()
             },
             repair = {
                 done += "repair"
@@ -145,6 +146,24 @@ class WithdrawTest {
             auto.start()
             runCurrent()
             assertEquals(listOf("grant $PID", "launches false"), done)
+        }
+
+    @Test
+    fun `a write refused once the user withdrew asks the helper for the permission no more`() =
+        runTest {
+            lateinit var auto: AutoSetup
+            held = true
+            switching = {
+                auto.withdraw()
+                runCurrent()
+                SwitchResult.REFUSED
+            }
+            auto = autoSetup()
+            helper.set(FakeHelperPort.connected(PID))
+            auto.agree()
+            runCurrent()
+            assertEquals(listOf("launches true", "switch", "launches false"), done)
+            assertEquals(SwitchStage.REFUSED, auto.state.value.accessibility)
         }
 
     @Test

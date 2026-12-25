@@ -400,14 +400,15 @@ internal class AutoSetup(
      * the helper connected now, which it returns, unless that helper was asked again already: once
      * per helper (design §8.1), so a ROM that refuses the write whatever is granted is not asked
      * round and round. Nor while that helper is being asked ([ask]): its answer, granted, turns
-     * accessibility on again, and a write refused then asks it once more.
+     * accessibility on again, and a write refused then asks it once more. Nor once the user took the
+     * agreement back.
      */
     private fun settle(stage: SwitchStage): Pair<HelperState.Connected, GrantMark>? =
         synchronized(lock) {
             val now = current.value
             val connected =
                 (helper.value.state as? HelperState.Connected)?.takeIf {
-                    stage == SwitchStage.REFUSED && it.pid != now.regranted && !now.asking(it.pid)
+                    now.agreed && stage == SwitchStage.REFUSED && it.pid != now.regranted && !now.asking(it.pid)
                 }
             if (connected == null) {
                 current.update { it.copy(accessibility = stage) }
