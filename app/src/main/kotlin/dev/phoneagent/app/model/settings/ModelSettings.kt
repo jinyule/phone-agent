@@ -60,7 +60,13 @@ internal data class ModelSettings(
         return if (provider != null && model != null) provider to model else null
     }
 
-    /** Every secret ref the providers use: what the credential store keeps. */
+    /** What the main model's requests are authenticated with, once [problem] is `null`. */
+    fun mainCredential(): Credential {
+        val main = binding(ModelRole.MAIN).provider
+        return providers.first { it.profile.id == main }.profile.credential
+    }
+
+    /** Every API key's ref the providers use: what the credential store keeps. */
     fun refs(): Set<SecretRef> =
         providers.mapNotNullTo(HashSet()) { (it.profile.credential as? Credential.ApiKey)?.secretRef }
 

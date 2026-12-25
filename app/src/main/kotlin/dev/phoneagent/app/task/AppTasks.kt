@@ -64,7 +64,8 @@ internal fun productConfig(context: Context): ProductConfig {
 /**
  * Starts the app's tasks (phase1 §2.1), each in its own session directory
  * `filesDir/sessions/<session id>`, in this order:
- * - the main model from the saved settings, checked first;
+ * - the main model from the saved settings, checked first, with its ChatGPT sign-in when it uses
+ *   one ([problemFor]);
  * - the [steps] before the session: what the plan they make holds is given back when the start
  *   fails or is cancelled from then on; no session is made before they all let the start go on,
  *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
@@ -119,7 +120,10 @@ internal class AppTaskLauncher(
                     models = {
                         val taken = services.takeTaskSettings() ?: throw TaskUnavailableException(TaskProblem.NO_MODEL)
                         pendingKey = taken.key
-                        if (taken.keyMissing) throw TaskUnavailableException(TaskProblem.KEY_MISSING)
+                        val problem =
+                            TaskProblem.KEY_MISSING.takeIf { taken.keyMissing }
+                                ?: services.chatGptSignIns.problemFor(taken.settings.mainCredential())
+                        if (problem != null) throw TaskUnavailableException(problem)
                         taken
                     },
                     settingsOf = { it.settings },
@@ -186,7 +190,9 @@ internal class AppTaskLauncher(
         val limit = setup.config.maxStepsPerTurn
         val maxSteps = options.maxSteps?.coerceAtMost(limit) ?: limit
         val limited = setup.copy(config = setup.config.copy(maxStepsPerTurn = maxSteps))
-        val started = AppTaskSession(limited, work, plan, taken.key)
+        val credential = taken.settings.mainCredential()
+        val started =
+            AppTaskSession(limited, work, plan, taken.key) { services.chatGptSignIns.problemFor(credential) }
         return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }
 
@@ -236,7 +242,8 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
  * One task of the app on its [setup], where [plan] put it: the first run, the next ones on the
  * same log, the log. Every run uses the same parts (model, screen port, catalog), so snapshot ids
  * keep counting up within the task. [close] closes the screen port (`AndroidScreen.close`) and
- * gives back what the plan holds and releases the API key reserved for this task.
+ * gives back what the plan holds and releases the API key reserved for this task. A next run opens
+ * only when [unavailable] names no problem, else it ends with [TaskUnavailableException].
  */
 internal class AppTaskSession(
     /** What every run of the task runs with, its limits among them. */
@@ -244,6 +251,7 @@ internal class AppTaskSession(
     private val work: CoroutineDispatcher,
     override val plan: SurfacePlan,
     private val key: TaskKey? = null,
+    private val unavailable: suspend () -> TaskProblem? = { null },
 ) : TaskSession {
     /** The task's first run, with a new session [sessionId] at [settings]. */
     suspend fun start(
@@ -252,8 +260,10 @@ internal class AppTaskSession(
         scope: CoroutineScope,
     ): TaskRuntime = AgentLoop.start(setup, sessionId, settings, working(scope))
 
-    override suspend fun resume(scope: CoroutineScope): TaskRuntime =
-        AgentLoop.resume(setup, working(scope), afterStop = true)
+    override suspend fun resume(scope: CoroutineScope): TaskRuntime {
+        unavailable()?.let { throw TaskUnavailableException(it) }
+        return AgentLoop.resume(setup, working(scope), afterStop = true)
+    }
 
     override suspend fun log(): SessionLog = SessionStore.read(setup.files)
 

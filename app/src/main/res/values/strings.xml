@@ -487,4 +487,7 @@
 
     <!-- Signing in with ChatGPT -->
     <string name="task_problem_signing_in">You are signing in to ChatGPT. Finish or cancel that first, then send your message again.</string>
+    <string name="task_problem_sign_in_needed">The model uses your ChatGPT plan, but you are not signed in, or the sign-in has ended. Sign in to ChatGPT in the model settings, then send your message again.</string>
+    <string name="task_problem_plan_disabled">You are signed in to ChatGPT, but this app may not use your plan yet. Sign in again in the model settings and allow it, then send your message again.</string>
+    <string name="task_problem_sign_in_unreadable">The ChatGPT sign-in cannot be read right now. Send your message again later; if this keeps happening, restart the phone.</string>
 </resources>

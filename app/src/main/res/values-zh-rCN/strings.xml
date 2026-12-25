@@ -485,4 +485,7 @@
 
     <!-- 用 ChatGPT 登录 -->
     <string name="task_problem_signing_in">正在登录 ChatGPT。请先完成或取消登录，再发这条消息。</string>
+    <string name="task_problem_sign_in_needed">模型用的是 ChatGPT 套餐，但现在没有登录，或者登录已失效。请在模型设置里登录 ChatGPT，再发这条消息。</string>
+    <string name="task_problem_plan_disabled">已经登录 ChatGPT，但还没有允许本应用使用套餐。请在模型设置里重新登录并允许，再发这条消息。</string>
+    <string name="task_problem_sign_in_unreadable">暂时读不到 ChatGPT 的登录信息。请稍后再发这条消息；一直这样，就重启手机再试。</string>
 </resources>

@@ -138,6 +138,27 @@ internal enum class TaskProblem {
      * until that is over. The command is given back ([TaskView.unsent]).
      */
     SIGNING_IN,
+
+    /**
+     * The main model uses a ChatGPT sign-in that is missing or ended: the user has to sign in. The
+     * command is given back ([TaskView.unsent]), as it is for the two below.
+     */
+    SIGN_IN_NEEDED,
+
+    /** The user signed in to ChatGPT without letting this app use the plan. */
+    PLAN_DISABLED,
+
+    /** The ChatGPT sign-in cannot be read now; it may be later. */
+    SIGN_IN_UNREADABLE,
+    ;
+
+    /** Whether the command it kept from a task is given back: sending it again once this is over works. */
+    val givesBack: Boolean
+        get() =
+            when (this) {
+                STILL_SAVING, SIGNING_IN, SIGN_IN_NEEDED, PLAN_DISABLED, SIGN_IN_UNREADABLE -> true
+                NO_MODEL, KEY_MISSING, STORAGE, UNEXPECTED, DISPLAY_LOST -> false
+            }
 }
 
 /**
@@ -183,8 +204,8 @@ internal data class Unsent(
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
  * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
- *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), one sent while
- *   the user signed in to ChatGPT ([TaskProblem.SIGNING_IN]), and one whose start was cancelled
+ *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), one a ChatGPT
+ *   sign-in under way or no longer good kept back ([TaskProblem.givesBack]), and one whose start was cancelled
  *   (by the user at its question, or by a stop); kept, also across
  *   [TaskController.newTask], a computer's task taking the slot and giving it back, and a task the
  *   computer starts ([TaskController.run]), until [TaskController.takeUnsent] takes them, once.
@@ -444,7 +465,8 @@ internal class TaskController(
      * command goes to a new task, also when the task became the phone's own (its server closed)
      * before the command's turn came. A command the next run cannot take yet because the run
      * before still writes the log, or whose start is cancelled, or one whose turn comes while the
-     * user signs in to ChatGPT ([holdForSignIn]), is given back ([TaskView.unsent]), not dropped.
+     * user signs in to ChatGPT ([holdForSignIn]) or whose task needs that first, is given back
+     * ([TaskView.unsent]), not dropped.
      */
     fun send(text: String) {
         val command = text.trim()
@@ -457,7 +479,7 @@ internal class TaskController(
                 var givenBack = false
                 try {
                     val refused: (TaskProblem) -> Unit = { problem ->
-                        givenBack = problem == TaskProblem.STILL_SAVING || problem == TaskProblem.SIGNING_IN
+                        givenBack = problem.givesBack
                         shownProblem(problem)
                     }
                     val target =

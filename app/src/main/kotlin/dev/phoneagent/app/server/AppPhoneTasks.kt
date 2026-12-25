@@ -71,4 +71,9 @@ private fun reasonOf(problem: TaskProblem): TaskRunOutcome.Unavailable.Reason =
 
         // While the user signs in the slot is taken, so the computer is told it is busy instead.
         TaskProblem.SIGNING_IN -> TaskRunOutcome.Unavailable.Reason.UNEXPECTED
+
+        // Both are the user's to settle by signing in.
+        TaskProblem.SIGN_IN_NEEDED, TaskProblem.PLAN_DISABLED -> TaskRunOutcome.Unavailable.Reason.SIGN_IN_NEEDED
+
+        TaskProblem.SIGN_IN_UNREADABLE -> TaskRunOutcome.Unavailable.Reason.UNEXPECTED
     }
