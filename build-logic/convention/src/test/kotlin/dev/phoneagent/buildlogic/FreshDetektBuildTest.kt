@@ -51,12 +51,18 @@ class FreshDetektBuildTest {
         )
     }
 
-    private fun runner(vararg args: String): GradleRunner =
-        GradleRunner
+    /**
+     * A build that looks at the files themselves. With file system watching, the daemon may trust
+     * what it knew of `build/` after the last build until the event of [wipeOutputs] reaches it.
+     */
+    private fun runner(vararg args: String): GradleRunner {
+        val options = listOf("--build-cache", "--configuration-cache", "--no-watch-fs", "--stacktrace")
+        return GradleRunner
             .create()
             .withProjectDir(dir)
             .withPluginClasspath()
-            .withArguments(listOf("analysis", "other", "--build-cache", "--configuration-cache", "--stacktrace") + args)
+            .withArguments(listOf("analysis", "other") + options + args)
+    }
 
     /** The outcomes of `analysis` and `other`, and whether the configuration cache entry was reused. */
     private fun run(vararg args: String): Triple<TaskOutcome?, TaskOutcome?, Boolean> {
