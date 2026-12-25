@@ -66,8 +66,13 @@ class AppCredentialsTest {
         assertEquals(SignInResult.SIGNED_IN, outcome.result)
     }
 
+    /** The plan's token, or what was thrown instead, for the assertion on it to fail. */
     private suspend fun token(rejected: String? = null): String? =
-        credentials.secret(Credential.ChatGptPlan(REF), rejected?.let(::SecretValue))?.value
+        try {
+            credentials.secret(Credential.ChatGptPlan(REF), rejected?.let(::SecretValue))?.value
+        } catch (refused: ModelError) {
+            "refused: ${refused.javaClass.simpleName}"
+        }
 
     @Test
     fun eachKindComesFromItsOwnStoreEvenUnderTheSameRef() =

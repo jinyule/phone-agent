@@ -20,6 +20,7 @@ import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.Message
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.Role
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,9 +110,16 @@ class ChatGptTaskTest {
                         messages = listOf(Message(Role.USER, listOf(Part.Text("hello")))),
                         wire = settings.wire,
                     )
-                model.complete(request) {}
+                val failure =
+                    try {
+                        model.complete(request) {}
+                        null
+                    } catch (refused: ModelError) {
+                        refused
+                    }
                 job.cancelAndJoin()
 
+                assertNull(failure)
                 assertEquals(
                     listOf(FakeProvider.Seen("POST", "/v1/responses", "Bearer test-access-1", MODEL.value)),
                     openAi.requests.toList(),
