@@ -16,6 +16,7 @@ import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
 import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.adb.keyLeftOf
 import dev.phoneagent.app.adb.pairingRecordOf
 import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
@@ -27,7 +28,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -48,8 +48,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
- * - the pairing record, by its preferences' change listener, and the pairing and the unpairing the
- *   user asked for;
+ * - the pairing record, by its preferences' change listener, the pairing and the unpairing the user
+ *   asked for, and whether some of the key is left after it;
  * - the helper, the launch reports and rounds, and the accessibility connection;
  * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
  * - the background screens' capability, when there are any ([surfaces]), and whether their check
@@ -80,8 +80,9 @@ internal class AndroidFacts(
     /** `null` in a build where nothing provides them. */
     private val surfaces: Lazy<SurfaceManager?>,
     private val config: SetupConfig,
-    /** By default one that never is, for tests of anything else. */
-    private val unpairing: Lazy<StateFlow<UnpairStage?>> = lazyOf(MutableStateFlow(null)),
+    private val unpairing: Lazy<StateFlow<UnpairStage?>>,
+    /** Its first read reads the disk too. */
+    private val keyLeft: Lazy<StateFlow<Boolean>>,
 ) : FactSource {
     private val resolver = app.contentResolver
     private val notifications by lazy { NotificationManagerCompat.from(app) }
@@ -121,6 +122,7 @@ internal class AndroidFacts(
             notPaired = pairing.notPaired,
             pairing = pairingState.value.value,
             unpairing = unpairing.value.value,
+            keyLeft = keyLeft.value.value,
             notificationsOn = notifications.areNotificationsEnabled(),
             pairingChannelQuiet = !channelOff && channel != null && channel < NotificationManagerCompat.IMPORTANCE_HIGH,
             pairingChannelOff = channelOff,
@@ -158,6 +160,7 @@ internal class AndroidFacts(
             pairingChanges(),
             flow { emitAll(pairingState.value.map {}) },
             flow { emitAll(unpairing.value.map {}) },
+            flow { emitAll(keyLeft.value.map {}) },
             flow { emitAll(autoSetup.value.map {}) },
             screens(),
             reports.map {},
@@ -287,6 +290,7 @@ internal class AndroidFacts(
                 lazy { AppSurfaces.of(app) },
                 config,
                 lazy { SetupCoordinator.of(app).unpairing.state },
+                lazy { keyLeftOf(app) },
             )
     }
 }

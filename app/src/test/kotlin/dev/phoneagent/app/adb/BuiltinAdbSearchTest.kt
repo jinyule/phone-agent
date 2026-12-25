@@ -157,6 +157,8 @@ private class MemoryKeyStore : AsideKeyStore {
         stored = null
     }
 
+    override fun holdsAny(): Boolean = stored != null
+
     override fun delete() {
         stored = null
     }

@@ -52,7 +52,7 @@ internal enum class SetupIssue {
     /** The user unpaired: pair again, or remove what the system kept of the pairing, which this app cannot. */
     USER_UNPAIRED,
 
-    /** [USER_UNPAIRED], and some of the app's key could not be deleted ([UnpairStage.KEY_LEFT]). */
+    /** [USER_UNPAIRED], and some of the app's key is still stored ([SetupFacts.keyLeft]). */
     USER_UNPAIRED_KEY_LEFT,
 
     /** The pairing the user asked for did not pair ([PairingProblem], one each). */
@@ -292,10 +292,10 @@ internal data class PairingView(
  *
  * [pageActions] are the page's own, at its foot beside "copy diagnostics"; none below Android 14.
  * [SetupAction.REPROBE] always, [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing
- * record says paired, and [SetupAction.STOP_AUTO_SETUP] while the user agrees, or stopped them and
- * that was not saved. While a code is paired with there is no unpairing, and while the app unpairs
- * ([unpairing]) only that shows of the two, under way. [notices] say there what one of those
- * actions did not get done.
+ * record says paired, the latter also while some of the key is left to delete, and
+ * [SetupAction.STOP_AUTO_SETUP] while the user agrees, or stopped them and that was not saved.
+ * While a code is paired with there is no unpairing, and while the app unpairs ([unpairing]) only
+ * that shows of the two, under way. [notices] say there what one of those actions did not get done.
  *
  * [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the page says
  * what the app changes itself once the user agrees.
@@ -809,7 +809,7 @@ private fun pageActions(facts: SetupFacts): List<SetupAction> {
     return listOfNotNull(
         SetupAction.REPROBE,
         SetupAction.RE_PAIR.takeIf { paired },
-        SetupAction.UNPAIR.takeIf { unpairing || (paired && !pairingNow) },
+        SetupAction.UNPAIR.takeIf { unpairing || ((paired || facts.unpairedKeyLeft) && !pairingNow) },
         SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed || facts.stopUnsaved },
     )
 }
@@ -822,8 +822,7 @@ private fun unpaired(facts: SetupFacts): SetupIssue =
         }
 
         NotPairedReason.USER_UNPAIRED -> {
-            val left = facts.unpairing == UnpairStage.KEY_LEFT
-            if (left) SetupIssue.USER_UNPAIRED_KEY_LEFT else SetupIssue.USER_UNPAIRED
+            if (facts.unpairedKeyLeft) SetupIssue.USER_UNPAIRED_KEY_LEFT else SetupIssue.USER_UNPAIRED
         }
 
         NotPairedReason.NEVER_PAIRED, null -> {

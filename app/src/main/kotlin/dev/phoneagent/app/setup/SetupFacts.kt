@@ -27,6 +27,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
  * @property unpairing where the last unpairing the user asked for in this process stands
  *   ([Unpairing]); `null` before any, and after one that left nothing.
+ * @property keyLeft some of the key the user unpaired is still stored, as the disk has it, so across
+ *   processes; of no meaning while [notPaired] is not [NotPairedReason.USER_UNPAIRED].
  * @property notificationsOn this app may post notifications: from Android 13 its permission, and
  *   its switch in the system settings.
  * @property pairingChannelQuiet the pairing notification's channel ([PairingNotifier.CHANNEL]) was
@@ -73,6 +75,7 @@ internal data class SetupFacts(
     val notPaired: NotPairedReason?,
     val pairing: PairingState,
     val unpairing: UnpairStage?,
+    val keyLeft: Boolean,
     val notificationsOn: Boolean,
     val pairingChannelQuiet: Boolean,
     val pairingChannelOff: Boolean,
@@ -91,4 +94,8 @@ internal data class SetupFacts(
     val accessibilityRepair: RepairStage?,
     val capability: SurfaceCapability?,
     val probeLate: Boolean,
-)
+) {
+    /** Whether the user unpaired, and some of the key is still there: unpairing again deletes it. */
+    val unpairedKeyLeft: Boolean
+        get() = (keyLeft || unpairing == UnpairStage.KEY_LEFT) && notPaired == NotPairedReason.USER_UNPAIRED
+}

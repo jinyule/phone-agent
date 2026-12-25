@@ -295,6 +295,43 @@ class SealedFileKeyStoreTest {
     }
 
     @Test
+    fun `a key only in the backup AtomicFile restores is set aside, and does not come back`() {
+        store.write(pkcs8)
+        val stored = file.readBytes()
+        assertTrue(file.renameTo(File(file.path + ".bak")))
+        store.setAside()
+        assertNull(store.read())
+        assertArrayEquals(stored, File(file.parentFile, files().single { ".unreadable-" in it }).readBytes())
+    }
+
+    @Test
+    fun `setting aside fails as IOException while the backup would come back as the key`() {
+        store.write(pkcs8)
+        file.copyTo(File(file.path + ".bak"))
+        val thrown = runCatching { SealedFileKeyStore(lazyOf(file), wrap) { Undeletable(it) }.setAside() }
+        assertEquals(
+            "a file of the stored adb key is still in its place",
+            (thrown.exceptionOrNull() as? IOException)?.message,
+        )
+    }
+
+    @Test
+    fun `a key is there while it is stored, only its backup is, or one is set aside`() {
+        val rows =
+            listOf<Triple<String, () -> Unit, Boolean>>(
+                Triple("nothing", {}, false),
+                Triple("stored", { store.write(pkcs8) }, true),
+                Triple("the backup", { file.renameTo(File(file.path + ".bak")) }, true),
+                Triple("set aside", { store.setAside() }, true),
+                Triple("deleted", { store.delete() }, false),
+            ).map { (label, change, want) ->
+                change()
+                Triple(label, store.holdsAny(), want)
+            }
+        assertRows(rows)
+    }
+
+    @Test
     fun `deleting where nothing was ever stored does nothing`() {
         store.delete()
         assertNull(store.read())
@@ -339,6 +376,13 @@ class SealedFileKeyStoreTest {
                 Triple(label, seen, "IOException: a file of the adb key is still there, [${kept.name}], null")
             },
         )
+    }
+
+    /** A file, its backup among it, that cannot be deleted. */
+    private class Undeletable(
+        file: File,
+    ) : AtomicFile(file) {
+        override fun delete() = Unit
     }
 
     /** As a failed rename: `finishWrite` closes the new file, logs, and returns normally. */

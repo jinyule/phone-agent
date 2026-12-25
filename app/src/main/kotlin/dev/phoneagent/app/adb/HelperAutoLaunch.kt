@@ -377,16 +377,19 @@ internal class HelperAutoLaunch(
          * [LaunchConfig.minLaunchIntervalMs] after the previous start). Otherwise does nothing (the
          * developer path stays `scripts/start-helper.sh`). Called at process start and again after
          * a pairing succeeds: the user paired again after NotPaired or Unauthorized, and nothing
-         * else would request the launch, since the helper state does not change. It reads the
+         * else would request the launch, since the helper state does not change. Once the user
+         * unpaired it deletes what that left of the key ([BuiltinAdb.deleteKeyLeft]). It reads the
          * pairing record and may create the client's directory: not on the main thread
          * (PhoneAgentApplication hands it to a background executor).
          */
         fun startIfPaired(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
             val app = context.applicationContext
-            if (startIfAllowed(slot, pairingRecordOf(app)) { create(app, BuiltinAdb.of(app)) }) {
+            val record = pairingRecordOf(app)
+            if (startIfAllowed(slot, record) { create(app, BuiltinAdb.of(app)) }) {
                 Log.i(TAG, "automatic helper launches on")
             }
+            if (record.notPaired == NotPairedReason.USER_UNPAIRED) BuiltinAdb.of(app).deleteKeyLeft()
         }
 
         /**

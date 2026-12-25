@@ -45,6 +45,8 @@ class ServiceConnectionStepTest {
             noAutoSetup(),
             noSurfaces(),
             config,
+            notUnpairing(),
+            noKeyLeft(),
         )
     private val services = mutableListOf<ServiceController<AgentAccessibilityService>>()
     private val scheduler = TestCoroutineScheduler()

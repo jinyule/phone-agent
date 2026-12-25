@@ -482,7 +482,7 @@
     <string name="setup_issue_stop_not_saved">That automatic setup is stopped was not saved: it holds for now, but may come back after the app restarts. Tap Stop automatic setup to try again, or use Unpair.</string>
     <string name="setup_confirm_cancel">Cancel</string>
     <string name="setup_issue_user_unpaired">You unpaired this app, so the enhanced service stays off. If phoneagent@ is still under Paired devices in Wireless debugging, forget it there. Pair whenever you want the enhanced service back.</string>
-    <string name="setup_issue_user_unpaired_key_left">You unpaired this app, but some of its pairing key could not be deleted. Forget phoneagent@ under Paired devices in Wireless debugging: the key then opens nothing. Clearing this app\'s data in the system settings deletes the rest.</string>
+    <string name="setup_issue_user_unpaired_key_left">You unpaired this app, but some of its pairing key could not be deleted. Tap Unpair to try again. Also forget phoneagent@ under Paired devices in Wireless debugging: the key then opens nothing. Clearing this app\'s data in the system settings deletes the rest.</string>
     <string name="setup_issue_accessibility_not_saved">The accessibility setting was not saved. Tap Probe again to try once more, or turn the service on by hand in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off_by_user">The accessibility service was turned off. Turn it on again when you need it.</string>
     <string name="setup_agreement_title">Set up automatically</string>

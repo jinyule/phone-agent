@@ -20,6 +20,7 @@ internal val SET_UP =
         notPaired = null,
         pairing = PairingState.IDLE,
         unpairing = null,
+        keyLeft = false,
         notificationsOn = true,
         pairingChannelQuiet = false,
         pairingChannelOff = false,
@@ -80,6 +81,12 @@ internal fun noSurfaces(): Lazy<SurfaceManager?> = lazyOf(null)
 
 /** A pairing the user never asked for, as the facts read it; a new one each time. */
 internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))
+
+/** An unpairing the user never asked for, as the facts read it; a new one each time. */
+internal fun notUnpairing(): Lazy<StateFlow<UnpairStage?>> = lazyOf(MutableStateFlow(null))
+
+/** No key left of an unpairing, as the facts read it; a new one each time. */
+internal fun noKeyLeft(): Lazy<StateFlow<Boolean>> = lazyOf(MutableStateFlow(false))
 
 /** [SET_UP] with no helper connected, everything else in place. */
 internal val NO_HELPER = SET_UP.copy(helperConnected = false)

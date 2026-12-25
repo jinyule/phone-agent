@@ -38,6 +38,9 @@ internal interface AsideKeyStore : AdbKeyStore {
     @Throws(IOException::class)
     fun setAside()
 
+    /** Whether any key is there: the stored one, or one set aside. */
+    fun holdsAny(): Boolean
+
     /**
      * Deletes the stored key, every key set aside and what sealed them; afterwards [read] returns
      * `null` and the next [write] starts anew. Tries all of it, then throws [IOException] when some
@@ -112,20 +115,25 @@ internal class SealedFileKeyStore(
     override fun read(): ByteArray? = readOrNull()?.let(::unseal)
 
     override fun setAside() {
-        if (!file.exists()) return
+        if (!stored(file)) return
         asides(file).forEach(File::delete)
         val aside = File(file.path + ASIDE + System.currentTimeMillis())
-        if (!file.renameTo(aside)) throw IOException("cannot set the stored adb key aside")
+        // With only the backup there, that is the stored key.
+        val current = if (file.exists()) file else backup(file)
+        if (!current.renameTo(aside)) throw IOException("cannot set the stored adb key aside")
         // What AtomicFile left of an earlier write would come back as the stored key.
         atomicFile(file).delete()
+        if (stored(file)) throw IOException("a file of the stored adb key is still in its place")
     }
+
+    override fun holdsAny(): Boolean = stored(file) || asides(file).isNotEmpty()
 
     override fun delete() {
         // With the backup and the unfinished write AtomicFile keeps next to it.
         atomicFile(file).delete()
         asides(file).forEach(File::delete)
         forget(wrap)
-        if (stored(file) || asides(file).isNotEmpty()) throw IOException("a file of the adb key is still there")
+        if (holdsAny()) throw IOException("a file of the adb key is still there")
     }
 
     override fun write(pkcs8: ByteArray) {
@@ -151,21 +159,6 @@ internal class SealedFileKeyStore(
     ) {
         out.write(bytes)
         sync(out)
-    }
-
-    /** Throws [IOException] unless [atomic] holds [bytes]. */
-    private fun requireStored(
-        atomic: AtomicFile,
-        bytes: ByteArray,
-    ) {
-        val stored =
-            try {
-                atomic.readFully()
-            } catch (unreadable: IOException) {
-                // The rename failed and nothing is there, or not a file.
-                throw IOException("the adb key was not stored", unreadable)
-            }
-        if (!stored.contentEquals(bytes)) throw IOException("the adb key was not stored: the file holds other bytes")
     }
 
     /**
@@ -237,8 +230,26 @@ private const val ASIDE = ".unreadable-"
 /** After the key file's name, the backup [AtomicFile] restores in its place when it reads. */
 private const val BACKUP = ".bak"
 
+/** The backup of [file] [AtomicFile] restores in its place. */
+private fun backup(file: File): File = File(file.path + BACKUP)
+
 /** Whether [file], or the backup [AtomicFile] restores in its place, is there. */
-private fun stored(file: File): Boolean = file.exists() || File(file.path + BACKUP).exists()
+private fun stored(file: File): Boolean = file.exists() || backup(file).exists()
+
+/** Throws [IOException] unless [atomic] holds [bytes]. */
+private fun requireStored(
+    atomic: AtomicFile,
+    bytes: ByteArray,
+) {
+    val stored =
+        try {
+            atomic.readFully()
+        } catch (unreadable: IOException) {
+            // The rename failed and nothing is there, or not a file.
+            throw IOException("the adb key was not stored", unreadable)
+        }
+    if (!stored.contentEquals(bytes)) throw IOException("the adb key was not stored: the file holds other bytes")
+}
 
 /** [KeyWrap.forget], whose failures are all [IOException]. */
 private fun forget(wrap: KeyWrap) =

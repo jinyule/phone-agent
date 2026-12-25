@@ -36,6 +36,7 @@ import dev.phoneagent.core.adb.PortSearchConfig
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -74,6 +75,10 @@ internal class BuiltinAdb(
     private val pairLock = Mutex()
     private val identityLock = Mutex()
     private var identity: AdbIdentity? = null
+    private val unpaired = UnpairedKey(store, record)
+
+    /** Whether some of the key the user unpaired is still stored ([UnpairedKey.left]). */
+    val keyLeft: StateFlow<Boolean> get() = unpaired.left
 
     /** Whether a pairing succeeded with the current identity. */
     val isPaired: Boolean get() = record.isPaired
@@ -94,42 +99,39 @@ internal class BuiltinAdb(
      * and uses the identity should it open by then. Only [pair] replaces it. A new identity, or one
      * other than the identity that paired, drops the pairing record: the device does not know its
      * key. One that cannot be read now fails with [IOException] and stays, so a later call may read
-     * it.
+     * it. Once the user unpaired, what is still stored is not loaded but discarded
+     * ([UnpairedKey.discard]).
      */
     suspend fun identity(): IdentityLoad? =
         identityLock.withLock {
             identity?.let { return@withLock IdentityLoad(it, IdentityLoad.Origin.STORED) }
+            unpaired.discard()
             AdbIdentity.loadStoredOrCreate(store, identityName)?.also(::loaded)
         }
 
     /** The identity for [pair]: the one loaded, or [loadOrSetAside]. */
     private suspend fun pairingIdentity(): AdbIdentity =
-        identityLock.withLock { identity ?: loadOrSetAside().also(::loaded).identity }
+        identityLock.withLock {
+            identity?.let { return@withLock it }
+            unpaired.discard()
+            loadOrSetAside(store, identityName).also(::loaded).identity
+        }
+
+    /**
+     * For a process that starts: deletes the key that unpairing left ([UnpairedKey.deleteLeft]), if
+     * any. Does nothing while a pairing, an unpairing or a launch is at the identity, as each of
+     * those deletes or discards it itself, nor once an identity is loaded, which then is new. Reads
+     * and writes the disk and calls the Keystore: not on the main thread.
+     */
+    fun deleteKeyLeft() =
+        pairLock.ifFree {
+            identityLock.ifFree { if (identity == null) unpaired.deleteLeft() }
+        }
 
     /** Keeps [load] as this process's identity, once the record knows of it. Under [identityLock]. */
     private fun loaded(load: IdentityLoad) {
         record.identityLoaded(load.origin, load.identity.fingerprint)
         identity = load.identity
-    }
-
-    /**
-     * For [pair]: the stored identity; or, when it is not usable or cannot be read now, a new one,
-     * with the old file set aside ([AsideKeyStore.setAside], which keeps only that one). The user
-     * asked to pair, so an identity that may never be read again does not block it.
-     */
-    private suspend fun loadOrSetAside(): IdentityLoad {
-        val stored =
-            try {
-                AdbIdentity.loadStoredOrCreate(store, identityName)
-            } catch (unreadable: IOException) {
-                // Only the classes along the causes: the messages may come from the Keystore.
-                val classes = unreadable.causeClasses()
-                Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
-                null
-            }
-        if (stored != null) return stored
-        store.setAside()
-        return AdbIdentity.loadOrCreate(store, identityName)
     }
 
     /** The port of Settings' open "Pair device with pairing code" dialog, by mDNS; null when none is announced. */
@@ -164,7 +166,8 @@ internal class BuiltinAdb(
             identityLock.withLock {
                 identity = null
                 val kept = record.forget()
-                deleteAll(store) && kept
+                val deleted = unpaired.delete()
+                kept && deleted
             }
         }
 
@@ -269,16 +272,38 @@ internal class BuiltinAdb(
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val PAIRING_PREFS = "builtin_adb"
 
-/** Deletes what [store] holds; `false`, logged, when some of it is still there. */
-private fun deleteAll(store: AsideKeyStore): Boolean =
+/**
+ * For a pairing: the identity in [store]; or, when it is not usable or cannot be read now, a new
+ * one named [name], with the old file set aside ([AsideKeyStore.setAside], which keeps only that
+ * one). The user asked to pair, so an identity that may never be read again does not block it.
+ */
+private suspend fun loadOrSetAside(
+    store: AsideKeyStore,
+    name: String,
+): IdentityLoad {
+    val stored =
+        try {
+            AdbIdentity.loadStoredOrCreate(store, name)
+        } catch (unreadable: IOException) {
+            // Only the classes along the causes: the messages may come from the Keystore.
+            val classes = unreadable.causeClasses()
+            Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
+            null
+        }
+    if (stored != null) return stored
+    store.setAside()
+    return AdbIdentity.loadOrCreate(store, name)
+}
+
+/** Runs [block] holding this lock, unless it is held: then does nothing. */
+private inline fun Mutex.ifFree(block: () -> Unit) {
+    if (!tryLock()) return
     try {
-        store.delete()
-        true
-    } catch (left: IOException) {
-        // Only the classes along the causes: the messages may come from the Keystore.
-        Log.w(TAG, "cannot delete the stored adb identity: ${left.causeClasses()}")
-        false
+        block()
+    } finally {
+        unlock()
     }
+}
 
 /**
  * The pairing record alone, as [BuiltinAdb] keeps it: for reading where no client is needed (the

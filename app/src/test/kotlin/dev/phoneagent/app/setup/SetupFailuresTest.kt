@@ -88,6 +88,8 @@ class SetupFailuresTest {
             noAutoSetup(),
             noSurfaces(),
             config,
+            notUnpairing(),
+            noKeyLeft(),
         )
 
     /** A source whose reads do what [reads] says, in order, then return [NO_HELPER]. */

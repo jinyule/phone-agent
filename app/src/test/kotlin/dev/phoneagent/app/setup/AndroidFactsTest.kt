@@ -63,6 +63,7 @@ class AndroidFactsTest {
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
     private val unpairing = MutableStateFlow<UnpairStage?>(null)
+    private val keyLeft = MutableStateFlow(false)
     private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
     private val facts =
@@ -77,6 +78,7 @@ class AndroidFactsTest {
             noSurfaces(),
             config,
             lazyOf(unpairing),
+            lazyOf(keyLeft),
         )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
@@ -101,7 +103,19 @@ class AndroidFactsTest {
         val later = lazy<HelperLauncher.Helper> { helper }
         val screens = lazy<SurfaceManager?> { null }
         val made =
-            AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), screens, config)
+            AndroidFacts(
+                app,
+                later,
+                reports,
+                rounds,
+                accessibility,
+                idlePairing(),
+                noAutoSetup(),
+                screens,
+                config,
+                notUnpairing(),
+                noKeyLeft(),
+            )
         assertFalse(later.isInitialized() || screens.isInitialized())
         made.read()
         assertTrue(later.isInitialized() && screens.isInitialized())
@@ -120,6 +134,7 @@ class AndroidFactsTest {
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
                 unpairing = null,
+                keyLeft = false,
                 // Robolectric lets an app notify by default; no pairing notification was posted yet.
                 notificationsOn = true,
                 pairingChannelQuiet = false,
@@ -158,6 +173,7 @@ class AndroidFactsTest {
         Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.other/.S:$ours")
         accessibility.value = Any()
         unpairing.value = UnpairStage.KEY_LEFT
+        keyLeft.value = true
         val read = facts.read()
         assertRows(
             listOf(
@@ -165,6 +181,7 @@ class AndroidFactsTest {
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
                 Triple("unpairing", read.unpairing, UnpairStage.KEY_LEFT),
+                Triple("key left", read.keyLeft, true),
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),
                 Triple("launches stopped", read.launchesStopped, true),
@@ -333,6 +350,7 @@ class AndroidFactsTest {
                     "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
                     "unpairing" to { unpairing.value = UnpairStage.UNPAIRING },
+                    "key left" to { keyLeft.value = true },
                     "agreed" to { auto.value = AutoSetupState(agreed = true) },
                     "grant" to { auto.value = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING)) },
                 ).map { (label, change) ->
@@ -472,6 +490,8 @@ class AndroidFactsTest {
             lazyOf(auto),
             lazyOf(CapabilityOnly(screen)),
             config,
+            notUnpairing(),
+            noKeyLeft(),
         )
 
     @Test

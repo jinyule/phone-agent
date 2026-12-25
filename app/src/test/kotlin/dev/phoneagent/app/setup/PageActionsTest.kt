@@ -66,6 +66,21 @@ class PageActionsTest {
     }
 
     @Test
+    fun `once unpaired, what is left of the key can be unpaired again, but for a code being paired with`() {
+        val unpaired = setUp.copy(notPaired = NotPairedReason.USER_UNPAIRED, helperConnected = false)
+        val left = unpaired.copy(keyLeft = true)
+        val rows =
+            listOf(
+                Triple("nothing left", unpaired, probe),
+                Triple("key left", left, probe + SetupAction.UNPAIR),
+                Triple("pairing", left.copy(pairing = PairingState(PairingStage.PAIRING, null)), probe),
+                Triple("paired since", left.copy(notPaired = null), paired),
+                Triple("paired since, replaced", left.copy(notPaired = NotPairedReason.IDENTITY_REPLACED), probe),
+            ).map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pageActions, want) }
+        assertRows(rows)
+    }
+
+    @Test
     fun `while the app unpairs only that shows, under way, also once the record is cleared`() {
         val shown = listOf(SetupAction.REPROBE, SetupAction.UNPAIR)
         val unpairing = setUp.copy(unpairing = UnpairStage.UNPAIRING)

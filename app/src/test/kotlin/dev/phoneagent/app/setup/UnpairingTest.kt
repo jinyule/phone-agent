@@ -99,7 +99,7 @@ class UnpairingTest {
     fun `the pairing step says the user unpaired, and when some of the key is left, each with its ways on`() {
         val unpaired = NO_HELPER.copy(notPaired = NotPairedReason.USER_UNPAIRED)
         val ways = listOf(SetupAction.START_PAIRING, SetupAction.OPEN_DEVELOPER_OPTIONS)
-        val keyLeft = unpaired.copy(unpairing = UnpairStage.KEY_LEFT)
+        val keyLeft = unpaired.copy(keyLeft = true)
         val failed = PairingState(PairingStage.IDLE, PairingProblem.WRONG_CODE)
         val rows =
             listOf(

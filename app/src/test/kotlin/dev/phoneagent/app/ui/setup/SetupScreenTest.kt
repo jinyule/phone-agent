@@ -48,7 +48,9 @@ import dev.phoneagent.app.setup.SetupState
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.setup.idlePairing
 import dev.phoneagent.app.setup.noAutoSetup
+import dev.phoneagent.app.setup.noKeyLeft
 import dev.phoneagent.app.setup.noSurfaces
+import dev.phoneagent.app.setup.notUnpairing
 import dev.phoneagent.app.setup.report
 import dev.phoneagent.core.ports.SurfaceCapability
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -194,6 +196,8 @@ class SetupScreenTest {
                 noAutoSetup(),
                 noSurfaces(),
                 SetupConfig(),
+                notUnpairing(),
+                noKeyLeft(),
             )
         val actualSdk = Build.VERSION.SDK_INT
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)

@@ -32,7 +32,9 @@ internal object SetupDiagnostics {
             append(" pairing_without_notifications=${facts.pairing.withoutNotifications}")
             append(" notifications=${facts.notificationsOn} pairing_channel_quiet=${facts.pairingChannelQuiet}")
             appendLine(" pairing_channel_off=${facts.pairingChannelOff} unpairing=${facts.unpairing ?: NONE}")
-            append("agreed=${facts.autoSetupAgreed} launches_stopped=${facts.launchesStopped}")
+            append(
+                "key_left=${facts.keyLeft} agreed=${facts.autoSetupAgreed} launches_stopped=${facts.launchesStopped}",
+            )
             appendLine(" stop_unsaved=${facts.stopUnsaved}")
             val launch = facts.launch
             if (launch == null) {

@@ -50,6 +50,8 @@ class PairingWatchTest {
             noAutoSetup(),
             noSurfaces(),
             config,
+            notUnpairing(),
+            noKeyLeft(),
         )
 
     private fun TestScope.monitor(context: Context = app): SetupMonitor =

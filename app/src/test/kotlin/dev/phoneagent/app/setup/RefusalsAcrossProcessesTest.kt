@@ -81,6 +81,8 @@ class RefusalsAcrossProcessesTest {
                 noAutoSetup(),
                 noSurfaces(),
                 config,
+                notUnpairing(),
+                noKeyLeft(),
             )
 
         /** The helper step as the setup shows it now: its status and issue. */
