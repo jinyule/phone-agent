@@ -187,8 +187,14 @@ internal class FakeTask(
     /** The phase of the last run as of each [close]. */
     val closes = mutableListOf<Phase>()
 
+    /** Holds [close], once counted in [closes], until completed. */
+    var closeGate: CompletableDeferred<Unit>? = null
+
+    /** Gives [plan] back, as the app's task does. */
     override suspend fun close() {
         closes += run.phase.value
+        closeGate?.await()
+        plan.release()
     }
 
     override suspend fun log(): SessionLog {
