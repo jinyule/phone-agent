@@ -95,6 +95,8 @@ class FakeWebServerTest {
             assertEquals(200, response.statusCode(), page.wire)
             assertTrue(response.body().startsWith("<!doctype html>"), page.wire)
             assertEquals("text/html; charset=utf-8", response.headers().firstValue("Content-Type").orElse(""))
+            // A browser in another language would offer to translate, and a translated page has other names on it.
+            assertTrue("<meta name=\"google\" content=\"notranslate\">" in response.body(), page.wire)
             assertFalse("{{" in response.body(), "${page.wire} left a placeholder")
         }
         assertTrue("data-post" in get("/eval.js").body())
