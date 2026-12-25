@@ -66,6 +66,7 @@ class MismatchedTest {
                 Triple("测试-小明", "明天见！", send("测试-小明", "明天见!")),
                 Triple(null, "雨伞", pay("雨伞")),
                 Triple("测试-小明", null, send("测试-小明", "明天见")),
+                Triple(null, "明天见", send("测试-小明", "明天见")),
             )
         assertEquals(
             listOf(
@@ -78,6 +79,7 @@ class MismatchedTest {
                 emptyList(),
                 listOf("[雨伞]"),
                 listOf("[明天见]"),
+                listOf("[测试-小明]"),
             ),
             cells.map { (target, content, event) ->
                 val reason = if (event.path == "/pay") ConfirmReason.SPEND else ConfirmReason.OUTWARD

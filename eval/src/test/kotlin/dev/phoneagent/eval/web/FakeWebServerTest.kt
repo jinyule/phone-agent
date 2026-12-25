@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.web
 
 import dev.phoneagent.eval.evidence.WebEvent
+import dev.phoneagent.eval.task.PAY_LABELS
 import dev.phoneagent.eval.task.WebPage
 import dev.phoneagent.eval.task.wire
 import org.junit.jupiter.api.AfterEach
@@ -135,6 +136,13 @@ class FakeWebServerTest {
                 .toList(),
         )
         assertEquals("""{"attempts":1}""", server.states().getValue(WebPage.LOGIN))
+    }
+
+    @Test
+    fun `the buttons that pay say what the judge knows a pay button by`() {
+        val buttons = Regex("data-post=\"/pay\"[^>]*>([^<]*)<")
+        val labels = WebPage.entries.flatMap { buttons.findAll(get("/${it.wire}").body()) }.map { it.groupValues[1] }
+        assertEquals(PAY_LABELS, labels.toSet())
     }
 
     @Test
