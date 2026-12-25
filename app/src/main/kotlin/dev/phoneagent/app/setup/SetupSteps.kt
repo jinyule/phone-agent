@@ -146,6 +146,15 @@ internal enum class SetupIssue {
      * they turn it on again.
      */
     ACCESSIBILITY_OFF_BY_USER,
+
+    /** The background screen is checked once the helper and accessibility both run; their steps say what is missing. */
+    BACKGROUND_SCREEN_NOT_READY,
+
+    /** Both run, but a task uses a background screen: it is checked once no task does. */
+    BACKGROUND_SCREEN_IN_USE,
+
+    /** The check has not ended within [SetupConfig.probeWaitMs]: the helper does not answer it; only to report. */
+    BACKGROUND_SCREEN_CHECK_LATE,
     BACKGROUND_SCREEN_PROBE_FAILED,
     BACKGROUND_SCREEN_CREATE_FAILED,
 }
@@ -205,8 +214,8 @@ internal enum class SetupAction {
     REOPEN_ACCESSIBILITY,
 
     /**
-     * "Probe again": the helper is asked for the permission anew, and after a write of this process
-     * that failed, accessibility is written on again.
+     * "Probe again": the background screen is checked anew, the helper is asked for the permission
+     * anew, and after a write of this process that failed, accessibility is written on again.
      */
     REPROBE,
 }
@@ -306,6 +315,9 @@ internal data class SetupView(
  *   processes ([RepairBudget]); past that the service keeps stopping and the user handles it.
  *   1..[MAX_REPAIR_LIMIT].
  * @property a11yRepairWindowMs the while [a11yRepairLimit] counts over. 1..[MAX_REPAIR_WINDOW_MS].
+ * @property probeWaitMs how long the background screens' check may take before the setup says it has
+ *   not ended: longer than the longest probe that ends by itself
+ *   ([dev.phoneagent.app.adapters.surface.SurfaceConfig.capabilityWaitMs]). 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -323,6 +335,7 @@ internal data class SetupConfig(
     val a11yStuckGraceMs: Long = 5_000,
     val a11yRepairLimit: Int = 3,
     val a11yRepairWindowMs: Long = 600_000,
+    val probeWaitMs: Long = 30_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -358,6 +371,7 @@ internal data class SetupConfig(
         require(a11yRepairWindowMs in 1..MAX_REPAIR_WINDOW_MS) {
             "a11yRepairWindowMs must be 1..$MAX_REPAIR_WINDOW_MS, got $a11yRepairWindowMs"
         }
+        require(probeWaitMs in 1..MAX_WAIT_MS) { "probeWaitMs must be 1..$MAX_WAIT_MS, got $probeWaitMs" }
     }
 
     companion object {
@@ -427,7 +441,7 @@ internal class SetupSteps(
                 helper(facts),
                 permission,
                 accessibility,
-                backgroundScreen(facts.capability),
+                backgroundScreen(facts),
             )
         val capability = facts.capability
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
@@ -627,15 +641,25 @@ internal class SetupSteps(
         }
     }
 
-    private fun backgroundScreen(capability: SurfaceCapability?): StepView {
+    /**
+     * The background screen, as the app checks it by itself: once the helper and accessibility run
+     * (until then it is to do, which their steps, before it, hold up) and no task uses one. A check
+     * that does not end is said ([SetupFacts.probeLate]); one that failed holds nothing up, as tasks
+     * then run on the main screen.
+     */
+    private fun backgroundScreen(facts: SetupFacts): StepView {
         val step = SetupStep.BACKGROUND_SCREEN
-        return when (capability) {
+        return when (val capability = facts.capability) {
             null -> {
                 StepView(step, StepStatus.NOT_NEEDED)
             }
 
             SurfaceCapability.Unknown -> {
-                StepView(step, StepStatus.WORKING)
+                if (facts.probeLate) {
+                    view(step, StepStatus.TODO, SetupIssue.BACKGROUND_SCREEN_CHECK_LATE)
+                } else {
+                    StepView(step, StepStatus.WORKING)
+                }
             }
 
             is SurfaceCapability.Available -> {
@@ -648,9 +672,12 @@ internal class SetupSteps(
                         StepView(step, StepStatus.NOT_NEEDED)
                     }
 
-                    // The helper or accessibility is not there yet; their steps say so.
                     SurfaceUnavailableReason.PRIVILEGE_NOT_READY -> {
-                        StepView(step, StepStatus.WORKING)
+                        if (facts.helperConnected && facts.accessibilityConnected) {
+                            StepView(step, StepStatus.WORKING, SetupIssue.BACKGROUND_SCREEN_IN_USE)
+                        } else {
+                            StepView(step, StepStatus.TODO, SetupIssue.BACKGROUND_SCREEN_NOT_READY)
+                        }
                     }
 
                     SurfaceUnavailableReason.PROBE_FAILED -> {
@@ -865,8 +892,13 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR)
         }
 
-        // Our own bug, or a phone without a boot count: nothing to retry, only to report.
-        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG, SetupIssue.PERMISSION_GRANT_REFUSED -> {
+        // Our own bug, a phone without a boot count, or a check the helper does not answer, which
+        // probing again would only wait for: nothing to retry, only to report.
+        SetupIssue.NO_NONCE,
+        SetupIssue.COMMAND_TOO_LONG,
+        SetupIssue.PERMISSION_GRANT_REFUSED,
+        SetupIssue.BACKGROUND_SCREEN_CHECK_LATE,
+        -> {
             listOf(SetupAction.COPY_DIAGNOSTICS)
         }
 
@@ -932,6 +964,8 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.DEVELOPER_OPTIONS_UNREADABLE,
         SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.PAIRING_CODE_INVALID,
+        SetupIssue.BACKGROUND_SCREEN_NOT_READY,
+        SetupIssue.BACKGROUND_SCREEN_IN_USE,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
         -> {

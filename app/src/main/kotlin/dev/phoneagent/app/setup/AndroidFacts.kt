@@ -11,6 +11,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
@@ -20,6 +21,7 @@ import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.app.service.AgentAccessibilityService
+import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -27,6 +29,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -46,7 +50,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
  * - the helper, the launch reports and rounds, and the accessibility connection;
  * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
- * - the background screens' capability, when there are any ([surfaces]).
+ * - the background screens' capability, when there are any ([surfaces]), and whether their check
+ *   takes longer than [SetupConfig.probeWaitMs].
  * WRITE_SECURE_SETTINGS has no callback, nor has the note that the system asked for notifications
  * (written as it asks); the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
@@ -86,6 +91,10 @@ internal class AndroidFacts(
     /** Whether [changes] failed and is not collected again yet: nothing watches Wi-Fi. */
     @Volatile
     private var unwatched = false
+
+    /** Whether the background screens' check under way took longer than its wait ([screens]). */
+    @Volatile
+    private var probeLate = false
 
     override fun read(): SetupFacts {
         val watch = wifiWatch
@@ -130,6 +139,7 @@ internal class AndroidFacts(
             accessibilitySwitch = auto.accessibility,
             accessibilityRepair = auto.repair,
             capability = surfaces.value?.capability?.value,
+            probeLate = probeLate,
         )
     }
 
@@ -141,7 +151,7 @@ internal class AndroidFacts(
             pairingChanges(),
             flow { emitAll(pairingState.value.map {}) },
             flow { emitAll(autoSetup.value.map {}) },
-            flow { surfaces.value?.capability?.let { emitAll(it.map {}) } },
+            screens(),
             reports.map {},
             rounds.map {},
             accessibility.map {},
@@ -207,6 +217,23 @@ internal class AndroidFacts(
             }
         }.conflate()
 
+    /**
+     * The background screens' capability. Each time a check is found under way, its time starts
+     * over: once that is up, [probeLate] is set until a result comes or watching ends.
+     */
+    private fun screens(): Flow<Unit> =
+        channelFlow {
+            surfaces.value?.capability?.collectLatest { now ->
+                probeLate = false
+                send(Unit)
+                if (now == SurfaceCapability.Unknown) {
+                    delay(config.probeWaitMs)
+                    probeLate = true
+                    send(Unit)
+                }
+            }
+        }.onCompletion { probeLate = false }
+
     /** The pairing record's changes; registering opens its preferences, so where [changes] runs. */
     private fun pairingChanges(): Flow<Unit> =
         callbackFlow {
@@ -233,8 +260,8 @@ internal class AndroidFacts(
 
     companion object {
         /**
-         * The app's facts: its helper client, launch reports and rounds, accessibility connection,
-         * and the coordinator's pairing, automatic steps and background screens.
+         * The app's facts: its helper client, launch reports and rounds, accessibility connection
+         * and agent displays, and the coordinator's pairing and automatic steps.
          */
         fun of(
             app: Context,
@@ -248,7 +275,7 @@ internal class AndroidFacts(
                 AgentAccessibility.host,
                 lazy { SetupCoordinator.of(app).pairingState },
                 lazy { SetupCoordinator.of(app).autoSetup.state },
-                lazy { SetupCoordinator.of(app).surfaces },
+                lazy { AppSurfaces.of(app) },
                 config,
             )
     }

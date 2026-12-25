@@ -2,6 +2,7 @@ package dev.phoneagent.app.ui.setup
 
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.ModeReason
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupIssue
 import dev.phoneagent.app.setup.SetupMode
@@ -64,6 +65,15 @@ internal fun modeText(mode: SetupMode): Int =
         SetupMode.MAIN_SCREEN -> R.string.setup_mode_main_screen
     }
 
+/** Why tasks run on the main screen; a check that failed reads as it does before a task starts. */
+@StringRes
+internal fun modeReasonText(reason: ModeReason): Int =
+    when (reason) {
+        ModeReason.API_TOO_OLD -> R.string.setup_mode_reason_api_too_old
+        ModeReason.PROBE_FAILED -> R.string.main_reason_probe_failed
+        ModeReason.CREATE_FAILED -> R.string.main_reason_create_failed
+    }
+
 /** Every issue's text; a map, as a `when` over all of them is too long a method for detekt. */
 private val ISSUE_TEXT: Map<SetupIssue, Int> =
     mapOf(
@@ -110,6 +120,9 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.ACCESSIBILITY_KEEPS_STOPPING to R.string.setup_issue_accessibility_keeps_stopping,
         SetupIssue.ACCESSIBILITY_NOT_SAVED to R.string.setup_issue_accessibility_not_saved,
         SetupIssue.ACCESSIBILITY_OFF_BY_USER to R.string.setup_issue_accessibility_off_by_user,
+        SetupIssue.BACKGROUND_SCREEN_NOT_READY to R.string.setup_issue_background_screen_not_ready,
+        SetupIssue.BACKGROUND_SCREEN_IN_USE to R.string.setup_issue_background_screen_in_use,
+        SetupIssue.BACKGROUND_SCREEN_CHECK_LATE to R.string.setup_issue_background_screen_check_late,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to R.string.setup_issue_background_screen_unavailable,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED to R.string.setup_issue_background_screen_unavailable,
     )

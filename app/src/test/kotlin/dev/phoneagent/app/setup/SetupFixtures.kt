@@ -34,6 +34,7 @@ internal val SET_UP =
         accessibilitySwitch = null,
         accessibilityRepair = null,
         capability = null,
+        probeLate = false,
     )
 
 /** A repair budget that never runs out: its log keeps nothing. */

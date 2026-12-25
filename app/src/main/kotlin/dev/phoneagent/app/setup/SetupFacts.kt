@@ -55,6 +55,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   that got stuck or was refused.
  * @property capability the background screen's, or `null` in a build where nothing provides it
  *   (tasks then run on the main screen).
+ * @property probeLate [capability] has been [SurfaceCapability.Unknown], a probe under way, for longer
+ *   than [SetupConfig.probeWaitMs] since the setup watches.
  */
 internal data class SetupFacts(
     val sdk: Int,
@@ -79,4 +81,5 @@ internal data class SetupFacts(
     val accessibilitySwitch: SwitchStage?,
     val accessibilityRepair: RepairStage?,
     val capability: SurfaceCapability?,
+    val probeLate: Boolean,
 )

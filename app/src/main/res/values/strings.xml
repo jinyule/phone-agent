@@ -454,6 +454,9 @@
     <string name="setup_issue_accessibility_stuck">The accessibility service is stuck: the app restarted it, and the system still does not run it. Turn PhoneAgent off and on again in the accessibility settings.</string>
     <string name="setup_issue_accessibility_keeps_stopping">The accessibility service keeps stopping: the app restarted it several times in a short while, and has stopped doing so. Turn PhoneAgent off and on again in the accessibility settings. If it still stops, copy the diagnostics below and report it.</string>
     <string name="setup_issue_background_screen_unavailable">This phone cannot use the background screen for now; tasks operate the screen in front of you.</string>
+    <string name="setup_issue_background_screen_not_ready">Checked by itself once the enhanced service and the accessibility service both run.</string>
+    <string name="setup_issue_background_screen_in_use">Not checked while a task uses the background screen; checked by itself once the task ends.</string>
+    <string name="setup_issue_background_screen_check_late">The background screen check has not finished. Until it does, tasks run on the main screen. If it stays like this, copy the diagnostics and report it.</string>
     <string name="setup_action_wifi">Open Wi-Fi settings</string>
     <string name="setup_action_device_info">Open About phone</string>
     <string name="setup_action_developer_options">Open developer options</string>
