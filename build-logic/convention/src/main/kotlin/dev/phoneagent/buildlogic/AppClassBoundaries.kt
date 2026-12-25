@@ -30,7 +30,7 @@ private val ACTIVITY_CLASSES =
 /**
  * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
  * must never be reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest
- * keeps core's side):
+ * keeps core's side), and around the ChatGPT sign-in, whose tokens only model requests may carry:
  * - `core.adb` only from the launch package `app.adb` and the debug self-check;
  * - `app.adb` only from the application class (it starts automatic launches), the setup package
  *   `app.setup` (it reads the pairing and the launches, and asks for a launch) and the self-check,
@@ -39,7 +39,8 @@ private val ACTIVITY_CLASSES =
  *   2026-11-14-onboarding): it will write secure settings;
  * - `ui.setup` only from that activity, so no other class reaches the setup through a named class
  *   of the screens either. A capability handed on as a function value, an interface or a
- *   CompositionLocal names no class of the setup: review keeps that out (code-review skill).
+ *   CompositionLocal names no class of the setup: review keeps that out (code-review skill);
+ * - `core.model.chatgpt` only from the app's sign-in package `app.model.chatgpt`.
  */
 internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
     listOf(
@@ -63,6 +64,11 @@ internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
             packages = emptyList(),
             classes = ACTIVITY_CLASSES,
         ),
+        ClassBoundary(
+            target = "dev.phoneagent.core.model.chatgpt",
+            packages = listOf("dev.phoneagent.app.model.chatgpt"),
+            classes = emptyList(),
+        ),
     )
 
 /**
@@ -75,7 +81,7 @@ internal fun Project.verifyClassBoundaries(variant: ApplicationVariant) {
             "verify${variant.name.replaceFirstChar(Char::uppercase)}ClassBoundaries",
         ) {
             description =
-                "Fails when a ${variant.name} class references the built-in adb client from outside its packages."
+                "Fails when a ${variant.name} class references adb, the setup or the sign-in from outside their packages."
             group = "verification"
             boundaries.set(APP_CLASS_BOUNDARIES)
             marker.set(layout.buildDirectory.file("class-boundaries/${variant.name}.txt"))
