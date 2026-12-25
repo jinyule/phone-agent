@@ -113,6 +113,15 @@ class ToolServerPauseProcessTest {
             runBlocking { hub.pause() }
         }
 
+        /** The hub tells it listens on [port], [paused] or not: its serving thread does, a moment after the tasks. */
+        private fun awaitShown(
+            port: Int,
+            paused: Boolean,
+        ) {
+            val shown = ServerState.Listening(port, paused)
+            awaitUntil("told as $shown") { hub.state.value == shown }
+        }
+
         /** The computer's `task_run` and a phone tool's call on [port] are refused as paused. */
         fun assertRefusedAsPaused(
             port: Int,
@@ -125,7 +134,7 @@ class ToolServerPauseProcessTest {
             assertEquals("a phone tool refused as paused: $observed", paused, observed.text())
             assertTrue(observed.isError())
             assertEquals("nothing asked of the slot", 0, slot.runs.size)
-            assertEquals(ServerState.Listening(port, paused = true), hub.state.value)
+            awaitShown(port, paused = true)
         }
 
         /** The computer's `task_run` on [port] asks the slot for its task. */
@@ -133,7 +142,7 @@ class ToolServerPauseProcessTest {
             port: Int,
             token: String = TOKEN,
         ) {
-            assertEquals(ServerState.Listening(port, paused = false), hub.state.value)
+            awaitShown(port, paused = false)
             val answered = toolCall(port, token, TaskTools.RUN, """{"prompt":"open settings"}""")
             assertFalse("not refused as paused: $answered", answered.text() == paused)
             assertEquals("asked of the slot", 1, slot.runs.size)
@@ -291,6 +300,8 @@ class ToolServerPauseProcessTest {
         // One more change, to know every save asked for before it is done.
         first.hub.allow()
         awaitSaved(false)
+        // Listed right after the file is replaced.
+        awaitUntil("the last write listed") { held.writes.lastOrNull() == false }
         assertEquals("no write of a state gone by", listOf(true, false), held.writes)
         first.gone()
         again().assertRunGoesOn(port)
