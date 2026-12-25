@@ -218,8 +218,16 @@ public data class PolicyTuning(
          * by ref whose element the fresh screen numbered anew is never let through on the
          * re-check, and the card asked again names what the call would act on there, or is marked
          * unverifiable when nothing pairs with it for sure (policy-rules.md §6.3, §8).
+         * 16: typing into a field the system masks is always handed over, also one labelled as a
+         * card or an ID number (§5); in a window read in part
+         * ([partialWindows][dev.phoneagent.core.ports.ScreenSnapshot.partialWindows]), where the text
+         * that would ask may be missing, no field is a search field (§5), so Enter and a submit
+         * there send, and a generic button may send whatever was read of its dialog, unless that
+         * pays already (§3.1): a send so judged asks at every level. On the re-check and at
+         * execution, a call on a screen with such a window must also do the same going by what was
+         * read of both screens (§6.5).
          */
-        public const val RULES_VERSION: Int = 15
+        public const val RULES_VERSION: Int = 16
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000
