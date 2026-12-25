@@ -114,7 +114,7 @@ style:
       - value: 'android.content.ContentProviderClient.call'
         reason: 'The settings provider is written through call, also on a client; only SecureSettings.kt writes settings.'
   # The screen reader holds on to some nodes between reads and compares them with later ones
-  # (ReadNode.twin). Before API 33 a recycled node goes back to a pool and is handed out as another
+  # (HeldNode). Before API 33 a recycled node goes back to a pool and is handed out as another
   # node, so a held one would change under the reader; from API 33 recycle does nothing. No code of
   # the app may call it, on any node.
   ForbiddenMethodCall/recycledNodes:

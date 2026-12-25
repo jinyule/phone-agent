@@ -92,7 +92,8 @@ internal class WholeTexts(
  * @property parent index in [TreeRead.nodes] of the node above it, or `null` for a window's root.
  * @property depth how many nodes are above it in its window.
  * @property element its index in [TreeRead.elements], or `null` when the read leaves it out.
- * @property held the node itself, for the few nodes the read holds on to; `null` for every other.
+ * @property held the node itself, where the read holds on to it ([HeldNode] says which); `null` for
+ *   every other.
  */
 internal class ReadNode(
     val identity: ElementIdentity,
