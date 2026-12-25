@@ -13,8 +13,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -25,6 +28,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -62,10 +66,12 @@ import org.robolectric.annotation.GraphicsMode
  * The chat's controls on a 360dp-wide phone, with real text layout, under a prompt as tall as they
  * come: a confirmation with all its lines, a question, a step by hand, a question before the start
  * and problems, with and without the main display's banner, and unattended. Whatever the height
- * left (the keyboard open) and the font scale, the stop button and the composer stay whole on the
- * screen without scrolling, the prompt shows from its top, and each of its buttons ("Allow" and
- * "Don't allow" among them) is whole on the screen once scrolled to, as a screen reader scrolls; the
- * main display's banner still shows.
+ * left (the keyboard open) and the font scale, the stop button is as tall as without a prompt and
+ * takes a touch without scrolling, below all of the prompts' area; the prompt shows from its top,
+ * and each of its buttons ("Allow" and "Don't allow" among them) takes a touch once scrolled to, as
+ * a screen reader scrolls; the main display's banner still shows. The composer stays whole on the
+ * screen and those buttons show their touch target, but on the lowest screens, where they give way
+ * to the stop button.
  * Robolectric's fonts are not the device's, so nothing is compared with numbers of its own.
  */
 @RunWith(AndroidJUnit4::class)
@@ -103,8 +109,12 @@ class ChatControlsLayoutTest {
 
     private fun each(scenario: Scenario): List<String> =
         SCALES.flatMap { fontScale ->
+            scale = fontScale
+            height = TALLEST
+            view = scenario.bare
+            compose.waitForIdle()
+            val stop = compose.heightOf(ChatTags.STOP)
             HEIGHTS.mapNotNull { tall ->
-                scale = fontScale
                 height = tall
                 // Without the prompt first, so the prompt is built anew and shows from its top.
                 view = scenario.bare
@@ -112,11 +122,15 @@ class ChatControlsLayoutTest {
                 val bare = compose.heightOf(ChatTags.INPUT)
                 view = scenario.view
                 compose.waitForIdle()
+                // Past a card's arming, so its buttons take a touch.
+                compose.mainClock.advanceTimeBy(CARD_ARMING_MS + ARMING_MARGIN_MS)
+                compose.waitForIdle()
                 val bottom = tall * context.resources.displayMetrics.density
                 val input = compose.heightOf(ChatTags.INPUT)
                 val roomy =
                     listOf("composer $input, $bare without the prompt").takeUnless { tall < TALLEST || input == bare }
-                val problems = compose.unreachable(context, scenario, bottom) + roomy.orEmpty()
+                val stopped = compose.stopNotTaken(actions, stop)
+                val problems = compose.unreachable(context, scenario, bottom, actions) + roomy.orEmpty() + stopped
                 "${scenario.name} at scale $fontScale height $tall: $problems".takeUnless { problems.isEmpty() }
             }
         }
@@ -150,7 +164,7 @@ class ChatControlsLayoutTest {
     fun anUnattendedTasksStartQuestionCanBeAnsweredAndStopped() = everyControlCanBeReached(UNATTENDED)
 
     /**
-     * On the shortest screen at the largest font scale, a confirmation scrolled to its buttons is
+     * On a short screen at the largest font scale, a confirmation scrolled to its buttons is
      * approved by a tap there; the next prompt of the task shows from its top again, its question
      * before its buttons. So does a question before the start taking the place of one scrolled to
      * its buttons.
@@ -159,7 +173,7 @@ class ChatControlsLayoutTest {
     @Config(qualifiers = "w360dp-h800dp")
     fun aPromptScrolledToIsAnsweredAndTheNextShowsFromItsTop() {
         scale = LARGEST
-        height = HEIGHTS.last()
+        height = ROOMY
         view = CONFIRMATION_ON_MAIN.view
         show()
         compose.waitForIdle()
@@ -198,13 +212,14 @@ class ChatControlsLayoutTest {
 
 /**
  * A view whose controls are checked: [top] is the text the prompt area starts with, [buttons]
- * the texts of the buttons that answer, [main] whether the main display's banner is there.
+ * the texts of the buttons that answer and what a tap on each does ([taken]), [main] whether the
+ * main display's banner is there.
  */
 private class Scenario(
     val name: String,
     val view: TaskView,
     val top: Int,
-    val buttons: Context.() -> List<String>,
+    val buttons: Context.() -> Map<String, Any>,
     val main: Boolean = view.mainDisplay != null,
 ) {
     /** The same task running, with nothing to answer and no problem. */
@@ -231,14 +246,49 @@ private fun ComposeContentTestRule.heightOf(tag: String): Int =
         ?.size
         ?.height ?: 0
 
+/** What the actions took since this was last asked: answers, answers before a start, the way to the models, stops. */
+private fun RecordingChatActions.taken(): List<Any> {
+    val all =
+        buildList<Any> {
+            addAll(answers)
+            addAll(startAnswers)
+            repeat(models) { add(MODELS) }
+            repeat(stops) { add(ChatTags.STOP) }
+        }
+    answers.clear()
+    startAnswers.clear()
+    models = 0
+    stops = 0
+    return all
+}
+
+/** Why the stop button, [tall] px without a prompt, does not take a touch, no more nor less; empty when it does. */
+private fun ComposeContentTestRule.stopNotTaken(
+    actions: RecordingChatActions,
+    tall: Int,
+): List<String> {
+    actions.taken()
+    onAllNodes(hasTestTag(ChatTags.STOP)).onFirst().performTouchInput { click() }
+    waitForIdle()
+    val taken = actions.taken()
+    val height = heightOf(ChatTags.STOP)
+    return listOf("the stop button $height tall of $tall, a touch on it does $taken")
+        .takeUnless { height == tall && taken == listOf(ChatTags.STOP) }
+        .orEmpty()
+}
+
 /** What keeps [scenario] from being used, with [bottom] the screen's bottom in px. */
 private fun ComposeContentTestRule.unreachable(
     context: Context,
     scenario: Scenario,
     bottom: Float,
+    actions: RecordingChatActions,
 ): List<String> {
+    val density = context.resources.displayMetrics.density
+    val roomy = bottom >= ROOMY * density
+    val composer = listOf(ChatTags.INPUT, ChatTags.SEND).takeIf { roomy }.orEmpty()
     val fixed =
-        listOf(ChatTags.STOP, ChatTags.INPUT, ChatTags.SEND).mapNotNull { tag ->
+        (listOf(ChatTags.STOP) + composer).mapNotNull { tag ->
             val node = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().singleOrNull()
             "$tag ${node?.boundsInRoot} of ${node?.size}".takeUnless {
                 node != null && node.onScreen(bottom) && hasClickAction().matches(node)
@@ -251,14 +301,25 @@ private fun ComposeContentTestRule.unreachable(
             .takeUnless {
                 top != null && top.height > 0f && stop != null && top.bottom <= stop.top
             }.orEmpty()
+    val area = onChat(hasScrollAction() and hasAnyDescendant(hasText(context.getString(scenario.top))))?.boundsInRoot
+    val status = onChat(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))?.boundsInRoot
+    val over =
+        listOf("the prompts' area $area over the status $status or the stop button $stop")
+            .takeUnless {
+                area != null && status != null && stop != null && area.bottom <= minOf(status.top, stop.top)
+            }.orEmpty()
     val banner = onChat(hasText(context.getString(R.string.main_banner)))
     val main =
         listOf("main display's banner ${banner?.boundsInRoot}")
             .takeUnless {
                 !scenario.main || banner?.onScreen(bottom) == true
             }.orEmpty()
-    val target = TOUCH_TARGET * context.resources.displayMetrics.density
-    return fixed + first + main + scenario.buttons(context).mapNotNull { reach(it, bottom, target) }
+    val target = if (roomy) TOUCH_TARGET * density else 1f
+    val buttons =
+        scenario.buttons(context).mapNotNull { (label, answer) ->
+            reach(label, bottom, target) ?: notTaken(label, answer, actions)
+        }
+    return fixed + first + over + main + buttons
 }
 
 /**
@@ -298,6 +359,19 @@ private fun ComposeContentTestRule.reach(
     }
 }
 
+/** What a touch on the button [label], where it shows, does other than [answer]; `null` when it is that alone. */
+private fun ComposeContentTestRule.notTaken(
+    label: String,
+    answer: Any,
+    actions: RecordingChatActions,
+): String? {
+    actions.taken()
+    onAllNodes(hasText(label) and hasClickAction()).onFirst().performTouchInput { click() }
+    waitForIdle()
+    val taken = actions.taken()
+    return "$label: a touch on it does $taken, not $answer".takeUnless { taken == listOf(answer) }
+}
+
 /** Whether the screen shows all of the node, above [bottom]. */
 private fun SemanticsNode.onScreen(bottom: Float): Boolean =
     size.height > 0 && size.height.toFloat() == boundsInRoot.height && boundsInRoot.top >= 0f &&
@@ -332,12 +406,21 @@ private val START =
 private val ASKED_TO_START =
     TaskView(chat = ChatState(phase = Phase.Running(1, 1)), question = START, mainDisplay = MAIN, task = TASK)
 
-private val CONFIRM_BUTTONS: Context.() -> List<String> = {
-    listOf(getString(R.string.confirm_approve), getString(R.string.confirm_reject))
+/** What the button to the model settings does, among what the actions took. */
+private const val MODELS = "models"
+
+private val CONFIRM_BUTTONS: Context.() -> Map<String, Any> = {
+    mapOf(
+        getString(R.string.confirm_approve) to (PROMPT to UserReply.Approve),
+        getString(R.string.confirm_reject) to (PROMPT to UserReply.Reject),
+    )
 }
 
-private val START_BUTTONS: Context.() -> List<String> = {
-    listOf(getString(R.string.start_continue), getString(R.string.start_cancel))
+private val START_BUTTONS: Context.() -> Map<String, Any> = {
+    mapOf(
+        getString(R.string.start_continue) to (START.id to StartOption.CONTINUE),
+        getString(R.string.start_cancel) to (START.id to StartOption.CANCEL),
+    )
 }
 
 private val CONFIRMATION =
@@ -362,7 +445,7 @@ private val EVERYTHING =
             displayLost = true,
         ).confirming(PROMPT),
         R.string.start_main_title,
-        { START_BUTTONS() + CONFIRM_BUTTONS() + getString(R.string.chat_open_models) },
+        { START_BUTTONS() + CONFIRM_BUTTONS() + (getString(R.string.chat_open_models) to MODELS) },
     )
 
 private val OPTIONS = listOf("Alpha", "Beta", "Gamma")
@@ -380,7 +463,10 @@ private val QUESTION_ON_MAIN =
             mainDisplay = MAIN,
         ),
         R.string.ask_title,
-        { OPTIONS + getString(R.string.ask_skip) },
+        {
+            OPTIONS.associateWith { PROMPT to UserReply.Answer(it) } +
+                (getString(R.string.ask_skip) to (PROMPT to UserReply.Decline))
+        },
     )
 
 private val HANDOFF_ON_MAIN =
@@ -396,7 +482,12 @@ private val HANDOFF_ON_MAIN =
             mainDisplay = MAIN,
         ),
         R.string.handoff_kind_payment,
-        { listOf(getString(R.string.handoff_did_it), getString(R.string.handoff_give_back)) },
+        {
+            mapOf(
+                getString(R.string.handoff_did_it) to (PROMPT to UserReply.HandoffDone),
+                getString(R.string.handoff_give_back) to (PROMPT to UserReply.Decline),
+            )
+        },
     )
 
 private val UNATTENDED =
@@ -415,7 +506,7 @@ private val UNATTENDED =
             origin = TaskOrigin.RUN,
         ),
         R.string.start_main_title,
-        { START_BUTTONS() + getString(R.string.chat_open_models) },
+        { START_BUTTONS() + (getString(R.string.chat_open_models) to MODELS) },
     )
 
 private const val WIDTH = 360
@@ -432,5 +523,8 @@ private const val ARMING_MARGIN_MS = 50L
 
 private val SCALES = listOf(1f, 1.3f, LARGEST)
 
-/** From a tall screen down to what the keyboard leaves on a small one. */
-private val HEIGHTS = listOf(TALLEST, 480, 400, 300, 260)
+/** From a tall screen down to what the keyboard leaves on a small one, or in landscape. */
+private val HEIGHTS = listOf(TALLEST, 480, 400, 300, ROOMY, 220, 180, 140)
+
+/** The lowest screen that has room for the composer and a touch target in the prompts' area at any font scale. */
+private const val ROOMY = 260

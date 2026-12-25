@@ -4,12 +4,22 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -17,6 +27,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.app.ui.chat.ChatTags
+import dev.phoneagent.app.ui.setup.SetupTags
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
@@ -27,6 +39,7 @@ import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.HandoffStarted
+import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -39,11 +52,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Past the card's first 400 ms (phase1 §6), with room for the frames. */
 private const val ARMED_AFTER_MS = 500L
+
+private const val LARGEST_FONT = 2f
+
+/** Heights at one px a dp: a system bar, the keyboard, and what is above it on a phone 640 tall. */
+private const val BAR = 24
+private const val KEYBOARD = 270
+private const val ABOVE_KEYBOARD = 640f - KEYBOARD
+
+/** The least height of what takes a touch, in dp. */
+private const val TOUCH_TARGET = 48
+
+/** Long enough for the page to read the setup's state, off the main thread. */
+private const val SETUP_READ_MS = 10_000L
 
 /**
  * In the app, allowing the card a task on the main display waits for, or saying a handed-off step
@@ -51,8 +79,8 @@ private const val ARMED_AFTER_MS = 500L
  * it leaves the app in front. A card shown again as the app comes back to the front, or out from
  * under something that only paused it, takes no tap in its first moments, as when it first showed:
  * from the moment the page pauses, also for a touch that comes before the card is drawn again.
- * The window is tall enough for the card to show whole, so its buttons are where the taps land
- * without being scrolled into view.
+ * But where a test says otherwise, the window is tall enough for the card to show whole, so its
+ * buttons are where the taps land without being scrolled into view.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w320dp-h800dp")
@@ -107,6 +135,73 @@ class MainActivityApprovalTest {
             scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
             assertEquals("not answered before the main display settled", emptyList<Any>(), task.run.answers)
         }
+    }
+
+    /** In a window lower than the card, "Allow" is scrolled into view, then takes a touch. */
+    @Test
+    @Config(qualifiers = "w320dp-h470dp")
+    fun allowingOnceScrolledToInALowWindowMovesTheAppToTheBack() {
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val approve = compose.onNodeWithText(context.getString(R.string.confirm_approve))
+            approve.assertIsNotDisplayed()
+            approve.performScrollTo()
+            compose.mainClock.advanceTimeBy(ARMED_AFTER_MS)
+            approve.performTouchInput { click() }
+            compose.waitForIdle()
+            scenario.onActivity { assertTrue("moved to the back", shadowOf(it).isTaskMovedToBack) }
+            assertEquals("not answered before the main display settled", emptyList<Any>(), task.run.answers)
+        }
+    }
+
+    /**
+     * With the keyboard open at the largest font scale on a small phone, the tabs and the setup's
+     * banner leave the chat hardly more than the stop button: it is whole above the keyboard, and
+     * a touch on it stops the task.
+     */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun theStopButtonAboveTheKeyboardStopsTheTaskWhereThePageLeavesHardlyMoreThanIt() {
+        RuntimeEnvironment.setFontScale(LARGEST_FONT)
+        waiting()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val setup = hasTestTag(SetupTags.BANNER)
+            compose.waitUntil(SETUP_READ_MS) { compose.onAllNodes(setup).fetchSemanticsNodes().isNotEmpty() }
+            val stop = compose.onNodeWithTag(ChatTags.STOP)
+            val usual = stop.fetchSemanticsNode().size.height
+            scenario.onActivity { openKeyboard(it) }
+            compose.waitForIdle()
+
+            val left =
+                compose
+                    .onNode(setup)
+                    .fetchSemanticsNode()
+                    .boundsInWindow.bottom
+            val shown = stop.fetchSemanticsNode().boundsInWindow
+            val page = "the stop button $shown, $usual tall without the keyboard, under the setup's banner to $left"
+            assertTrue(page, usual >= TOUCH_TARGET && shown.height == usual.toFloat())
+            assertTrue(page, shown.top >= left && shown.bottom <= ABOVE_KEYBOARD)
+            assertTrue(page, ABOVE_KEYBOARD - left < 2 * usual)
+            stop.performTouchInput { click() }
+            compose.waitForIdle()
+            scheduler.runCurrent()
+            assertEquals(listOf(StopCause.USER), task.run.stops)
+        }
+    }
+
+    /** The system's bars, and the keyboard as tall as on a small phone. */
+    private fun openKeyboard(activity: MainActivity) {
+        val insets =
+            WindowInsetsCompat
+                .Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, BAR, 0, 0))
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, BAR))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, KEYBOARD))
+                .setVisible(WindowInsetsCompat.Type.ime(), true)
+                .build()
+        ViewCompat.dispatchApplyWindowInsets(activity.window.decorView, insets)
+        activity.findViewById<View>(android.R.id.content).requestLayout()
     }
 
     @Test
