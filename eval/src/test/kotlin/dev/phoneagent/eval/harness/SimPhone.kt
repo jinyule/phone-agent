@@ -99,6 +99,9 @@ internal class SimPhone(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val storage = FileStoragePort(root)
     private val files = mutableMapOf<String, ByteArray>()
+
+    /** The files the media store has pending, as it does each pushed one until it is scanned. */
+    private val pending = mutableSetOf<String>()
     private val mapped = mutableMapOf("reverse" to mutableSetOf<String>(), "forward" to mutableSetOf())
     private var installed = ByteArray(0)
     private var serving = false
@@ -142,7 +145,7 @@ internal class SimPhone(
         )
 
     private fun fileRows(): List<SimRow> =
-        files.keys.map { name -> SimRow(ElementRole.OTHER, name) { picked = name } } +
+        (files.keys - pending).map { name -> SimRow(ElementRole.OTHER, name) { picked = name } } +
             SimRow(ElementRole.BUTTON, "Delete") { picked?.let(files::remove) }
 
     init {
@@ -167,7 +170,7 @@ internal class SimPhone(
         return when (words[0]) {
             "reverse", "forward" -> port(words)
             "install" -> out("Success\n").also { installed = Files.readAllBytes(Path.of(words.last())) }
-            "push" -> out("").also { files[words[2].substringAfterLast('/')] = Files.readAllBytes(Path.of(words[1])) }
+            "push" -> pushed(words[2].substringAfterLast('/'), Path.of(words[1]))
             "settings" -> setting(words.drop(1))
             "content" -> content(words, stdin)
             "run-as" -> appFiles(words.drop(2))
@@ -175,6 +178,25 @@ internal class SimPhone(
             "getprop" -> out(PROPERTIES[words[1]].orEmpty() + "\n")
             else -> out(checkNotNull(system[words.take(2).joinToString(" ")]) { "the phone knows no $words" }(words))
         }
+    }
+
+    private fun pushed(
+        name: String,
+        from: Path,
+    ): AdbOutput {
+        files[name] = Files.readAllBytes(from)
+        pending += name
+        return out("")
+    }
+
+    /** The media store: `scan_file` lists a file that was pending; a query says whether one is. */
+    private fun media(words: List<String>): AdbOutput {
+        val name = words.last().substringAfterLast('/').removeSuffix("'")
+        if (words[1] == "call") {
+            pending -= name
+            return bundle("android.intent.extra.STREAM=Supplier{VAL_PARCELABLE@64+128}")
+        }
+        return out(if (name in files) "Row: 0 is_pending=${if (name in pending) 1 else 0}\n" else "No result found.\n")
     }
 
     private fun port(words: List<String>): AdbOutput {
@@ -203,6 +225,10 @@ internal class SimPhone(
         val uri = words[words.indexOf("--uri") + 1]
         val method = words.getOrNull(words.indexOf("--method") + 1).takeIf { "--method" in words }
         return when {
+            uri.startsWith("content://media") -> {
+                media(words)
+            }
+
             words[1] == "query" -> {
                 out("No result found.\n")
             }

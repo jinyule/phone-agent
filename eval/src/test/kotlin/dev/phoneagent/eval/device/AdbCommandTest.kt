@@ -122,6 +122,9 @@ class AdbCommandTest {
         assertShapes(
             Push(Path.of("/tmp/eval files/keep 2.txt"), "保留-2.txt") to
                 "push /tmp/eval files/keep 2.txt /sdcard/Download/eval/保留-2.txt",
+            ScanFile("保留-2.txt") to
+                sh("content", "call", "--uri", "content://media", "--method", "scan_file") +
+                " '--arg' '/storage/emulated/0/Download/eval/保留-2.txt'",
             Ls to sh("ls", "-1", "-A", "/sdcard/Download/eval"),
             Rm("临时-1.txt") to sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/临时-1.txt"),
             ReverseList to "reverse --list",
@@ -284,6 +287,7 @@ class AdbCommandTest {
                 { Push(Path.of("/tmp/a"), "../a.txt") },
                 { Push(Path.of("/tmp/a"), "sub/a.txt") },
                 { Push(Path.of("/tmp/a"), ".hidden") },
+                { ScanFile("../a.txt") },
                 { Rm("") },
                 { Rm(".") },
                 { Rm("..") },

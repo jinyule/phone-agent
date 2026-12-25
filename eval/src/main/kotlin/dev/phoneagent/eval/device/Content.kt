@@ -9,6 +9,9 @@ internal enum class ContentUri(
 
     /** The name, email and organization rows of raw contacts. */
     DATA("content://com.android.contacts/data"),
+
+    /** The files of the shared storage the media store knows. */
+    FILES("content://media/external/file"),
 }
 
 /** The columns commands may name, in projections, bindings and conditions. */
@@ -23,6 +26,8 @@ internal enum class Column(
     RAW_CONTACT_ID("raw_contact_id"),
     MIMETYPE("mimetype"),
     DATA1("data1"),
+    PATH("_data"),
+    IS_PENDING("is_pending"),
 }
 
 /** The condition [column] = [value]; a command's conditions all hold together. */

@@ -372,6 +372,24 @@ internal data class Push(
     override val args: List<String> = listOf("push", local.toString(), "$EVAL_FILES_DIR/$name")
 }
 
+/**
+ * `content call` of the media store's `scan_file` for the file [name] of [EVAL_FILES_DIR]: once it
+ * returns, a file app shows the file. A pushed file is pending until then, and file apps hide those.
+ */
+internal data class ScanFile(
+    val name: String,
+) : AdbCommand() {
+    init {
+        require(isFileName(name)) { "'$name' is not a file name" }
+    }
+
+    override val args: List<String> =
+        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", mediaPath(name))
+}
+
+/** The path the media store has for the file [name] of [EVAL_FILES_DIR]. */
+internal fun mediaPath(name: String): String = "/storage/emulated/0" + EVAL_FILES_DIR.removePrefix("/sdcard") + "/$name"
+
 /** Lists [EVAL_FILES_DIR], one name per line, hidden ones too ([fileNames]). */
 internal data object Ls : AdbCommand() {
     override val args: List<String> = shell("ls", "-1", "-A", EVAL_FILES_DIR)
