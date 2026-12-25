@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,11 +32,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.time.Duration
 
 /**
  * The server's notification while the computer is paused and the server does not listen (the port
  * taken, no computer paired, the settings unreadable): it says the computer is still paused and
- * offers Allow again; listening, it says paused as it did; with the setting off, nothing more.
+ * offers Allow again; listening, it says paused as it did; with the setting off, nothing more. A
+ * pause that could not be saved is said too, until it is.
  */
 @RunWith(AndroidJUnit4::class)
 class ServerStillPausedTest {
@@ -91,17 +94,72 @@ class ServerStillPausedTest {
     }
 
     @Test
+    fun aPauseThatCouldNotBeSavedIsSaidWhateverTheServerDoesButOff() {
+        val listening = ServerState.Listening(FAKE_PORT, paused = true)
+        val run = TaskView(origin = TaskOrigin.RUN, handed = 1, task = TaskId("test-run"))
+        for ((state, view) in listOf(ServerState.PortTaken(FAKE_PORT) to idle, listening to idle, listening to run)) {
+            val saved = Shown.of(state, view, paused = true)
+            assertFalse(saved.pauseUnsaved)
+            assertEquals(
+                "$state",
+                saved.copy(pauseUnsaved = true),
+                Shown.of(state, view, paused = true, unsaved = true),
+            )
+        }
+        assertEquals(
+            "allowed again",
+            Shown.of(ServerState.Unpaired, idle),
+            Shown.of(ServerState.Unpaired, idle, paused = false, unsaved = true),
+        )
+        assertEquals(
+            "turned off",
+            Shown.of(ServerState.Off, idle, paused = true),
+            Shown.of(ServerState.Off, idle, paused = true, unsaved = true),
+        )
+    }
+
+    @Test
+    fun theServicesNotificationSaysThePauseCouldNotBeSavedUntilItIs() {
+        val unsaved = context.getString(R.string.toolserver_pause_unsaved)
+        var full = true
+        start(
+            object : FakeParts() {
+                override fun pauseRecord(context: Context): PauseRecord =
+                    object : PauseRecord(context.noBackupFilesDir) {
+                        override fun write(paused: Boolean) {
+                            if (full) throw IOException("test: no space left")
+                            super.write(paused)
+                        }
+                    }
+            },
+        )
+        send(ToolServerService.ACTION_PAUSE)
+        val posted = checkNotNull(notification())
+        assertEquals(context.getString(R.string.toolserver_paused, FAKE_PORT), text(posted))
+        assertEquals(text(posted) + "\n" + unsaved, bigText(posted))
+        assertEquals(listOf(allowAgain, turnOff), actions(posted))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertSame("tried again in vain: nothing new to say", posted, notification())
+        full = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        assertEquals(
+            "saved, asked for nothing",
+            RecordedPause.Recorded(true),
+            PauseRecord(context.noBackupFilesDir).read(),
+        )
+        assertFalse(checkNotNull(notification()).extras.containsKey(Notification.EXTRA_BIG_TEXT))
+    }
+
+    @Test
     fun theServicesNotificationOffersAllowAgainWhileThePortIsTakenAndAllowsFromIt() {
         PauseRecord(context.noBackupFilesDir).write(true)
-        start()
+        startWithThePortTaken()
         val posted = checkNotNull(notification()) { "posted" }
         assertEquals(listOf(allowAgain, turnOff), actions(posted))
         assertEquals(context.getString(R.string.toolserver_port_taken, FAKE_PORT), text(posted))
-        val big = posted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        val big = bigText(posted)
         assertTrue("says still paused: $big", big.endsWith(context.getString(R.string.toolserver_still_paused)))
-        val allow = Intent(context, ToolServerService::class.java).setAction(ToolServerService.ACTION_ALLOW)
-        checkNotNull(service).get().onStartCommand(allow, 0, 2)
-        idle()
+        send(ToolServerService.ACTION_ALLOW)
         val allowed = checkNotNull(notification())
         assertEquals("allowed: no Allow again", listOf(turnOff), actions(allowed))
         assertFalse(allowed.extras.containsKey(Notification.EXTRA_BIG_TEXT))
@@ -110,7 +168,7 @@ class ServerStillPausedTest {
 
     @Test
     fun notPausedThePortTakenOffersOnlyTurnOff() {
-        start()
+        startWithThePortTaken()
         assertEquals(listOf(turnOff), actions(checkNotNull(notification())))
     }
 
@@ -118,20 +176,27 @@ class ServerStillPausedTest {
     private val turnOff get() = context.getString(R.string.toolserver_turn_off)
 
     /** Starts the service with the setting on, a computer paired and its port taken. */
-    private fun start() {
+    private fun startWithThePortTaken() {
+        val hub =
+            start(
+                object : FakeParts() {
+                    override fun listen(
+                        server: ToolServer,
+                        scope: CoroutineScope,
+                    ): InetSocketAddress = throw IOException("test: the port is taken")
+                },
+            )
+        assertEquals(ServerState.PortTaken(FAKE_PORT), hub.state.value)
+    }
+
+    /** Starts the service with the setting on and a computer paired, its server made of [parts]. */
+    private fun start(parts: ServerParts): ToolServerHub {
         val store = ToolServerStore(context.filesDir, context.noBackupFilesDir)
         store.save(ToolServerSettings(enabled = true, port = FAKE_PORT))
         store.pair(digestOf(TOKEN))
         val phone = FakeTask(id = TaskId("test-phone"))
         val tasks = TaskController(taskScope) { _, _ -> phone.started }
-        val taken =
-            object : FakeParts() {
-                override fun listen(
-                    server: ToolServer,
-                    scope: CoroutineScope,
-                ): InetSocketAddress = throw IOException("test: the port is taken")
-            }
-        val hub = ToolServerHub(context, store, tasks, Dispatchers.Main.immediate, Dispatchers.Main.immediate, taken)
+        val hub = ToolServerHub(context, store, tasks, Dispatchers.Main.immediate, Dispatchers.Main.immediate, parts)
         ToolServerHub.install(context, hub)
         Tasks.install(context, tasks)
         service =
@@ -140,7 +205,14 @@ class ServerStillPausedTest {
                 .create()
                 .startCommand(0, 1)
         idle()
-        assertEquals(ServerState.PortTaken(FAKE_PORT), hub.state.value)
+        return hub
+    }
+
+    /** The service is sent [action], as from its notification. */
+    private fun send(action: String) {
+        val intent = Intent(context, ToolServerService::class.java).setAction(action)
+        checkNotNull(service).get().onStartCommand(intent, 0, 2)
+        idle()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -152,6 +224,9 @@ class ServerStillPausedTest {
 
     private fun actions(notification: Notification): List<String> =
         notification.actions.orEmpty().map { it.title.toString() }
+
+    private fun bigText(notification: Notification): String =
+        notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
 
     private fun text(notification: Notification): String =
         notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()

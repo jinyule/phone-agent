@@ -329,7 +329,7 @@ class ToolServerPauseProcessTest {
         first.assertRefusedAsPaused(port)
         assertEquals("nothing saved", RecordedPause.Recorded(false), saved())
         failing.failing = false
-        // Tried again at the next start.
+        // Tried again after a wait, and at the next start.
         val other = freePort()
         first.store.save(ToolServerSettings(enabled = true, port = other))
         first.awaitListening(other)

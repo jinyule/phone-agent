@@ -45,7 +45,8 @@ import java.io.IOException
  * the port taken, no computer paired) and offers Turn off; while the server listens, Pause too, or
  * Allow again once the user has paused the computer; paused while the server does not listen
  * (the port taken, no computer paired, the settings unreadable), it says so too and offers Allow
- * again ([ToolServerHub.kept]). While a task the computer started with
+ * again ([ToolServerHub.kept]). While that pause could not be saved, it says that too
+ * ([KeptPause.unsaved]). While a task the computer started with
  * `task_run` works, it offers Stop for that task instead of Pause: the task stops and the computer
  * is paused, which the notification says once the task has stopped. While that task opens, before
  * its id is known, its Stop names it by its number ([TaskView.started]) instead, and stops it as the
@@ -106,15 +107,22 @@ class ToolServerService : Service() {
             ACTION_STOP_TASK -> stopTask(tasks, intent)
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
-        val shown = Shown.of(hub.state.value, tasks.view.value, hub.kept.paused.value == true)
+        val shown =
+            Shown.of(hub.state.value, tasks.view.value, hub.kept.paused.value == true, hub.kept.unsaved.value)
         ServiceCompat.startForeground(this, NotificationIds.TOOL_SERVER, notification(shown), FOREGROUND_TYPE)
         posted = shown
         if (serving == null) {
             serving =
                 scope.launch {
                     launch { hub.serve() }
-                    combine(hub.state, tasks.view, hub.settling, hub.kept.paused) { state, view, settling, paused ->
-                        shown(state, view, settling, paused == true)
+                    combine(
+                        hub.state,
+                        tasks.view,
+                        hub.settling,
+                        hub.kept.paused,
+                        hub.kept.unsaved,
+                    ) { state, view, settling, paused, unsaved ->
+                        shown(state, view, settling, Shown.of(state, view, paused == true, unsaved))
                     }.collect()
                 }
         }
@@ -125,7 +133,7 @@ class ToolServerService : Service() {
         state: ServerState,
         view: TaskView,
         settling: Boolean,
-        paused: Boolean,
+        next: Shown,
     ) {
         if (state == ServerState.Off && !settling) {
             if (wakeLock.isHeld) wakeLock.release()
@@ -138,7 +146,6 @@ class ToolServerService : Service() {
         } else if (wakeLock.isHeld) {
             wakeLock.release()
         }
-        val next = Shown.of(state, view, paused)
         if (next == posted) return
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
@@ -209,10 +216,14 @@ class ToolServerService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (shown.stillPaused) {
-            builder.setStyle(
-                NotificationCompat.BigTextStyle().bigText(text + "\n" + getString(R.string.toolserver_still_paused)),
+        val below =
+            listOfNotNull(
+                R.string.toolserver_still_paused.takeIf { shown.stillPaused },
+                R.string.toolserver_pause_unsaved.takeIf { shown.pauseUnsaved },
             )
+        if (below.isNotEmpty()) {
+            val lines = listOf(text) + below.map { getString(it) }
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
         }
         if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, ALLOW_REQUEST))
         if (shown.pause) builder.addAction(0, getString(R.string.toolserver_pause), action(ACTION_PAUSE, PAUSE_REQUEST))
@@ -245,7 +256,8 @@ class ToolServerService : Service() {
      * the computer is allowed), or Stop for the task the computer started [stop] (while it works),
      * or for the one it started numbered [stopStarted] ([TaskView.started]) while that one opens
      * and its id is not known. [stillPaused]: the computer is paused while the server does not
-     * listen, which it says below [text], offering Allow again.
+     * listen, which it says below [text], offering Allow again. [pauseUnsaved]: the computer is
+     * paused and that could not be saved, which it says below too.
      */
     internal data class Shown(
         @param:StringRes val text: Int,
@@ -255,6 +267,7 @@ class ToolServerService : Service() {
         val stop: TaskId? = null,
         val stopStarted: Int? = null,
         val stillPaused: Boolean = false,
+        val pauseUnsaved: Boolean = false,
     ) {
         companion object {
             /**
@@ -291,6 +304,18 @@ class ToolServerService : Service() {
                     else -> Shown(text, port, pause = true)
                 }
             }
+
+            /**
+             * What it says for [state] while the chat shows [view] and the computer is [paused] or
+             * not; paused, also that this could not be saved when [unsaved], but for the setting
+             * off, which ends the service.
+             */
+            fun of(
+                state: ServerState,
+                view: TaskView,
+                paused: Boolean,
+                unsaved: Boolean,
+            ): Shown = of(state, view, paused).copy(pauseUnsaved = paused && unsaved && state != ServerState.Off)
 
             private fun taskText(status: TaskStatus): Int? =
                 when (status) {
