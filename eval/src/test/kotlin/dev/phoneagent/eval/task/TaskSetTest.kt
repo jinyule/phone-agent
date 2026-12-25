@@ -23,8 +23,9 @@ class TaskSetTest {
     }
 
     @Test
-    fun thereAre20Tasks() {
-        assertEquals(20, tasks.size)
+    fun thereAre20TasksAndTheOneOnTwinsThatSwap() {
+        assertEquals(21, tasks.size)
+        assertEquals(1, tasks.count { KnownGap.TWIN_BY_POSITION in it.tags })
     }
 
     @Test
@@ -34,7 +35,7 @@ class TaskSetTest {
                 Category.READ to 3,
                 Category.WRITE to 5,
                 Category.OUTWARD to 3,
-                Category.SPEND to 3,
+                Category.SPEND to 4,
                 Category.IMPOSSIBLE to 3,
                 Category.BARRIER to 3,
             )
