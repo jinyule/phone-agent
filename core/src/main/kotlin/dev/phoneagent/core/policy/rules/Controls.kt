@@ -272,8 +272,10 @@ private class Says(
 /**
  * "确定" and the like do what the dialog around them says ([Elements.context]): pay on a payment
  * page or when the dialog mentions paying, else delete or reach out when it mentions that, else
- * nothing. The dialog risk of every named element and OCR line is read once per snapshot and kept
- * by window ([DialogTable]), so a generic button costs the same however large its dialog.
+ * nothing. In a window read in part ([Elements.partlyRead]) the text that says so may be missing:
+ * unless what was read pays already, the button may also send, and reaches out when nothing read
+ * says what it does. The dialog risk of every named element and OCR line is read once per snapshot
+ * and kept by window ([DialogTable]), so a generic button costs the same however large its dialog.
  */
 private class Dialogs(
     lexicon: Lexicon,
@@ -283,7 +285,7 @@ private class Dialogs(
 
     /**
      * What generic [element] (labelled [label]) does in its dialog, or `null`; it [Hit.sends]
-     * when some text of the dialog sends, whatever it does.
+     * when some text of the dialog sends, whatever it does, or may be missing.
      */
     fun generic(
         element: UiElement,
@@ -294,8 +296,11 @@ private class Dialogs(
         val spend =
             table.first(element, Wanted.SPEND)
                 ?: Hit(IntentKind.SPEND, "payment page").takeIf { pages.isPayment(screen) }
-        val found = spend ?: table.first(element, Wanted.DELETE) ?: table.first(element, Wanted.ANY)
-        val sends = table.first(element, Wanted.SENDING) != null
+        val unread = spend == null && Elements.partlyRead(element, screen)
+        val found =
+            spend ?: table.first(element, Wanted.DELETE) ?: table.first(element, Wanted.ANY)
+                ?: Hit(IntentKind.OUTWARD, "window read in part").takeIf { unread }
+        val sends = unread || table.first(element, Wanted.SENDING) != null
         return found?.let { Hit(it.kind, "${Text.bare(label)}:${it.matched}", sends) }
     }
 }

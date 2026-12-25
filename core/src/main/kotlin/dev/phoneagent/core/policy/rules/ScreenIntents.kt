@@ -44,12 +44,15 @@ internal class ScreenIntents(
 
     /**
      * What [step] does on [screen] taken as read whole, whatever the port left out
-     * ([ScreenSnapshot.partialWindows]).
+     * ([ScreenSnapshot.partialWindows]), and whether it [sends].
      */
     fun asRead(
         step: ScreenStep,
         screen: ScreenSnapshot,
-    ): IntentKind = resolve(step, screen.copy(partialWindows = emptySet())).kind
+    ): Pair<IntentKind, Boolean> {
+        val read = screen.copy(partialWindows = emptySet())
+        return resolve(step, read).kind to sends(step, read)
+    }
 
     /**
      * What a tap, Enter on a focused control, or a swipe that presses where it starts activates
