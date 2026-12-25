@@ -1,18 +1,21 @@
 package dev.phoneagent.app.adapters.screen
 
+import android.view.accessibility.AccessibilityNodeInfo
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 
 /**
  * One node of a screen the port showed, as [RefCarrier] remembers it: every node the read walked
  * ([TreeRead.nodes]), whatever the detail shown. [ref] is the element's ref, `null` for a node the
- * read left out; [parent] is the index in the tree of the node above.
+ * read left out; [parent] is the index in the tree of the node above; [twin] is the node itself
+ * where the read held on to it ([ReadNode.twin]), `null` for every other node.
  */
 internal class TreeEntry(
     val ref: ElementRef?,
     val identity: ElementIdentity,
     val bounds: Bounds?,
     val parent: Int?,
+    val twin: AccessibilityNodeInfo? = null,
 )
 
 /**
@@ -23,7 +26,9 @@ internal class TreeEntry(
  * An element keeps its ref when the port can tell it is the same element: same [ElementIdentity]
  * (window, role, view id, name, its context: every label of its window outside lists, or every
  * label of its row) under the same parent, and that combination occurs exactly once in each
- * screen; among several, only the one at the same place in both screens keeps its ref. Parents
+ * screen; among several, only the one at the same place in both screens keeps its ref; among
+ * several at that same place too, only a bare container ([ReadNode.twin]) that the system says is
+ * the same node in both screens is told (below). Parents
  * are paired first, so an element whose parent got a new ref gets one too. Anything ambiguous,
  * and any element whose identity is not [ElementIdentity.reliable] (read only in part, or a row
  * the list's edge cut down to its controls, it or a node above it), gets a new number above all
@@ -35,6 +40,16 @@ internal class TreeEntry(
  * number. So an element below them keeps its ref only below the very nodes it
  * was below: one that comes in below another node alike, at the same place, gets a new ref. An
  * element keeps a ref only from an element: one that was left out and is kept now gets a new one.
+ *
+ * Layers of one box alike in all of this (Chrome's page and the surface under it, each in a
+ * container without a label) are told by the node itself, never by their order or by what they
+ * hold: another tab showing the same page holds the same and is another node. The nodes are
+ * compared by `AccessibilityNodeInfo.equals`, which from API 30 to 36 is true for the same source
+ * node id and the same window id, and for nothing else. The source node id is the view's
+ * accessibility id, which its process never hands out twice, with the id of the virtual node the
+ * view's app gives (a web page, a Compose tree). A view of a process started anew may have the
+ * id of an old one; its window has another id. Only a container that has no label and does not
+ * react to the user is told so; layers that do are numbered anew as before.
  *
  * It renumbers rather than guess: any changed label outside lists (a clock, a carousel, a banner)
  * gives everything of that window outside lists new refs, the lists and their rows with it; any
@@ -54,6 +69,8 @@ internal class TreeEntry(
  *   with the text before it); a text wrapped alone in a layout that takes no clicks (the layout is
  *   a row by itself); the second control of an item and those after it (share after like); and
  *   controls with generic text between them (a quantity stepper);
+ * - containers told by the node itself, as above, in a tree of virtual nodes whose app numbers
+ *   them by their place rather than by what they are: they are told by that place;
  * - a row the list's edge cut where the text left still tells nothing apart: rule 4 catches only
  *   rows cut down to their controls (Compose may take clipped nodes out of the tree).
  *
@@ -90,6 +107,12 @@ internal object RefCarrier {
         val bounds: Bounds?,
     )
 
+    /** One of several nodes alike in [exact], told by the [node] itself. */
+    private data class Itself(
+        val exact: Exact,
+        val node: AccessibilityNodeInfo,
+    )
+
     /**
      * Refs for the elements of [fresh] (the nodes of one read, [TreeRead.nodes]) carried from
      * [previous], the tree of the last screen of this port (`null` for the first). [lastUsed] is
@@ -104,7 +127,7 @@ internal object RefCarrier {
         val carried = refsOf(old, fresh, pair(old, fresh))
         var next = maxOf(lastUsed, old.maxOfOrNull(::numberOf) ?: 0)
         val refs = carried.map { it ?: ElementRef("$PREFIX${++next}") }
-        val tree = fresh.map { TreeEntry(it.element?.let(refs::get), it.identity, it.bounds, it.parent) }
+        val tree = fresh.map { TreeEntry(it.element?.let(refs::get), it.identity, it.bounds, it.parent, it.twin) }
         return Carried(refs, tree, next)
     }
 
@@ -141,6 +164,11 @@ internal object RefCarrier {
                     previous[it].bounds,
                 )
             }
+        val twinsOld =
+            exactOld.entries
+                .flatMap { (exact, nodes) ->
+                    nodes.mapNotNull { i -> previous[i].twin?.let { Itself(exact, it) to i } }
+                }.groupBy({ it.first }, { it.second })
         val paired = IntArray(fresh.size) { NONE }
         val looseOf = { i: Int ->
             Loose(
@@ -159,10 +187,13 @@ internal object RefCarrier {
             val exact = level.associateWith { Exact(loose.getValue(it), fresh[it].bounds) }
             val looseCount = loose.values.groupingBy { it }.eachCount()
             val exactCount = exact.values.groupingBy { it }.eachCount()
+            val twins = level.associateWith { i -> fresh[i].twin?.let { Itself(exact.getValue(i), it) } }
+            val twinCount = twins.values.groupingBy { it }.eachCount()
             for (i in level.filter { fresh[it].identity.reliable }) {
                 val same =
                     sole(exactOld[exact.getValue(i)], exactCount[exact.getValue(i)])
                         ?: sole(looseOld[loose.getValue(i)], looseCount[loose.getValue(i)])
+                        ?: twins[i]?.let { sole(twinsOld[it], twinCount[it]) }
                 paired[i] = same ?: NONE
             }
         }

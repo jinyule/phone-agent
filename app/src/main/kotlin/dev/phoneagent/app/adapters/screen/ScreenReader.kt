@@ -92,6 +92,11 @@ internal class WholeTexts(
  * @property parent index in [TreeRead.nodes] of the node above it, or `null` for a window's root.
  * @property depth how many nodes are above it in its window.
  * @property element its index in [TreeRead.elements], or `null` when the read leaves it out.
+ * @property twin the node itself, held only when it has no label, does not react to the user
+ *   ([NodeFacts.interactive]) and another node of the read has the same identity, parent and
+ *   bounds, so that nothing else tells the two apart; `null` for every other node. It outlives the
+ *   read, to be compared with the nodes of later ones ([RefCarrier]). No node may be recycled:
+ *   before API 33 a recycled one is handed out again as another.
  */
 internal class ReadNode(
     val identity: ElementIdentity,
@@ -99,6 +104,7 @@ internal class ReadNode(
     val parent: Int?,
     val depth: Int,
     val element: Int?,
+    val twin: AccessibilityNodeInfo? = null,
 )
 
 /** The nodes of a read that leaves out none of its nodes: [elements] themselves. */
@@ -566,6 +572,9 @@ internal object ScreenReader {
         ) {
             var bounds: Bounds? = null
             var depth = 0
+
+            /** The node, when it has no label and does not react to the user. */
+            var bare: AccessibilityNodeInfo? = null
             var cut = false
 
             /** For a child of a list, as [Identities.Loss.clipped]. */
@@ -665,6 +674,7 @@ internal object ScreenReader {
             walked += Walked(identity, label, shape, above, index, viewport)
             walked[me].bounds = geometry.clip(rect)?.let(geometry::normalize)
             walked[me].depth = treeDepth
+            walked[me].bare = node.takeIf { label == null && !NodeFacts.interactive(it) }
             list?.let {
                 walked[me].clipped = it.viewport?.clips(rect, first = it.children == 0) == true
                 it.children++
@@ -741,7 +751,13 @@ internal object ScreenReader {
                 kept.mapIndexed { i, k ->
                     ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]), k.whole)
                 }
-            val nodes = walked.mapIndexed { i, w -> ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept) }
+            val placeOf = { i: Int -> Triple(identities[i], walked[i].parent, walked[i].bounds) }
+            val alike = walked.indices.groupingBy(placeOf).eachCount()
+            val nodes =
+                walked.mapIndexed { i, w ->
+                    val twin = w.bare?.takeIf { alike.getValue(placeOf(i)) > 1 }
+                    ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept, twin)
+                }
             return elements to nodes
         }
 

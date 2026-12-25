@@ -43,3 +43,6 @@ ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.setLocation
 ForbiddenMethodCall/secureSettings `android.provider.Settings.NameValueTable.putString`
 ForbiddenMethodCall/secureSettings `android.content.ContentResolver.call`
 ForbiddenMethodCall/secureSettings `android.content.ContentProviderClient.call`
+# recycledNodes: the app's sources only (canary/unscoped).
+!ForbiddenMethodCall/recycledNodes canary/unscoped/
+ForbiddenMethodCall/recycledNodes `android.view.accessibility.AccessibilityNodeInfo.recycle`

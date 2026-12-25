@@ -113,6 +113,19 @@ style:
         reason: 'The settings provider is written through call; only SecureSettings.kt writes settings.'
       - value: 'android.content.ContentProviderClient.call'
         reason: 'The settings provider is written through call, also on a client; only SecureSettings.kt writes settings.'
+  # The screen reader holds on to some nodes between reads and compares them with later ones
+  # (ReadNode.twin). Before API 33 a recycled node goes back to a pool and is handed out as another
+  # node, so a held one would change under the reader; from API 33 recycle does nothing. No code of
+  # the app may call it, on any node.
+  ForbiddenMethodCall/recycledNodes:
+    active: true
+    includes:
+      - '**/app/src/main/**'
+      - '**/app/src/debug/**'
+      - '**/app/src/release/**'
+    methods:
+      - value: 'android.view.accessibility.AccessibilityNodeInfo.recycle'
+        reason: 'The screen reader keeps nodes between reads; before API 33 a recycled one becomes another node.'
   MagicNumber:
     ignoreAnnotated: ['Composable', 'Preview']
   UnusedPrivateFunction:
