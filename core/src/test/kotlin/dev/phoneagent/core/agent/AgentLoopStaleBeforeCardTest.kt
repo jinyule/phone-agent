@@ -22,9 +22,12 @@ import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -150,6 +153,33 @@ class AgentLoopStaleBeforeCardTest {
         }
 
     @Test
+    fun `a port that fails while asked cannot tell, and an approval of the card runs the call`() =
+        runTest {
+            val failing =
+                asked(ScriptedScreen(ScriptedScreen.snapshotOf("s1"))) { throw IllegalStateException("a bug") }
+            val run = staleRun(ScriptedPolicy(Verdict.Confirm(sendCard), Verdict.Allow), failing)
+            runCurrent()
+            assertEquals(1, run.events<ApprovalAsked>().size, "the card is shown")
+
+            run.loop.approveNext()
+            run.loop.awaitPhase(Phase.Done)
+
+            assertEquals(1, run.tool.calls.size)
+            assertEquals(ToolStatus.OK, run.result().status)
+        }
+
+    @Test
+    fun `a port whose own timeout runs out while asked cannot tell, and the card is shown`() =
+        runTest {
+            val timingOut =
+                asked(ScriptedScreen(ScriptedScreen.snapshotOf("s1"))) { withTimeout(10) { awaitCancellation() } }
+            val run = staleRun(ScriptedPolicy(Verdict.Confirm(sendCard)), timingOut)
+            advanceTimeBy(11)
+
+            assertEquals(1, run.events<ApprovalAsked>().size)
+        }
+
+    @Test
     fun `an answer slower than the re-check timeout counts as none, and the card is shown`() =
         runTest {
             val screen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"))
@@ -235,5 +265,18 @@ class AgentLoopStaleBeforeCardTest {
             assertTrue(run.tool.staleAsked.isEmpty())
             assertTrue(screen.staleQuestions.isEmpty())
             assertEquals(1, run.tool.calls.size)
+        }
+
+    /** [port], its answer before a card given by [answer]. */
+    private fun asked(
+        port: ScreenPort,
+        answer: suspend () -> StaleReason?,
+    ): ScreenPort =
+        object : ScreenPort by port {
+            override suspend fun staleBeforeCheck(
+                action: UiAction,
+                on: SnapshotId?,
+                judged: SnapshotId?,
+            ): StaleReason? = answer()
         }
 }

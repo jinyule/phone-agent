@@ -20,6 +20,9 @@ import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -111,9 +114,7 @@ internal class Gate(
 
             is Verdict.Confirm -> {
                 val stale = staleOnScreen(call, tool, judged)
-                if (stale !=
-                    null
-                ) {
+                if (stale != null) {
                     Ruling.Answered(stale)
                 } else {
                     confirmed(call, tool, verdict, judged, interaction, rechecks)
@@ -143,11 +144,14 @@ internal class Gate(
      * the screen port would find the action it makes stale before judging it again
      * ([Tool.staleOnScreen], `ScreenPort.staleBeforeCheck` with [judged]'s screen as `judged`), so
      * the user is not asked to approve what would not be made; the call then does not run. `null`,
-     * and the card is shown, when it would not, or the port cannot tell: no screen port, a surface
-     * that is unusable, or an answer slower than [LoopConfig.recheckScreenTimeoutMs]. Not asked when
-     * the task is unattended: nobody is asked then, and the card is refused as unavailable as
-     * before. A cancellation goes on.
+     * and the card is shown, when it would not, or the port cannot tell: no screen port, an answer
+     * slower than [LoopConfig.recheckScreenTimeoutMs], or a question that failed, on an unusable
+     * surface or in any other way (a cancellation of the port's own included). Asking only spares
+     * the user a card, so its failure costs no more than not asking. Not asked when the task is
+     * unattended: nobody is asked then, and the card is refused as unavailable as before. A
+     * cancellation of the call goes on.
      */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException") // However the question fails, it is only unanswered.
     private suspend fun staleOnScreen(
         call: ToolCall,
         tool: Tool,
@@ -159,8 +163,10 @@ internal class Gate(
         val query = StaleQuery { action, on -> port.staleBeforeCheck(action, on, allowedOn) }
         return try {
             withTimeoutOrNull(loop.config.recheckScreenTimeoutMs) { tool.staleOnScreen(call, query) }
-        } catch (ignored: ScreenUnavailableException) {
-            // The port cannot tell on an unusable surface: the card is shown, as before.
+        } catch (failure: Exception) {
+            // A stop propagates. An unusable surface, or a bug or a timeout of the port's own, tells
+            // nothing: the card is shown, as if the port had not been asked.
+            if (failure is CancellationException) currentCoroutineContext().ensureActive()
             null
         }
     }

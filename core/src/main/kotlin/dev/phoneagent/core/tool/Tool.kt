@@ -57,8 +57,10 @@ public interface Tool {
      * call makes no action on the screen, as for a tool that does not override this. The runtime
      * asks it before it shows a confirmation card for [call], and when it returns a result the
      * card is not shown and [call] does not run: the result is [call]'s, as [execute] would have
-     * given it for that stale outcome. It reads only [call]'s arguments and asks [query]; anything
-     * [query] throws goes on. Arguments it cannot read give `null`, and [execute] reports them.
+     * given it for that stale outcome. It reads only [call]'s arguments and asks [query], and lets
+     * what [query] throws go on: unless the call was cancelled, the runtime takes any exception
+     * from here as `null` and shows the card. Arguments it cannot read give `null`, and [execute]
+     * reports them.
      */
     public suspend fun staleOnScreen(
         call: ToolCall,
@@ -81,9 +83,10 @@ public interface Tool {
 }
 
 /**
- * What [Tool.staleOnScreen] may ask the screen port: whether it would find [UiAction] [reasonFor]'s
- * action, planned on a snapshot, stale before judging it again (`ScreenPort.staleBeforeCheck`, the
- * screen the policy judged the call on bound by the runtime). A tool gets this alone, not the port.
+ * What [Tool.staleOnScreen] may ask the screen port: whether it would find the action given to
+ * [reasonFor], planned on a snapshot, stale before judging it again (`ScreenPort.staleBeforeCheck`,
+ * with the screen the policy judged the call on bound by the runtime). A tool gets this alone, not
+ * the port.
  */
 @JvmDefaultWithoutCompatibility // Only Kotlin implements it: no bridge class for older callers.
 public fun interface StaleQuery {

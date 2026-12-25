@@ -458,7 +458,7 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 
 - `ScreenPort.staleBeforeCheck(action, on, judged): StaleReason?`，带默认实现（返回 null，"说不清"），现有的端口和替身不用改：按现在的画面，`act` 在问 `check` 以前就会判这个动作过期时给出原因，否则 null；永远不是 REJUDGED。端口可以像 `act` 一样先读一次显示，但不碰设备、不登记快照（不占编号、不传递编号）、不返回屏幕内容，只像 `snapshot` 那样抛 `ScreenUnavailableException`，可以取消。Android 端和 `act` 走同一段代码（phase1 §3.3"执行前重新裁定"）。包在端口外面的适配器原样转交（租约下的端口也在租约下问）。
 - `Tool.staleOnScreen(call, query: StaleQuery): ToolResult?`，带默认实现（null）：Gate 不认识工具参数，也不能引用 `tools` 能力包，所以由工具解析参数、经 `StaleQuery`（`core.tool` 的 fun interface，`reasonFor(action, on)`）问端口，有原因时给出和执行时同一份过期结果。工具只拿到这个窄接口，拿不到端口本身，也就做不了动作；Gate 把这次判定的 `ctx.screen` 绑成 `judged`。
-- Gate 在 `interaction.confirm` 紧前面问，第一次出卡和复核后再出卡都问；答了原因就以那份结果作答，调用不执行（phase1 §3.8"出卡前问端口"）。要卡的 `policy/verdict` 已经先记下，结局只可能是不执行，判定照旧只在 PolicyEngine。答不出（没有屏幕端口、不可用、超过 `recheckScreenTimeoutMs`）照原样出卡；无人值守的任务不问。
+- Gate 在 `interaction.confirm` 紧前面问，第一次出卡和复核后再出卡都问；答了原因就以那份结果作答，调用不执行（phase1 §3.8"出卡前问端口"）。要卡的 `policy/verdict` 已经先记下，结局只可能是不执行，判定照旧只在 PolicyEngine。答不出（没有屏幕端口、不可用、超过 `recheckScreenTimeoutMs`，或者询问抛出别的异常，包括端口自己漏出的取消）照原样出卡：询问只是为了少问一次，失败了不该比不问更糟，也就不让这一轮失败；调用自己被取消时照常传出。无人值守的任务不问。
 - 不记进日志，v1 格式不变：模型看到的全在 `tool/result` 里，请求仍是日志的纯函数；那次读屏不登记、不给模型，和 `awaitChange` 一样。日志推得出端口当时的回答：一个调用的结果带 `details.staleReason`、却没有 `tool/started`，就是出卡前被端口判过期的，原因就是它，问在这个调用的 `approval/asked` 都出过以后；别的每一次问都答 null。回放照这个推导答（测试钉住第一次出卡前、复核后再出卡前、出卡等待中被停止、无人值守或拒绝时这几种日志）。
 - 备选：只问读不全的窗口造成的过期。MOVED、COVERED 也有别的来由，划不干净；而屏在计划后变了的过期一样是批了也不做，所以不分原因。新增事件 `screen/prechecked` 记下端口的回答：日志本来推得出，加事件要登记 `format-names.txt`、不变量和 v1 fixture，没有采用。端口只按计划屏静态判断、不读显示：要另写一套和 `act` 平行的规则，两边容易走样。Gate 自己解析工具参数：违反包的依赖方向，参数也会解析两遍。
 
