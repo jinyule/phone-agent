@@ -59,7 +59,7 @@ internal fun failureHintText(
 private fun failureHint(kind: ModelErrorKind): Int =
     when (kind) {
         ModelErrorKind.AUTH -> R.string.model_failed_hint_key
-        ModelErrorKind.SIGN_IN_EXPIRED -> R.string.model_failed_hint_other_model
+        ModelErrorKind.SIGN_IN_EXPIRED -> R.string.model_failed_hint_sign_in
         ModelErrorKind.PLAN_NOT_ELIGIBLE -> R.string.model_failed_hint_other_model
         ModelErrorKind.QUOTA_EXCEEDED -> R.string.model_failed_hint_quota
         ModelErrorKind.RATE_LIMITED -> R.string.model_failed_hint_later
@@ -82,6 +82,7 @@ private fun endedHint(
     @StringRes hint: Int,
 ): Int? =
     when (hint) {
+        R.string.model_failed_hint_sign_in -> R.string.model_failed_hint_sign_in_short
         R.string.model_failed_hint_quota -> R.string.model_failed_hint_quota_short
         R.string.model_failed_hint_network -> R.string.model_failed_hint_network_short
         R.string.model_failed_hint_reply -> R.string.model_failed_hint_reply_short
@@ -91,10 +92,10 @@ private fun endedHint(
 
 /**
  * Whether what [failureHintText] asks for after a failure of [kind] is done in the model settings:
- * the chat then offers the way there. The settings cannot sign in again, so an expired sign-in
- * and a plan that may not be used point to another model, which they can set. A task keeps the
- * model it was started with (the settings apply to new tasks only), so every hint that leads to
- * the settings ends with starting a new task.
+ * the chat then offers the way there. A plan that may not be used points to another model. A task
+ * keeps the model it was started with (the settings apply to new tasks only), so every hint that
+ * leads to the settings ends with starting a new task, but for signing in again: the task goes on
+ * with the same sign-in.
  */
 internal fun failureOpensModels(kind: ModelErrorKind): Boolean =
     when (kind) {

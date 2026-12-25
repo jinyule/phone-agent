@@ -46,8 +46,11 @@ import dev.phoneagent.core.model.ModelRole
  * otherwise the current setup (asking for keys that must be entered again), the form, and the
  * result of the last "test and save", step by step, with a way to clear the saved API keys when
  * that is what keeps a key from being stored ([ClearKeysOffer]). Every control of the form is
- * disabled while it is being tested or the saved keys are cleared ([RunState.busy]).
+ * disabled while it is being tested or the saved keys are cleared ([RunState.busy]). [plan], the
+ * ChatGPT part ([PlanSection]), stands before the form where it is offered, and below broken
+ * settings too: a reset does not sign the user out, so they must be able to.
  */
+@Suppress("LongParameterList") // The screen's state and actions, and the part not every build has.
 @Composable
 internal fun ModelSettingsScreen(
     settings: SettingsState,
@@ -55,6 +58,7 @@ internal fun ModelSettingsScreen(
     run: RunState,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
+    plan: (@Composable () -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -68,11 +72,19 @@ internal fun ModelSettingsScreen(
             is SettingsState.Broken -> {
                 BrokenSettings(settings, actions)
                 if (run is RunState.ResetLeft) ResetLeftovers(run)
+                if (plan != null) {
+                    HorizontalDivider()
+                    plan()
+                }
             }
 
             is SettingsState.Ready -> {
                 CurrentSetup(settings)
                 HorizontalDivider()
+                if (plan != null) {
+                    plan()
+                    HorizontalDivider()
+                }
                 ProviderFormSection(form, settings, run, actions)
                 RunResult(run)
                 ClearKeysOffer(run, actions)

@@ -31,8 +31,8 @@ private val ACTIVITY_CLASSES =
 
 /**
  * The classes outside `app.model.chatgpt` that use the app's ChatGPT sign-in, with their nested ones:
- * the model services that make it, testing and saving a plan's model, a task's gate, and the
- * attempts to sign in and out.
+ * the model services that make it, testing and saving a plan's model, a task's gate, the attempts to
+ * sign in and out, and the ChatGPT part of the settings page.
  */
 private val SIGN_IN_USERS =
     listOf(
@@ -44,6 +44,12 @@ private val SIGN_IN_USERS =
         "dev.phoneagent.app.signin.AppSignIns",
         "dev.phoneagent.app.signin.AppSignInsKt",
         "dev.phoneagent.app.task.SignInGateKt",
+        "dev.phoneagent.app.ui.settings.PlanActions",
+        "dev.phoneagent.app.ui.settings.PlanPage",
+        "dev.phoneagent.app.ui.settings.PlanSectionKt",
+        "dev.phoneagent.app.ui.settings.PlanTextKt",
+        "dev.phoneagent.app.ui.settings.PlanViewModel",
+        "dev.phoneagent.app.ui.settings.PlanViewModelKt",
     )
 
 /**

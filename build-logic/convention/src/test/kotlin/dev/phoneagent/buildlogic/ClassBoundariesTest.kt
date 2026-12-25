@@ -276,11 +276,18 @@ class ClassBoundariesTest {
                 compiled("dev/phoneagent/app/signin/AppSignIns", signIns),
                 compiled("dev/phoneagent/app/signin/AppSignInsKt\$frontOpener\$1", signIns),
                 compiled("dev/phoneagent/app/task/SignInGateKt\$problemFor\$1", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanActions\$DefaultImpls", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanPage", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanSectionKt\$AttemptLine\$1", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanTextKt", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanViewModel\$1", signIns),
+                compiled("dev/phoneagent/app/ui/settings/PlanViewModelKt", signIns),
                 compiled("dev/phoneagent/app/model/ModelAdapters", resolver),
                 compiled("dev/phoneagent/app/model/setup/ModelSetup", resolver),
                 compiled("dev/phoneagent/app/signin/Other", signIns),
                 compiled("dev/phoneagent/app/task/AppTaskLauncher\$start\$1", signIns),
                 compiled("dev/phoneagent/app/tools/Teller", resolver),
+                compiled("dev/phoneagent/app/ui/settings/ModelSettingsViewModel", signIns),
                 compiled("dev/phoneagent/app/ui/chat/Reflection", "dev.phoneagent.app.model.chatgpt.AppCredentials"),
             )
         val own = APP_CLASS_BOUNDARIES.filter { it.target == "dev.phoneagent.app.model.chatgpt" }
@@ -292,6 +299,7 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.task.AppTaskLauncher\$start\$1 references dev.phoneagent.app.model.chatgpt",
                 "dev.phoneagent.app.tools.Teller references dev.phoneagent.app.model.chatgpt",
                 "dev.phoneagent.app.ui.chat.Reflection references dev.phoneagent.app.model.chatgpt",
+                "dev.phoneagent.app.ui.settings.ModelSettingsViewModel references dev.phoneagent.app.model.chatgpt",
             ),
             ClassBoundaries.violations(classes, own),
         )

@@ -9,12 +9,10 @@ import java.util.concurrent.Executor
 
 /** Process start: once the built-in adb client is paired, the app keeps its helper running (phase1 §2.2). */
 class PhoneAgentApplication : Application() {
-    /** Whether the user has the app in front of them. */
-    internal val front: AppFront = AppFront()
-
     override fun onCreate() {
         super.onCreate()
-        registerActivityLifecycleCallbacks(front)
+        // Before any activity, whose coming to the front it is to see.
+        AppFront.follow(this)
         startUp()
     }
 
