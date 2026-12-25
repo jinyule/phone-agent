@@ -137,32 +137,37 @@ class TasksDisplayTest {
         displays(connected = false)
 
         tasks.send("open the settings")
-        until("the start asks") { tasks.view.value.question != null || tasks.view.value.task != null }
-        val question = tasks.view.value.question
-        val started = tasks.view.value.task
-        question?.let { tasks.answerStart(it.id, StartOption.CONTINUE) }
-        until("the task starts") { tasks.view.value.task != null }
+        reached { tasks.view.value.question != null || tasks.view.value.task != null }
 
+        val question = tasks.view.value.question
         val reason = SurfaceUnavailableReason.PRIVILEGE_NOT_READY
         assertEquals(
+            "the question the user sees",
             StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE, StartOption.CANCEL), reason),
             question?.ask,
         )
-        assertNull("no task before the answer", started)
+        assertNull("no task before the answer", tasks.view.value.task)
+
+        tasks.answerStart(checkNotNull(question).id, StartOption.CONTINUE)
+        until("the task starts") { tasks.view.value.task != null }
         assertEquals(SurfacePlan.Main(reason), tasks.view.value.mainDisplay)
     }
 
-    /** Runs the main thread's work until [met]; the test's timeout ends a wait for [what] that never is. */
+    /** Runs the main thread's work until [met]; throws when [what] does not come within [WAIT_MS]. */
     private fun until(
         what: String,
         met: () -> Boolean,
-    ) {
+    ) = check(reached(met)) { "waited $WAIT_MS ms until $what: ${tasks.view.value}" }
+
+    /** Runs the main thread's work until [met], for at most [WAIT_MS]; whether it came to that. */
+    private fun reached(met: () -> Boolean): Boolean {
         val end = System.nanoTime() + WAIT_MS * NANOS_PER_MS
         while (!met()) {
-            check(System.nanoTime() < end) { "waited $WAIT_MS ms until $what: ${tasks.view.value}" }
+            if (System.nanoTime() >= end) return false
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(POLL_MS)
         }
+        return true
     }
 
     private companion object {
