@@ -195,6 +195,15 @@ internal class Pairing(
     }
 
     /**
+     * The user unpairs: the search ends and the last problem is forgotten. A submit under way ends
+     * as it does, and leaves the stage idle.
+     */
+    fun forget() {
+        note.write(null)
+        search.stop { current.update { if (it.stage == PairingStage.PAIRING) it else PairingState.IDLE } }
+    }
+
+    /**
      * The search ended ([PairingSearch]'s end, under its lock): nothing is searched for any more. A
      * submit under way then leaves the stage to [endStage].
      */
@@ -256,7 +265,7 @@ internal class Pairing(
         listener: SubmitListener,
     ): PairingProblem? =
         try {
-            tried(code, port)
+            tried(client, search, code, port)
         } catch (interrupted: Throwable) {
             endInterruptedSubmit(listener, interrupted)
             throw interrupted
@@ -273,21 +282,6 @@ internal class Pairing(
             interrupted.addSuppressed(cleanupFailure)
         }
     }
-
-    @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
-    private suspend fun tried(
-        code: PairingDigits,
-        port: Int?,
-    ): PairingProblem? =
-        try {
-            attempt(client, search, code, port)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (unforeseen: Exception) {
-            // Only the class: a message may name the port or the device.
-            Log.w(TAG, "pairing failed: ${unforeseen.javaClass.name}")
-            PairingProblem.ERROR
-        }
 
     /**
      * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write],
@@ -309,6 +303,23 @@ internal class Pairing(
         }
     }
 }
+
+@Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
+private suspend fun tried(
+    client: PairingClient,
+    search: PairingSearch,
+    code: PairingDigits,
+    port: Int?,
+): PairingProblem? =
+    try {
+        attempt(client, search, code, port)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unforeseen: Exception) {
+        // Only the class: a message may name the port or the device.
+        Log.w(TAG, "pairing failed: ${unforeseen.javaClass.name}")
+        PairingProblem.ERROR
+    }
 
 private suspend fun attempt(
     client: PairingClient,

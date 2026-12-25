@@ -22,13 +22,15 @@ import kotlinx.coroutines.flow.StateFlow
  * The setup screens' state: the phone's setup as a [SetupMonitor] made in [viewModelScope] reads
  * it ([monitorIn]), watched while a screen shows it. The pairing the user starts runs in the
  * process's [pairing], and the automatic steps in its [autoSetup], so leaving the screen cuts them
- * off nowhere; so does noting that the system asked for notifications ([noteAsked]).
+ * off nowhere; so do noting that the system asked for notifications ([noteAsked]) and unpairing
+ * ([unpair]).
  */
 internal class SetupViewModel(
     monitorIn: (CoroutineScope) -> SetupMonitor,
     private val pairing: () -> PairingActions,
     private val autoSetup: () -> AutoSetupActions,
     private val noteAsked: () -> Unit,
+    private val unpair: () -> Unit,
 ) : ViewModel() {
     private val monitor = monitorIn(viewModelScope)
 
@@ -46,8 +48,8 @@ internal class SetupViewModel(
     }
 
     /**
-     * Does [action] when only the view model has a part in it (a retry, or one of the automatic
-     * steps'); `false` for any other.
+     * Does [action] when only the view model has a part in it (a retry, one of the automatic
+     * steps', or unpairing, which the page had the user confirm); `false` for any other.
      */
     fun handled(action: SetupAction): Boolean =
         when {
@@ -69,6 +71,11 @@ internal class SetupViewModel(
             action == SetupAction.REPROBE -> {
                 refresh()
                 autoSetup().reprobe()
+                true
+            }
+
+            action == SetupAction.UNPAIR -> {
+                unpair()
                 true
             }
 
@@ -128,6 +135,7 @@ internal class SetupViewModel(
                         { SetupCoordinator.of(app).pairing },
                         { SetupCoordinator.of(app).autoSetup.actions },
                         { SetupCoordinator.of(app).notificationsAsked() },
+                        { SetupCoordinator.of(app).unpairing.start() },
                     )
                 }
             }

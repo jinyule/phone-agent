@@ -62,6 +62,9 @@ internal class SetupCoordinator private constructor(
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
+    /** The unpairing the user asks for on the setup page. */
+    val unpairing: Unpairing = Unpairing(scope, pairingCore::forget) { HelperAutoLaunch.unpair(app) }
+
     private val askedNote = PrefsNotificationsAsked(app)
 
     private val settings = AndroidSecureSettings(app.contentResolver)

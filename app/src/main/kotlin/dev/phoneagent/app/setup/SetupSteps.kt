@@ -49,6 +49,12 @@ internal enum class SetupIssue {
     NOT_PAIRED,
     IDENTITY_REPLACED,
 
+    /** The user unpaired: pair again, or remove what the system kept of the pairing, which this app cannot. */
+    USER_UNPAIRED,
+
+    /** [USER_UNPAIRED], and some of the app's key could not be deleted ([UnpairStage.KEY_LEFT]). */
+    USER_UNPAIRED_KEY_LEFT,
+
     /** The pairing the user asked for did not pair ([PairingProblem], one each). */
     PAIRING_NO_SERVICE,
     PAIRING_UNREACHABLE,
@@ -218,6 +224,9 @@ internal enum class SetupAction {
      * anew, and after a write of this process that failed, accessibility is written on again.
      */
     REPROBE,
+
+    /** Unpair, once the user confirmed it: the helper stops and the pairing and its key go ([Unpairing]). */
+    UNPAIR,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -261,10 +270,11 @@ internal data class PairingView(
  * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
  * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
  * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
- * page's own, at its foot beside "copy diagnostics": from Android 14, [SetupAction.REPROBE] always
- * and [SetupAction.RE_PAIR] while the pairing record says paired; none below 14. [automatic]: this
- * phone has the pairing and the automatic steps (Android 14 on), so the page says what the app
- * changes itself once the user agrees.
+ * page's own, at its foot beside "copy diagnostics": from Android 14, [SetupAction.REPROBE] always,
+ * and [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing record says paired; none
+ * below 14. While a code is paired with there is no unpairing, and while the app unpairs
+ * ([unpairing]) only that shows, under way. [automatic]: this phone has the pairing and the
+ * automatic steps (Android 14 on), so the page says what the app changes itself once the user agrees.
  */
 internal data class SetupView(
     val steps: List<StepView>,
@@ -274,6 +284,7 @@ internal data class SetupView(
     val askAgreement: Boolean = false,
     val pageActions: List<SetupAction> = emptyList(),
     val automatic: Boolean = false,
+    val unpairing: Boolean = false,
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -455,6 +466,7 @@ internal class SetupSteps(
                 askAgreement = !facts.autoSetupAgreed && toDo,
                 pageActions = pageActions(facts),
                 automatic = true,
+                unpairing = facts.unpairing == UnpairStage.UNPAIRING,
             )
         return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
     }
@@ -519,7 +531,6 @@ internal class SetupSteps(
         val step = SetupStep.PAIRING
         val first = notificationsFirst(facts)
         val problem = facts.pairing.problem
-        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
         val paired = facts.notPaired == null || facts.helperConnected
         return when {
             facts.pairing.stage == PairingStage.PAIRING -> {
@@ -548,7 +559,7 @@ internal class SetupSteps(
             }
 
             else -> {
-                view(step, StepStatus.TODO, if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED)
+                view(step, StepStatus.TODO, unpaired(facts))
             }
         }
     }
@@ -760,8 +771,33 @@ private fun permissionAsGranted(stage: GrantStage?): StepView {
 }
 
 /** The page's own actions from Android 14 ([SetupView.pageActions]). */
-private fun pageActions(facts: SetupFacts): List<SetupAction> =
-    listOfNotNull(SetupAction.REPROBE, SetupAction.RE_PAIR.takeIf { facts.notPaired == null })
+private fun pageActions(facts: SetupFacts): List<SetupAction> {
+    val unpairing = facts.unpairing == UnpairStage.UNPAIRING
+    val paired = facts.notPaired == null && !unpairing
+    val pairingNow = facts.pairing.stage == PairingStage.PAIRING
+    return listOfNotNull(
+        SetupAction.REPROBE,
+        SetupAction.RE_PAIR.takeIf { paired },
+        SetupAction.UNPAIR.takeIf { unpairing || (paired && !pairingNow) },
+    )
+}
+
+/** Why there is no pairing, on the pairing step. */
+private fun unpaired(facts: SetupFacts): SetupIssue =
+    when (facts.notPaired) {
+        NotPairedReason.IDENTITY_REPLACED -> {
+            SetupIssue.IDENTITY_REPLACED
+        }
+
+        NotPairedReason.USER_UNPAIRED -> {
+            val left = facts.unpairing == UnpairStage.KEY_LEFT
+            if (left) SetupIssue.USER_UNPAIRED_KEY_LEFT else SetupIssue.USER_UNPAIRED
+        }
+
+        NotPairedReason.NEVER_PAIRED, null -> {
+            SetupIssue.NOT_PAIRED
+        }
+    }
 
 /**
  * The app is at accessibility: turning it on; asking the helper for the permission again after a
@@ -947,6 +983,11 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.PAIRING_KEY_STORE_FAILED,
         -> {
             listOf(SetupAction.START_PAIRING)
+        }
+
+        // The system's own list of paired devices, where only the user removes this app.
+        SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT -> {
+            listOf(SetupAction.START_PAIRING, SetupAction.OPEN_DEVELOPER_OPTIONS)
         }
 
         SetupIssue.PAIRING_NOTIFICATIONS_OFF -> {

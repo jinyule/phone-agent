@@ -7,23 +7,24 @@ import org.junit.Test
 /** The page's own actions at its foot, by Android version and pairing. */
 class PageActionsTest {
     private val probe = listOf(SetupAction.REPROBE)
-    private val both = listOf(SetupAction.REPROBE, SetupAction.RE_PAIR)
+    private val paired = listOf(SetupAction.REPROBE, SetupAction.RE_PAIR, SetupAction.UNPAIR)
 
     @Test
-    fun `from Android 14 probe again always shows and pair again only while paired, below 14 neither`() {
+    fun `from Android 14 probe again always shows, pair again and unpair only while paired, below 14 none`() {
         val rows =
             listOf(
                 Row(30, null, helper = true, emptyList()),
                 Row(33, null, helper = true, emptyList()),
                 Row(33, null, helper = false, emptyList()),
                 Row(33, NotPairedReason.NEVER_PAIRED, helper = false, emptyList()),
-                Row(34, null, helper = true, both),
-                Row(34, null, helper = false, both),
+                Row(34, null, helper = true, paired),
+                Row(34, null, helper = false, paired),
                 Row(34, NotPairedReason.NEVER_PAIRED, helper = false, probe),
                 Row(34, NotPairedReason.IDENTITY_REPLACED, helper = false, probe),
+                Row(34, NotPairedReason.USER_UNPAIRED, helper = false, probe),
                 // A helper still runs on the pairing the record no longer holds: nothing to pair again.
                 Row(34, NotPairedReason.IDENTITY_REPLACED, helper = true, probe),
-                Row(36, null, helper = true, both),
+                Row(36, null, helper = true, paired),
                 Row(36, NotPairedReason.NEVER_PAIRED, helper = false, probe),
             ).map { row ->
                 val facts = SET_UP.copy(sdk = row.sdk, notPaired = row.notPaired, helperConnected = row.helper)
@@ -43,8 +44,39 @@ class PageActionsTest {
                 accessibilityListed = false,
                 accessibilityConnected = false,
             )
-        assertEquals(both, STEPS.evaluate(scratch).pageActions)
-        assertEquals(both, STEPS.evaluate(SET_UP.copy(permissionGranted = true)).pageActions)
+        assertEquals(paired, STEPS.evaluate(scratch).pageActions)
+        assertEquals(paired, STEPS.evaluate(SET_UP.copy(permissionGranted = true)).pageActions)
+    }
+
+    @Test
+    fun `while a code is paired with there is no unpairing, while it is searched for there is`() {
+        val rows =
+            listOf(
+                PairingStage.IDLE to paired,
+                PairingStage.SEARCHING to paired,
+                PairingStage.PAIRING to paired - SetupAction.UNPAIR,
+            ).map { (stage, want) ->
+                val facts = SET_UP.copy(pairing = PairingState(stage, null))
+                Triple("$stage", STEPS.evaluate(facts).pageActions, want)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `while the app unpairs only that shows, under way, also once the record is cleared`() {
+        val shown = listOf(SetupAction.REPROBE, SetupAction.UNPAIR)
+        val unpairing = SET_UP.copy(unpairing = UnpairStage.UNPAIRING)
+        val rows =
+            listOf(
+                Triple("recorded", unpairing, shown to true),
+                Triple("record cleared", unpairing.copy(notPaired = NotPairedReason.USER_UNPAIRED), shown to true),
+                Triple("paired since, key left", SET_UP.copy(unpairing = UnpairStage.KEY_LEFT), paired to false),
+                Triple("none", SET_UP, paired to false),
+            ).map { (label, facts, want) ->
+                val view = STEPS.evaluate(facts)
+                Triple(label, view.pageActions to view.unpairing, want)
+            }
+        assertRows(rows)
     }
 
     private data class Row(

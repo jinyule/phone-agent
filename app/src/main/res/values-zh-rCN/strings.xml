@@ -468,6 +468,14 @@
     <string name="setup_action_reopen_accessibility">重新打开</string>
     <string name="setup_action_reprobe">重新探测</string>
     <string name="setup_action_re_pair">重新配对</string>
+    <string name="setup_action_unpair">解除配对</string>
+    <string name="setup_unpairing">正在解除…</string>
+    <string name="setup_unpair_title">解除和这台手机的配对？</string>
+    <!-- %1$s：手机型号，和系统列表里本 App 的名字一致。 -->
+    <string name="setup_unpair_text">解除以后，增强服务会停掉，正在后台屏上执行的任务也会停下，本 App 的配对密钥会被删除。重新配对以前，增强服务不会再启动。系统自己还留着一条记录：解除以后，请打开开发者选项里的“无线调试”，在“已配对的设备”里点 phoneagent@%1$s，把它删掉。</string>
+    <string name="setup_confirm_cancel">取消</string>
+    <string name="setup_issue_user_unpaired">你已经解除了配对，增强服务不会再启动。如果“无线调试”的“已配对的设备”里还有 phoneagent@ 开头的一条，请在那里删掉。需要增强服务时，重新配对就行。</string>
+    <string name="setup_issue_user_unpaired_key_left">你已经解除了配对，但本 App 的配对密钥没有删干净。请在“无线调试”的“已配对的设备”里删掉 phoneagent@ 开头的那一条，这把密钥就没用了。在系统设置里清除本 App 的数据，可以把剩下的也删掉。</string>
     <string name="setup_issue_accessibility_not_saved">无障碍设置没有保存下来。点“重新探测”再试一次，或者在无障碍设置里手动打开。</string>
     <string name="setup_issue_accessibility_off_by_user">无障碍服务已被关闭，需要时可以重新打开。</string>
     <string name="setup_agreement_title">自动设置</string>

@@ -24,6 +24,10 @@ internal object SetupTags {
     const val DEVELOPER_OPTIONS_CANCEL = "setup.developer_options.cancel"
     const val DEVELOPER_OPTIONS_CONTINUE = "setup.developer_options.continue"
 
+    /** What asks before one of the page's own actions is done. */
+    const val CONFIRM = "setup.confirm"
+    const val CONFIRM_CANCEL = "setup.confirm.cancel"
+
     /** The card of [step]. */
     fun step(step: SetupStep): String = "setup.step.${step.name}"
 

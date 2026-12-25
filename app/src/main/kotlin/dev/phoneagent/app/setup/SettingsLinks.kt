@@ -76,6 +76,7 @@ internal object SettingsLinks {
             SetupAction.START_AUTO_SETUP,
             SetupAction.REOPEN_ACCESSIBILITY,
             SetupAction.REPROBE,
+            SetupAction.UNPAIR,
             -> {
                 null
             }

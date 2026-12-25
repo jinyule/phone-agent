@@ -314,6 +314,8 @@ class HelperStepTest {
                 SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.NOT_PAIRED to pair,
                 SetupIssue.IDENTITY_REPLACED to pair,
+                SetupIssue.USER_UNPAIRED to pair + SetupAction.OPEN_DEVELOPER_OPTIONS,
+                SetupIssue.USER_UNPAIRED_KEY_LEFT to pair + SetupAction.OPEN_DEVELOPER_OPTIONS,
                 SetupIssue.PAIRING_NO_SERVICE to pair,
                 SetupIssue.PAIRING_UNREACHABLE to pair,
                 SetupIssue.PAIRING_REJECTED to pair,

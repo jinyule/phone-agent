@@ -114,6 +114,7 @@ class DeveloperOptionsNotificationsTest {
                 }
             },
             {},
+            {},
         )
 
     /** The activity the page shows in, for the permission request. */

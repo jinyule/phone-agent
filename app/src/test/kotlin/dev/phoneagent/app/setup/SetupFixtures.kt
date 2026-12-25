@@ -19,6 +19,7 @@ internal val SET_UP =
         wirelessDebugging = true,
         notPaired = null,
         pairing = PairingState.IDLE,
+        unpairing = null,
         notificationsOn = true,
         pairingChannelQuiet = false,
         pairingChannelOff = false,

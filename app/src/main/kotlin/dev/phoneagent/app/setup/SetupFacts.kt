@@ -25,6 +25,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
+ * @property unpairing where the last unpairing the user asked for in this process stands
+ *   ([Unpairing]); `null` before any, and after one that left nothing.
  * @property notificationsOn this app may post notifications: from Android 13 its permission, and
  *   its switch in the system settings.
  * @property pairingChannelQuiet the pairing notification's channel ([PairingNotifier.CHANNEL]) was
@@ -66,6 +68,7 @@ internal data class SetupFacts(
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,
     val pairing: PairingState,
+    val unpairing: UnpairStage?,
     val notificationsOn: Boolean,
     val pairingChannelQuiet: Boolean,
     val pairingChannelOff: Boolean,

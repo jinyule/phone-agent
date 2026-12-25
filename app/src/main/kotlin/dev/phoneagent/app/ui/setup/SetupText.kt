@@ -56,6 +56,7 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.START_AUTO_SETUP -> R.string.setup_action_start_auto_setup
         SetupAction.REOPEN_ACCESSIBILITY -> R.string.setup_action_reopen_accessibility
         SetupAction.REPROBE -> R.string.setup_action_reprobe
+        SetupAction.UNPAIR -> R.string.setup_action_unpair
     }
 
 @StringRes
@@ -84,6 +85,8 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
         SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
         SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
+        SetupIssue.USER_UNPAIRED to R.string.setup_issue_user_unpaired,
+        SetupIssue.USER_UNPAIRED_KEY_LEFT to R.string.setup_issue_user_unpaired_key_left,
         SetupIssue.PAIRING_NO_SERVICE to R.string.setup_issue_pairing_no_service,
         SetupIssue.PAIRING_UNREACHABLE to R.string.setup_issue_pairing_unreachable,
         SetupIssue.PAIRING_REJECTED to R.string.setup_issue_pairing_rejected,

@@ -62,6 +62,7 @@ class AndroidFactsTest {
     private val reports = MutableStateFlow<LaunchReport?>(null)
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
+    private val unpairing = MutableStateFlow<UnpairStage?>(null)
     private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
     private val facts =
@@ -75,6 +76,7 @@ class AndroidFactsTest {
             lazyOf(auto),
             noSurfaces(),
             config,
+            lazyOf(unpairing),
         )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
@@ -117,6 +119,7 @@ class AndroidFactsTest {
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
+                unpairing = null,
                 // Robolectric lets an app notify by default; no pairing notification was posted yet.
                 notificationsOn = true,
                 pairingChannelQuiet = false,
@@ -151,12 +154,14 @@ class AndroidFactsTest {
         Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.other/.S:$ours")
         accessibility.value = Any()
+        unpairing.value = UnpairStage.KEY_LEFT
         val read = facts.read()
         assertRows(
             listOf(
                 Triple("developer options", read.developerOptions, DeveloperOptionsRead.ON),
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
+                Triple("unpairing", read.unpairing, UnpairStage.KEY_LEFT),
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),
                 Triple("permission", read.permissionGranted, true),
@@ -313,7 +318,7 @@ class AndroidFactsTest {
         }
 
     @Test
-    fun `the helper, the launches, the accessibility connection and the automatic steps report a change`() =
+    fun `the helper, the launches, accessibility, the unpairing and the automatic steps report a change`() =
         runTest {
             watch()
             runCurrent()
@@ -323,6 +328,7 @@ class AndroidFactsTest {
                     "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
                     "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
+                    "unpairing" to { unpairing.value = UnpairStage.UNPAIRING },
                     "agreed" to { auto.value = AutoSetupState(agreed = true) },
                     "grant" to { auto.value = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING)) },
                 ).map { (label, change) ->
