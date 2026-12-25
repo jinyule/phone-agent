@@ -108,6 +108,24 @@ class HeldDisplayMuteTest {
     }
 
     @Test
+    fun aTaskTakenIsUnmutedForTheAppsMutedThoughItsPagesOfThemWereClosed() {
+        // The task closed its pages of MAIL, muted before, and VIDEO, which another task here uses.
+        held.mute(MAIL)
+        helper.top[AGENT] = 7
+        helper.packagesOf[7] = listOf(BROWSER)
+        helper.othersOn[AGENT] = setOf(VIDEO)
+        held.muteMoved(7, listOf(BROWSER, MAIL, VIDEO), closed = setOf(MAIL, VIDEO), base = BROWSER)
+        assertEquals("muted", mapOf(MAIL to true, BROWSER to true, VIDEO to true), helper.muted)
+        // The other task has ended since.
+        helper.top.clear()
+
+        held.taken(7, listOf(BROWSER))
+
+        assertEquals(emptyList<String>(), held.mutes())
+        assertEquals(mapOf(MAIL to false, BROWSER to false, VIDEO to false), helper.muted)
+    }
+
+    @Test
     fun anAppWhosePagesTheTaskClosedIsMutedTooWhileTheTasksHereCannotAllBeTold() {
         val hows = listOf("told", "unknown", "incomplete", "not answered", "no task", "without the task", "no base")
         val got =

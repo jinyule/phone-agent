@@ -44,10 +44,14 @@ class SpilledPagesSoundTest {
     private val helper = FakeHelperCore()
     private val task = TaskId("t1")
 
+    /** The app the spilling tasks were started as, `null` when the helper does not know it. */
+    private var base: String? = LINK
+
     /**
-     * What is muted a while after an action during which task [SPILLED], started as [LINK], showed
-     * [pages] on the main display ("package/activity", either left out when not known), 100 ms
-     * apart, the last one [lastAfterMs] after the one before; [MAIL] was muted for the agent before.
+     * What is muted a while after an action during which tasks started as [base] showed [pages] on
+     * the main display, 100 ms apart, the last one [lastAfterMs] after the one before; [MAIL] was
+     * muted for the agent before. A page is "task|package/activity": the task is [SPILLED] when
+     * left out, the package or the activity is not known when left out.
      */
     private suspend fun TestScope.mutedAfterTheSpillOf(
         vararg pages: String,
@@ -73,7 +77,7 @@ class SpilledPagesSoundTest {
                 ): ActionOutcome {
                     pages.forEachIndexed { index, page ->
                         delay(if (index == pages.lastIndex) lastAfterMs else 100)
-                        shows(page, first = index == 0)
+                        shows(page)
                     }
                     delay(100)
                     return inner.act(action, on, judged, check)
@@ -93,26 +97,26 @@ class SpilledPagesSoundTest {
         return helper.muted
     }
 
-    /** [page] comes up in task [SPILLED]: the helper's arrival and the window's event. */
-    private fun TestScope.shows(
-        page: String,
-        first: Boolean,
-    ) {
-        val packageName = page.substringBefore('/').ifEmpty { null }
-        helper.top[FakeHelperCore.MAIN_DISPLAY] = SPILLED
+    /** [page] comes up in its task: the helper's arrival, as it records one, and the window's event. */
+    private fun TestScope.shows(page: String) {
+        val taskId = page.substringBefore('|', "$SPILLED").toInt()
+        val name = page.substringAfter('|')
+        val packageName = name.substringBefore('/').ifEmpty { null }
+        val shownBefore = helper.arrivals.any { it.taskId == taskId }
+        val topBefore = helper.top.put(FakeHelperCore.MAIN_DISPLAY, taskId)
         helper.arrivals +=
             MainArrival(
-                SPILLED,
+                taskId,
                 packageName,
                 userId = 0,
                 at = currentTime,
-                from = if (first) SpillJudge.NEW else SpillJudge.MAIN,
-                sameTask = !first,
+                from = if (shownBefore) SpillJudge.MAIN else SpillJudge.NEW,
+                sameTask = taskId == topBefore,
                 standard = true,
                 now = SpillJudge.MAIN,
                 seq = 0,
-                basePackage = LINK,
-                activity = page.substringAfter('/', "").ifEmpty { null },
+                basePackage = base,
+                activity = name.substringAfter('/', "").ifEmpty { null },
             )
         val type = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         check(host.flow.tryEmit(A11yEvent(SpillJudge.MAIN, type, packageName, "Main", at = currentTime)))
@@ -291,6 +295,51 @@ class SpilledPagesSoundTest {
             assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
         }
 
+    /** The task went back to [TOP]'s page, with its first one still under it. */
+    @Test
+    fun anAppWhosePageWasClosedOverAnotherThanTheFirstIsNotMuted() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$TOP/Mid", "$GONE/Share", "$TOP/Mid")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true), muted)
+        }
+
+    /** Another task shows a page like the first one of [SPILLED], which is not back at its own. */
+    @Test
+    fun aPageOfAnotherTaskDoesNotShowThatAPageOfThisOneWasClosed() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Mid", "$OTHER_TASK|$LINK/Main", "$TOP/Main")
+
+            assertEquals("moved back too", TASKS_DISPLAY, helper.on[OTHER_TASK])
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    /** The helper's answer names [TOP], on top of the task, but not [LINK], the task's base. */
+    @Test
+    fun anAnswerWithoutTheBaseOfTheTaskLeavesAllOfItMuted() =
+        runTest {
+            onTheAgentDisplay(TOP)
+
+            val muted = mutedAfterTheSpillOf("$TOP/First", "$GONE/Share", "$TOP/First")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    @Test
+    fun aTaskWhoseBaseIsNotKnownIsLeftMutedWhole() =
+        runTest {
+            base = null
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
     /**
      * A known limitation, not what is wanted: here [LINK] opened its page a second time on top of
      * [GONE]'s, which is still under it. The arrivals are those of a task back at its first page,
@@ -309,6 +358,9 @@ class SpilledPagesSoundTest {
     private companion object {
         /** The Android task that spills. */
         const val SPILLED = 7
+
+        /** Another one that spills with it. */
+        const val OTHER_TASK = 8
         const val LINK = "com.link"
         const val MAIL = "com.mail"
         const val TOP = "com.top"
