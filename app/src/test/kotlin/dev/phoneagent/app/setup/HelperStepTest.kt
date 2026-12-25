@@ -33,6 +33,7 @@ class HelperStepTest {
                 LaunchKind.ALREADY_CONNECTED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 LaunchKind.NEVER_PAIRED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 LaunchKind.IDENTITY_REPLACED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.USER_UNPAIRED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 // The pairing step says to pair again.
                 LaunchKind.IDENTITY_UNUSABLE to StepView(SetupStep.HELPER, StepStatus.TODO),
                 LaunchKind.WIRELESS_DEBUGGING_OFF to

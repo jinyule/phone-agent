@@ -156,4 +156,8 @@ private class MemoryKeyStore : AsideKeyStore {
     override fun setAside() {
         stored = null
     }
+
+    override fun delete() {
+        stored = null
+    }
 }

@@ -589,6 +589,7 @@ internal class SetupSteps(
             LaunchKind.ALREADY_CONNECTED,
             LaunchKind.NEVER_PAIRED,
             LaunchKind.IDENTITY_REPLACED,
+            LaunchKind.USER_UNPAIRED,
             LaunchKind.IDENTITY_UNUSABLE,
             -> {
                 null

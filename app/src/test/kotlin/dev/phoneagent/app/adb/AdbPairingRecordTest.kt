@@ -115,6 +115,28 @@ class AdbPairingRecordTest {
     }
 
     @Test
+    fun `unpairing leaves only that the user did, until a pairing succeeds`() {
+        record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY)
+        record.connectionEnded(PORT, launched)
+        prefs
+            .edit()
+            .putInt("refusals", 2)
+            .putBoolean("refused", true)
+            .commit()
+        record.forget()
+        assertEquals(mapOf("paired" to false, "not_paired" to "USER_UNPAIRED"), prefs.all)
+        val next = AdbPairingRecord(prefs)
+        assertFalse(next.isPaired)
+        assertEquals(NotPairedReason.USER_UNPAIRED, next.notPaired)
+        // The new key a later pairing makes first, and a pairing that fails.
+        next.identityLoaded(IdentityLoad.Origin.CREATED, OTHER_KEY)
+        next.pairingEnded(PairingResult.Failed(PairingFailure.WRONG_CODE, "x"), OTHER_KEY)
+        assertEquals(NotPairedReason.USER_UNPAIRED, next.notPaired)
+        next.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), OTHER_KEY)
+        assertNull(next.notPaired)
+    }
+
+    @Test
     fun `a pairing recorded without a fingerprint is judged by the origin alone`() {
         prefs.edit().putBoolean("paired", true).commit()
         record.identityLoaded(IdentityLoad.Origin.STORED, OTHER_KEY)

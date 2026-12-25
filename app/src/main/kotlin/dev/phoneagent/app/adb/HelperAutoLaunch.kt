@@ -13,13 +13,17 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
@@ -121,10 +125,11 @@ internal data class LaunchConfig(
  * [paired] takes back a report of [LaunchKind.IDENTITY_UNUSABLE], and one from a launch that
  * started before it is not published: the pairing replaced the identity that launch could not use.
  */
-@Suppress("LongParameterList") // The parts the companion wires; the two flows are what the setup reads.
+@Suppress("LongParameterList", "TooManyFunctions") // The parts the companion wires; one state machine under one lock.
 internal class HelperAutoLaunch(
     private val helper: HelperLauncher.Helper,
     private val launch: suspend () -> LaunchOutcome,
+    /** The launches' own, with a job: [stop] cancels it. */
     private val scope: CoroutineScope,
     private val config: LaunchConfig,
     private val reports: MutableStateFlow<LaunchReport?> = MutableStateFlow(null),
@@ -170,6 +175,17 @@ internal class HelperAutoLaunch(
             startup.cancel()
             watching.close()
         }
+    }
+
+    /**
+     * Ends the launches for good, once what [start] returned is closed: cancels the one under way
+     * and returns when it has ended. No request launches anything after, nor one from a callback
+     * that was under way. The last report is taken back, and the round cut off counts as ended.
+     */
+    internal suspend fun stop() {
+        scope.coroutineContext.job.cancelAndJoin()
+        reports.value = null
+        rounds.update { it + 1 }
     }
 
     /**
@@ -382,6 +398,18 @@ internal class HelperAutoLaunch(
             if (!slot.retry()) startIfPaired(context)
         }
 
+        /**
+         * The user unpairs ([dev.phoneagent.app.adb.unpair]). `false` when some of the stored key is
+         * still there. Suspends while a launch is cut off and a pairing under way ends, and blocks
+         * on the helper, the disk and the Keystore: not on the main thread.
+         */
+        suspend fun unpair(context: Context): Boolean {
+            // Without the built-in client there is no pairing.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            val adb = BuiltinAdb.of(context)
+            return unpair(slot, adb, HelperClient.of(context)::forgetHelpers)
+        }
+
         /** What [startIfPaired] starts: automatic launches of [app]'s helper through [adb]. */
         @RequiresApi(Build.VERSION_CODES.S)
         internal fun create(
@@ -418,30 +446,80 @@ internal class HelperAutoLaunch(
     }
 }
 
+/**
+ * The user unpairs: nothing of ours reaches this device's adbd again until a pairing succeeds. In
+ * order, as each step would undo the one before it: automatic launches in [slot] stop, the one
+ * under way included, which may still have a helper hand off or cache its port; every helper goes
+ * ([forgetHelpers]: `HelperClient.forgetHelpers`, which its death would have launched again); then
+ * [adb] forgets the pairing and its key ([BuiltinAdb.forget], whose result this returns). A pairing
+ * that ends meanwhile is forgotten too, and starts no launches. What the system keeps, the app in
+ * its list of paired devices, only the user can remove.
+ */
+@RequiresApi(Build.VERSION_CODES.S)
+internal suspend fun unpair(
+    slot: AutoLaunchSlot,
+    adb: BuiltinAdb,
+    forgetHelpers: () -> Unit,
+): Boolean =
+    slot.whileStopped {
+        forgetHelpers()
+        adb.forget()
+    }
+
 /** Holds the process's one [HelperAutoLaunch]; [startOrRequest] makes and starts it on first use. */
 internal class AutoLaunchSlot {
-    private var started: HelperAutoLaunch? = null
+    private class Started(
+        val auto: HelperAutoLaunch,
+        val watching: AutoCloseable,
+    )
+
+    private var started: Started? = null
+
+    /** While [whileStopped] runs. Guarded by this, as [started]. */
+    private var stopped = false
+
+    /** One [whileStopped] at a time. */
+    private val stopping = Mutex()
 
     /**
      * Starts what [create] makes, the first time, and returns `true`; afterwards tells that instance
      * a pairing succeeded ([HelperAutoLaunch.paired]: a launch is requested at once) and returns
-     * `false`. It runs for the rest of the process: nothing closes it.
+     * `false`. It runs until [whileStopped], during which nothing starts.
      */
     @Synchronized
     fun startOrRequest(create: () -> HelperAutoLaunch): Boolean {
-        started?.let {
-            it.paired()
-            return false
-        }
-        started = create().also { it.start() }
+        started?.auto?.paired()
+        if (stopped || started != null) return false
+        val auto = create()
+        started = Started(auto, auto.start())
         return true
     }
 
     /** Tells the started instance the user asked to try again ([HelperAutoLaunch.retryNow]); `false` when none is. */
     @Synchronized
     fun retry(): Boolean {
-        val auto = started ?: return false
+        val auto = started?.auto ?: return false
         auto.retryNow()
         return true
     }
+
+    /**
+     * Stops the started instance for good, waits for the launch under way to end, and runs [block]
+     * with nothing started, which [startOrRequest] does again only after.
+     */
+    suspend fun <T> whileStopped(block: suspend () -> T): T =
+        stopping.withLock {
+            val last =
+                synchronized(this) {
+                    stopped = true
+                    started.also { started = null }
+                }
+            try {
+                last?.watching?.close()
+                last?.auto?.stop()
+                block()
+            } finally {
+                synchronized(this) { stopped = false }
+            }
+        }
 }

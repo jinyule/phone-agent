@@ -82,6 +82,7 @@ class LaunchReportTest {
                 LaunchOutcome.AlreadyConnected to LaunchKind.ALREADY_CONNECTED,
                 LaunchOutcome.NotPaired(NotPairedReason.NEVER_PAIRED) to LaunchKind.NEVER_PAIRED,
                 LaunchOutcome.NotPaired(NotPairedReason.IDENTITY_REPLACED) to LaunchKind.IDENTITY_REPLACED,
+                LaunchOutcome.NotPaired(NotPairedReason.USER_UNPAIRED) to LaunchKind.USER_UNPAIRED,
                 LaunchOutcome.WirelessDebuggingOff to LaunchKind.WIRELESS_DEBUGGING_OFF,
                 LaunchOutcome.IdentityUnusable to LaunchKind.IDENTITY_UNUSABLE,
                 LaunchOutcome.Unauthorized to LaunchKind.UNAUTHORIZED,

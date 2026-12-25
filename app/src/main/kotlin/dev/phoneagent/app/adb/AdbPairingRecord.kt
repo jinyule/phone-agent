@@ -24,6 +24,9 @@ internal enum class NotPairedReason {
      * the new one.
      */
     IDENTITY_REPLACED,
+
+    /** The user unpaired ([AdbPairingRecord.forget]), and has not paired since. */
+    USER_UNPAIRED,
 }
 
 /**
@@ -134,6 +137,21 @@ internal class AdbPairingRecord(
             }
         }
     }
+
+    /**
+     * The user unpaired: nothing of the pairing stays on record, its refusals and port included,
+     * but that they did, until a pairing succeeds.
+     */
+    fun forget(): Unit =
+        lock.withLock {
+            prefs.edit {
+                putBoolean(KEY_PAIRED, false)
+                putString(KEY_NOT_PAIRED, NotPairedReason.USER_UNPAIRED.name)
+                remove(KEY_FINGERPRINT)
+                putRefusals(0)
+                remove(KEY_PORT)
+            }
+        }
 
     /**
      * A search ended with [result]. A search that tried the cached port and did not connect on it

@@ -37,6 +37,14 @@ internal interface AsideKeyStore : AdbKeyStore {
      */
     @Throws(IOException::class)
     fun setAside()
+
+    /**
+     * Deletes the stored key, every key set aside and what sealed them; afterwards [read] returns
+     * `null` and the next [write] starts anew. Tries all of it, then throws [IOException] when some
+     * of it is still there.
+     */
+    @Throws(IOException::class)
+    fun delete()
 }
 
 /** The key that sealed a stored adb key is gone (a keystore reset): nothing it sealed opens again. */
@@ -61,6 +69,10 @@ internal interface KeyWrap {
      */
     @Throws(GeneralSecurityException::class, IOException::class)
     fun open(sealed: ByteArray): ByteArray
+
+    /** Deletes the sealing key, if there is one: nothing sealed so far opens again; [seal] makes a new one. */
+    @Throws(GeneralSecurityException::class, IOException::class)
+    fun forget()
 }
 
 /**
@@ -83,7 +95,9 @@ internal interface KeyWrap {
  * file is read back afterwards, since `finishWrite` only logs a failed close or rename as well.
  *
  * [setAside] renames the file to `<name>.unreadable-<ms since the epoch>` and deletes earlier ones:
- * pairing again sets an identity that cannot be read now aside instead of waiting for it.
+ * pairing again sets an identity that cannot be read now aside instead of waiting for it. [delete]
+ * leaves none of them, nor the key that sealed them: what a deleted file leaves on the flash then
+ * cannot be opened.
  */
 internal class SealedFileKeyStore(
     file: Lazy<File>,
@@ -99,13 +113,19 @@ internal class SealedFileKeyStore(
 
     override fun setAside() {
         if (!file.exists()) return
-        file.absoluteFile.parentFile
-            ?.listFiles { other -> other.name.startsWith(file.name + ASIDE) }
-            ?.forEach(File::delete)
+        asides(file).forEach(File::delete)
         val aside = File(file.path + ASIDE + System.currentTimeMillis())
         if (!file.renameTo(aside)) throw IOException("cannot set the stored adb key aside")
         // What AtomicFile left of an earlier write would come back as the stored key.
         atomicFile(file).delete()
+    }
+
+    override fun delete() {
+        // With the backup and the unfinished write AtomicFile keeps next to it.
+        atomicFile(file).delete()
+        asides(file).forEach(File::delete)
+        forget(wrap)
+        if (stored(file) || asides(file).isNotEmpty()) throw IOException("a file of the adb key is still there")
     }
 
     override fun write(pkcs8: ByteArray) {
@@ -157,12 +177,9 @@ internal class SealedFileKeyStore(
             atomicFile(file).readFully()
         } catch (cannotOpen: FileNotFoundException) {
             // AtomicFile reports a file it cannot open as it does no file: one that is there is kept.
-            if (stored()) throw IOException("cannot open the stored adb key file now", cannotOpen)
+            if (stored(file)) throw IOException("cannot open the stored adb key file now", cannotOpen)
             null
         }
-
-    /** Whether [file], or the backup [AtomicFile] restores in its place, is there. */
-    private fun stored(): Boolean = file.exists() || File(file.path + BACKUP).exists()
 
     private fun unseal(stored: ByteArray): ByteArray =
         if (stored.isEmpty() || stored[0] != FORMAT) {
@@ -209,16 +226,37 @@ internal class SealedFileKeyStore(
         /** Version of the file layout. */
         const val FORMAT: Byte = 1
 
-        /** Between the file's name and the time in the name of a key set aside. */
-        const val ASIDE = ".unreadable-"
-
-        /** After the file's name, the backup [AtomicFile] restores in its place when it reads. */
-        const val BACKUP = ".bak"
-
         /** No PKCS#8 key is empty, so the identity reads as not usable. */
         val UNUSABLE = ByteArray(0)
     }
 }
+
+/** Between the key file's name and the time in the name of a key set aside. */
+private const val ASIDE = ".unreadable-"
+
+/** After the key file's name, the backup [AtomicFile] restores in its place when it reads. */
+private const val BACKUP = ".bak"
+
+/** Whether [file], or the backup [AtomicFile] restores in its place, is there. */
+private fun stored(file: File): Boolean = file.exists() || File(file.path + BACKUP).exists()
+
+/** [KeyWrap.forget], whose failures are all [IOException]. */
+private fun forget(wrap: KeyWrap) =
+    try {
+        wrap.forget()
+    } catch (failed: GeneralSecurityException) {
+        throw IOException("cannot delete the key that sealed the adb key", failed)
+    } catch (keystoreInternal: ProviderException) {
+        // The Keystore's own failures arrive unchecked; the same as a checked refusal.
+        throw IOException("cannot delete the key that sealed the adb key", keystoreInternal)
+    }
+
+/** The keys of [file] set aside. */
+private fun asides(file: File): List<File> =
+    file.absoluteFile.parentFile
+        ?.listFiles { other -> other.name.startsWith(file.name + ASIDE) }
+        .orEmpty()
+        .toList()
 
 /**
  * AES-256-GCM under a key that never leaves the device keystore (`AndroidKeyStore`, alias
@@ -246,8 +284,11 @@ internal class KeystoreKeyWrap(
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
 
-    private fun existingKey(): SecretKey? =
-        KeyStore.getInstance(PROVIDER).apply { load(null) }.getKey(alias, null) as? SecretKey
+    override fun forget() = keyStore().deleteEntry(alias)
+
+    private fun existingKey(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
+
+    private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
     private fun newKey(): SecretKey {
         val spec =

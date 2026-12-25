@@ -223,6 +223,8 @@ class WirelessRelaunchTest {
         override fun seal(plain: ByteArray): ByteArray = plain
 
         override fun open(sealed: ByteArray): ByteArray = sealed
+
+        override fun forget() = Unit
     }
 }
 

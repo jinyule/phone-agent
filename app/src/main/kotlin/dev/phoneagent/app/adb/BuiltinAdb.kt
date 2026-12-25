@@ -67,6 +67,11 @@ internal class BuiltinAdb(
         AdbClient(identity, ConscryptKeyExporter).pair(endpoint, code)
     },
 ) : HelperLauncher.Adb {
+    /**
+     * One [pair] or [forget] at a time, so that no pairing under way ends on record once forgotten.
+     * Taken before [identityLock]; a launch reading the identity does not wait for a pairing.
+     */
+    private val pairLock = Mutex()
     private val identityLock = Mutex()
     private var identity: AdbIdentity? = null
 
@@ -127,9 +132,6 @@ internal class BuiltinAdb(
         return AdbIdentity.loadOrCreate(store, identityName)
     }
 
-    /** A client for [identity], or `null` when the stored identity is not usable. */
-    suspend fun client(): AdbClient? = identity()?.let { AdbClient(it.identity, ConscryptKeyExporter) }
-
     /** The port of Settings' open "Pair device with pairing code" dialog, by mDNS; null when none is announced. */
     suspend fun findPairingPort(): Int? =
         finder.findPorts(AdbService.PAIRING, PortSearchConfig.DEFAULT_MDNS_TIMEOUT_MS).firstOrNull()
@@ -142,11 +144,29 @@ internal class BuiltinAdb(
     suspend fun pair(
         port: Int,
         code: PairingCode,
-    ): PairingResult {
-        val identity = pairingIdentity()
-        return pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
-            .also { record.pairingEnded(it, identity.fingerprint) }
-    }
+    ): PairingResult =
+        pairLock.withLock {
+            val identity = pairingIdentity()
+            pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
+                .also { record.pairingEnded(it, identity.fingerprint) }
+        }
+
+    /**
+     * Forgets the pairing, for when the user unpairs: the identity, in memory and stored, with what
+     * sealed it ([AsideKeyStore.delete]), and the record ([AdbPairingRecord.forget]). Waits for a
+     * pairing under way (adb's pairing timeout at most, 15 s) and forgets that one too; the next
+     * pairing makes a new identity. `false` when some of the stored key is still there: the pairing
+     * is forgotten all the same. Launches must be stopped before ([unpair]). Reads and writes the
+     * disk and calls the Keystore: not on the main thread.
+     */
+    suspend fun forget(): Boolean =
+        pairLock.withLock {
+            identityLock.withLock {
+                identity = null
+                record.forget()
+                deleteAll(store)
+            }
+        }
 
     /**
      * [pair] for the setup, whose code is [digits]: six ASCII digits, normalized from what the user
@@ -176,7 +196,10 @@ internal class BuiltinAdb(
      * ([identity]): nothing is searched.
      */
     suspend fun search(): PortSearchResult? =
-        client()?.let { AdbConnectPort(it, record.portCache, finder, scan()).connect().also(record::searchEnded) }
+        identity()?.let {
+            val client = AdbClient(it.identity, ConscryptKeyExporter)
+            AdbConnectPort(client, record.portCache, finder, scan()).connect().also(record::searchEnded)
+        }
 
     override suspend fun connect(): HelperLauncher.Connection =
         when (val search = search()) {
@@ -245,6 +268,17 @@ internal class BuiltinAdb(
 
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val PAIRING_PREFS = "builtin_adb"
+
+/** Deletes what [store] holds; `false`, logged, when some of it is still there. */
+private fun deleteAll(store: AsideKeyStore): Boolean =
+    try {
+        store.delete()
+        true
+    } catch (left: IOException) {
+        // Only the classes along the causes: the messages may come from the Keystore.
+        Log.w(TAG, "cannot delete the stored adb identity: ${left.causeClasses()}")
+        false
+    }
 
 /**
  * The pairing record alone, as [BuiltinAdb] keeps it: for reading where no client is needed (the
