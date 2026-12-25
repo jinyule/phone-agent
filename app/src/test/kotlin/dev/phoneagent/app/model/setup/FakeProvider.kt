@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import java.net.InetAddress
@@ -40,6 +41,12 @@ internal class FakeProvider : AutoCloseable {
 
     /** The event stream that answers a trial instead of the tool call, or `null`. */
     @Volatile var trialBody: String? = null
+
+    /**
+     * A body written as it is sent ([StreamedLine]) that answers a trial instead of the tool call
+     * and of [trialBody], or `null`.
+     */
+    @Volatile var trialStream: MockResponseBody? = null
 
     @Volatile var retryAfter: String? = null
 
@@ -174,6 +181,15 @@ internal class FakeProvider : AutoCloseable {
         sent: JsonObject,
         responses: Boolean,
     ): MockResponse {
+        trialStream?.let {
+            return MockResponse
+                .Builder()
+                .setHeader(
+                    "Content-Type",
+                    "text/event-stream",
+                ).body(it)
+                .build()
+        }
         val sse =
             trialBody ?: run {
                 val args = buildJsonObject { put("token", tokenOf(sent)) }.toString()
