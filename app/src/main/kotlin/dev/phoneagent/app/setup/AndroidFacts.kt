@@ -225,8 +225,9 @@ internal class AndroidFacts(
         }.conflate()
 
     /**
-     * The background screens' capability. Each time a check is found under way, its time starts
-     * over: once that is up, [probeLate] is set until a result comes or watching ends.
+     * The background screens' capability. The time runs from when it is seen to be unknown, a check
+     * under way: once that is up, [probeLate] is set until a result is seen or watching ends. Checks
+     * with no result seen between them count as one, whose time does not start over.
      */
     private fun screens(): Flow<Unit> =
         channelFlow {
