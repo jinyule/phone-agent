@@ -85,8 +85,10 @@ public interface ScreenPort {
      * The runtime asks it before it shows a confirmation card for the action, so that the user is
      * not asked to approve what the port would not make (phase1 §3.8). A port may read the display
      * for it, as [act] does first; nothing reaches the device, no snapshot is registered (no id is
-     * taken, refs are not carried) and nothing of the screen is returned. It throws only as
-     * [snapshot] does ([ScreenUnavailableException]), and is cancellable.
+     * taken, refs are not carried) and nothing of the screen is returned. What a port learns of the
+     * display's parameters meanwhile (`TouchSurface.gestureSampleMs`) it may keep, and later
+     * snapshots then say it. It throws only as [snapshot] does ([ScreenUnavailableException]), and
+     * is cancellable.
      */
     public suspend fun staleBeforeCheck(
         action: UiAction,
