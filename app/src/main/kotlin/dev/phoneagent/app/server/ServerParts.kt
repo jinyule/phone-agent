@@ -37,6 +37,9 @@ internal open class ServerParts {
 
     /** What keeps the CPU up while a start of the server closes: a partial wake lock of [context]'s. */
     open fun closingAwake(context: Context): KeepAwake = WakeLockAwake(context)
+
+    /** Where the user's pause of the computer outlives the process: in [context]'s `noBackupFilesDir`. */
+    open fun pauseRecord(context: Context): PauseRecord = PauseRecord(lazy { context.noBackupFilesDir })
 }
 
 /** Keeps the CPU up for a while. */

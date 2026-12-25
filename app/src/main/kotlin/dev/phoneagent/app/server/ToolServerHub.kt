@@ -68,8 +68,9 @@ import java.net.InetSocketAddress
  *   listens, so no call comes before;
  * - the user's pause of the computer ([pause]) outlives a start anew, whatever starts it anew: a
  *   start begins paused when the user paused the start before, also while it closed or its port
- *   was taken, and did not allow the computer again since ([allow]). Kept in memory only: the
- *   process gone, the next start is not paused;
+ *   was taken, and did not allow the computer again since ([allow]). It outlives the process
+ *   too ([kept]): saved once it holds in memory, and read before the process's first start, which
+ *   begins paused when it says so or cannot be read. Only the user's allow lets it go;
  * - closing a start: [state] says at once what the store asks for now ([ServerState.Starting]
  *   only to start anew). The tasks are closed before the server, so the calls queued are answered
  *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
@@ -117,8 +118,14 @@ internal class ToolServerHub(
     /** The slot handed from each start to the next, with a task kept for it. */
     private val handover = Handover(slot, main, awake, closing)
 
+    /**
+     * The user's pause of the computer, kept across the process: how it stands ([KeptPause.paused])
+     * and whether its last save failed ([KeptPause.unsaved]).
+     */
+    val kept: KeptPause = KeptPause(parts.pauseRecord(context), io)
+
     /** The computer's tasks of the latest start, which the user's pause goes to and outlives. */
-    private val latest = LatestTasks()
+    private val latest = kept.latest
 
     @Volatile
     private var bound: Int? = null
@@ -218,6 +225,7 @@ internal class ToolServerHub(
             inTurn(
                 {
                     store.stateLoaded(io)
+                    kept.load()
                     while (true) {
                         // Read afresh each time round, once the start before has closed: a plan is
                         // taken up and told only as the store says it, and the wait below is for a
