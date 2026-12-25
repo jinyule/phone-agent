@@ -35,7 +35,8 @@ import org.junit.runner.RunWith
 /**
  * A task that spills and shows pages of several apps, one after another, before it is moved back:
  * all of them stay silent on the agent display, once the windows they showed on the main display
- * are looked at too ([SpillWatch] and [MainDisplaySounds] over one [HelperSurfaces]).
+ * are looked at too ([SpillWatch] and [MainDisplaySounds] over one [HelperSurfaces]), but for an
+ * app whose pages the task closed again before the move: it is left as it was.
  */
 @RunWith(AndroidJUnit4::class)
 class SpilledPagesSoundTest {
@@ -45,8 +46,8 @@ class SpilledPagesSoundTest {
 
     /**
      * What is muted a while after an action during which task [SPILLED], started as [LINK], showed
-     * [pages] on the main display, 100 ms apart, the last one [lastAfterMs] after the one before;
-     * [MAIL] was muted for the agent before.
+     * [pages] on the main display ("package/activity", either left out when not known), 100 ms
+     * apart, the last one [lastAfterMs] after the one before; [MAIL] was muted for the agent before.
      */
     private suspend fun TestScope.mutedAfterTheSpillOf(
         vararg pages: String,
@@ -70,9 +71,9 @@ class SpilledPagesSoundTest {
                     judged: SnapshotId?,
                     check: ActionCheck,
                 ): ActionOutcome {
-                    pages.forEachIndexed { index, packageName ->
+                    pages.forEachIndexed { index, page ->
                         delay(if (index == pages.lastIndex) lastAfterMs else 100)
-                        shows(packageName, first = index == 0)
+                        shows(page, first = index == 0)
                     }
                     delay(100)
                     return inner.act(action, on, judged, check)
@@ -92,11 +93,12 @@ class SpilledPagesSoundTest {
         return helper.muted
     }
 
-    /** [packageName]'s page comes up in task [SPILLED]: the helper's arrival and the window's event. */
+    /** [page] comes up in task [SPILLED]: the helper's arrival and the window's event. */
     private fun TestScope.shows(
-        packageName: String,
+        page: String,
         first: Boolean,
     ) {
+        val packageName = page.substringBefore('/').ifEmpty { null }
         helper.top[FakeHelperCore.MAIN_DISPLAY] = SPILLED
         helper.arrivals +=
             MainArrival(
@@ -110,6 +112,7 @@ class SpilledPagesSoundTest {
                 now = SpillJudge.MAIN,
                 seq = 0,
                 basePackage = LINK,
+                activity = page.substringAfter('/', "").ifEmpty { null },
             )
         val type = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         check(host.flow.tryEmit(A11yEvent(SpillJudge.MAIN, type, packageName, "Main", at = currentTime)))
@@ -156,11 +159,162 @@ class SpilledPagesSoundTest {
             assertEquals(mapOf(MAIL to true, LINK to true), muted)
         }
 
+    /** Task [SPILLED], back on the agent display, has [packages] at its top and base there. */
+    private fun onTheAgentDisplay(vararg packages: String) {
+        helper.packagesOf[SPILLED] = packages.toList()
+    }
+
+    @Test
+    fun anAppWhosePageTheTaskClosedAgainIsNotMuted() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true), muted)
+        }
+
+    @Test
+    fun theSystemsPageThatWasConfirmedAndClosedDoesNotMuteTheSystem() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "com.android.systemui/Confirm", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true), muted)
+        }
+
+    /** The helper tells the top and the base of a task only: the page between them is still there. */
+    @Test
+    fun anAppNotMutedBeforeWhosePageIsStillBetweenTwoOthersIsMuted() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Mid", "$TOP/Main")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    /** Its window, looked at once the watch ends, is from before it was muted anew. */
+    @Test
+    fun anAppMutedBeforeStaysSilentThoughItsPageWasClosedAgain() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$MAIL/Compose", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true), muted)
+            assertEquals("muted anew", 2, helper.calls.count { it == "setAudioMuted $MAIL true" })
+        }
+
+    @Test
+    fun aPageWhoseNameIsNotKnownLeavesAllOfItsTaskMuted() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", LINK, "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
+    @Test
+    fun aPageWhoseAppIsNotKnownLeavesAllOfItsTaskMuted() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "/Share", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
+    @Test
+    fun aDisplayWhoseTasksCannotBeToldLeavesAllOfTheTaskMuted() =
+        runTest {
+            helper.unknownTop += TASKS_DISPLAY
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$LINK/Main")
+
+            assertEquals("the display asked about", setOf(TASKS_DISPLAY), helper.displays.keys)
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
+    /** It came up once more after the last look at the main display. */
+    @Test
+    fun anAppBackOnTopOfItsTaskAfterItsPageWasClosedIsMuted() =
+        runTest {
+            onTheAgentDisplay(GONE, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$LINK/Main")
+
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
+    /** [LINK] opened a page of its own over [GONE]'s: the task is not back at the one before. */
+    @Test
+    fun anotherPageOfTheSameAppDoesNotShowThatTheOneBeforeWasClosed() =
+        runTest {
+            onTheAgentDisplay(LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$LINK/Detail")
+
+            assertEquals(mapOf(MAIL to true, LINK to true, GONE to true), muted)
+        }
+
+    @Test
+    fun aPageOfAnotherAppWithTheSameNameDoesNotShowThatTheOneBeforeWasClosed() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Share", "$TOP/Main")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    /** [TOP]'s page, closed, was opened anew over [GONE]'s: the task is not back at it. */
+    @Test
+    fun aPageOpenedAnewAfterItWasClosedDoesNotShowThatTheOneBeforeWasClosed() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$TOP/Share", "$LINK/Main", "$GONE/Mid", "$TOP/Share")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    @Test
+    fun anAppWithOnePageClosedAndAnotherStillInTheTaskIsMuted() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/A", "$GONE/B", "$GONE/A", "$TOP/Main")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true, GONE to true), muted)
+        }
+
+    /**
+     * A known limitation, not what is wanted: here [LINK] opened its page a second time on top of
+     * [GONE]'s, which is still under it. The arrivals are those of a task back at its first page,
+     * so [GONE] is taken for closed and not muted.
+     */
+    @Test
+    fun knownLimitationAPageOpenedASecondTimeOverAnotherAppsLeavesThatAppUnmuted() =
+        runTest {
+            onTheAgentDisplay(TOP, LINK)
+
+            val muted = mutedAfterTheSpillOf("$LINK/Main", "$GONE/Mid", "$LINK/Main", "$TOP/Main")
+
+            assertEquals(mapOf(MAIL to true, TOP to true, LINK to true), muted)
+        }
+
     private companion object {
         /** The Android task that spills. */
         const val SPILLED = 7
         const val LINK = "com.link"
         const val MAIL = "com.mail"
         const val TOP = "com.top"
+        const val GONE = "com.gone"
+
+        /** The id [FakeHelperCore] gives the task's display, the second one made: the probe's came first. */
+        const val TASKS_DISPLAY = 12
     }
 }

@@ -77,6 +77,75 @@ class HeldDisplayMuteTest {
     }
 
     @Test
+    fun anAppWhosePagesTheTaskClosedIsMutedOnlyWhenItWasBeforeOrATaskHereUsesIt() {
+        // MAIL is muted, CHAT was and its unmute is not confirmed, the system dropped GAME's mute.
+        held.mute(MAIL)
+        held.mute(CHAT)
+        helper.muteAnswer = { _, muted -> if (muted) MuteAnswer.IGNORED else MuteAnswer.UNCERTAIN }
+        held.forget(CHAT)
+        held.mute(GAME)
+        helper.muteAnswer = { _, _ -> MuteAnswer.DONE }
+        helper.top[AGENT] = 7
+        helper.packagesOf[7] = listOf(BROWSER)
+        helper.othersOn[AGENT] = setOf(VIDEO)
+        helper.calls.clear()
+
+        val closed = setOf(PERMISSIONS, MAIL, CHAT, GAME, VIDEO)
+        held.muteMoved(7, listOf(PERMISSIONS, MAIL, BROWSER, CHAT, GAME, VIDEO), closed, base = BROWSER)
+
+        assertEquals(
+            "the open page's app first, before the helper is asked",
+            listOf(
+                "setAudioMuted $BROWSER true",
+                "taskOnTop $AGENT",
+                "setAudioMuted $MAIL true",
+                "setAudioMuted $CHAT true",
+                "setAudioMuted $GAME true",
+                "setAudioMuted $VIDEO true",
+            ),
+            helper.calls,
+        )
+    }
+
+    @Test
+    fun anAppWhosePagesTheTaskClosedIsMutedTooWhileTheTasksHereCannotAllBeTold() {
+        val hows = listOf("told", "unknown", "incomplete", "not answered", "no task", "without the task", "no base")
+        val got =
+            hows.map { how ->
+                val helper = FakeHelperCore()
+                val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+                helper.top[AGENT] = 7
+                helper.packagesOf[7] = listOf(BROWSER)
+                when (how) {
+                    "unknown" -> helper.unknownTop += AGENT
+                    "incomplete" -> helper.incompleteOn += AGENT
+                    "no task" -> helper.top.clear()
+                    "without the task" -> helper.packagesOf[7] = listOf(MAIL)
+                }
+                val base = BROWSER.takeUnless { how == "no base" }
+                val lost = "taskOnTop $AGENT".takeIf { how == "not answered" }
+                helper.onCall = { helper.fail = if (it == lost) "the helper threw" else null }
+
+                held.muteMoved(7, listOf(BROWSER, PERMISSIONS), closed = setOf(PERMISSIONS), base = base)
+
+                "$how: ${held.mutes()}"
+            }
+        val both = listOf(BROWSER, PERMISSIONS)
+        assertEquals(
+            listOf(
+                "told: [$BROWSER]",
+                "unknown: $both",
+                "incomplete: $both",
+                "not answered: $both",
+                "no task: $both",
+                "without the task: $both",
+                "no base: $both",
+            ),
+            got,
+        )
+    }
+
+    @Test
     fun anotherTaskTakenLeavesTheTaskMovedBackMuted() {
         held.muteMoved(7, listOf(PERMISSIONS, CHAT))
 
@@ -268,6 +337,8 @@ class HeldDisplayMuteTest {
         const val CHAT = "com.chat"
         const val MAIL = "com.mail"
         const val BROWSER = "com.android.chrome"
+        const val GAME = "com.game"
+        const val VIDEO = "com.video"
         const val PERMISSIONS = "com.google.android.permissioncontroller"
     }
 }

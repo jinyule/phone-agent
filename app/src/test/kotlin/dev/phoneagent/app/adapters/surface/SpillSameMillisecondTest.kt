@@ -117,7 +117,7 @@ class SpillSameMillisecondTest {
 
     /**
      * A reply of the helper with one page change of task 7 for each of [activities], all in one
-     * millisecond and alike in every array but ACTIVITY, which the app does not read, and SEQ.
+     * millisecond and alike in every array but ACTIVITY and SEQ.
      */
     private fun reply(vararg activities: String): Bundle =
         Bundle().apply {
