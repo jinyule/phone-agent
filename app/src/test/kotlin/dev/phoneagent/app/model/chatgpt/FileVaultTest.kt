@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -106,6 +107,28 @@ class FileVaultTest {
         assertTrue(file.delete() && File(file, "held").mkdirs())
         assertThrows(IOException::class.java) { runBlocking { vault.delete(ref) } }
     }
+
+    /** Settings are text from a file: they can name a ref that no record was ever kept under. */
+    @Test
+    fun aRefNoRecordCanHaveHasNoneAndTakesNone() {
+        for (bad in listOf(SecretRef("r".repeat(101)), SecretRef("chatgpt-" + '\uD800'))) {
+            val record = record()
+            assertEquals(
+                listOf("null", "kotlin.Unit", IOException::class.java.name),
+                listOf(
+                    outcome { vault.read(bad) },
+                    outcome { vault.delete(bad) },
+                    outcome { vault.write(bad, record) },
+                ),
+            )
+            assertArrayEquals("consumed like any other", ByteArray(RECORD.length), record)
+            assertFalse(dir.exists())
+        }
+    }
+
+    /** What [call] gives, or the class of what it throws. */
+    private fun outcome(call: suspend () -> Any?): String =
+        runCatching { runBlocking { call() } }.fold({ "$it" }, { it.javaClass.name })
 
     @Test
     fun everyCallReachesTheFilesOnTheIoThread() =

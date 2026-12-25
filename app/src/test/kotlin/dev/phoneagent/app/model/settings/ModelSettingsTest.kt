@@ -165,6 +165,7 @@ class ModelSettingsTest {
                 "nothing" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
                 "the longest ref" to null,
                 "a ref too long for a record" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
+                "a ref that is not text" to SettingsProblemKind.SIGN_IN_DOES_NOT_FIT,
             ),
             mapOf(
                 "another address" to with { it.copy(baseUrl = "https://api.example.test/v1") },
@@ -174,6 +175,7 @@ class ModelSettingsTest {
                 "nothing" to with { it.copy(credential = Credential.None) },
                 "the longest ref" to with { it.copy(credential = ref("r".repeat(100))) },
                 "a ref too long for a record" to with { it.copy(credential = ref("r".repeat(101))) },
+                "a ref that is not text" to with { it.copy(credential = ref("chatgpt-" + '\uD800')) },
             ),
         )
     }

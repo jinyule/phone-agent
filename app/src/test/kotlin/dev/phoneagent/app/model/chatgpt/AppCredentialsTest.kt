@@ -95,6 +95,17 @@ class AppCredentialsTest {
         assertThrows(ModelError::class.java) { run { credentials.secret(Credential.ChatGptPlan(other), null) } }
     }
 
+    /** Such a ref can only come from settings edited by hand. */
+    @Test
+    fun aRefNoRecordCanHaveIsASignInThatIsMissing() {
+        for (bad in listOf(SecretRef("r".repeat(101)), SecretRef("chatgpt-" + '\uD800'))) {
+            val access = runCatching { run { signIns.access(bad) } }
+            val refused = runCatching { run { credentials.secret(Credential.ChatGptPlan(bad), null) } }
+            assertEquals(Result.success(PlanAccess.SIGN_IN_NEEDED), access)
+            assertEquals(ModelError.Auth::class.java, refused.exceptionOrNull()?.javaClass)
+        }
+    }
+
     @Test
     fun aRejectedTokenIsRenewed() =
         run {
