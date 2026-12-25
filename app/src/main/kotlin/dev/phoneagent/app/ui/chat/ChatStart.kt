@@ -31,12 +31,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.StartOption
@@ -158,7 +165,8 @@ private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, PROMP
  * What [view] waits for and its problems, scrolled in the height the chat gives them, which screen
  * readers scroll too. Each new prompt or question shows from its top, so what it asks about shows
  * before its buttons do; so do the ones there once the chat has height for them again after it had
- * none, and a confirmation is armed anew then ([LocalPromptsShown]).
+ * none, and a confirmation is armed anew then ([LocalPromptsShown]). While there is more below, a
+ * line with an arrow marks it along the bottom edge ([marksMoreBelow]).
  */
 @Composable
 internal fun ChatPrompts(
@@ -169,11 +177,41 @@ internal fun ChatPrompts(
     val scroll = remember(view.task, view.chat?.waitingFor?.id, view.question?.id, shown) { ScrollState(0) }
     CompositionLocalProvider(LocalPromptsShown provides shown) {
         Column(
-            Modifier.fillMaxWidth().onSizeChanged { shown = it.height > 0 }.verticalScroll(scroll),
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { shown = it.height > 0 }
+                .marksMoreBelow(scroll, MaterialTheme.colorScheme.onSurfaceVariant)
+                .verticalScroll(scroll),
             content = content,
         )
     }
 }
+
+/**
+ * While [scroll] can go on down, draws a line in [color] along the bottom edge and an arrow down
+ * above its end: a card cut between two lines looks whole, its buttons missing. Drawn only, so there
+ * is nothing to touch or to read out; screen readers have the scroll semantics. The arrow keeps to
+ * the space at a card's end, clear of its text and its buttons.
+ */
+private fun Modifier.marksMoreBelow(
+    scroll: ScrollState,
+    color: Color,
+): Modifier =
+    drawWithContent {
+        drawContent()
+        if (scroll.canScrollForward) {
+            clipRect {
+                val stroke = 2.dp.toPx()
+                val half = 4.dp.toPx()
+                val fromEnd = 6.dp.toPx()
+                drawRect(color, Offset(0f, size.height - stroke), Size(size.width, stroke))
+                val x = if (layoutDirection == LayoutDirection.Ltr) size.width - fromEnd else fromEnd
+                val tip = Offset(x, size.height - 3 * stroke)
+                drawLine(color, tip - Offset(half, half), tip, stroke, StrokeCap.Round)
+                drawLine(color, tip - Offset(-half, half), tip, stroke, StrokeCap.Round)
+            }
+        }
+    }
 
 /** Whether the chat has any height for its prompts; `false` until they are first laid out. */
 internal val LocalPromptsShown: ProvidableCompositionLocal<Boolean> = compositionLocalOf { true }
