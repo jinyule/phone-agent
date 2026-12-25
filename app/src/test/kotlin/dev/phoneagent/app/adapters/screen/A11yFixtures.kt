@@ -44,9 +44,12 @@ internal class NodeLog : ShadowAccessibilityNodeInfo.OnPerformActionListener {
  * The action log of a node made by [node], or of a copy of one. It is held by the node's shadow
  * alone: nothing outside the node keeps it, so a test's nodes are freed when the test drops them
  * (a suite of thousands of tests runs in one JVM). Robolectric gives no getter for the listener.
+ * Fails for any other node, which has no log.
  */
 internal val AccessibilityNodeInfo.log: NodeLog
-    get() = ReflectionHelpers.getField<Any?>(shadowOf(this), "actionListener") as NodeLog
+    get() =
+        ReflectionHelpers.getField<Any?>(shadowOf(this), "actionListener") as? NodeLog
+            ?: error("not a node made by node(): $this")
 
 /**
  * A visible, enabled node of [className] at [bounds] (pixels) in [pkg], configured by [setup].

@@ -35,7 +35,7 @@ internal class FakeAnthropicProvider : AutoCloseable {
 
     /**
      * A body written as it is sent ([StreamedLine]) that answers a trial instead of the tool call
-     * and of [trialBody], or `null`.
+     * and of [trialBody], or `null`. It is sent to its end: [holdTrialEnds] does not hold it back.
      */
     @Volatile var trialStream: MockResponseBody? = null
 

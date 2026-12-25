@@ -6,8 +6,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import java.lang.ref.WeakReference
 
 /**
@@ -60,6 +63,18 @@ class A11yFixturesTest {
             ),
         )
         assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK, AccessibilityNodeInfo.ACTION_FOCUS), made.log.ids)
+    }
+
+    @Test
+    fun aNodeTheFixturesDidNotMakeHasNoLogAndSaysSo() {
+        val bare = AccessibilityNodeInfo()
+        val listened = AccessibilityNodeInfo()
+        shadowOf(listened).setOnPerformActionListener { _, _ -> true }
+
+        for (other in listOf(bare, listened)) {
+            val said = assertThrows(IllegalStateException::class.java) { other.log }.message.orEmpty()
+            assertTrue(said, said.startsWith("not a node made by node(): "))
+        }
     }
 }
 
