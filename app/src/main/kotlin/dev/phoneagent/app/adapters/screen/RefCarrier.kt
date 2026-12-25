@@ -48,8 +48,8 @@ internal class TreeEntry(
  * node id and the same window id, and for nothing else. The source node id is the view's
  * accessibility id, which its process never hands out twice, with the id of the virtual node the
  * view's app gives (a web page, a Compose tree). A view of a process started anew may have the
- * id of an old one; its window has another id. Only a container that has no label and does not
- * react to the user is told so; layers that do are numbered anew as before. The container may
+ * id of an old one; its window has another id. Only a container on the display that has no label
+ * and does not react to the user is told so; other layers are numbered anew. The container may
  * stay and hold something else (a tab that went to another page, or loaded the same one again, and
  * shows the same), so directly below it a node keeps its ref only when it is the same node too.
  *

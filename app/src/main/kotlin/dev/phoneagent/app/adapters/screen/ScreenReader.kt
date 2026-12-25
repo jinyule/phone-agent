@@ -108,9 +108,10 @@ internal class ReadNode(
  * outlives the read, to be compared with the nodes of later ones ([RefCarrier]). No node may be
  * recycled: before API 33 a recycled one is handed out again as another.
  *
- * @property twin whether the node is a container only it can tell: it has no label, does not react to
- *   the user ([NodeFacts.interactive]), and another node of the read has the same identity, parent
- *   and bounds. If not, it is directly below such a container and tells what that one holds now.
+ * @property twin whether the node is a container only it can tell: it is on the display
+ *   ([ReadNode.bounds]), has no label, does not react to the user ([NodeFacts.interactive]), and
+ *   another node of the read has the same identity, parent and bounds. If not, it is directly below
+ *   such a container and tells what that one holds now.
  */
 internal class HeldNode(
     val node: AccessibilityNodeInfo,
@@ -766,7 +767,10 @@ internal object ScreenReader {
                 }
             val placeOf = { i: Int -> Triple(identities[i], walked[i].parent, walked[i].bounds) }
             val alike = walked.indices.groupingBy(placeOf).eachCount()
-            val twin = walked.indices.map { walked[it].bare && alike.getValue(placeOf(it)) > 1 }
+            val twin =
+                walked.indices.map {
+                    walked[it].bare && walked[it].bounds != null && alike.getValue(placeOf(it)) > 1
+                }
             val nodes =
                 walked.mapIndexed { i, w ->
                     val below = w.parent != null && twin[w.parent]

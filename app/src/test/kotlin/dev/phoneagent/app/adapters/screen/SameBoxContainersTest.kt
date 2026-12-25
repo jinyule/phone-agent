@@ -22,6 +22,9 @@ private const val FRAME = "android.widget.FrameLayout"
 private const val FIELD = "chat-0"
 private const val SURFACE = "surface"
 private val BOX = Rect(0, 100, 1000, 2000)
+
+/** Below the display. */
+private val AWAY = Rect(0, 2000, 1000, 3900)
 private val FULL = SnapshotOptions(detail = SnapshotDetail.FULL)
 
 /**
@@ -29,7 +32,7 @@ private val FULL = SnapshotOptions(detail = SnapshotDetail.FULL)
  * Chrome has them: one holds the surface the page is drawn on, the other the page. What is below
  * them keeps its refs while the system says that they, and the nodes directly below them, are the
  * same nodes, and gets new ones as soon as one is another node, whatever it holds, or when the
- * containers have a label or react to the user.
+ * containers have a label, react to the user or are out of view.
  */
 @RunWith(AndroidJUnit4::class)
 class SameBoxContainersTest {
@@ -393,6 +396,48 @@ class SameBoxContainersTest {
             listOf(null, null, first, drawn, second, web, null, null, null),
             tree(screen(first, second)),
         )
+    }
+
+    @Test
+    fun aReadDoesNotHoldContainersOutOfView() {
+        val drawn = node("android.view.SurfaceView", BOX) { viewIdResourceName = SURFACE }
+        val web = web()
+        val first = container().with(drawn)
+        val second = container().with(web)
+        // The rest of a long page, below the display: a container without a label for every row.
+        val rows =
+            List(50) { row ->
+                val text = { part: Int -> node("android.widget.TextView", AWAY) { this.text = "Row $row, $part" } }
+                container(AWAY).with(text(1), text(2), text(3))
+            }
+        val holder = node("android.view.ViewGroup", BOX).with(first, second)
+        val rest = node("android.view.ViewGroup", BOX) { viewIdResourceName = "$APP:id/rest" }
+        val windows =
+            listOf(window(node(FRAME, GEOMETRY.pixels).with(holder, rest.with(*rows.toTypedArray()))))
+
+        val nodes = ScreenReader.read(windows, GEOMETRY, OWN).nodes
+
+        assertEquals("the rows and their texts are walked", 200, nodes.count { it.bounds == null })
+        assertEquals(
+            listOf(first to true, drawn to false, second to true, web to false),
+            nodes.mapNotNull { it.held }.map { it.node to it.twin },
+        )
+    }
+
+    @Test
+    fun whatIsBelowContainersOutOfViewGetsNewRefs() {
+        // What they hold is drawn past them, on the display, before and after.
+        val containers = List(2) { container() }
+        val contents = listOf(node("android.view.SurfaceView", BOX) { viewIdResourceName = SURFACE }, web())
+        val shown = { bounds: Rect ->
+            val moved = containers.map { it.again { setBoundsInScreen(bounds) } }
+            screen(*moved.zip(contents) { container, content -> container.with(content) }.toTypedArray())
+        }
+
+        val renumbered = stale(StaleReason.AMBIGUOUS)
+        assertEquals("they come into view", renumbered, seen(shown(AWAY), shown(BOX)))
+        assertEquals("they go out of view", renumbered, seen(shown(BOX), shown(AWAY)))
+        assertEquals("they stay out of view", renumbered, seen(shown(AWAY), shown(AWAY)))
     }
 
     /** The nodes the tree of a snapshot of [windows] holds, node by node. */
