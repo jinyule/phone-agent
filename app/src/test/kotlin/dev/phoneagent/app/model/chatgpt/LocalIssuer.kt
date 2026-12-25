@@ -24,6 +24,7 @@ import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URI
+import java.net.URL
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -34,6 +35,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * A sign-in service on loopback, standing in for OpenAI's: [builder] makes the app's sign-in code
@@ -75,22 +78,38 @@ internal class LocalIssuer : AutoCloseable {
     private val origin = "http://$LOOPBACK:${server.port}"
 
     /** Builds the app's sign-in code against this issuer. */
-    val builder: ChatGptBuilder =
-        ChatGptBuilder { vault, hostIds, io, scope -> chatGptAt(origin, vault, hostIds, io, scope) }
+    val builder: ChatGptBuilder = builderWaiting(10.minutes)
+
+    /** [builder], with [attempt] as the time one sign-in may take. */
+    fun builderWaiting(attempt: Duration): ChatGptBuilder =
+        ChatGptBuilder { vault, hostIds, io, scope -> chatGptAt(origin, vault, hostIds, io, scope, attempt) }
 
     /** Follows the authorization to the app's callback at once, on a thread of its own. */
     val browser: BrowserOpener =
         BrowserOpener { url ->
-            val callback = callbackOf(url.toHttpUrl())
-            thread {
-                val connection = callback.openConnection() as HttpURLConnection
-                connection.connectTimeout = TIMEOUT_MS
-                connection.readTimeout = TIMEOUT_MS
-                connection.responseCode
-                connection.disconnect()
-            }
+            approve(url)
             true
         }
+
+    /** The user agrees to the authorization [url]: the browser calls the app back, on a thread of its own. */
+    fun approve(url: String): Unit = follow(callbackOf(url.toHttpUrl()))
+
+    /** The user refuses the authorization [url]. */
+    fun deny(url: String) {
+        val authorize = url.toHttpUrl()
+        val state = authorize.queryParameter("state")
+        follow(URI("${authorize.queryParameter("redirect_uri")}?error=access_denied&state=$state").toURL())
+    }
+
+    private fun follow(callback: URL) {
+        thread {
+            val connection = callback.openConnection() as HttpURLConnection
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.responseCode
+            connection.disconnect()
+        }
+    }
 
     private fun callbackOf(authorize: HttpUrl) =
         authorize.let {

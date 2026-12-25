@@ -1,0 +1,362 @@
+package dev.phoneagent.app.model.chatgpt
+
+import android.view.Display
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
+import dev.phoneagent.app.browser.OpenResult
+import dev.phoneagent.app.model.credential.ChatGptVaultFiles
+import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.service.FrontState
+import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskProblem
+import dev.phoneagent.app.task.holdPhoneForSignIn
+import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * However a sign-in attempt ends, the tasks get the phone back: only once the user is back in the
+ * app when the browser opened, at once when it did not.
+ */
+@RunWith(AndroidJUnit4::class)
+class SignInRunsTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val issuer = LocalIssuer()
+
+    @After
+    fun close() = issuer.close()
+
+    /** The app around the attempts, on the test's one thread as on the main one. */
+    private inner class Phone(
+        scope: CoroutineScope,
+        attempt: Duration = 10.minutes,
+        leaving: Duration = 1.minutes,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        browser: suspend Phone.(String) -> OpenResult,
+    ) {
+        val cipher = SoftwareCipher()
+        val front = MutableStateFlow(FrontState(inFront = true))
+        val task = FakeTask()
+        val tasks = TaskController(scope) { _, _ -> task.started }
+
+        /** The addresses the browser was opened with. */
+        val opened = mutableListOf<String>()
+        private val leases = SurfaceLeases()
+        private val vault = ChatGptVaultFiles(folder.newFolder(), cipher)
+        val signIns =
+            ChatGptSignIns(vault, lazyOf(folder.newFolder()), io, issuer.builderWaiting(attempt))
+        val runs =
+            SignInRuns(
+                scope,
+                signIns,
+                hold = { tasks.holdPhoneForSignIn(leases) },
+                opener = { url, started ->
+                    assertFalse("the phone is taken before the browser opens", free())
+                    browser(url).also { if (it == OpenResult.OPENED) started() }
+                },
+                front = front,
+                callback = { CallbackText("PhoneAgent", "Go back to the app") },
+                leaving = leaving,
+            )
+
+        /** Whether a task may use the main display and start. */
+        fun free(): Boolean {
+            val display = leases.take(Display.DEFAULT_DISPLAY).also { if (it) leases.give(Display.DEFAULT_DISPLAY) }
+            val slot = tasks.holdForSignIn()?.also { it.close() } != null
+            assertEquals("the display and the slot go together", display, slot)
+            return slot
+        }
+
+        /** The browser comes up over the app. */
+        fun covered() {
+            front.value = FrontState(inFront = false, pauses = front.value.pauses + 1)
+        }
+
+        fun back() {
+            front.value = front.value.copy(inFront = true)
+        }
+
+        /** The browser opens [url] over the app. */
+        fun shows(url: String): OpenResult {
+            opened += url
+            covered()
+            return OpenResult.OPENED
+        }
+
+        suspend fun ended(): SignInRun = runs.state.first { it != SignInRun.Working }
+
+        /** What the attempt came to in the browser: the phone stays taken until the user is back. */
+        suspend fun endedOnceBack(overBy: suspend () -> Unit): SignInRun {
+            overBy()
+            repeat(TURNS) { yield() }
+            assertEquals("while the browser is in front", SignInRun.Working, runs.state.value)
+            assertFalse("while the browser is in front", free())
+            back()
+            return ended().also { assertTrue("back in the app", free()) }
+        }
+
+        fun end() = (runs.state.value as? SignInRun.Ended)?.end
+    }
+
+    private fun onMain(block: suspend CoroutineScope.() -> Unit) =
+        runBlocking {
+            val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
+            try {
+                withTimeout(60.seconds) { scope.block() }
+            } finally {
+                checkNotNull(scope.coroutineContext[Job]).cancelAndJoin()
+            }
+        }
+
+    /** Waits until core has the browser's answer and settled the attempt, off this thread. */
+    private suspend fun settled(until: () -> Boolean) {
+        while (!until()) delay(POLL)
+        delay(SETTLE)
+    }
+
+    @Test
+    fun aSignInKeepsTheTasksAwayUntilTheUserIsBack() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            phone.runs.start()
+            assertEquals(SignInRun.Working, phone.runs.state.value)
+            phone.tasks.send("open mail")
+            repeat(TURNS) { yield() }
+            assertEquals(TaskProblem.SIGNING_IN, phone.tasks.view.value.problem)
+
+            val run = phone.endedOnceBack { settled { issuer.requests.any { "authorization_code" in it } } }
+
+            val ended = run as SignInRun.Ended
+            assertEquals(SignInEnd.SIGNED_IN, ended.end)
+            assertEquals(PlanAccess.READY, phone.signIns.access(checkNotNull(ended.ref)))
+            phone.tasks.send("open mail")
+            repeat(TURNS) { yield() }
+            assertEquals(listOf("open mail"), phone.task.run.followups)
+        }
+
+    @Test
+    fun withATaskAtWorkNoBrowserOpens() =
+        onMain {
+            val phone = Phone(this) { shows(it) }
+            phone.tasks.send("open mail")
+            phone.runs.start()
+            assertEquals(SignInRun.Ended(SignInEnd.BUSY), phone.runs.state.value)
+            repeat(TURNS) { yield() }
+            assertEquals(emptyList<String>(), phone.opened)
+            assertEquals(listOf("open mail"), phone.task.run.followups)
+        }
+
+    private fun notOpened(
+        result: OpenResult,
+        end: SignInEnd,
+    ) = onMain {
+        val phone = Phone(this) { result }
+        phone.runs.start()
+        phone.ended()
+        assertEquals(end, phone.end())
+        assertTrue(phone.free())
+    }
+
+    @Test
+    fun withNoBrowserTheTasksGetThePhoneBack() = notOpened(OpenResult.NO_BROWSER, SignInEnd.NO_BROWSER)
+
+    @Test
+    fun withNoDefaultBrowserTheTasksGetThePhoneBack() =
+        notOpened(OpenResult.NO_DEFAULT_BROWSER, SignInEnd.NO_DEFAULT_BROWSER)
+
+    @Test
+    fun afterABrowserThatDidNotStartTheTasksGetThePhoneBack() =
+        notOpened(OpenResult.LAUNCH_FAILED, SignInEnd.BROWSER_FAILED)
+
+    @Test
+    fun afterAFailureNobodyExpectedTheTasksGetThePhoneBack() =
+        onMain {
+            val phone = Phone(this) { error("a bug") }
+            phone.runs.start()
+            phone.ended()
+            assertEquals(SignInEnd.FAILED, phone.end())
+            assertTrue(phone.free())
+        }
+
+    @Test
+    fun afterTheUserTookTooLongTheTasksGetThePhoneBackOnceTheyAreBack() =
+        onMain {
+            val phone = Phone(this, attempt = 300.milliseconds) { shows(it) }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            phone.endedOnceBack { delay(600.milliseconds) }
+            assertEquals(SignInEnd.TIMED_OUT, phone.end())
+        }
+
+    @Test
+    fun aRefusalInTheBrowserGivesThePhoneBackOnceTheUserIsBack() =
+        onMain {
+            val answered = CompletableDeferred<Unit>()
+            val phone =
+                Phone(this) { url ->
+                    shows(url).also {
+                        issuer.deny(url)
+                        answered.complete(Unit)
+                    }
+                }
+            phone.runs.start()
+            phone.endedOnceBack { settled { answered.isCompleted } }
+            assertEquals(SignInEnd.DENIED, phone.end())
+        }
+
+    @Test
+    fun aSignInThatCannotBeSavedGivesThePhoneBackOnceTheUserIsBack() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            phone.cipher.refuseSeal = true
+            phone.runs.start()
+            phone.endedOnceBack { settled { issuer.requests.any { "authorization_code" in it } } }
+            assertEquals(SignInEnd.SAVE_FAILED, phone.end())
+        }
+
+    @Test
+    fun cancelledBeforeTheBrowserOpenedTheTasksGetThePhoneBack() =
+        onMain {
+            for (opening in listOf(false, true)) {
+                val asked = CompletableDeferred<Unit>()
+                val phone =
+                    Phone(this) {
+                        asked.complete(Unit)
+                        awaitCancellation()
+                    }
+                phone.runs.start()
+                if (opening) asked.await()
+                phone.runs.cancel()
+                assertEquals("opening: $opening", SignInRun.None, phone.ended())
+                assertTrue("opening: $opening", phone.free())
+            }
+        }
+
+    @Test
+    fun cancelledInTheBrowserTheTasksGetThePhoneBackOnceTheUserIsBack() =
+        onMain {
+            val phone = Phone(this) { shows(it) }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            assertEquals(SignInRun.None, phone.endedOnceBack { phone.runs.cancel() })
+        }
+
+    /** The activity is still resumed for a moment after the browser was started. */
+    @Test
+    fun anAttemptOverBeforeTheBrowserCoveredTheAppWaitsForIt() =
+        onMain {
+            val phone =
+                Phone(this) { url ->
+                    opened += url
+                    OpenResult.OPENED
+                }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            phone.runs.cancel()
+            repeat(TURNS) { yield() }
+            assertFalse("the browser is still coming up", phone.free())
+            phone.covered()
+            repeat(TURNS) { yield() }
+            assertFalse("the browser is in front", phone.free())
+            phone.back()
+            phone.ended()
+            assertTrue(phone.free())
+        }
+
+    @Test
+    fun besideABrowserThatNeverCoversTheAppTheWaitEnds() =
+        onMain {
+            val phone = Phone(this, leaving = 50.milliseconds) { OpenResult.OPENED.also { _ -> opened += "" } }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            phone.runs.cancel()
+            phone.ended()
+            assertTrue(phone.free())
+        }
+
+    @Test
+    fun oneAttemptAtATimeAndANewSignInEachTime() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            val refs = mutableListOf<SecretRef?>()
+            repeat(2) { n ->
+                phone.runs.start()
+                phone.runs.start()
+                phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == n + 1 } }
+                refs += (phone.runs.state.value as SignInRun.Ended).ref
+            }
+            assertEquals(2, phone.opened.size)
+            assertNotEquals(refs[0], refs[1])
+        }
+
+    @Test
+    fun signingInAgainKeepsTheSignInAndMayAllowThePlan() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            issuer.scopes = ChatGptEndpoints.SCOPES.removeSuffix(" " + ChatGptEndpoints.PLAN_SCOPE)
+            phone.runs.start()
+            phone.endedOnceBack { settled { issuer.requests.any { "authorization_code" in it } } }
+            val first = phone.runs.state.value as SignInRun.Ended
+            assertEquals(SignInEnd.PLAN_DISABLED, first.end)
+
+            issuer.scopes = ChatGptEndpoints.SCOPES
+            phone.runs.start(again = first.ref, consent = true)
+            phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == 2 } }
+            assertEquals(SignInRun.Ended(SignInEnd.SIGNED_IN, first.ref), phone.runs.state.value)
+            assertEquals(listOf(false, true), phone.opened.map { "prompt=consent" in it })
+        }
+
+    @Test
+    fun leavingEndsTheAttemptAndForgetsHowTheLastWent() =
+        onMain {
+            val phone = Phone(this) { shows(it) }
+            phone.runs.start()
+            settled { phone.opened.isNotEmpty() }
+            phone.back()
+            phone.runs.leave()
+            assertEquals(SignInRun.None, phone.ended())
+            assertTrue(phone.free())
+
+            val refused = Phone(this) { OpenResult.NO_BROWSER }
+            refused.runs.start()
+            refused.ended()
+            refused.runs.leave()
+            assertEquals(SignInRun.None, refused.runs.state.value)
+        }
+
+    private companion object {
+        /** Enough turns of the thread for whatever is ready to run. */
+        const val TURNS = 20
+        val POLL = 10.milliseconds
+        val SETTLE = 300.milliseconds
+    }
+}
