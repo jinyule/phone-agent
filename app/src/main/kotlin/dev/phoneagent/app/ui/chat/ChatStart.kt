@@ -65,14 +65,15 @@ import dev.phoneagent.app.task.TaskView
  * what they need of what the others after them do not keep. Where the stop button needs more than
  * an equal share, the composer gives up what it keeps for it, down to nothing, then the prompts.
  * [prompts] is to scroll in the height it is given ([ChatPrompts]), so its buttons can be scrolled
- * to wherever it is given any.
+ * to wherever it is given any. Where the prompts or the composer have no height they are not
+ * placed: they are not shown and take no touch, but keep their state for when the height is back,
+ * the composer its draft and its focus too, so what is typed meanwhile goes on into the draft.
  *
  * The banner shows whole where it fits in what is left, else on one line ([MainBanner] `compact`),
  * so it never takes more than that line from the rest, and it is always there where the chat has
  * height for the stop button and that line. Where it has not, the banner gives way to the stop
- * button: it is cut to the height left, and with none left it is not shown and takes no touch, but
- * keeps its state for when the height is back. The conversation takes what is left, nothing when
- * no height is left. Without a banner the rest may take it all.
+ * button: it is cut to the height left, and with none left it is not placed. The conversation
+ * takes what is left, nothing when no height is left. Without a banner the rest may take it all.
  *
  * [prompts] and [controls] must be able to say their intrinsic heights, so nothing in them may be
  * composed as it is measured (a lazy list, `BoxWithConstraints`).
@@ -126,9 +127,10 @@ internal fun ChatColumn(
                 .map { it.measure(Constraints.fixed(constraints.maxWidth, rest)) }
         layout(constraints.maxWidth, total) {
             var y = 0
-            // With no height the banner and the prompts are not placed: a touch near them could still reach them.
-            val scarce = top.filter { it.height > 0 } + middle + answers.filter { it.height > 0 }
-            (scarce + fixed).forEach { placeable ->
+            // With no height the banner, the prompts and the composer are not placed: a touch near could reach them.
+            val above = top.filter { it.height > 0 } + middle + answers.filter { it.height > 0 }
+            val bottom = fixed.take(1) + fixed.drop(1).filter { it.height > 0 }
+            (above + bottom).forEach { placeable ->
                 placeable.place(0, y)
                 y += placeable.height
             }
