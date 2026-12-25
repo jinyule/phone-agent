@@ -10,6 +10,7 @@ import dev.phoneagent.app.server.PauseRecord
 import dev.phoneagent.app.server.RecordedPause
 import dev.phoneagent.app.server.RecordingSlot
 import dev.phoneagent.app.server.ServerCounts
+import dev.phoneagent.app.server.ServerParts
 import dev.phoneagent.app.server.ServerState
 import dev.phoneagent.app.server.Serving
 import dev.phoneagent.app.server.ShellKeys
@@ -36,6 +37,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import java.io.File
+import java.util.concurrent.CountDownLatch
 
 /** The computer page's state and what its actions save, over a hub on files of the test's own. */
 @RunWith(AndroidJUnit4::class)
@@ -231,6 +233,32 @@ class ComputerViewModelTest {
         awaitUntil("allowed") { !page().paused }
         awaitUntil("saved") { record.read() == RecordedPause.Recorded(false) }
         assertFalse(page().pauseUnsaved)
+    }
+
+    @Test
+    fun untilTheRecordIsReadThePageDoesNotSayTheComputerIsPaused() {
+        val read = CountDownLatch(1)
+        val held =
+            object : PauseRecord(context.noBackupFilesDir) {
+                override fun read(): RecordedPause {
+                    read.await()
+                    return super.read()
+                }
+            }
+        held.write(true)
+        val parts =
+            object : ServerParts() {
+                override fun pauseRecord(context: Context): PauseRecord = held
+            }
+        val model = ComputerViewModel(ToolServerHub(context, store, slot, parts = parts)) { started++ }
+        try {
+            awaitUntil("the page read the settings") { model.page.value.stored != null }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("no Allow again for a pause not known yet", model.page.value.paused)
+        } finally {
+            read.countDown()
+        }
+        awaitUntil("the pause read") { model.page.value.paused }
     }
 
     @Test

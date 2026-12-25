@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -320,6 +321,26 @@ class ToolServerPauseProcessTest {
     }
 
     @Test
+    fun nothingIsServedBeforeTheRecordIsRead() {
+        PauseRecord(context.noBackupFilesDir).write(true)
+        val held = HeldReadRecord()
+        val first = Process(held)
+        first.store.save(ToolServerSettings(enabled = true, port = port))
+        first.store.pair(digestOf(TOKEN))
+        first.start()
+        try {
+            awaitUntil("reading") { held.reading.count == 0L }
+            assertFalse("listening unread", waitUntil(UNREAD_NS) { first.hub.state.value is ServerState.Listening })
+            assertNull("nothing answers", status(TOKEN, port))
+            assertNull("nor are its tasks served", first.slot.served)
+        } finally {
+            held.read.countDown()
+        }
+        first.awaitListening(port)
+        first.assertRefusedAsPaused(port)
+    }
+
+    @Test
     fun aPauseThatCannotBeSavedHoldsInMemoryAndIsTold() {
         val failing = FailingRecord()
         val first = listening(failing)
@@ -466,6 +487,18 @@ class ToolServerPauseProcessTest {
         }
     }
 
+    /** Holds its reads until [read] is counted down. */
+    private inner class HeldReadRecord : PauseRecord(context.noBackupFilesDir) {
+        val reading = CountDownLatch(1)
+        val read = CountDownLatch(1)
+
+        override fun read(): RecordedPause {
+            reading.countDown()
+            read.await()
+            return super.read()
+        }
+    }
+
     /** Holds its first write until [release]; [writes] lists what each write saved. */
     private inner class HeldRecord : PauseRecord(context.noBackupFilesDir) {
         val writes: MutableList<Boolean> = CopyOnWriteArrayList()
@@ -490,3 +523,6 @@ class ToolServerPauseProcessTest {
         }
     }
 }
+
+/** How long a server that does not wait for its record gets to listen. */
+private const val UNREAD_NS = 1_000_000_000L

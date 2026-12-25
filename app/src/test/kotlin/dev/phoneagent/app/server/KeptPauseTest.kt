@@ -7,8 +7,10 @@ import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.storage.FileStoragePort
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -19,6 +21,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,10 +60,13 @@ class KeptPauseTest {
         val tried = mutableListOf<Long>()
         val written = mutableListOf<Boolean>()
 
+        /** Runs as the record is read, once. */
+        var whileReading: (() -> Unit)? = null
         var reads = 0
 
         override fun read(): RecordedPause {
             reads++
+            whileReading?.also { whileReading = null }?.invoke()
             return super.read()
         }
 
@@ -231,4 +237,35 @@ class KeptPauseTest {
         after(100_000)
         assertEquals("nothing left to save", tries, record.tried.size)
     }
+
+    @Test
+    fun aRecordThatCannotBeReadIsWrittenAnewPausedAsItIsLoaded() {
+        File(folder.root, "toolserver").mkdirs()
+        File(folder.root, "toolserver/pause.json").writeText("""{"version":2,"paused":false}""")
+        val kept = kept()
+        kept.reload()
+        assertEquals(true, kept.paused.value)
+        assertEquals("before any start or change", RecordedPause.Recorded(true), onDisk())
+    }
+
+    @Test
+    fun aLoadCancelledWhileItReadsIsDoneAgainByTheNext() {
+        PauseRecord(folder.root).write(true)
+        val kept = kept()
+        var page: Job? = null
+        // The computer page's load, its view model cleared while the record is read.
+        record.whileReading = { checkNotNull(page).cancel() }
+        page = CoroutineScope(otherLane()).launch { kept.load() }
+        clock.runCurrent()
+        assertTrue(page.isCancelled)
+        assertNull("what it read is not taken", kept.paused.value)
+        // The server's load, before its first start.
+        CoroutineScope(otherLane()).launch { kept.load() }
+        clock.runCurrent()
+        assertEquals("read again", 2, record.reads)
+        assertTrue("the first start is paused", kept.start().paused)
+    }
+
+    /** Another dispatcher on the same time than the one the record is read on: a caller of its own. */
+    private fun otherLane(): CoroutineDispatcher = StandardTestDispatcher(clock)
 }
