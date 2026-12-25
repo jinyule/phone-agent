@@ -69,7 +69,10 @@ internal const val CARD_ARMING_MS: Long = 400
  * of it when the height left (the keyboard open, a large font) has no room for more ([ChatColumn]).
  * One that runs unattended (what needs the user is refused at once there) says so at the top of the
  * conversation and scrolls with it. So however little height is left, the two banners take at most
- * that one line from the composer and the stop button. Commands given back
+ * that one line from the composer and the stop button. The prompts, the question before a start and
+ * the problems scroll in the height they are given above the status and the composer, which stay at
+ * the bottom: however little the height, the stop button and the composer show, and the buttons
+ * that answer can be scrolled to ([ChatColumn]). Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
@@ -108,15 +111,19 @@ internal fun ChatScreen(
                 itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
             }
         },
+        prompts = {
+            ChatPrompts(view) {
+                view.question?.let { StartPrompt(it, actions) }
+                chat?.waitingFor?.let { prompt ->
+                    // Each task's prompt is a card of its own: one taking another's place is built anew, so
+                    // a touch begun on the card before ends with it and answers neither.
+                    key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
+                }
+                shownProblems(view).forEach { Problem(it, onModels) }
+            }
+        },
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
     ) {
-        view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { prompt ->
-            // Each task's prompt is a card of its own: one taking another's place is built anew, so
-            // a touch begun on the card before ends with it and answers neither.
-            key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
-        }
-        shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
     }

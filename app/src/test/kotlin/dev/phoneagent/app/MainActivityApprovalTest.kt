@@ -40,6 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /** Past the card's first 400 ms (phase1 §6), with room for the frames. */
 private const val ARMED_AFTER_MS = 500L
@@ -50,8 +51,11 @@ private const val ARMED_AFTER_MS = 500L
  * it leaves the app in front. A card shown again as the app comes back to the front, or out from
  * under something that only paused it, takes no tap in its first moments, as when it first showed:
  * from the moment the page pauses, also for a touch that comes before the card is drawn again.
+ * The window is tall enough for the card to show whole, so its buttons are where the taps land
+ * without being scrolled into view.
  */
 @RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w320dp-h800dp")
 class MainActivityApprovalTest {
     @get:Rule
     val compose = createEmptyComposeRule()
