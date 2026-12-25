@@ -180,27 +180,23 @@ class AgentLoopStaleBeforeCardTest {
         }
 
     @Test
-    fun `an answer slower than the re-check timeout counts as none, and the card is shown`() =
+    fun `an answer slower than the re-check timeout counts as none, and the card is shown when it runs out`() =
         runTest {
-            val screen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"))
-            val slow =
-                object : ScreenPort by screen {
-                    override suspend fun staleBeforeCheck(
-                        action: UiAction,
-                        on: SnapshotId?,
-                        judged: SnapshotId?,
-                    ): StaleReason = awaitCancellation()
-                }
+            val slow = asked(ScriptedScreen(ScriptedScreen.snapshotOf("s1"))) { awaitCancellation() }
             val run =
                 staleRun(
                     ScriptedPolicy(Verdict.Confirm(sendCard)),
                     slow,
                     config = LoopConfig(recheckScreenTimeoutMs = 3_000),
                 )
-            run.loop.awaitPrompt()
+            advanceTimeBy(2_999)
+            runCurrent()
+            assertEquals(0, run.events<ApprovalAsked>().size, "still waiting for the port")
 
+            advanceTimeBy(1)
+            runCurrent()
             assertEquals(3_000, currentTime)
-            assertEquals(1, run.events<ApprovalAsked>().size)
+            assertEquals(1, run.events<ApprovalAsked>().size, "the timeout ran out")
         }
 
     @Test
