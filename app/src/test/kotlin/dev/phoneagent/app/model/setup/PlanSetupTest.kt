@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.SignInEnded
+import dev.phoneagent.app.model.chatgpt.AppCredentials
 import dev.phoneagent.app.model.chatgpt.LocalIssuer
 import dev.phoneagent.app.model.chatgpt.PLAN_MODEL
 import dev.phoneagent.app.model.chatgpt.PLAN_REF
@@ -16,6 +17,7 @@ import dev.phoneagent.app.model.settings.SettingsLoad
 import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
@@ -24,8 +26,11 @@ import dev.phoneagent.core.model.chatgpt.CallbackPage
 import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
 import dev.phoneagent.core.model.openai.ProviderPresets
 import dev.phoneagent.core.testing.openAiAdaptersTo
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -34,6 +39,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,12 +58,22 @@ class PlanSetupTest {
     private val issuer = LocalIssuer()
     private val openAi = FakeProvider().apply { listing = CATALOG }
     private val filesDir by lazy { File(folder.root, "files").apply { mkdirs() } }
+
+    /** The credentials the last check was made on. */
+    private var checkedWith: CredentialResolver? = null
+    private val checks =
+        ProviderChecks(
+            openAi = { credentials ->
+                checkedWith = credentials
+                openAiAdaptersTo(openAi.baseUrl.removeSuffix("/v1"), credentials).probe()
+            },
+        )
     private val services by lazy {
         ModelServices(
             lazyOf(filesDir),
             lazyOf(folder.newFolder()),
             SoftwareCipher(),
-            ProviderChecks(openAi = { openAiAdaptersTo(openAi.baseUrl.removeSuffix("/v1"), it).probe() }),
+            checks,
             chatGpt = issuer.builder,
         )
     }
@@ -68,12 +84,15 @@ class PlanSetupTest {
         issuer.close()
     }
 
-    private suspend fun signIn(again: Boolean = false) {
+    private suspend fun signIn(
+        again: Boolean = false,
+        ref: SecretRef = PLAN_REF,
+    ) {
         val chatGpt = services.chatGptSignIns.chatGpt()
-        val page = if (again) chatGpt.signInAgain(PLAN_REF) else chatGpt.newRegistration(PLAN_REF)
-        if (again) services.chatGptSignIns.signingIn(PLAN_REF)
+        val page = if (again) chatGpt.signInAgain(ref) else chatGpt.newRegistration(ref)
+        if (again) services.chatGptSignIns.signingIn(ref)
         val result = page.signIn(issuer.browser, CallbackPage("Sign-in", "Go back to PhoneAgent")).result
-        if (again) services.chatGptSignIns.signingIn(PLAN_REF)
+        if (again) services.chatGptSignIns.signingIn(ref)
         check(result.signedIn) { result }
     }
 
@@ -104,7 +123,7 @@ class PlanSetupTest {
             )
 
             openAi.listingStatus = 503
-            assertEquals(ModelErrorKind.OVERLOADED, (services.planModels(PLAN_REF) as PlanModels.Failed).kind)
+            assertEquals(PlanModels.Failed(ModelErrorKind.OVERLOADED), services.planModels(PLAN_REF))
             assertEquals(PlanModels.Failed(ModelErrorKind.AUTH), services.planModels(SecretRef("chatgpt/none")))
         }
 
@@ -132,6 +151,27 @@ class PlanSetupTest {
             assertEquals(List(2) { "Bearer test-access-1" to PLAN_MODEL.value }, sent)
         }
 
+    /** The list's word on the window and on images goes over the default and the user's choice. */
+    @Test
+    fun whatTheListSaysOfAModelIsSaved() =
+        test {
+            openAi.listing =
+                """{"models":[{"slug":"test-plan-model","visibility":"list","context_window":200000,""" +
+                """"architecture":{"input_modalities":["text","image"]}}]}"""
+            signIn()
+            saved(services.testAndSavePlan(CHOICE.copy(readsImages = false)))
+            val model =
+                onDisk()
+                    ?.providers
+                    ?.single()
+                    ?.models
+                    ?.single()
+            assertEquals(
+                listOf(200_000, WindowSource.LISTING, true),
+                listOf(model?.capabilities?.contextTokens, model?.windowSource, model?.capabilities?.vision),
+            )
+        }
+
     @Test
     fun withoutAGoodSignInNothingIsSentNorSaved() =
         test {
@@ -141,6 +181,29 @@ class PlanSetupTest {
             assertEquals(PlanOutcome.NotSignedIn(PlanAccess.PLAN_OFF), services.testAndSavePlan(CHOICE))
             assertEquals(emptyList<FakeProvider.Seen>(), openAi.requests.toList())
             assertEquals(null, onDisk())
+        }
+
+    @Test
+    fun aCheckGetsTheTokenOfItsOwnSignInOnly() =
+        test {
+            val another = SecretRef("chatgpt/test-2")
+            signIn()
+            signIn(ref = another)
+            services.planModels(PLAN_REF)
+            val credentials = checkNotNull(checkedWith)
+
+            assertEquals("test-access-1", credentials.secret(Credential.ChatGptPlan(PLAN_REF), null)?.value)
+            val others = listOf(Credential.ChatGptPlan(another), Credential.ApiKey(PLAN_REF), Credential.None)
+            val answered =
+                others.filter { other ->
+                    try {
+                        credentials.secret(other, null)
+                        true
+                    } catch (expected: ModelError.Auth) {
+                        false
+                    }
+                }
+            assertEquals(emptyList<Credential>(), answered)
         }
 
     @Test
@@ -321,6 +384,34 @@ class PlanSetupTest {
             hold.release()
             assertEquals(null, onDisk())
             saved(services.testAndSavePlan(CHOICE))
+        }
+
+    private fun setup(io: CoroutineDispatcher = Dispatchers.IO) =
+        PlanSetup(
+            services.chatGptSignIns,
+            AppCredentials(services.credentials, services.chatGptSignIns),
+            ModelSettingsFile(File(filesDir, ModelSettingsFile.NAME)),
+            checks,
+            io,
+        )
+
+    @Test
+    fun aSaveCancelledAsItsWritesBeginStillWritesAndTellsWhatItWrote() =
+        test {
+            signIn()
+            val told = mutableListOf<ModelSettings?>()
+            lateinit var save: Deferred<PlanOutcome>
+            save =
+                async(start = CoroutineStart.LAZY) {
+                    setup().testAndSave(CHOICE, onSaved = { told += it }) { writes ->
+                        save.cancel()
+                        writes()
+                    }
+                }
+            save.join()
+            assertTrue(save.isCancelled)
+            assertNotNull(onDisk())
+            assertEquals(listOf(onDisk()), told)
         }
 
     private companion object {

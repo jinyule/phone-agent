@@ -76,8 +76,8 @@ class ChatGptTaskTest {
         assertEquals(SignInResult.SIGNED_IN, outcome.result)
     }
 
-    /** Starts a task of the app with the plan's settings, and gives [use] its main model. */
-    private fun withTask(use: suspend (ChatModel) -> Unit) =
+    /** Starts a task of the app with the plan's settings, and gives [use] its main model and session. */
+    private fun withTask(use: suspend (ChatModel, TaskSession) -> Unit) =
         runBlocking {
             withTimeout(60.seconds) {
                 File(context.filesDir, ModelSettingsFile.NAME)
@@ -85,13 +85,14 @@ class ChatGptTaskTest {
                 signIn()
                 var main: ChatModel? = null
                 val job = SupervisorJob()
-                AppTaskLauncher(
-                    context,
-                    services,
-                    assembler = { model, config -> assemble(model, config).also { main = model } },
-                ).start(CoroutineScope(job), TaskOptions())
+                val task =
+                    AppTaskLauncher(
+                        context,
+                        services,
+                        assembler = { model, config -> assemble(model, config).also { main = model } },
+                    ).start(CoroutineScope(job), TaskOptions())
                 openAi.trialBody = REPLY
-                use(checkNotNull(main))
+                use(checkNotNull(main), task.session)
                 job.cancelAndJoin()
             }
         }
@@ -115,7 +116,8 @@ class ChatGptTaskTest {
 
     @Test
     fun itsRequestsCarryTheSignInsToken() =
-        withTask { model ->
+        withTask { model, session ->
+            assertEquals("what signing out looks for", PLAN_REF, session.signIn)
             assertNull(failureOf(model))
             assertEquals(
                 listOf(FakeProvider.Seen("POST", "/v1/responses", "Bearer test-access-1", PLAN_MODEL.value)),
@@ -129,7 +131,7 @@ class ChatGptTaskTest {
     /** The task renews and stops with the one sign-in the rest of the app uses. */
     @Test
     fun whatTheAppLearnsOfTheSignInHoldsForTheTasksNextRequest() =
-        withTask { model ->
+        withTask { model, _ ->
             assertNull(failureOf(model))
             services.chatGptSignIns.sessions().refused(PLAN_REF, SecretValue("test-access-1"))
             assertNull(failureOf(model))

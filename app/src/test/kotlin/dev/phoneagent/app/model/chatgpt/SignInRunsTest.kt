@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,15 +77,25 @@ class SignInRunsTest {
 
         /** The addresses the browser was opened with. */
         val opened = mutableListOf<String>()
+
+        /** What was told as each hold was given back. */
+        val toldAtRelease = mutableListOf<SignInRun>()
         private val leases = SurfaceLeases()
         private val vault = ChatGptVaultFiles(folder.newFolder(), cipher)
         val signIns =
             ChatGptSignIns(vault, lazyOf(folder.newFolder()), io, issuer.builderWaiting(attempt))
-        val runs =
+        val runs: SignInRuns =
             SignInRuns(
                 scope,
                 signIns,
-                hold = { tasks.holdPhoneForSignIn(leases) },
+                hold = {
+                    tasks.holdPhoneForSignIn(leases)?.let { held ->
+                        AutoCloseable {
+                            toldAtRelease += runs.state.value
+                            held.close()
+                        }
+                    }
+                },
                 opener = { url, started ->
                     this.started = started
                     assertFalse("the phone is taken before the browser opens", free())
@@ -364,6 +375,55 @@ class SignInRunsTest {
             phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == 2 } }
             assertEquals(SignInRun.Ended(SignInEnd.SIGNED_IN, first.ref), phone.runs.state.value)
             assertEquals(listOf(false, true), phone.opened.map { "prompt=consent" in it })
+        }
+
+    /** The client the authorization names: the issued one, or the app itself for a new sign-in. */
+    private fun clientIn(url: String) = url.toHttpUrl().queryParameter("client_id")
+
+    @Test
+    fun aClientIssuedToAnUnfinishedSignInServesTheNextAttemptUntilTheUserLeaves() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            phone.cipher.refuseSeal = true
+            val runs =
+                List(3) { n ->
+                    if (n == 2) phone.runs.leave()
+                    phone.runs.start()
+                    phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == n + 1 } }
+                }.map { it as SignInRun.Ended }
+            assertEquals(List(3) { SignInEnd.SAVE_FAILED to true }, runs.map { it.end to it.unfinishedConnection })
+            val (first, second, afterLeaving) = phone.opened.map(::clientIn)
+            assertNotEquals("the retry has the issued client", first, second)
+            assertEquals("after leaving, a new sign-in", first, afterLeaving)
+            assertEquals(runs[0].ref, runs[1].ref)
+            assertNotEquals(runs[0].ref, runs[2].ref)
+        }
+
+    @Test
+    fun signingInAgainDoesNotTakeUpAnUnfinishedNewSignIn() =
+        onMain {
+            val phone = Phone(this) { shows(it).also { _ -> issuer.approve(opened.last()) } }
+            phone.runs.start()
+            val signedIn = phone.endedOnceBack { settled { issuer.requests.any { "authorization_code" in it } } }
+            val ref = checkNotNull((signedIn as SignInRun.Ended).ref)
+            phone.cipher.refuseSeal = true
+            phone.runs.start()
+            phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == 2 } }
+            phone.cipher.refuseSeal = false
+
+            phone.runs.start(again = ref)
+            val again = phone.endedOnceBack { settled { issuer.requests.count { "authorization_code" in it } == 3 } }
+            assertEquals(SignInRun.Ended(SignInEnd.SIGNED_IN, ref), again)
+        }
+
+    /** Who hears of the end may start a task or an attempt at once. */
+    @Test
+    fun theEndIsToldOnlyOnceTheTasksHaveThePhoneBack() =
+        onMain {
+            val phone = Phone(this) { OpenResult.NO_BROWSER }
+            phone.runs.start()
+            phone.ended()
+            assertEquals(listOf<SignInRun>(SignInRun.Working), phone.toldAtRelease)
         }
 
     /** A save under way tells from the count that the user signed in again meanwhile. */

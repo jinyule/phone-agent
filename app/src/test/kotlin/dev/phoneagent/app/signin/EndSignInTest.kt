@@ -27,6 +27,7 @@ import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -94,8 +95,38 @@ class EndSignInTest {
             task.run.phase.value = Phase.Stopped(StopCause.USER)
             leaving.join()
             assertEquals(listOf(PlanAccess.SIGN_IN_NEEDED, 1), listOf(access(), revocations()))
+            assertTrue("its record, for signing in again", storedRecordsIn(chatGptVaultDir(noBackupDir)))
             assertEquals("signing in again goes on with it", SettingsLoad.Loaded(planSettings()), settingsFile.load())
             tasks.newTask()
+        }
+
+    @Test
+    fun signingOutWaitsForATaskThatIsStillOpening() =
+        inTime {
+            signedIn()
+            val task = FakeTask(signIn = PLAN_REF)
+            val gate = CompletableDeferred<StartedTask>()
+            val tasks = TaskController(this) { _, _ -> gate.await() }
+            tasks.send("open mail")
+
+            val leaving = async { endSignIn(tasks, services, PLAN_REF, delete = false) }
+            delay(300.milliseconds)
+            assertEquals("still signed in while the task opens", PlanAccess.READY, access())
+            gate.complete(task.started)
+            while (task.run.stops.isEmpty()) delay(10.milliseconds)
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            assertEquals(CONFIRMED, leaving.await())
+            assertEquals(listOf(StopCause.USER), task.run.stops)
+            tasks.newTask()
+        }
+
+    @Test
+    fun aSignOutThatChatGptDidNotHearOfIsToldAsSuch() =
+        inTime {
+            signedIn()
+            issuer.close()
+            assertEquals(SignInEnded.SignedOut(SignOutEnd.UNCONFIRMED), services.endSignIn(PLAN_REF))
+            assertEquals(PlanAccess.SIGN_IN_NEEDED, access())
         }
 
     /** What [TaskController.stopUsing] does to a task shown, being opened, or of another sign-in. */

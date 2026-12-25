@@ -184,6 +184,19 @@ class ModelSettingsTest {
     fun settingsWithoutASignInKeepWhatDoesNotUseIt() {
         val plan = planSettings()
         assertNull("its main model is gone", plan.without(PLAN_REF))
+        val keyedLight =
+            plan.copy(
+                providers = plan.providers + SettingsFixtures.provider(),
+                roles =
+                    plan.roles + (
+                        ModelRole.LIGHT to
+                            RoleBinding(
+                                SettingsFixtures.DEEPSEEK,
+                                SettingsFixtures.SMALL,
+                            )
+                    ),
+            )
+        assertNull("no main model is left", keyedLight.without(PLAN_REF))
         assertEquals("another sign-in", plan, plan.without(SecretRef("chatgpt/other")))
         val keyed = SettingsFixtures.settings()
         val both =
