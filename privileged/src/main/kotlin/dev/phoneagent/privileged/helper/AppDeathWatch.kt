@@ -28,7 +28,7 @@ internal class AppDeathWatch(
         session: Int,
         token: IBinder,
     ) {
-        watched?.let { it.token.unlinkToDeath(it.recipient, 0) }
+        watched?.let(::unlink)
         watched = null
         val recipient = IBinder.DeathRecipient { died(session) }
         try {
@@ -39,6 +39,15 @@ internal class AppDeathWatch(
             return
         }
         watched = Watched(token, recipient)
+    }
+
+    private fun unlink(before: Watched) {
+        try {
+            before.token.unlinkToDeath(before.recipient, 0)
+        } catch (e: NoSuchElementException) {
+            // Its link is gone already, which is what was asked for; the next process is watched all the same.
+            Log.w(TAG, "the app process before was no longer watched", e)
+        }
     }
 
     private companion object {

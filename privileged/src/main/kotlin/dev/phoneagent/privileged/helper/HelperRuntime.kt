@@ -42,8 +42,7 @@ internal class HelperRuntime(
         LifecycleDriver(HelperLifecycle(launchNonce, args.orphanGraceMs, args.packageCheckMs), handler, this)
     private val handoff = ProviderHandoff(HandoffContract.authority(pinned.packageName), pinned.packageName, pinned.uid)
     private val appProcess = AppProcessWatcher(context, handler, pinned.uid) { driver.dispatch(Event.AppStarted) }
-    private val appDeath = AppDeathWatch { session -> driver.postAppDied(session) }
-    private var sessions = 0
+    private val sessions = HelperSessions { session -> driver.postAppDied(session) }
 
     /** Starts watching the app and makes the first delivery. */
     fun start() {
@@ -97,12 +96,10 @@ internal class HelperRuntime(
         }
     }
 
-    private fun attached(reply: HandoffBundles.Reply.Accepted): Outcome {
-        val session = ++sessions
-        appDeath.watch(session, reply.token)
-        Log.i(TAG, "handed off to ${pinned.packageName} (session $session)")
-        return Outcome.Accepted(session, reply.nextNonce)
-    }
+    private fun attached(reply: HandoffBundles.Reply.Accepted): Outcome =
+        sessions.begin(reply).also {
+            Log.i(TAG, "handed off to ${pinned.packageName} (session ${it.session})")
+        }
 
     private companion object {
         const val TAG = "PhoneAgentHelper"

@@ -1,10 +1,8 @@
 package dev.phoneagent.privileged.helper
 
-import android.os.Binder
-import android.os.DeadObjectException
-import android.os.IBinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,28 +13,6 @@ import java.util.concurrent.TimeUnit
 /** Whose death the helper is told, and that the app's token stays held for as long as it is watched. */
 @RunWith(RobolectricTestRunner::class)
 class AppDeathWatchTest {
-    /** The app process' token: [end] is its death. */
-    private class Token(
-        private val dead: Boolean = false,
-    ) : Binder() {
-        val links = mutableListOf<IBinder.DeathRecipient>()
-
-        override fun linkToDeath(
-            recipient: IBinder.DeathRecipient,
-            flags: Int,
-        ) {
-            if (dead) throw DeadObjectException()
-            links += recipient
-        }
-
-        override fun unlinkToDeath(
-            recipient: IBinder.DeathRecipient,
-            flags: Int,
-        ): Boolean = links.remove(recipient)
-
-        fun end() = links.toList().forEach { it.binderDied() }
-    }
-
     private val died = mutableListOf<Int>()
     private val watch = AppDeathWatch { died += it }
 
@@ -53,8 +29,8 @@ class AppDeathWatchTest {
     }
 
     /** In a function of its own: no local of the test holds the token. */
-    private fun watched(session: Int): WeakReference<Token> {
-        val token = Token()
+    private fun watched(session: Int): WeakReference<FakeAppToken> {
+        val token = FakeAppToken()
         watch.watch(session, token)
         return WeakReference(token)
     }
@@ -70,8 +46,8 @@ class AppDeathWatchTest {
 
     @Test
     fun theNextHandoffsTokenReplacesTheOneBefore() {
-        val first = Token()
-        val second = Token()
+        val first = FakeAppToken()
+        val second = FakeAppToken()
         watch.watch(1, first)
         watch.watch(2, second)
         first.end()
@@ -84,7 +60,7 @@ class AppDeathWatchTest {
     /** The app process that is still there takes the helper back: the same token, a new session. */
     @Test
     fun theSameTokenWatchedAgainTellsItsDeathOnceAsTheNewSession() {
-        val token = Token()
+        val token = FakeAppToken()
         watch.watch(1, token)
         watch.watch(2, token)
         token.end()
@@ -93,12 +69,38 @@ class AppDeathWatchTest {
 
     @Test
     fun aProcessThatEndedDuringTheHandoffIsToldAtOnceAndTheNextIsWatched() {
-        watch.watch(1, Token(dead = true))
+        watch.watch(1, FakeAppToken(dead = true))
         assertEquals(listOf(1), died)
-        val next = Token()
+        val next = FakeAppToken()
         watch.watch(2, next)
         next.end()
         assertEquals(listOf(1, 2), died)
+    }
+
+    /** The process before was unlinked for the one that ended meanwhile: it is not unlinked once more. */
+    @Test
+    fun aProcessThatEndedDuringTheHandoffLeavesNoneToUnlink() {
+        val first = FakeAppToken()
+        val next = FakeAppToken()
+        watch.watch(1, first)
+        watch.watch(2, FakeAppToken(dead = true))
+        watch.watch(3, next)
+        assertEquals("unlinked again", 0, first.notLinked)
+        next.end()
+        assertEquals(listOf(2, 3), died)
+    }
+
+    @Test
+    fun aLinkThatIsGoneAlreadyDoesNotKeepTheNextProcessFromBeingWatched() {
+        val first = FakeAppToken()
+        val next = FakeAppToken()
+        watch.watch(1, first)
+        first.links.clear()
+        val thrown = runCatching { watch.watch(2, next) }.exceptionOrNull()
+        assertEquals("the link was not there", 1, first.notLinked)
+        assertNull("it reached the helper's handler thread", thrown)
+        next.end()
+        assertEquals(listOf(2), died)
     }
 
     private companion object {
