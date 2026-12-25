@@ -32,7 +32,13 @@ import org.junit.runner.RunWith
  * task then refused, and deleting; also refusing, not allowing the plan, and a task while signing in.
  *
  * It replaces the app's model settings and deletes the ChatGPT sign-ins it made: use a test device.
- * The default browser must be past its welcome pages, and the screen on and unlocked.
+ * Before it runs:
+ * - the screen is on and unlocked, and the default browser is past its welcome pages;
+ * - the phone setup is done, as one of the tests runs a task;
+ * - the app has no ChatGPT sign-in, or every test fails and the sign-ins stay as they are;
+ * - no other test runs in the same process: one that used the app's model services before leaves
+ *   them reaching OpenAI, and every test here then fails before it does anything. So always give
+ *   the class, as below, and never run it with the whole suite.
  * ```
  * adb -s <device> shell am instrument -w -e class dev.phoneagent.app.signin.ChatGptSignInDeviceTest \
  *     dev.phoneagent.test/androidx.test.runner.AndroidJUnitRunner
@@ -54,7 +60,7 @@ class ChatGptSignInDeviceTest {
     @After
     fun deleteTheSignIns() {
         main.close()
-        runBlocking { kept().forEach { services.endSignIn(it.ref, delete = true) } }
+        runBlocking { own.deleteOwn() }
     }
 
     private fun text(
@@ -165,20 +171,26 @@ class ChatGptSignInDeviceTest {
     private companion object {
         lateinit var issuer: LocalIssuer
         lateinit var models: PlanModelServer
-        lateinit var services: ModelServices
+        lateinit var own: OwnSignIns
         val app: Context get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
 
         /** The sign-ins on this phone. */
-        fun kept(): List<KeptSignIn> = runBlocking { checkNotNull(services.chatGptSignIns.kept()) }
+        fun kept(): List<KeptSignIn> = runBlocking { own.kept() }
 
-        /** Before anything of the app's asked for its services: whoever asks keeps what it got. */
+        /**
+         * Has the app sign in and ask models on this phone, or fails, and with it the class, before
+         * anything of the app was opened: when the app's own services, which reach OpenAI, were
+         * given out in this process already ([ModelServices.install]), or the user is signed in.
+         */
         @JvmStatic
         @BeforeClass
         fun serveOnThisPhone() {
             issuer = LocalIssuer()
             models = PlanModelServer()
-            services = appServices(app, issuer.builder, models.checks, models::adapters)
+            val services = appServices(app, issuer.builder, models.checks, models::adapters)
             ModelServices.install(app, services)
+            own = OwnSignIns(services)
+            runBlocking { own.requireNone() }
         }
 
         @JvmStatic
