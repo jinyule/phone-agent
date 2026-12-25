@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -167,6 +168,41 @@ class SameBoxContainersTest {
         }
 
     @Test
+    fun aTapAtAPointBelowTheSameNodesIsMadeWhenAClockTicked() =
+        runTest {
+            // The clock gives the whole window new refs; the point is checked with digits left out.
+            val port = mainPort(host)
+            val surface = surface()
+            val page = page()
+            val shown = { time: String ->
+                val clock = node("android.widget.TextView", Rect(0, 0, 1000, 90)) { text = time }
+                val holder = node("android.view.ViewGroup", BOX).with(surface, page)
+                listOf(window(node(FRAME, GEOMETRY.pixels).with(clock, holder)))
+            }
+            show(shown("9:41"))
+            val planned = port.snapshot(FULL)
+            show(shown("9:42"))
+
+            val asked = ArrayList<TouchMatch>()
+            val check =
+                object : ActionCheck {
+                    override suspend fun proceed(read: ScreenSnapshot): Boolean = proceed(read, TouchMatch.EXACT)
+
+                    override suspend fun proceed(
+                        read: ScreenSnapshot,
+                        match: TouchMatch,
+                    ): Boolean = asked.add(match)
+                }
+
+            val outcome = port.act(UiAction.Tap(Target.Point(700, 275)), planned.id, null, check)
+            val fresh = port.snapshot(FULL)
+
+            assertEquals(ActionOutcome.Status.Ok to 1, outcome.status to host.gestures.size)
+            assertEquals(listOf(TouchMatch.DIGITS_ONLY), asked)
+            assertEquals("the field keeps its ref", false, planned.refOf(FIELD) == fresh.refOf(FIELD))
+        }
+
+    @Test
     fun theRefsFollowTheNodesWhenTheContainersTradePlaces() {
         val surface = surface()
         val page = page()
@@ -199,6 +235,26 @@ class SameBoxContainersTest {
     }
 
     @Test
+    fun anotherPageInAContainerInsideTheSameContainerGetsNewRefs() {
+        // Two more layers of one box inside the page's container, both the same nodes throughout.
+        val surface = surface()
+        val host = container()
+        val inside = Rect(0, 200, 1000, 1900)
+        val layers = List(2) { container(inside) }
+        val beside = node("android.view.View", inside)
+        val shown = { web: AccessibilityNodeInfo ->
+            screen(surface, host.again().with(layers[0].again().with(beside), layers[1].again().with(web)))
+        }
+        val web = web()
+
+        val same = seen(shown(web), shown(web))
+        val another = seen(shown(web()), shown(web()))
+
+        assertEquals(Seen(field = true, surface = true, ActionOutcome.Status.Ok, gestures = 0), same)
+        assertEquals(stale(StaleReason.AMBIGUOUS, surface = true), another)
+    }
+
+    @Test
     fun theSamePageInTheSameContainerKeepsItsRefsWhenItsContentIsDrawnAnew() {
         val surface = surface()
         val host = container()
@@ -220,6 +276,8 @@ class SameBoxContainersTest {
         val content = node("android.view.View", Rect(0, 200, 1000, 900))
         val like = content.again { className = "android.widget.ListView" }
         val other = node("android.widget.ListView", Rect(0, 200, 1000, 900))
+        val second = node("android.view.View", Rect(0, 200, 1000, 900))
+        val turned = other.again { className = "android.view.View" }
         val pressed = List(2) { node("android.view.View", Rect(0, 200, 1000, 900)) { isClickable = true } }
         val read = { below: List<AccessibilityNodeInfo> ->
             val windows = screen(surface, host.again().with(*below.toTypedArray()))
@@ -229,7 +287,7 @@ class SameBoxContainersTest {
         val pairs = { before: List<AccessibilityNodeInfo>, after: List<AccessibilityNodeInfo> ->
             val fresh = read(after)
             val paired = RefCarrier.pair(RefCarrier.carry(null, read(before), lastUsed = 0).tree, fresh)
-            val container = fresh.indices.last { fresh[it].held?.twin == true }
+            val container = fresh.indices.single { fresh[it].held?.node == host }
             fresh.indices.filter { it >= container }.map { paired[it] != RefCarrier.NONE }
         }
 
@@ -238,6 +296,13 @@ class SameBoxContainersTest {
         assertEquals("twice before", listOf(true, false), pairs(listOf(content, like), listOf(content)))
         assertEquals("twice after", listOf(true, false, false), pairs(listOf(content), listOf(content, like)))
         assertEquals("another now", listOf(true, false), pairs(listOf(other), listOf(like)))
+        assertEquals(
+            "one more like it after",
+            listOf(true, false, false),
+            pairs(listOf(content), listOf(content, second)),
+        )
+        assertEquals("one more like it before", listOf(true, false), pairs(listOf(content, second), listOf(content)))
+        assertEquals("another turned into it", listOf(true, false), pairs(listOf(content, other), listOf(turned)))
         assertEquals("two alike that react", listOf(true, false, false), pairs(pressed, pressed))
     }
 
