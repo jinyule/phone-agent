@@ -1,6 +1,8 @@
 package dev.phoneagent.app.signin
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +15,7 @@ import dev.phoneagent.app.model.chatgpt.KeptSignIn
 import dev.phoneagent.app.model.chatgpt.LocalIssuer
 import dev.phoneagent.app.model.chatgpt.PlanAccess
 import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.app.ui.settings.SettingsTags
 import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -31,8 +34,8 @@ import org.junit.runner.RunWith
  * user would: signing in, choosing, testing and saving a model, a task with it, signing out, the
  * task then refused, and deleting; also refusing, not allowing the plan, and a task while signing in.
  *
- * It replaces the app's model settings and deletes the ChatGPT sign-ins it made: use a test device.
- * Before it runs:
+ * It replaces the app's model settings, lets the app post notifications and deletes the ChatGPT
+ * sign-ins it made: use a test device. Before it runs:
  * - the screen is on and unlocked, and the default browser is past its welcome pages;
  * - the phone setup is done, as one of the tests runs a task;
  * - the app has no ChatGPT sign-in, or every test fails and the sign-ins stay as they are;
@@ -46,7 +49,6 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class ChatGptSignInDeviceTest {
-    private val screen = ShownScreen(InstrumentationRegistry.getInstrumentation())
     private val main: ActivityScenario<MainActivity> = ActivityScenario.launch(MainActivity::class.java)
 
     @Before
@@ -76,10 +78,16 @@ class ChatGptSignInDeviceTest {
         @StringRes id: Int,
     ) = screen.find(text(id))
 
-    private fun signIn() {
-        tap(R.string.plan_sign_in)
+    /** Taps [button], which opens the browser, and comes back once the sign-in kept is [access]. */
+    private fun signIn(
+        @StringRes button: Int = R.string.plan_sign_in,
+        access: PlanAccess = PlanAccess.READY,
+    ) {
+        tap(button)
         screen.awaitBrowser()
-        screen.await("the end of the attempt") { kept().isNotEmpty().takeIf { it } }
+        screen.await("a sign-in that is $access", ShownScreen.BROWSER_MS) {
+            kept().any { it.access == access }.takeIf { it }
+        }
         screen.backToApp()
     }
 
@@ -91,17 +99,20 @@ class ChatGptSignInDeviceTest {
 
     @Test
     fun fromSigningInToATaskToDeleting() {
+        val earlier = models.tokens.size
         signIn()
+        val token = issuer.issued.last().access
         find(R.string.plan_end_signed_in)
         tap(R.string.plan_choose_model)
         screen.tap(PlanModelServer.MODEL)
-        tap(R.string.form_test_and_save)
+        // The form for an API key, further down, has a button that says the same.
+        screen.tapTagged(SettingsTags.PLAN_TEST_AND_SAVE)
         find(R.string.plan_saved)
         find(R.string.plan_in_use)
 
         send("Say hello")
         screen.find(PlanModelServer.REPLY)
-        assertEquals("every request carries the sign-in's token", setOf("test-access-1"), models.tokens.toSet())
+        assertEquals("every request carries the sign-in's token", setOf(token), models.tokens.drop(earlier).toSet())
 
         tap(R.string.nav_models)
         tap(R.string.plan_sign_out)
@@ -110,7 +121,8 @@ class ChatGptSignInDeviceTest {
         val before = models.tokens.size
         send("Say hello again")
         find(R.string.task_problem_sign_in_needed)
-        assertEquals("the message is given back", "Say hello again", screen.typed())
+        // The message is given back, just after why it was not sent is said.
+        screen.awaitTyped("Say hello again")
         assertEquals("nothing is sent once signed out", before, models.tokens.size)
 
         tap(R.string.nav_models)
@@ -125,8 +137,17 @@ class ChatGptSignInDeviceTest {
     @Test
     fun refusingInTheBrowserKeepsNothing() {
         issuer.consent = LocalIssuer.Consent.DENY
+        val earlier = issuer.requests.size
         tap(R.string.plan_sign_in)
         screen.awaitBrowser()
+        screen.await("the browser at the sign-in page", ShownScreen.BROWSER_MS) {
+            issuer.requests
+                .drop(earlier)
+                .any { it.startsWith(LocalIssuer.SIGN_IN_PAGE) }
+                .takeIf { it }
+        }
+        // The browser then takes the refusal to the app; back before that, and it would never get there.
+        find(R.string.sign_in_page_message)
         screen.backToApp()
         find(R.string.plan_end_denied)
         assertEquals(emptyList<KeptSignIn>(), kept())
@@ -135,15 +156,12 @@ class ChatGptSignInDeviceTest {
     @Test
     fun withoutThePlanTheSignInIsKeptAndSaysWhatToDo() {
         issuer.scopes = ChatGptEndpoints.SCOPES.removeSuffix(" " + ChatGptEndpoints.PLAN_SCOPE)
-        signIn()
+        signIn(access = PlanAccess.PLAN_OFF)
         find(R.string.plan_access_off)
-        assertEquals(listOf(PlanAccess.PLAN_OFF), kept().map { it.access })
         issuer.scopes = ChatGptEndpoints.SCOPES
-        tap(R.string.plan_allow)
-        screen.awaitBrowser()
-        screen.await("plan use allowed") { kept().any { it.access == PlanAccess.READY }.takeIf { it } }
-        screen.backToApp()
+        signIn(R.string.plan_allow)
         find(R.string.plan_choose_model)
+        assertEquals(listOf(PlanAccess.READY), kept().map { it.access })
     }
 
     @Test
@@ -159,6 +177,8 @@ class ChatGptSignInDeviceTest {
         tap(R.string.nav_chat)
         assertEquals("the chat is up", "", screen.typed())
         tap(R.string.nav_models)
+        // Enabled again once the attempt is over.
+        find(R.string.plan_sign_in)
         screen.gone(text(R.string.plan_signing_in))
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val free = Tasks.of(app).holdForSignIn()
@@ -172,6 +192,7 @@ class ChatGptSignInDeviceTest {
         lateinit var issuer: LocalIssuer
         lateinit var models: PlanModelServer
         lateinit var own: OwnSignIns
+        val screen by lazy { ShownScreen(InstrumentationRegistry.getInstrumentation()) }
         val app: Context get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
 
         /** The sign-ins on this phone. */
@@ -191,6 +212,9 @@ class ChatGptSignInDeviceTest {
             ModelServices.install(app, services)
             own = OwnSignIns(services)
             runBlocking { own.requireNone() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                screen.grant(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
 
         @JvmStatic
