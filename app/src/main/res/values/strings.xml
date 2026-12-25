@@ -339,6 +339,7 @@
     <string name="toolserver_pause">Pause</string>
     <string name="toolserver_stop_task">Stop</string>
     <string name="toolserver_task_stopping">Stopping the computer\'s task</string>
+    <string name="toolserver_still_paused">The computer is still paused. Its calls are refused until you tap Allow again.</string>
     <string name="computer_title">Let a computer operate this phone</string>
     <string name="computer_risk">While this is on and a computer is paired, an MCP client on that computer can run tasks on this phone: open apps, tap, type and read the screen, as the chat does. It reaches the phone over USB debugging (adb forward) and needs the paired token. Pair only a computer you control, and turn this off when you are done.</string>
     <string name="computer_loading">Reading the computer settings…</string>
@@ -365,6 +366,7 @@
     <string name="computer_token_copy">Copy</string>
     <string name="computer_counts">Not served since the app started. Turned away: %1$d · dropped: %2$d · accepts failed: %3$d</string>
     <string name="computer_storage">The change could not be saved. Try again.</string>
+    <string name="computer_pause_unsaved">Whether the computer is paused could not be saved. After the app or the phone restarts, it may not be as it is now.</string>
 
     <!-- Phone setup. The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">Phone setup is not finished: %1$s</string>

@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -42,7 +43,9 @@ import java.io.IOException
  * Runs the MCP server ([ToolServerHub.serve]) while its setting is on: a foreground service of type
  * `specialUse` whose notification says what the server does (the address it listens on, paused,
  * the port taken, no computer paired) and offers Turn off; while the server listens, Pause too, or
- * Allow again once the user has paused the computer. While a task the computer started with
+ * Allow again once the user has paused the computer; paused while the server does not listen
+ * (the port taken, no computer paired, the settings unreadable), it says so too and offers Allow
+ * again ([ToolServerHub.kept]). While a task the computer started with
  * `task_run` works, it offers Stop for that task instead of Pause: the task stops and the computer
  * is paused, which the notification says once the task has stopped. While that task opens, before
  * its id is known, its Stop names it by its number ([TaskView.started]) instead, and stops it as the
@@ -103,16 +106,16 @@ class ToolServerService : Service() {
             ACTION_STOP_TASK -> stopTask(tasks, intent)
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
-        val shown = Shown.of(hub.state.value, tasks.view.value)
+        val shown = Shown.of(hub.state.value, tasks.view.value, hub.kept.paused.value == true)
         ServiceCompat.startForeground(this, NotificationIds.TOOL_SERVER, notification(shown), FOREGROUND_TYPE)
         posted = shown
         if (serving == null) {
             serving =
                 scope.launch {
                     launch { hub.serve() }
-                    combine(hub.state, tasks.view, hub.settling, ::Triple).collect { (state, view, settling) ->
-                        shown(state, view, settling)
-                    }
+                    combine(hub.state, tasks.view, hub.settling, hub.kept.paused) { state, view, settling, paused ->
+                        shown(state, view, settling, paused == true)
+                    }.collect()
                 }
         }
         return START_NOT_STICKY
@@ -122,6 +125,7 @@ class ToolServerService : Service() {
         state: ServerState,
         view: TaskView,
         settling: Boolean,
+        paused: Boolean,
     ) {
         if (state == ServerState.Off && !settling) {
             if (wakeLock.isHeld) wakeLock.release()
@@ -134,7 +138,7 @@ class ToolServerService : Service() {
         } else if (wakeLock.isHeld) {
             wakeLock.release()
         }
-        val next = Shown.of(state, view)
+        val next = Shown.of(state, view, paused)
         if (next == posted) return
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
@@ -194,16 +198,22 @@ class ToolServerService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE,
             )
+        val text = shown.port?.let { getString(shown.text, it) } ?: getString(shown.text)
         val builder =
             NotificationCompat
                 .Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_task_notification)
                 .setContentTitle(getString(R.string.app_name))
-                .setContentText(shown.port?.let { getString(shown.text, it) } ?: getString(shown.text))
+                .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (shown.stillPaused) {
+            builder.setStyle(
+                NotificationCompat.BigTextStyle().bigText(text + "\n" + getString(R.string.toolserver_still_paused)),
+            )
+        }
         if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, ALLOW_REQUEST))
         if (shown.pause) builder.addAction(0, getString(R.string.toolserver_pause), action(ACTION_PAUSE, PAUSE_REQUEST))
         val stopped =
@@ -234,7 +244,8 @@ class ToolServerService : Service() {
      * it offers Allow again (while the computer is paused), Pause (while the server listens and
      * the computer is allowed), or Stop for the task the computer started [stop] (while it works),
      * or for the one it started numbered [stopStarted] ([TaskView.started]) while that one opens
-     * and its id is not known.
+     * and its id is not known. [stillPaused]: the computer is paused while the server does not
+     * listen, which it says below [text], offering Allow again.
      */
     internal data class Shown(
         @param:StringRes val text: Int,
@@ -243,6 +254,7 @@ class ToolServerService : Service() {
         val pause: Boolean = false,
         val stop: TaskId? = null,
         val stopStarted: Int? = null,
+        val stillPaused: Boolean = false,
     ) {
         companion object {
             /**
@@ -253,11 +265,13 @@ class ToolServerService : Service() {
              * While a task the computer started works, it offers Stop for that task in place of
              * Pause, by its id, or by its number while it opens and its id is not known: stopping
              * it pauses the computer too. Paused, the computer is told paused only once such a
-             * task has stopped; till then, that it stops.
+             * task has stopped; till then, that it stops. [paused]: the user paused the computer,
+             * told as for [of] while the server does not listen.
              */
             fun of(
                 state: ServerState,
                 view: TaskView,
+                paused: Boolean = false,
             ): Shown {
                 val listening = state as? ServerState.Listening
                 val run = view.origin == TaskOrigin.RUN
@@ -270,9 +284,9 @@ class ToolServerService : Service() {
                     }
                 val port = listening?.port?.takeIf { text == R.string.toolserver_working }
                 return when {
-                    listening == null || text == null -> of(state)
+                    listening == null || text == null -> of(state, paused)
                     listening.paused && run -> Shown(R.string.toolserver_task_stopping)
-                    listening.paused -> of(state)
+                    listening.paused -> byState(state)
                     run -> Shown(text, port, stop = view.task, stopStarted = view.started.takeIf { view.task == null })
                     else -> Shown(text, port, pause = true)
                 }
@@ -287,8 +301,25 @@ class ToolServerService : Service() {
                     TaskStatus.IDLE -> null
                 }
 
-            /** What it says for [state]. */
-            fun of(state: ServerState): Shown =
+            /**
+             * What it says for [state]; while [paused] and the server does not listen (but for
+             * the setting off, which ends the service), also that the computer is still paused,
+             * offering Allow again.
+             */
+            fun of(
+                state: ServerState,
+                paused: Boolean = false,
+            ): Shown =
+                byState(state).let {
+                    if (paused && state !is ServerState.Listening && state != ServerState.Off) {
+                        it.copy(allow = true, stillPaused = true)
+                    } else {
+                        it
+                    }
+                }
+
+            /** What it says for [state], paused or not as it says. */
+            private fun byState(state: ServerState): Shown =
                 when (state) {
                     ServerState.Starting -> {
                         Shown(R.string.toolserver_starting)

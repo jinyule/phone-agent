@@ -185,6 +185,49 @@ class ComputerScreenTest {
     }
 
     @Test
+    fun pausedWhileTheServerDoesNotListenItSaysSoAndOffersAllowAgain() {
+        val on = ToolServerSettings(enabled = true, port = PORT)
+        val notListening =
+            listOf(
+                loaded(server = ServerState.Off),
+                loaded(on, paired, ServerState.Starting),
+                loaded(on, server = ServerState.Unpaired),
+                loaded(on, paired, ServerState.PortTaken(PORT)),
+                loaded(settings = null, paired, ServerState.SettingsBroken),
+            )
+        for (page in notListening) {
+            asked.clear()
+            show(page.copy(paused = true))
+            compose.onNodeWithTag(ComputerTags.STILL_PAUSED).assertExists("still paused: ${page.server}")
+            click(text(R.string.toolserver_allow))
+            assertEquals("allowed from ${page.server}", listOf("allow"), asked)
+            show(page)
+            compose.onNodeWithTag(ComputerTags.STILL_PAUSED).assertDoesNotExist()
+            text(R.string.toolserver_allow).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun pausedWhileTheServerListensItsStatusAloneSaysSo() {
+        show(loaded(server = ServerState.Listening(PORT, paused = true)).copy(paused = true))
+        compose.onNodeWithTag(ComputerTags.STILL_PAUSED).assertDoesNotExist()
+        text(R.string.toolserver_allow).assertExists()
+    }
+
+    @Test
+    fun aPauseThatCouldNotBeSavedIsTold() {
+        show(loaded())
+        compose.onNodeWithTag(ComputerTags.PAUSE_UNSAVED).assertDoesNotExist()
+        show(loaded().copy(pauseUnsaved = true))
+        compose
+            .onNodeWithTag(ComputerTags.PAUSE_UNSAVED)
+            .performScrollTo()
+            .assertTextEquals(context.getString(R.string.computer_pause_unsaved))
+        show(loaded(settings = null, server = ServerState.SettingsBroken).copy(pauseUnsaved = true))
+        compose.onNodeWithTag(ComputerTags.PAUSE_UNSAVED).assertExists()
+    }
+
+    @Test
     fun aPortIsAskedForOnceTyped() {
         show(loaded())
         compose.onNodeWithTag(ComputerTags.PORT).assertTextContains(PORT.toString())

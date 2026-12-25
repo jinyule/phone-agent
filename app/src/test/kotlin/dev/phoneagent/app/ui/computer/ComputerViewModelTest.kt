@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.server.Confirm
 import dev.phoneagent.app.server.Pairing
+import dev.phoneagent.app.server.PauseRecord
+import dev.phoneagent.app.server.RecordedPause
 import dev.phoneagent.app.server.RecordingSlot
 import dev.phoneagent.app.server.ServerCounts
 import dev.phoneagent.app.server.ServerState
@@ -27,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -215,6 +218,30 @@ class ComputerViewModelTest {
         awaitProblem(ComputerProblem.STORAGE)
         assertNull(page().token)
         assertEquals(before, store.state.value)
+    }
+
+    @Test
+    fun withNoServiceAPauseLeftByTheProcessBeforeIsShownAndAllowedAgain() {
+        val record = PauseRecord(context.noBackupFilesDir)
+        record.write(true)
+        read()
+        awaitUntil("the pause read") { page().paused }
+        assertFalse("nothing serves the hub", hub.serving)
+        model.allow()
+        awaitUntil("allowed") { !page().paused }
+        awaitUntil("saved") { record.read() == RecordedPause.Recorded(false) }
+        assertFalse(page().pauseUnsaved)
+    }
+
+    @Test
+    fun anAllowThatCannotBeSavedIsShownAndAllowsAllTheSame() {
+        // A directory in the record's place: read as paused, and no write goes through.
+        assertTrue(File(context.noBackupFilesDir, "toolserver/pause.json").mkdirs())
+        read()
+        awaitUntil("the pause read") { page().paused }
+        model.allow()
+        awaitUntil("told unsaved") { page().pauseUnsaved }
+        assertFalse("allowed in memory", page().paused)
     }
 
     @Test
