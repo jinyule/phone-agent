@@ -130,7 +130,8 @@ internal fun ChatPrompts(
  * [compact]: on one line, cut short where it does not fit there, with "Details" on one line beside
  * it; a tap on it opens the whole of it in a dialog, which scrolls where the window is too short for
  * it. The dialog stays open until the user closes it, also once the banner shows whole again (the
- * keyboard closed), and goes with the banner.
+ * keyboard closed), and goes with the banner. Whether it is open is saved with the screen's state
+ * under the banner's place, so the chat keys the banner by its task ([ChatScreen]).
  */
 @Composable
 internal fun MainBanner(

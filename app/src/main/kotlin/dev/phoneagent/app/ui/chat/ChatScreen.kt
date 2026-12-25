@@ -101,7 +101,9 @@ internal fun ChatScreen(
     val banners = if (view.unattended) 1 else 0
     LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(banners + entries.lastIndex) }
     ChatColumn(
-        banner = view.mainDisplay?.let { main -> { compact -> MainBanner(main, compact) } },
+        // The banner is its task's: whether its dialog is open is saved under the task, so another
+        // task's starts closed, also one shown once the process is made anew.
+        banner = view.mainDisplay?.let { main -> { compact -> key(view.task) { MainBanner(main, compact) } } },
         conversation = {
             LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (view.unattended) item { UnattendedBanner() }
