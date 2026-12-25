@@ -9,7 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.robolectric.Shadows.shadowOf
-import java.util.IdentityHashMap
+import org.robolectric.shadows.ShadowAccessibilityNodeInfo
+import org.robolectric.util.ReflectionHelpers
 
 /** Display used by the fixtures: 1000×2000 px, so pixel ↔ normalized maths stays readable. */
 internal val GEOMETRY = DisplayGeometry(1000, 2000)
@@ -20,21 +21,32 @@ internal const val OWN = "dev.phoneagent"
 /**
  * Actions performed on a fixture node and on every copy of it. Robolectric hands out copies from
  * `getChild`, `getParent` and `AccessibilityWindowInfo.getRoot`; copies share the action listener,
- * so the log sees actions on all of them.
+ * which is this log, so it sees actions on all of them.
  */
-internal class NodeLog {
+internal class NodeLog : ShadowAccessibilityNodeInfo.OnPerformActionListener {
     val actions = ArrayList<Pair<Int, Bundle?>>()
 
     /** Decides each action's result; accepts everything by default. */
     var answer: (action: Int, args: Bundle?) -> Boolean = { _, _ -> true }
 
     val ids: List<Int> get() = actions.map { it.first }
+
+    override fun onPerformAccessibilityAction(
+        action: Int,
+        arguments: Bundle?,
+    ): Boolean {
+        actions += action to arguments
+        return answer(action, arguments)
+    }
 }
 
-private val logs = IdentityHashMap<AccessibilityNodeInfo, NodeLog>()
-
-/** The action log of a node made by [node]. */
-internal val AccessibilityNodeInfo.log: NodeLog get() = logs.getValue(this)
+/**
+ * The action log of a node made by [node], or of a copy of one. It is held by the node's shadow
+ * alone: nothing outside the node keeps it, so a test's nodes are freed when the test drops them
+ * (a suite of thousands of tests runs in one JVM). Robolectric gives no getter for the listener.
+ */
+internal val AccessibilityNodeInfo.log: NodeLog
+    get() = ReflectionHelpers.getField<Any?>(shadowOf(this), "actionListener") as NodeLog
 
 /**
  * A visible, enabled node of [className] at [bounds] (pixels) in [pkg], configured by [setup].
@@ -51,12 +63,7 @@ internal fun node(
     val node = AccessibilityNodeInfo()
     @Suppress("DEPRECATION") // The copy Robolectric shadows; the copy constructor does not set the id.
     AccessibilityNodeInfo.obtain(node)
-    val log = NodeLog()
-    logs[node] = log
-    shadowOf(node).setOnPerformActionListener { action, args ->
-        log.actions += action to args
-        log.answer(action, args)
-    }
+    shadowOf(node).setOnPerformActionListener(NodeLog())
     node.className = className
     node.packageName = pkg
     node.setBoundsInScreen(bounds)
