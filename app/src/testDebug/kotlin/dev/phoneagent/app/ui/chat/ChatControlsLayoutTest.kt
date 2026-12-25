@@ -46,13 +46,9 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
-import dev.phoneagent.core.ports.ConfirmCard
-import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
-import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.Question
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
-import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.QuestionAsked
 import org.junit.Assert.assertEquals
@@ -177,7 +173,7 @@ class ChatControlsLayoutTest {
         val title = { compose.shown(hasText(context.getString(R.string.confirm_title))) }
         val scrolled = title()
 
-        view = confirming(CONFIRMATION_ON_MAIN.view, NEXT_PROMPT)
+        view = CONFIRMATION_ON_MAIN.view.confirming(NEXT_PROMPT)
         compose.waitForIdle()
         val next = title()
 
@@ -320,19 +316,6 @@ private val TASK = TaskId("task-a")
 private val PROMPT = PromptId("prompt-1")
 private val NEXT_PROMPT = PromptId("prompt-2")
 
-/** A confirmation with every line it may have. */
-private val CARD =
-    ConfirmCard(
-        ToolCallId("call-1"),
-        ConfirmReason.SPEND,
-        "Pay 123.45 CNY to the cafe on the corner",
-        target = "The cafe on the corner",
-        content = "Order 42: two coffees and a cake",
-        amount = Money(12_345, "CNY"),
-        pkg = "com.example.pay",
-        unverifiable = true,
-    )
-
 private val MAIN = SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
 
 private val START =
@@ -349,12 +332,6 @@ private val START =
 private val ASKED_TO_START =
     TaskView(chat = ChatState(phase = Phase.Running(1, 1)), question = START, mainDisplay = MAIN, task = TASK)
 
-/** [view] waiting for the approval of [CARD] as [prompt]. */
-private fun confirming(
-    view: TaskView,
-    prompt: PromptId,
-) = view.copy(chat = chatOf(Phase.Waiting(WaitReason.USER, prompt), null, ApprovalAsked(prompt, CARD, Long.MAX_VALUE)))
-
 private val CONFIRM_BUTTONS: Context.() -> List<String> = {
     listOf(getString(R.string.confirm_approve), getString(R.string.confirm_reject))
 }
@@ -364,12 +341,12 @@ private val START_BUTTONS: Context.() -> List<String> = {
 }
 
 private val CONFIRMATION =
-    Scenario("confirmation", confirming(TaskView(task = TASK), PROMPT), R.string.confirm_title, CONFIRM_BUTTONS)
+    Scenario("confirmation", TaskView(task = TASK).confirming(PROMPT), R.string.confirm_title, CONFIRM_BUTTONS)
 
 private val CONFIRMATION_ON_MAIN =
     Scenario(
         "confirmation on main",
-        confirming(TaskView(task = TASK, mainDisplay = MAIN), PROMPT),
+        TaskView(task = TASK, mainDisplay = MAIN).confirming(PROMPT),
         R.string.confirm_title,
         CONFIRM_BUTTONS,
     )
@@ -377,16 +354,13 @@ private val CONFIRMATION_ON_MAIN =
 private val EVERYTHING =
     Scenario(
         "everything",
-        confirming(
-            TaskView(
-                task = TASK,
-                mainDisplay = MAIN,
-                question = START,
-                problem = TaskProblem.NO_MODEL,
-                displayLost = true,
-            ),
-            PROMPT,
-        ),
+        TaskView(
+            task = TASK,
+            mainDisplay = MAIN,
+            question = START,
+            problem = TaskProblem.NO_MODEL,
+            displayLost = true,
+        ).confirming(PROMPT),
         R.string.start_main_title,
         { START_BUTTONS() + CONFIRM_BUTTONS() + getString(R.string.chat_open_models) },
     )

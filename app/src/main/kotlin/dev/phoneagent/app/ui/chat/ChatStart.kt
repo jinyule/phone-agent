@@ -20,6 +20,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +30,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,15 +48,27 @@ import dev.phoneagent.app.task.TaskView
 /**
  * The chat's column: the main display's [banner] on top, the [conversation] under it, then the
  * [prompts] (what the task or its start waits for, problems), then the [controls] (the status row
- * with stop, the composer), fixed at the bottom. The height below the banner on one line is shared
- * out: each of the prompts and the controls keeps what it needs, up to an equal share of it, and
- * in turn the controls, then the prompts take what they need of what the others after them do not
- * keep. [prompts] is to scroll in the height it is given ([ChatPrompts]), so however little height
- * there is (the keyboard open, a large font) the stop button and the composer stay on the screen
- * and the prompts' buttons can be scrolled to. The banner shows whole where it fits in what is
- * left, else on one line ([MainBanner] `compact`), so it never takes more than that line from the
- * rest, and it is never gone. The conversation takes what is left, nothing when no height is left.
- * Without a banner the rest may take it all.
+ * with stop, the composer), fixed at the bottom. The first of [controls] is the status row, and its
+ * least height (its minimum intrinsic height) that of its stop button. Where there is little height
+ * (the keyboard open, a large font), the stop button comes first: it is whole wherever the chat is
+ * as tall as it, and takes all the height there is where the chat is not.
+ *
+ * The height below the banner on one line is shared out: each of the prompts and the controls
+ * keeps what it needs, up to an equal share of it, and in turn the controls, then the prompts take
+ * what they need of what the others after them do not keep. Where the stop button needs more than
+ * an equal share, the composer gives up what it keeps for it, down to nothing, then the prompts.
+ * [prompts] is to scroll in the height it is given ([ChatPrompts]), so its buttons can be scrolled
+ * to wherever it is given any.
+ *
+ * The banner shows whole where it fits in what is left, else on one line ([MainBanner] `compact`),
+ * so it never takes more than that line from the rest, and it is always there where the chat has
+ * height for the stop button and that line. Where it has not, the banner gives way to the stop
+ * button: it is cut to the height left, and with none left it is not shown and takes no touch, but
+ * keeps its state for when the height is back. The conversation takes what is left, nothing when
+ * no height is left. Without a banner the rest may take it all.
+ *
+ * [prompts] and [controls] must be able to say their intrinsic heights, so nothing in them may be
+ * composed as it is measured (a lazy list, `BoxWithConstraints`).
  */
 @Composable
 internal fun ChatColumn(
@@ -73,12 +90,13 @@ internal fun ChatColumn(
         }
         val whole = heightOf(ChatSlot.WHOLE_SIZE, false)
         val line = heightOf(ChatSlot.LINE_SIZE, true)
-        val left = (total - line).coerceAtLeast(0)
         val below = subcompose(ChatSlot.CONTROLS, controls)
         val parts = below + subcompose(ChatSlot.PROMPTS, prompts)
+        // The stop button's height, which the banner gives way to.
+        val stop = minOf(below.firstOrNull()?.minIntrinsicHeight(constraints.maxWidth) ?: 0, total)
+        val left = (total - line).coerceAtLeast(stop)
         // What each keeps, from its intrinsic height; each then takes what it is measured to need.
-        val share = left / parts.size.coerceAtLeast(1)
-        val kept = parts.map { minOf(it.maxIntrinsicHeight(constraints.maxWidth), share) }
+        val kept = keptOf(left, stop, parts.map { it.maxIntrinsicHeight(constraints.maxWidth) })
         var used = 0
         val placed =
             parts.mapIndexed { index, part ->
@@ -101,7 +119,9 @@ internal fun ChatColumn(
                 .map { it.measure(Constraints.fixed(constraints.maxWidth, rest)) }
         layout(constraints.maxWidth, total) {
             var y = 0
-            (top + middle + answers + fixed).forEach { placeable ->
+            // With no height the banner and the prompts are not placed: a touch near them could still reach them.
+            val scarce = top.filter { it.height > 0 } + middle + answers.filter { it.height > 0 }
+            (scarce + fixed).forEach { placeable ->
                 placeable.place(0, y)
                 y += placeable.height
             }
@@ -109,29 +129,64 @@ internal fun ChatColumn(
     }
 }
 
+/**
+ * What each of the chat's parts keeps of [left] for itself: what it [needs], up to an equal share;
+ * the first at least [stop], which is no more than [left]. Where that is more than the shares leave
+ * it, the parts after it give up what they keep in turn, the second first.
+ */
+private fun keptOf(
+    left: Int,
+    stop: Int,
+    needs: List<Int>,
+): List<Int> {
+    val share = left / needs.size.coerceAtLeast(1)
+    val first = maxOf(minOf(needs.firstOrNull() ?: 0, share), stop)
+    var over = first + needs.drop(1).sumOf { minOf(it, share) } - left
+    val rest =
+        needs.drop(1).map { need ->
+            val own = minOf(need, share)
+            val given = over.coerceIn(0, own)
+            over -= given
+            own - given
+        }
+    return listOf(first) + rest
+}
+
 private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, PROMPTS, CONTROLS }
 
 /**
  * What [view] waits for and its problems, scrolled in the height the chat gives them, which screen
  * readers scroll too. Each new prompt or question shows from its top, so what it asks about shows
- * before its buttons do.
+ * before its buttons do; so do the ones there once the chat has height for them again after it had
+ * none, and a confirmation is armed anew then ([LocalPromptsShown]).
  */
 @Composable
 internal fun ChatPrompts(
     view: TaskView,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scroll = remember(view.task, view.chat?.waitingFor?.id, view.question?.id) { ScrollState(0) }
-    Column(Modifier.fillMaxWidth().verticalScroll(scroll), content = content)
+    var shown by remember { mutableStateOf(false) }
+    val scroll = remember(view.task, view.chat?.waitingFor?.id, view.question?.id, shown) { ScrollState(0) }
+    CompositionLocalProvider(LocalPromptsShown provides shown) {
+        Column(
+            Modifier.fillMaxWidth().onSizeChanged { shown = it.height > 0 }.verticalScroll(scroll),
+            content = content,
+        )
+    }
 }
+
+/** Whether the chat has any height for its prompts; `false` until they are first laid out. */
+internal val LocalPromptsShown: ProvidableCompositionLocal<Boolean> = compositionLocalOf { true }
 
 /**
  * That the task runs on the main display, in front of the user, and why when it was not chosen.
  * [compact]: on one line, cut short where it does not fit there, with "Details" on one line beside
- * it; a tap on it opens the whole of it in a dialog, which scrolls where the window is too short for
- * it. The dialog stays open until the user closes it, also once the banner shows whole again (the
- * keyboard closed), and goes with the banner. Whether it is open is saved with the screen's state
- * under the banner's place, so the chat keys the banner by its task ([ChatScreen]).
+ * it; in less height than that takes, the space around the line goes first, and nothing of it is
+ * drawn or touched past that height. A tap on it opens the whole of it in a dialog, which scrolls
+ * where the window is too short for it. The dialog stays open until the user closes it, also once
+ * the banner shows whole again (the keyboard closed), and goes with the banner. Whether it is open
+ * is saved with the screen's state under the banner's place, so the chat keys the banner by its
+ * task ([ChatScreen]).
  */
 @Composable
 internal fun MainBanner(
@@ -142,11 +197,12 @@ internal fun MainBanner(
     if (compact) {
         Card(
             onClick = { open = true },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            // The card takes the least height of what is touched, also past the height it is given: clipped to it.
+            modifier = Modifier.fillMaxWidth().clipToBounds().paddingThatGivesWay(4.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp).paddingThatGivesWay(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

@@ -69,11 +69,13 @@ internal const val CARD_ARMING_MS: Long = 400
  * of it when the height left (the keyboard open, a large font) has no room for more ([ChatColumn]).
  * One that runs unattended (what needs the user is refused at once there) says so at the top of the
  * conversation and scrolls with it. So however little height is left, the two banners take at most
- * that one line from the composer and the stop button. The prompts, the question before a start and
- * the problems scroll in the height they are given above the status and the composer, which stay at
- * the bottom: however little the height, the stop button and the composer show, and the buttons
- * that answer can be scrolled to ([ChatColumn]). Commands given back
- * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
+ * that one line from the composer, and nothing from the stop button, which that line gives way to
+ * where the chat has no height for both. The prompts, the question before a start and the problems
+ * scroll in the height they are given above the status and the composer, which stay at
+ * the bottom. The stop button is whole wherever the chat is as tall as it; the composer gives way
+ * to it first, down to nothing, then the prompts, so in a window that low the composer, then the
+ * buttons that answer, may need more height (the keyboard closed) to be reached ([ChatColumn]).
+ * Commands given back ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
  * its model failures do not say to send a message to continue, also while the next message is on
@@ -228,7 +230,8 @@ private fun Prompt(
  * taken for an answer: when it first shows, a card of another task or prompt included, and each
  * time the screen comes back to the front (the activity resumes, also out from under something
  * translucent that only paused it); then they are closed from the moment it paused, a touch that
- * comes before the card is drawn again included.
+ * comes before the card is drawn again included. The time runs only while the chat has height for
+ * its prompts ([LocalPromptsShown]), so it starts over once it has some again.
  * They are disabled as well while an accessibility gesture sent to the main display, where the
  * chat shows the card, may still be under way ([GestureFlights]), whichever display the task acts
  * on: it could land on the card. A touch that began while they were disabled is no tap, nor is one
@@ -251,7 +254,9 @@ private fun ConfirmPrompt(
         lifecycle.addObserver(pauses)
         onDispose { lifecycle.removeObserver(pauses) }
     }
-    LaunchedEffect(task, prompt.id, lifecycle) {
+    val shown = LocalPromptsShown.current
+    LaunchedEffect(task, prompt.id, lifecycle, shown) {
+        if (!shown) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 delay(CARD_ARMING_MS)
@@ -380,7 +385,8 @@ private fun Problem(
 
 /**
  * What the task is doing, read out when it changes (a retry may come and go while the screen
- * reader is elsewhere), with stop or new task.
+ * reader is elsewhere), with stop or new task. In a row lower than its text and its button need, the
+ * space around them goes first, then the text is cut; the row's least height is the button's.
  */
 @Composable
 private fun Status(
@@ -389,14 +395,14 @@ private fun Status(
 ) {
     val chat = view.chat
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().paddingThatGivesWay(4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val said = statusLineText(view)
         Text(
             if (said == null) "" else stringResource(said),
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.weight(1f).asksNoLeastHeight().semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (view.stoppable) {
             OutlinedButton(onClick = actions::stop, modifier = Modifier.testTag(ChatTags.STOP)) {

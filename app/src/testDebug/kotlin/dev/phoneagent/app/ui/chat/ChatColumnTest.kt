@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -31,13 +34,20 @@ import org.robolectric.annotation.Config
  * How the chat's column shares the height between the status row, the composer and the prompts
  * ([ChatColumn]), with parts of set heights: each keeps what it needs up to an equal share, and in
  * turn takes what it is measured to need of what those after it do not keep, also where its
- * intrinsic height says less.
+ * intrinsic height says less. The status row keeps at least its least height (the stop button's),
+ * the composer giving way to it first, then the prompts.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w360dp-h800dp-mdpi")
 class ChatColumnTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private var cell by mutableStateOf(Cell())
+    private var set = false
+
+    /** The status row's least height, its stop button's, in dp. */
+    private var stop = 0
 
     /** The heights of the status row, the composer and the prompts, in dp, in a column [tall] dp tall. */
     private fun heights(
@@ -47,17 +57,21 @@ class ChatColumnTest {
         prompts: Int,
         promptsSay: Int = prompts,
     ): Heights {
-        compose.setContent {
-            Box(Modifier.size(WIDTH.dp, tall.dp)) {
-                ChatColumn(
-                    banner = null,
-                    conversation = {},
-                    prompts = { Part(PROMPTS, prompts, promptsSay) },
-                    controls = {
-                        Part(STATUS, status)
-                        Part(COMPOSER, composer)
-                    },
-                )
+        cell = Cell(tall, Said(status, least = stop), Said(composer), Said(prompts, promptsSay))
+        if (!set) {
+            set = true
+            compose.setContent {
+                Box(Modifier.size(WIDTH.dp, cell.tall.dp)) {
+                    ChatColumn(
+                        banner = null,
+                        conversation = {},
+                        prompts = { Part(PROMPTS, cell.prompts) },
+                        controls = {
+                            Part(STATUS, cell.status)
+                            Part(COMPOSER, cell.composer)
+                        },
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -112,25 +126,56 @@ class ChatColumnTest {
             Heights(status = 56, composer = 64, prompts = 300),
             heights(tall = 600, status = 56, composer = 64, prompts = 300, promptsSay = 100),
         )
+
+    /**
+     * From where an equal share is all the stop button needs down to less than it needs: it stays
+     * whole while there is height for it, the composer giving way to it down to nothing, then the
+     * prompts.
+     */
+    @Test
+    fun theStopButtonStaysWholeTheComposerGivingWayThenThePrompts() {
+        stop = STOP
+        val low = { tall: Int -> heights(tall, status = 150, composer = 88, prompts = 500) }
+
+        assertEquals(
+            listOf(
+                Heights(status = 54, composer = 54, prompts = 54),
+                Heights(status = 54, composer = 26, prompts = 40),
+                Heights(status = 54, composer = 0, prompts = 26),
+                Heights(status = 54, composer = 0, prompts = 6),
+                Heights(status = 54, composer = 0, prompts = 0),
+                Heights(status = 40, composer = 0, prompts = 0),
+            ),
+            LOW.map(low),
+        )
+    }
 }
 
-/**
- * A part [tag] that is measured to need [needs] dp and says [says] dp as its intrinsic height,
- * taking no more than it is given.
- */
+/** A part [tag] that takes the height [said] says, no more than it is given. */
 @Composable
 private fun Part(
     tag: String,
-    needs: Int,
-    says: Int = needs,
+    said: Said,
 ) {
-    Layout(content = {}, modifier = Modifier.fillMaxWidth().testTag(tag), measurePolicy = Said(needs, says))
+    Layout(content = {}, modifier = Modifier.fillMaxWidth().testTag(tag), measurePolicy = said)
 }
 
-/** Takes [needs] dp, no more than it is given; says [says] dp as its intrinsic height. */
-private class Said(
+/** A column [tall] dp tall and what its parts need. */
+private data class Cell(
+    val tall: Int = 0,
+    val status: Said = Said(0),
+    val composer: Said = Said(0),
+    val prompts: Said = Said(0),
+)
+
+/**
+ * Takes [needs] dp, no more than it is given; says [says] dp as its intrinsic height and [least] dp
+ * as its least one.
+ */
+private data class Said(
     private val needs: Int,
-    private val says: Int,
+    private val says: Int = needs,
+    private val least: Int = says,
 ) : MeasurePolicy {
     override fun MeasureScope.measure(
         measurables: List<Measurable>,
@@ -145,7 +190,7 @@ private class Said(
     override fun IntrinsicMeasureScope.minIntrinsicHeight(
         measurables: List<IntrinsicMeasurable>,
         width: Int,
-    ): Int = says.dp.roundToPx()
+    ): Int = least.dp.roundToPx()
 }
 
 /** Heights in dp. */
@@ -163,6 +208,12 @@ private fun ComposeContentTestRule.heightOf(tag: String): Float =
         .toFloat()
 
 private const val WIDTH = 360
+
+/** The stop button's height, in dp. */
+private const val STOP = 54
+
+/** From three times the stop button's height down to less than it, in dp. */
+private val LOW = listOf(162, 120, 80, 60, STOP, 40)
 private const val STATUS = "status"
 private const val COMPOSER = "composer"
 private const val PROMPTS = "prompts"
