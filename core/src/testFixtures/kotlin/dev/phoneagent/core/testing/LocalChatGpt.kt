@@ -21,6 +21,7 @@ import java.util.UUID
  * ChatGPT sign-in as the app makes it ([ChatGpt.create]), but against [issuer], an origin such as
  * `http://127.0.0.1:8080` that a test serves.
  */
+@Suppress("LongParameterList") // What ChatGpt.create takes, and the two things a test sets.
 fun chatGptAt(
     issuer: String,
     vault: ChatGptVault,
