@@ -66,15 +66,21 @@ internal fun fileNames(output: AdbOutput): Set<String> =
     }
 
 /**
- * The alarm clocks `dumpsys alarm` lists, one per `triggerTime=<yyyy-MM-dd HH:mm:ss…>` line, in the
- * device's local time. The shape is that of AOSP's alarm dump; the device probe confirms it on the
- * device (design §10 U4).
+ * The alarm clocks `dumpsys alarm` lists, in the device's local time: each `Alarm{<id> …}` with a
+ * `triggerTime=<yyyy-MM-dd HH:mm:ss…>` line under it, once. The dump writes an alarm that is also
+ * the next wake from idle a second time, with the same id.
  */
-internal fun alarmTimes(output: String): List<AlarmTime> =
-    TRIGGER_TIME
-        .findAll(output)
-        .map { AlarmTime(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
-        .toList()
+internal fun alarmTimes(output: String): List<AlarmTime> {
+    val times = linkedMapOf<String, AlarmTime>()
+    var alarm = ""
+    for (line in output.lineSequence()) {
+        ALARM_ID.find(line)?.let { alarm = it.groupValues[1] }
+        TRIGGER_TIME.matchAt(line, 0)?.let {
+            times[alarm] = AlarmTime(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+    }
+    return times.values.toList()
+}
 
 /** The package of the window that `dumpsys window` says has the focus (`mCurrentFocus`), or `null`. */
 internal fun focusedPackage(output: String): String? = CURRENT_FOCUS.find(output)?.let { it.groupValues[1] }
@@ -113,7 +119,8 @@ private const val NULL_VALUE = "NULL"
 private const val NO_SUCH_FILE = "No such file or directory"
 private val ROW_START = Regex("Row: [0-9]+ ")
 private val ANSWER_RESULT = Regex("Result: Bundle\\[\\{outcome=([a-z]+)\\}\\]")
-private val TRIGGER_TIME = Regex("(?m)^\\s*triggerTime=[0-9]{4}-[0-9]{2}-[0-9]{2} ([0-9]{2}):([0-9]{2}):")
+private val ALARM_ID = Regex("Alarm\\{([0-9a-f]+) ")
+private val TRIGGER_TIME = Regex("\\s*triggerTime=[0-9]{4}-[0-9]{2}-[0-9]{2} ([0-9]{2}):([0-9]{2}):")
 private val CURRENT_FOCUS = Regex("mCurrentFocus=Window\\{\\S+ u[0-9]+ ([^\\s/}]+)")
 
 /**

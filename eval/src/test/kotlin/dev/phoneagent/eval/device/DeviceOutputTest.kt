@@ -123,6 +123,34 @@ class DeviceOutputTest {
     }
 
     @Test
+    fun `an alarm clock the dump lists twice, pending and as the next wake from idle, is one alarm`() {
+        val first = alarmDump("761c958", "2026-12-26 06:45:00.000")
+        val pending = "  46 pending alarms:\n    RTC_WAKEUP #25: $first"
+        val dump = "$pending\n  Next wake from idle: $first\n"
+        assertEquals(listOf(AlarmTime(6, 45)), alarmTimes(dump))
+        val second = alarmDump("5b1c0de", "2026-12-26 06:45:00.000")
+        assertEquals(
+            listOf(AlarmTime(6, 45), AlarmTime(6, 45)),
+            alarmTimes("$pending\n    RTC_WAKEUP #26: $second\n  Next wake from idle: $first\n"),
+            "two alarms of the same time are two",
+        )
+    }
+
+    /** One alarm clock as API 36's `dumpsys alarm` writes it, cut to the lines around its time. */
+    private fun alarmDump(
+        id: String,
+        time: String,
+    ): String =
+        """
+        Alarm{$id type 0 origWhen 1798238700000 whenElapsed 53756546 com.google.android.deskclock}
+              tag=*walarm*:com.android.deskclock.action.UPDATE_ALARM_INSTANCES
+              type=RTC_WAKEUP origWhen=$time window=0 exactAllowReason=policy_permission repeatInterval=0 count=0
+              Alarm clock:
+                triggerTime=$time
+                showIntent=PendingIntent{20bbab1: PendingIntentRecord{7c69b96 com.google.android.deskclock startActivity}}
+        """.trimIndent()
+
+    @Test
     fun `the focus is the package of mCurrentFocus`() {
         val dump =
             """
