@@ -34,8 +34,9 @@ import java.io.IOException
  * model of the signed-in account's own list passes ([ProviderProbe.testAndSave]).
  *
  * The sign-in must be good before anything is sent, and again before anything is written: a token's
- * renewal may have failed for good meanwhile. The caller holds the settings lock over a whole run.
- * Signing in again does not wait for it (the user is in the browser meanwhile): a run it
+ * renewal may have failed for good meanwhile. The caller holds the settings lock over a whole run,
+ * and a sign-out or a deletion waits for that lock, so neither can come between that last look and
+ * the write. Signing in again does not wait for it (the user is in the browser meanwhile): a run it
  * came into is refused by the count of sign-ins ([ChatGptSignIns.signInsOf]), as it checked the
  * model with what the sign-in allowed before.
  */

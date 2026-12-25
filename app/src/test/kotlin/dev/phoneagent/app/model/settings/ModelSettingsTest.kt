@@ -178,6 +178,21 @@ class ModelSettingsTest {
         )
     }
 
+    @Test
+    fun settingsWithoutASignInKeepWhatDoesNotUseIt() {
+        val plan = planSettings()
+        assertNull("its main model is gone", plan.without(PLAN_REF))
+        assertEquals("another sign-in", plan, plan.without(SecretRef("chatgpt/other")))
+        val keyed = SettingsFixtures.settings()
+        val both =
+            keyed.copy(
+                providers = keyed.providers + plan.providers,
+                roles = keyed.roles + (ModelRole.VISION to plan.roles.getValue(ModelRole.MAIN)),
+            )
+        assertEquals(keyed.providers, both.without(PLAN_REF)?.providers)
+        assertEquals(keyed.roles - ModelRole.VISION, both.without(PLAN_REF)?.roles)
+    }
+
     /** No form edits a sign-in: shown as one, it would be saved as a custom provider that asks for a key. */
     @Test
     fun theFormOfAChatGptPlanIsANewOne() {

@@ -7,6 +7,7 @@ import dev.phoneagent.core.model.chatgpt.ChatGptSessions
 import dev.phoneagent.core.model.chatgpt.ChatGptVault
 import dev.phoneagent.core.model.chatgpt.HostIdStore
 import dev.phoneagent.core.model.chatgpt.SessionState
+import dev.phoneagent.core.model.chatgpt.SignOutResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +46,15 @@ internal class ChatGptSignIns(
     /** The sessions of [chatGpt]. */
     suspend fun sessions(): ChatGptSessions = chatGpt().sessions
 
+    /** Signs [ref] out: from its start no request goes out with it. Its record stays for signing in again. */
+    suspend fun signOut(ref: SecretRef): SignOutEnd = endOf(sessions().signOut(ref))
+
+    /** Signs [ref] out and deletes its record. */
+    suspend fun delete(ref: SecretRef): SignInRemoved {
+        val deletion = sessions().delete(ref)
+        return SignInRemoved(endOf(deletion.signOut), deletion.deleted)
+    }
+
     private val attempts = ConcurrentHashMap<SecretRef, Int>()
 
     /**
@@ -75,6 +85,40 @@ internal class ChatGptSignIns(
             -> PlanAccess.SIGN_IN_NEEDED
         }
 }
+
+/** What signing out of ChatGPT came to. */
+internal enum class SignOutEnd {
+    /** Signed out, and ChatGPT confirmed it. */
+    CONFIRMED,
+
+    /** Signed out here, but ChatGPT did not confirm it: the user can remove the connection in its settings. */
+    UNCONFIRMED,
+
+    /** Nothing changed: the sign-in is still good. */
+    NOT_SIGNED_OUT,
+
+    /** No request goes out any more, but that could not be saved: signing out again finishes it. */
+    INCOMPLETE,
+}
+
+/**
+ * What deleting a sign-in came to.
+ *
+ * @property signOut the sign-out before it.
+ * @property deleted whether its record is gone.
+ */
+internal data class SignInRemoved(
+    val signOut: SignOutEnd,
+    val deleted: Boolean,
+)
+
+private fun endOf(result: SignOutResult): SignOutEnd =
+    when (result) {
+        SignOutResult.CONFIRMED -> SignOutEnd.CONFIRMED
+        SignOutResult.UNCONFIRMED -> SignOutEnd.UNCONFIRMED
+        SignOutResult.NOT_SIGNED_OUT -> SignOutEnd.NOT_SIGNED_OUT
+        SignOutResult.INCOMPLETE -> SignOutEnd.INCOMPLETE
+    }
 
 /** Whether requests with a ChatGPT sign-in can go out ([ChatGptSignIns.access]), and what it takes if not. */
 internal enum class PlanAccess {

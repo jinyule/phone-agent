@@ -20,7 +20,9 @@ import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.BlobSource
 import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
@@ -192,7 +194,9 @@ internal class AppTaskLauncher(
         val limited = setup.copy(config = setup.config.copy(maxStepsPerTurn = maxSteps))
         val credential = taken.settings.mainCredential()
         val started =
-            AppTaskSession(limited, work, plan, taken.key) { services.chatGptSignIns.problemFor(credential) }
+            AppTaskSession(limited, work, plan, taken.key, (credential as? Credential.ChatGptPlan)?.sessionRef) {
+                services.chatGptSignIns.problemFor(credential)
+            }
         return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }
 
@@ -251,6 +255,7 @@ internal class AppTaskSession(
     private val work: CoroutineDispatcher,
     override val plan: SurfacePlan,
     private val key: TaskKey? = null,
+    override val signIn: SecretRef? = null,
     private val unavailable: suspend () -> TaskProblem? = { null },
 ) : TaskSession {
     /** The task's first run, with a new session [sessionId] at [settings]. */

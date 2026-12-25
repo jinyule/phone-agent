@@ -67,6 +67,17 @@ internal data class ModelSettings(
         return providers.first { it.profile.id == main }.profile.credential
     }
 
+    /**
+     * These settings without the providers that use the ChatGPT sign-in [ref], and without the roles
+     * they served; `null` when no main model is left.
+     */
+    fun without(ref: SecretRef): ModelSettings? {
+        val kept = providers.filter { it.profile.credential != Credential.ChatGptPlan(ref) }
+        val ids = kept.map { it.profile.id }
+        val served = roles.filterValues { it.provider in ids }
+        return copy(providers = kept, roles = served).takeIf { ModelRole.MAIN in served }
+    }
+
     /** Every API key's ref the providers use: what the credential store keeps. */
     fun refs(): Set<SecretRef> =
         providers.mapNotNullTo(HashSet()) { (it.profile.credential as? Credential.ApiKey)?.secretRef }

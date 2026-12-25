@@ -4,6 +4,8 @@ import android.content.Context
 import dev.phoneagent.app.model.chatgpt.AppCredentials
 import dev.phoneagent.app.model.chatgpt.ChatGptBuilder
 import dev.phoneagent.app.model.chatgpt.ChatGptSignIns
+import dev.phoneagent.app.model.chatgpt.SignInRemoved
+import dev.phoneagent.app.model.chatgpt.SignOutEnd
 import dev.phoneagent.app.model.credential.ChatGptVaultFiles
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.CredentialStore
@@ -64,10 +66,10 @@ import java.io.IOException
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
- * Two locks, always taken in this order. [reload], [reset], [clearKeys], [testAndSave] and
- * [testAndSavePlan] hold the outer [lock] from start to end, a save's provider checks included: the
- * UI and the debug injection cannot interleave them, and the settings cannot change while a save
- * checks. A task takes its
+ * Two locks, always taken in this order. [reload], [reset], [clearKeys], [testAndSave],
+ * [testAndSavePlan] and [endSignIn] hold the outer [lock] from start to end, a save's provider
+ * checks included: the UI and the debug injection cannot interleave them, and neither the settings
+ * nor whether the user is signed in to ChatGPT changes while a save checks. A task takes its
  * snapshot under it too, so a task opening while a save checks waits for the save and gets what it
  * saved. The inner keys lock guards what is on disk against the holds of open tasks: every load and
  * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset,
@@ -235,6 +237,36 @@ internal class ModelServices(
         }
 
     /**
+     * Signs out of the ChatGPT sign-in [ref], once a save under way is over: a save tests with the
+     * sign-in and must find it as it was. With [delete], its record is deleted too, and before that
+     * the settings that use it, so that none names a sign-in that is gone; when those cannot be
+     * written, nothing is done ([SignInEnded.SettingsKept]). Broken settings name none and stay.
+     * Tasks using it are the caller's to stop first.
+     */
+    suspend fun endSignIn(
+        ref: SecretRef,
+        delete: Boolean = false,
+    ): SignInEnded =
+        lock.withLock {
+            when {
+                !delete -> SignInEnded.SignedOut(chatGptSignIns.signOut(ref))
+                keysLock.withLock { forgotten(ref) } -> SignInEnded.Deleted(chatGptSignIns.delete(ref))
+                else -> SignInEnded.SettingsKept
+            }
+        }
+
+    /** The settings use the sign-in [ref] no more; `false` when they still do, as writing them failed. */
+    private suspend fun forgotten(ref: SecretRef): Boolean {
+        val now = current.value.takeUnless { it == SettingsState.Loading } ?: load()
+        val settings = (now as? SettingsState.Ready)?.settings
+        val left = settings?.without(ref)
+        if (settings == left) return true
+        return withContext(io + NonCancellable) {
+            (if (left == null) deleted(file) else saved(file, left)).also { publish(credentials.read(file)) }
+        }
+    }
+
+    /**
      * Deletes the settings and every key, including ones held by open tasks: the only way out of
      * broken settings. A settings file that could not be deleted loads as before, its keys kept.
      * [ResetResult.left] reports what remains; the next load retries unused keys. ChatGPT sign-ins
@@ -350,6 +382,36 @@ private fun deleted(file: ModelSettingsFile): Boolean {
         return false
     }
     return true
+}
+
+/** Whether [settings] are in [file] now; when they cannot be written, it stays as it was. */
+private fun saved(
+    file: ModelSettingsFile,
+    settings: ModelSettings,
+): Boolean {
+    try {
+        file.save(settings)
+    } catch (ignoredUnwritable: IOException) {
+        // The old settings stay; the caller says so.
+        return false
+    }
+    return true
+}
+
+/** What [ModelServices.endSignIn] did. */
+internal sealed interface SignInEnded {
+    /** The user is signed out, as [end] says; the settings stay. */
+    data class SignedOut(
+        val end: SignOutEnd,
+    ) : SignInEnded
+
+    /** The settings use the sign-in no more, and it is [removed]. */
+    data class Deleted(
+        val removed: SignInRemoved,
+    ) : SignInEnded
+
+    /** Nothing was done: the settings that use the sign-in could not be written. */
+    data object SettingsKept : SignInEnded
 }
 
 /**

@@ -3,10 +3,12 @@ package dev.phoneagent.app.model.setup
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.SignInEnded
 import dev.phoneagent.app.model.chatgpt.LocalIssuer
 import dev.phoneagent.app.model.chatgpt.PLAN_MODEL
 import dev.phoneagent.app.model.chatgpt.PLAN_REF
 import dev.phoneagent.app.model.chatgpt.PlanAccess
+import dev.phoneagent.app.model.chatgpt.SignOutEnd
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
@@ -191,6 +193,28 @@ class PlanSetupTest {
     }
 
     private fun saved(outcome: PlanOutcome) = assertTrue("$outcome", outcome is PlanOutcome.Saved)
+
+    @Test
+    fun signingOutWaitsForTheSave() =
+        test {
+            signIn()
+            val (save, out) = duringTheTrial { services.endSignIn(PLAN_REF) }
+            saved(save)
+            assertEquals(SignInEnded.SignedOut(SignOutEnd.CONFIRMED), out)
+            assertEquals(PlanAccess.SIGN_IN_NEEDED, services.chatGptSignIns.access(PLAN_REF))
+            assertEquals("signing out keeps the settings", (save as PlanOutcome.Saved).settings, onDisk())
+        }
+
+    @Test
+    fun deletingWaitsForTheSaveAndUndoesIt() =
+        test {
+            signIn()
+            val (save, removed) = duringTheTrial { services.endSignIn(PLAN_REF, delete = true) }
+            saved(save)
+            assertTrue((removed as SignInEnded.Deleted).removed.deleted)
+            assertEquals(null, onDisk())
+            assertEquals(SettingsState.Ready(null, emptyMap()), services.state.value)
+        }
 
     @Test
     fun readingTheSettingsAgainWaitsForTheSave() =

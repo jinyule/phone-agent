@@ -7,12 +7,17 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.browser.BrowserPages
 import dev.phoneagent.app.browser.OpenResult
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.SignInEnded
 import dev.phoneagent.app.model.chatgpt.CallbackText
 import dev.phoneagent.app.model.chatgpt.PageOpener
 import dev.phoneagent.app.model.chatgpt.SignInRuns
 import dev.phoneagent.app.service.AppFront
+import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.holdPhoneForSignIn
+import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,3 +70,18 @@ internal fun frontOpener(
             result
         }
     }
+
+/**
+ * Signs the user out of the ChatGPT sign-in [ref], with [delete] for good: first [tasks]' task that
+ * uses it is stopped, and has stopped, so that nothing more is sent for it ([ModelServices.endSignIn]).
+ */
+internal suspend fun endSignIn(
+    tasks: TaskController,
+    services: ModelServices,
+    ref: SecretRef,
+    delete: Boolean,
+): SignInEnded {
+    val settings = (services.state.value as? SettingsState.Ready)?.settings
+    tasks.stopUsing(ref, next = (settings?.mainCredential() as? Credential.ChatGptPlan)?.sessionRef)
+    return services.endSignIn(ref, delete)
+}

@@ -24,6 +24,7 @@ import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.RequestSettings
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFormat
@@ -152,6 +153,7 @@ internal class FakeTask(
     override val cards: StepCards = StepCards.NONE,
     override val plan: SurfacePlan = SurfacePlan.Main(reason = null),
     val id: TaskId = TASK,
+    override val signIn: SecretRef? = null,
 ) : TaskSession {
     val log = mutableListOf(SessionRecord(1, 0, TaskStarted(SecurityLevel.STANDARD, unattended = false)))
     val runs = mutableListOf(FakeRuntime(id))

@@ -9,6 +9,7 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.StopCause
@@ -48,6 +49,9 @@ internal interface TaskSession {
 
     /** The cards of the task's tools. */
     val cards: StepCards
+
+    /** The ChatGPT sign-in its model's requests go out with, `null` when they use none. */
+    val signIn: SecretRef? get() = null
 
     /** Where the task runs. */
     val plan: SurfacePlan
@@ -614,6 +618,25 @@ internal class TaskController(
                 running.stop(cause)
             }
         }
+    }
+
+    /**
+     * Stops the task shown when its model uses the ChatGPT sign-in [ref], or one being opened when
+     * [next], the sign-in new tasks use, is [ref]; returns once its run is [Phase.Stopped]. For
+     * before the user signs out of [ref]: the stop is theirs ([stop]). The task stays, and goes on
+     * once they signed in again.
+     */
+    suspend fun stopUsing(
+        ref: SecretRef,
+        next: SecretRef?,
+    ) {
+        val used = showing.session?.signIn ?: next.takeIf { opening }
+        val stopped = showing.runtime?.phase?.value is Phase.Stopped
+        if (used != ref || (stopped && !opening)) return
+        stop()
+        // A run being opened is given the stop, and has stopped, by the end of its opening.
+        current.first { !it.starting }
+        showing.runtime?.phase?.first { it is Phase.Stopped }
     }
 
     /**
