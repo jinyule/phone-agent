@@ -871,7 +871,8 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - 自动拉起（`HelperAutoLaunch`，只在已配对时开启）：
   - 进程启动时先等孤儿助手续接 `orphanResumeMs`（默认 5 s），之后还没连上才拉起；
   - 状态变成 NeedsLaunch（助手死了，或被判过期）就拉起，在协程里执行，不在监听者里；
-  - 两次拉起的开始时间至少相隔 `minLaunchIntervalMs`（默认 10 s）；失败只记日志，等下一次请求。
+  - 无线调试从关到开（或者变成读不到）、助手没连着，就拉起一次：用 ContentObserver 看 `adb_wifi_enabled`，只请求拉起，不写设置；系统不让注册时只记日志，自动拉起照常开启；
+  - 两次拉起的开始时间至少相隔 `minLaunchIntervalMs`（默认 10 s）；发现无线调试关着的那次什么也没试，不计入间隔。失败只记日志，等下一次请求。
   - 助手交接以后 `earlyExitWindowMs`（默认 30 s）之内就死，算一次早退。连续早退时，拉起间隔按 `earlyExitBackoffMs` 拉长（默认 10 s → 30 s → 2 min）；连续早退达到 `maxEarlyExits`（默认 5 次）就不再自己拉起，每次请求记成 `LaunchOutcome.TooManyEarlyExits`。有助手活过窗口、重新配对、进程重启，计数都清零。正在等间隔的拉起，在助手状态变化和重新配对时醒来，重新看上限、计数和间隔，所以等待期间到了上限就不再拉，重新配对以后按清零后的间隔拉。
 - 拉起命令和 `scripts/start-helper.sh` 同形，口令只走 stdin。
 - 每次拉起的结果发布在 `HelperAutoLaunch.reports`（`LaunchReport`：结果的种类、时间、同种结果连续几次、早退次数），读身份时的 IOException 也算一种（`IDENTITY_UNREADABLE`），拉起时抛出的其他异常（取消除外）也算一种（`UNEXPECTED_FAILURE`，日志只记异常的类名，不记 message）。到了早退上限，每次请求报一次 `TOO_MANY_EARLY_EXITS`；`HelperAutoLaunch.retryNow` 是用户的"重试"：清零早退计数，重新拉起。每一轮拉起结束（不论怎样结束，也不论有没有出报告）都计入 `HelperAutoLaunch.rounds`；设置页按了"重试"以后，等到出新报告、又有一轮结束或者助手连上，才不再显示"正在重试"。
@@ -888,8 +889,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），扫描时退回 30000..65535，覆盖 Linux 默认的 32768..60999。
 - 已知限制：
   - 缓存状态的 App 进程会被系统冻结（cached apps freezer），冻结期间收不到助手的死亡通知，重新拉起要等进程下次运行；
-  - 手机重启、换 Wi-Fi 或断线以后，App 不会自己重新打开无线调试（放在 M3）：用户要手动打开一次，助手才回来；在那以前任务降到主屏。
-  - 无线调试从关到开，不会触发拉起：要等 App 进程重启，或者用户在设置页点"重试"。
+  - 手机重启、换 Wi-Fi 或断线以后，App 不会自己重新打开无线调试（放在 M3）：用户要手动打开一次，助手才回来；在那以前任务降到主屏。打开以后，App 进程在运行就马上拉起，不在运行就等下次打开 App。被冻结的进程要等下次运行才收到开关的变化（按冻结的机制推断，没有实测）。
   - 到了早退上限以后，只有重新配对、进程重启，或者别的途径拉起的助手活过窗口，才会恢复自动拉起。
   - 本机冒充 adbd 的进程排在真 adbd 前面时（mDNS 先报它，或者扫描先碰到它），每一轮拉起都会报 `Unauthorized`；配对不会因此清掉，它停下或被卸载以后就恢复。抢占端口缓存最多拖住一次拉起。窗口的细节见 `docs/adr/2026-11-03-adb-trust-model.md` 的"能防什么、不能防什么"。在 vivo 真机上，重启并重新打开无线调试后，adbd 公钥发生变化，因此不采用按公钥的 TOFU（见同一 ADR 决定 1）。
   - 连续被拒的次数跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对。读不出配对密钥第一次就显示，先给"重试"，再给"重新配对"（设计 §8.1 写的是连续两次才显示、只给重新配对）。

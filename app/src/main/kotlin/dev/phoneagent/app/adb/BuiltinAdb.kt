@@ -12,6 +12,7 @@ package dev.phoneagent.app.adb
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -272,6 +273,29 @@ internal object WirelessDebuggingSetting {
 
     /** Whether this process logged that it may not read the setting: the setup reads it at every change. */
     private val unreadableLogged = AtomicBoolean(false)
+
+    /**
+     * Calls [changed] with what [read] says at each change of the setting, on a binder thread, until
+     * the result is closed; a change dispatched before that may still arrive. Where the system
+     * refuses to [register] an observer, that is logged by the failure's class and nothing is watched.
+     */
+    fun watch(
+        resolver: ContentResolver,
+        register: (ContentObserver) -> Unit = { resolver.registerContentObserver(uri, false, it) },
+        changed: (Boolean?) -> Unit,
+    ): AutoCloseable {
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) = changed(read(resolver))
+            }
+        try {
+            register(observer)
+        } catch (refused: SecurityException) {
+            // Whoever watches does without: this runs as the process starts, which must go on.
+            Log.w(TAG, "cannot watch $NAME: ${refused.javaClass.name}")
+        }
+        return AutoCloseable { resolver.unregisterContentObserver(observer) }
+    }
 
     /** Whether it is on; `null` when unset or when this app may not read it. */
     fun read(resolver: ContentResolver): Boolean? =

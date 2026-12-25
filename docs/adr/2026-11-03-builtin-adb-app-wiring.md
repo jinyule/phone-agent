@@ -49,6 +49,7 @@
    - 每次真正拉起之前，先看是不是已经连上；
    - 两次拉起的开始时间至少相隔 `minLaunchIntervalMs`（默认 10 s）；
    - 失败只记日志，不自动重试。
+   - 无线调试从关到开也请求一次拉起（2026-12-25 修订）：`HelperAutoLaunch` 看着 `adb_wifi_enabled`，只请求拉起，从不写这个设置。读不到时照样请求，和 `HelperLauncher` 对读不到的处理一致。发现无线调试关着的那次拉起没有碰 adbd，不计入最小间隔，否则刚打开无线调试还要白等 10 s。
    - 助手交接以后很快就死（`earlyExitWindowMs` 内，默认 30 s）算早退：它每次死都会产生 NeedsLaunch，不加限制就会每 10 s 重拉一次，一直循环下去。连续早退时拉起间隔按 `earlyExitBackoffMs` 拉长（默认 10 s → 30 s → 2 min）；到 `maxEarlyExits`（默认 5 次）就停下，每次请求记成 `LaunchOutcome.TooManyEarlyExits`。有助手活过窗口、重新配对、进程重启，计数都清零。窗口、退避序列、上限都是 `LaunchConfig` 的字段，构造时校验。
 5. **进程启动时先等孤儿助手** `orphanResumeMs`（默认 5 s）：
    - 孤儿助手一看到 App 进程就会交接，失败后依次等 1 s、3 s、10 s 再试（`HelperLifecycle.DEFAULT_RETRY_DELAYS_MS`），所以 5 s 能盖住第 0、1、4 s 的三次尝试；
@@ -84,11 +85,11 @@
   改成监听者，就不用改交接接口。不选。
 - **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，两次交接并发就会成为常态，触发
   `docs/adr/2026-11-01-privileged-handoff.md` 决定 3 的口令窗口。不选。
-- **失败后自动重试，或者盯着无线调试开关拉起**：
-  - 无线调试关着、或者没配对时，重试只是空转；
-  - 设置开关的监听属于断线恢复流程（`docs/design/phase1-architecture.md` §7.1），交给设置向导和
-    TaskService；
-  - 这里先只记日志。
+- **失败后自动重试**：无线调试关着、或者没配对时，重试只是空转。不选，只记日志。
+- **把无线调试开关的监听放进设置向导或 TaskService**（原来的打算，2026-12-25 修订）：
+  - 重启以后用户手动打开无线调试时，这两个都不一定存在，助手就回不来；
+  - 监听只请求拉起、不写设置，和自动拉起同生同灭，放在 `HelperAutoLaunch` 里最简单；
+  - 所以不选。自动重新打开无线调试仍然属于断线恢复流程（`docs/design/phase1-architecture.md` §7.1）。
 - **给 core 加一个平台钩子，由宿主判断异常是不是对端 alert**：
   - 判断依据还是 BoringSSL 的原因，放到宿主里也一样要匹配文本；
   - 在 JVM 上又测不到 Conscrypt；

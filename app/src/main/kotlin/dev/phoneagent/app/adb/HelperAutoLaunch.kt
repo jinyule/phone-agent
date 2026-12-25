@@ -34,7 +34,8 @@ import java.io.IOException
  * @property handoffTimeoutMs after the launch command ran, how long to wait for the handoff,
  *   1..[MAX_WAIT_MS].
  * @property minLaunchIntervalMs the least time between the starts of two launches, so a helper that
- *   dies at once is not relaunched in a tight loop, 0..[MAX_WAIT_MS].
+ *   dies at once is not relaunched in a tight loop, 0..[MAX_WAIT_MS]. A launch that found wireless
+ *   debugging off does not count.
  * @property earlyExitWindowMs a helper that dies within this long after its handoff exited early,
  *   1..[MAX_WAIT_MS].
  * @property earlyExitBackoffMs the least time between the starts of two launches after 1, 2, …
@@ -91,7 +92,9 @@ internal data class LaunchConfig(
  * Launches the helper by itself (phase1 §2.2):
  * - when the helper client reports [HelperState.NeedsLaunch] (the helper died, or a stale one was
  *   turned away), also when that happened before [start];
- * - at process start, when still no helper is connected after [LaunchConfig.orphanResumeMs].
+ * - at process start, when still no helper is connected after [LaunchConfig.orphanResumeMs];
+ * - when wireless debugging is turned on while no helper is connected ([watchWireless]), as the user
+ *   does after a restart. This only asks for a launch; nothing here turns the setting on.
  *
  * Never inside the listener: HelperClient may call listeners under its admission lock, and a launch
  * waits for a handoff, which needs that lock. Requests only start a coroutine in [scope]. One launch
@@ -99,8 +102,9 @@ internal data class LaunchConfig(
  * when a helper is connected by then. Runs start at least [LaunchConfig.minLaunchIntervalMs] apart
  * (by [clock]). A run waiting out that time wakes at every helper state change and at [paired], and
  * looks again at the limit, the count and the time: what it read before the wait may be out of date.
- * A failed launch is logged and not retried until the next request: a helper state change, or
- * [paired] ([startIfPaired] after a pairing succeeded again).
+ * A run that found wireless debugging off tried nothing and holds no later one up.
+ * A failed launch is logged and not retried until the next request: a helper state change, wireless
+ * debugging turned on, or [paired] ([startIfPaired] after a pairing succeeded again).
  *
  * A helper that dies within [LaunchConfig.earlyExitWindowMs] of its handoff (by anyone) exited
  * early. Consecutive early exits stretch the time between launch starts
@@ -125,6 +129,11 @@ internal class HelperAutoLaunch(
     private val config: LaunchConfig,
     private val reports: MutableStateFlow<LaunchReport?> = MutableStateFlow(null),
     private val rounds: MutableStateFlow<Long> = MutableStateFlow(0),
+    /**
+     * Calls what it is given with each new value of the wireless debugging setting, `null` when
+     * unreadable, on any thread, until closed ([WirelessDebuggingSetting.watch]).
+     */
+    private val watchWireless: ((Boolean?) -> Unit) -> AutoCloseable = { AutoCloseable {} },
     private val clock: () -> Long,
 ) {
     private val lock = Any()
@@ -155,10 +164,20 @@ internal class HelperAutoLaunch(
                 delay(config.orphanResumeMs)
                 if (helper.state !is HelperState.Connected) requestLaunch()
             }
+        val watching = watchWireless(::wirelessChanged)
         return AutoCloseable {
             listening.close()
             startup.cancel()
+            watching.close()
         }
+    }
+
+    /**
+     * Wireless debugging changed: now [on], or `null` when it cannot be read, which the launcher
+     * takes for on as well ([HelperLauncher.launch] tries then).
+     */
+    private fun wirelessChanged(on: Boolean?) {
+        if (on != false && helper.state !is HelperState.Connected) requestLaunch()
     }
 
     private fun changed(state: HelperState) {
@@ -259,9 +278,13 @@ internal class HelperAutoLaunch(
             // An exit counted, a pairing or a handoff meanwhile changes what the wait was for.
             withTimeoutOrNull(wait) { changes.first { it != seen } }
         }
+        val before = lastStart
         lastStart = clock()
         val pairing = synchronized(lock) { pairings }
-        report(launchLogged(), pairing)
+        val kind = launchLogged()
+        // Nothing was tried, so turning wireless debugging on right after need not wait.
+        if (kind == LaunchKind.WIRELESS_DEBUGGING_OFF) lastStart = before
+        report(kind, pairing)
     }
 
     /**
@@ -359,8 +382,9 @@ internal class HelperAutoLaunch(
             if (!slot.retry()) startIfPaired(context)
         }
 
+        /** What [startIfPaired] starts: automatic launches of [app]'s helper through [adb]. */
         @RequiresApi(Build.VERSION_CODES.S)
-        private fun create(
+        internal fun create(
             app: Context,
             adb: BuiltinAdb,
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -377,6 +401,7 @@ internal class HelperAutoLaunch(
                 config,
                 reported,
                 ended,
+                { changed -> WirelessDebuggingSetting.watch(app.contentResolver, changed = changed) },
                 SystemClock::elapsedRealtime,
             )
         }
