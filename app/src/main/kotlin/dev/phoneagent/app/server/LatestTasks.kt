@@ -46,10 +46,11 @@ internal class LatestTasks(
     /**
      * The pause the user left when the process before went ([PauseRecord]): the first start begins
      * paused when it says so. Taken only while nothing else is known: once the user allowed the
-     * computer, or a start began, a pause read late does not undo that.
+     * computer, a pause read late does not undo that; once a start began, its tasks say how the
+     * pause stands, and what was carried is read no more.
      */
     fun loaded(paused: Boolean) {
-        told { if (tasks == null && carried == null) carried = paused }
+        told { if (carried == null) carried = paused }
     }
 
     /**

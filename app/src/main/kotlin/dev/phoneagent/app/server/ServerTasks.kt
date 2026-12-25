@@ -15,9 +15,10 @@ import kotlinx.coroutines.launch
  * ([ClientTasks.pauseRequests], [ClientTasks.pausePending]): one record, which the slot reads as
  * the tasks' lock and their driver do, so a pause asked for is seen alike by all of them.
  *
- * [changed] is called after each change of [paused] made here: a pause once it is asked for
- * (before it first suspends) and once it is over (gone through, withdrawn or cancelled), an allow
- * once it is done; so the hub saves the pause whichever way it came, the slot's included.
+ * [changed] is called after each change of [paused] a pause makes: once it is asked for (before
+ * it first suspends) and once it is over (gone through, withdrawn or cancelled); so the hub saves
+ * the pause whichever way it came, the slot's included. An allow comes only through the hub
+ * ([LatestTasks.allow]), which tells it itself.
  */
 internal class ServerTasks(
     /** The computer's tasks of one start of the server. */
@@ -43,10 +44,7 @@ internal class ServerTasks(
     override suspend fun takeOver(): Unit = told { tasks.pause(PauseSource.COMMAND) }
 
     /** Allows the computer's calls again ([ClientTasks.allow]); the pauses stay counted. */
-    fun allow() {
-        tasks.allow()
-        changed()
-    }
+    fun allow(): Unit = tasks.allow()
 
     override suspend fun end(id: TaskId): TaskRuntime? = tasks.end(id)
 
