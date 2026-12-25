@@ -7,6 +7,7 @@ import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
+import dev.phoneagent.core.assembly.assembleClient
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ProviderId
@@ -115,7 +116,11 @@ internal class SimPhone(
         )
 
     /** What the display shows: a settings app, and a file app that deletes the file pressed last. */
-    val screen: SimScreen = SimScreen(mapOf(SETTINGS to ::settingsRows, FILES to ::fileRows))
+    val screen: SimScreen =
+        SimScreen(
+            assembleClient(ProductConfig(PRODUCT_OWN_PACKAGES, PRODUCT_OWN_LABELS)).analyzer,
+            mapOf(SETTINGS to ::settingsRows, FILES to ::fileRows),
+        )
     private var picked: String? = null
 
     private val server =

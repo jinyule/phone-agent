@@ -11,12 +11,12 @@ import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchMatch
-import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
 import kotlinx.serialization.json.Json
@@ -34,9 +34,11 @@ import java.net.http.HttpResponse
  * does, and the page is read again. Refs count the elements of a page in order, so an element that
  * takes another's place takes its ref.
  *
+ * @param analyzer the product's: it says a screen's quality and fingerprint.
  * @param apps each app's rows now, by its package.
  */
 internal class SimScreen(
+    private val analyzer: SnapshotAnalyzer,
     private val apps: Map<String, () -> List<SimRow>>,
 ) : ScreenPort {
     private val http = HttpClient.newHttpClient()
@@ -160,12 +162,12 @@ internal class SimScreen(
                 id = SnapshotId("s$reads"),
                 surface = surface,
                 pkg = page.pkg,
-                activity = ".Main",
+                activity = ACTIVITY,
                 elements = elements,
                 ocr = null,
-                quality = TreeQuality.GOOD,
+                quality = analyzer.quality(elements, surface, emptySet()),
                 flags = emptySet(),
-                fingerprint = "fp-$reads",
+                fingerprint = analyzer.fingerprint(page.pkg, ACTIVITY, elements, null),
             )
         return latest
     }
@@ -243,6 +245,7 @@ internal class SimScreen(
 
     private companion object {
         const val BROWSER = "com.android.chrome"
+        const val ACTIVITY = ".Main"
         const val ROW = 20
         const val WIDTH = 500
         const val NO_CONTENT = 204
