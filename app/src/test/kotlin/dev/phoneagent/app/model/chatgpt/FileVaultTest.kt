@@ -66,8 +66,10 @@ class FileVaultTest {
     fun theLargestRecordTheSignInCodeMakesIsKept() =
         runBlocking {
             val largest = ByteArray(MAX_SESSION_RECORD_BYTES) { it.toByte() }
-            vault.write(ref, largest.copyOf())
+            val given = largest.copyOf()
+            vault.write(ref, given)
             assertArrayEquals(largest, vault.read(ref))
+            assertArrayEquals("no copy of the tokens is left behind", ByteArray(largest.size), given)
         }
 
     @Test

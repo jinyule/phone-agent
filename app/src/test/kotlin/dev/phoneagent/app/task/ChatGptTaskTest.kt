@@ -49,11 +49,14 @@ class ChatGptTaskTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val issuer = LocalIssuer()
     private val openAi = FakeProvider()
+    private val keyCipher = SoftwareCipher()
+    private val recordCipher = SoftwareCipher()
     private val services by lazy {
         ModelServices(
             lazy { context.filesDir },
             lazy { context.noBackupFilesDir },
-            SoftwareCipher(),
+            keyCipher,
+            vaultCipher = recordCipher,
             chatGpt = issuer.builder,
             adaptersOn = {
                 ModelAdapters(openAiAdaptersTo(openAi.baseUrl.removeSuffix("/v1"), it), AnthropicAdapters(it))
@@ -119,6 +122,8 @@ class ChatGptTaskTest {
                 openAi.requests.toList(),
             )
             assertTrue("never in a backup", File(context.noBackupFilesDir, "chatgpt-host-id").isFile)
+            assertEquals("sealed under the records' own key", 0, keyCipher.seals)
+            assertTrue("sealed under the records' own key", recordCipher.seals > 0)
         }
 
     /** The task renews and stops with the one sign-in the rest of the app uses. */
