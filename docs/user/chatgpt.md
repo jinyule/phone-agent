@@ -50,7 +50,8 @@ PhoneAgent 用的是 OpenAI 的"Sign in with ChatGPT"令牌共享（token sharin
 
 ## 隐私
 
-- 令牌只存在这台手机上，用 Android Keystore 加密，不进备份，不进任务记录（session 日志），也不写进系统日志。PhoneAgent 自己发出令牌的请求，只发往 OpenAI 的登录服务（auth.openai.com）和 OpenAI API（api.openai.com）。
+- 令牌只存在这台手机上，用 Android Keystore 加密，不进备份，不进任务记录（session 日志），PhoneAgent 也不把它写进系统日志。PhoneAgent 自己发出令牌的请求，只发往 OpenAI 的登录服务（auth.openai.com）和 OpenAI API（api.openai.com）。
 - 在已有的登录上再次登录时，登录页的地址里可能带着上次登录得到的 ID 令牌（`id_token_hint`）和你已验证的邮箱（`login_hint`），让 OpenAI 跳过选账号这一步。这个地址由你的浏览器打开，所以浏览器会拿到这两样；PhoneAgent 自己不把这个地址写进日志。新的登录两样都不带。
+- 有的安卓版本会自己把打开浏览器的整个地址写进系统日志，PhoneAgent 管不了。地址里有下面说的本机标识，再次登录时还有上面这两样。普通应用读不到系统日志，但它会进错误报告（bug report）：登录之后抓的错误报告，发给别人之前要想到里面可能有这些。
 - 每台手机有一个本机标识，登录时发给 OpenAI，用来区分设备。它不是密码，也不含你的身份信息；清除 App 数据或重装以后会换一个。
 - 任务记录默认不上传。
