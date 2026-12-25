@@ -22,10 +22,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * - `-Peval.maxRequests`: how many model requests the batch may send, required, at least 1.
  * - `-Peval.protocol`: `chat` (the default) or `responses`, for both modes.
  * - `-Peval.tools`, `-Peval.vision` (`true` or `false`) and `-Peval.contextTokens` (at least
- *   [MIN_CONTEXT_TOKENS]): mode A's model's [capabilities]; by default what the app's model form
- *   saves when the provider's model list says nothing of the model (tools, no images, 128,000
- *   tokens). Nothing is asked of the gateway: to match what a phone saved for its gateway, give the
- *   values here.
+ *   [MIN_CONTEXT_TOKENS]): the model's [capabilities], by default tools, no images and 128,000
+ *   tokens. Mode A's model has them; mode B's phone is told the window and the images
+ *   ([PhoneModelConfig]), and finds out about tools itself. Nothing is asked of the gateway: a
+ *   phone whose gateway lists the model as taking images sends them all the same.
  */
 internal class LiveConfig private constructor(
     val baseUrl: HttpUrl,
