@@ -150,8 +150,17 @@ private fun configureAndroidCommon(android: CommonExtension) {
     }
 }
 
+/**
+ * The JVM of the module's unit tests. Contract: its heap is [ROBOLECTRIC_HEAP], for one JVM that
+ * runs all of a module's tests. What stays live in `:app`'s: about 40-45 MiB for each Robolectric
+ * sandbox (one per combination of SDK, graphics mode and instrumented packages), about 56 MiB for
+ * Konsist's cache of the sources; at most about 390 MB in all after a full collection. When the
+ * lowest level after a collection in the last fifth of a whole run passes about 440 MB, look for
+ * what the tests keep alive; do not raise the heap.
+ */
 private fun Project.configureRobolectricJvm() {
     tasks.withType<Test>().configureEach {
+        maxHeapSize = ROBOLECTRIC_HEAP
         // Robolectric (SDK 36 sandbox) reaches into FileDescriptor internals on JDK 21+.
         jvmArgs(
             "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
@@ -159,6 +168,8 @@ private fun Project.configureRobolectricJvm() {
         )
     }
 }
+
+private const val ROBOLECTRIC_HEAP = "768m"
 
 private fun Project.configureKotlinAndroid(explicitApi: Boolean) {
     tasks.withType<KotlinCompile>().configureEach {
