@@ -167,13 +167,19 @@ class PlanSectionTest {
             compose.onAllNodes(hasClickAction().and(isEnabled())).fetchSemanticsNodes().size
         }
         assertTrue("$start", enabled() > start.signIns.orEmpty().size)
-        val working = listOf(PlanWork.Listing, PlanWork.Testing(TOLD), PlanWork.Ending)
+        val working =
+            mapOf(
+                PlanWork.Listing to text(R.string.plan_listing),
+                PlanWork.Testing(TOLD) to text(R.string.form_testing, TOLD.name),
+                PlanWork.Ending to text(R.string.plan_ending),
+                PlanWork.Opening to text(R.string.plan_opening),
+            )
         val left =
-            working.map {
-                page = start.copy(work = it)
-                enabled()
+            working.mapValues { (work, told) ->
+                page = start.copy(work = work)
+                enabled() to compose.onAllNodesWithText(told).fetchSemanticsNodes().size
             }
-        assertEquals(listOf(0, 0, 0), left)
+        assertEquals("enabled, told", working.mapValues { 0 to 1 }, left)
         page = start.copy(run = SignInRun.Working)
         assertEquals("only cancel", 1, enabled())
         tap(R.string.plan_cancel)

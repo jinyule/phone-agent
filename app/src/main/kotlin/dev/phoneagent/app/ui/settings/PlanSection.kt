@@ -194,6 +194,7 @@ private fun WorkLine(work: PlanWork) {
         PlanWork.Listing -> Text(stringResource(R.string.plan_listing))
         is PlanWork.Testing -> Text(stringResource(R.string.form_testing, work.model.name))
         PlanWork.Ending -> Text(stringResource(R.string.plan_ending))
+        PlanWork.Opening -> Text(stringResource(R.string.plan_opening))
         is PlanWork.NoModels -> Problem(noModelsText(work))
         is PlanWork.Tested -> Tested(work.outcome)
         is PlanWork.Ended -> Ended(work.result)

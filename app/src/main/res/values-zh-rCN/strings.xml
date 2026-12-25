@@ -513,6 +513,7 @@
     <string name="plan_replaces">保存会替换现在的服务商；它的 API Key 在没有任务使用以后会删除。</string>
     <string name="plan_listing">正在向 ChatGPT 查询模型…</string>
     <string name="plan_ending">正在退出…</string>
+    <string name="plan_opening">正在打开浏览器…</string>
     <string name="plan_list_failed">没有查到 ChatGPT 的模型：%1$s</string>
     <string name="plan_list_empty">ChatGPT 没有给这个套餐提供模型。</string>
     <string name="plan_saved">已保存，新任务会用这个模型。</string>

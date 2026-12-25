@@ -515,6 +515,7 @@
     <string name="plan_replaces">Saving replaces the current provider, and deletes its API key once no task uses it.</string>
     <string name="plan_listing">Asking ChatGPT for the models…</string>
     <string name="plan_ending">Signing out…</string>
+    <string name="plan_opening">Opening the browser…</string>
     <string name="plan_list_failed">ChatGPT did not list its models: %1$s</string>
     <string name="plan_list_empty">ChatGPT offers no model for this plan.</string>
     <string name="plan_saved">Saved. New tasks use this model.</string>

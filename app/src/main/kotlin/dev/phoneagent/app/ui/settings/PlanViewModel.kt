@@ -123,6 +123,11 @@ internal sealed interface PlanWork {
         override val busy: Boolean get() = true
     }
 
+    /** Opening the usage page. */
+    data object Opening : PlanWork {
+        override val busy: Boolean get() = true
+    }
+
     /** ChatGPT listed no model, for [kind]; `null` when its list is empty. */
     data class NoModels(
         val kind: ModelErrorKind?,
@@ -221,6 +226,8 @@ internal class PlanViewModel(
         signIn: KeptSignIn,
         delete: Boolean,
     ) = work(PlanWork.Ending) {
+        // How the last attempt went is over: it may have signed in the one that ends now.
+        runs.leave()
         current.update { it.copy(choice = null) }
         val result = end(signIn.ref, delete)
         refresh()
@@ -266,7 +273,7 @@ internal class PlanViewModel(
     }
 
     override fun openUsage() =
-        work(PlanWork.Idle) {
+        work(PlanWork.Opening) {
             val result = usage()
             if (result == OpenResult.OPENED) PlanWork.Idle else PlanWork.PageNotOpened(result)
         }

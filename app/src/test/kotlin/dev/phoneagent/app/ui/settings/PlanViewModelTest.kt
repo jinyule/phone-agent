@@ -27,6 +27,7 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.chatgpt.ChatGptEndpoints
 import dev.phoneagent.core.testing.openAiAdaptersTo
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -99,6 +100,10 @@ class PlanViewModelTest {
     private val ended = mutableListOf<Pair<SecretRef, Boolean>>()
     private var usage = OpenResult.OPENED
 
+    /** Holds the usage page back until completed; how often it was asked for. */
+    private var usageGate: CompletableDeferred<Unit>? = null
+    private var usagePages = 0
+
     /** What the system clears as the activity goes for good. */
     private val activity = ViewModelStore()
     private val model by lazy {
@@ -112,7 +117,11 @@ class PlanViewModelTest {
                             ended += ref to delete
                             services.endSignIn(ref, delete)
                         },
-                        usage = { usage },
+                        usage = {
+                            usagePages++
+                            usageGate?.await()
+                            usage
+                        },
                     )
                 }
             }
@@ -305,6 +314,44 @@ class PlanViewModelTest {
         model.leave()
         val page = model.page.value
         assertEquals(listOf(PlanWork.Idle, null, SignInRun.None), listOf(page.work, page.choice, page.run))
+    }
+
+    @Test
+    fun whileTheUsagePageOpensNothingElseStarts() {
+        val kept = signedIn().signIns!!.single()
+        val gate = CompletableDeferred<Unit>()
+        usageGate = gate
+        model.openUsage()
+        val busy = model.page.value.busy
+        model.openUsage()
+        model.end(kept, delete = false)
+        model.signIn()
+        val meanwhile = listOf(busy, usagePages, ended.size, opened.size)
+        assertEquals("busy, pages, sign-outs, sign-ins", listOf(true, 1, 0, 1), meanwhile)
+
+        gate.complete(Unit)
+        assertEquals(PlanWork.Idle, shows { !it.busy }.work)
+        model.end(kept, delete = false)
+        assertEquals("then it goes on", 1, ended.size)
+    }
+
+    @Test
+    fun signingOutOrDeletingTakesBackThatTheUserIsSignedIn() {
+        val used = mutableSetOf<SecretRef>()
+        val told =
+            listOf(false, true).associateWith { delete ->
+                model.signIn()
+                val page =
+                    shows {
+                        it.run is SignInRun.Ended &&
+                            it.signIns.orEmpty().any { kept -> kept.access == PlanAccess.READY && kept.ref !in used }
+                    }
+                val kept = page.signIns!!.single { it.access == PlanAccess.READY && it.ref !in used }
+                used += kept.ref
+                model.end(kept, delete)
+                shows { it.work is PlanWork.Ended }.run
+            }
+        assertEquals("by whether it was deleted", mapOf(false to SignInRun.None, true to SignInRun.None), told)
     }
 
     @Test
