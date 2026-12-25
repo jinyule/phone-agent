@@ -99,6 +99,12 @@ internal enum class SetupIssue {
      */
     LAUNCHES_STOPPED,
 
+    /**
+     * The user stopped the automatic steps, and that did not reach the disk
+     * ([SetupFacts.stopUnsaved]): at the page's foot, by the button to stop them again.
+     */
+    STOP_NOT_SAVED,
+
     /** The helper is not running and the last launch says nothing that still holds: try again. */
     HELPER_STOPPED,
     NO_CONNECTION,
@@ -286,9 +292,10 @@ internal data class PairingView(
  *
  * [pageActions] are the page's own, at its foot beside "copy diagnostics"; none below Android 14.
  * [SetupAction.REPROBE] always, [SetupAction.RE_PAIR] and [SetupAction.UNPAIR] while the pairing
- * record says paired, and [SetupAction.STOP_AUTO_SETUP] while the user agrees. While a code is
- * paired with there is no unpairing, and while the app unpairs ([unpairing]) only that shows of the
- * two, under way.
+ * record says paired, and [SetupAction.STOP_AUTO_SETUP] while the user agrees, or stopped them and
+ * that was not saved. While a code is paired with there is no unpairing, and while the app unpairs
+ * ([unpairing]) only that shows of the two, under way. [notices] say there what one of those
+ * actions did not get done.
  *
  * [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the page says
  * what the app changes itself once the user agrees.
@@ -300,6 +307,7 @@ internal data class SetupView(
     val pairing: PairingView? = null,
     val askAgreement: Boolean = false,
     val pageActions: List<SetupAction> = emptyList(),
+    val notices: List<SetupIssue> = emptyList(),
     val automatic: Boolean = false,
     val unpairing: Boolean = false,
 ) {
@@ -483,6 +491,7 @@ internal class SetupSteps(
                 reason,
                 askAgreement = !facts.autoSetupAgreed && toDo,
                 pageActions = pageActions(facts),
+                notices = listOfNotNull(SetupIssue.STOP_NOT_SAVED.takeIf { facts.stopUnsaved }),
                 automatic = true,
                 unpairing = facts.unpairing == UnpairStage.UNPAIRING,
             )
@@ -801,7 +810,7 @@ private fun pageActions(facts: SetupFacts): List<SetupAction> {
         SetupAction.REPROBE,
         SetupAction.RE_PAIR.takeIf { paired },
         SetupAction.UNPAIR.takeIf { unpairing || (paired && !pairingNow) },
-        SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed },
+        SetupAction.STOP_AUTO_SETUP.takeIf { facts.autoSetupAgreed || facts.stopUnsaved },
     )
 }
 
@@ -1028,9 +1037,11 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_CHANNEL_SETTINGS)
         }
 
+        // What was not saved has its button next to it, at the page's foot.
         // Unreadable developer options leave the next action to the wireless debugging step.
         // A refusal from before waits for the launch under way, the background screen is the
         // app's to settle, and a code that is no code is typed again where it was typed.
+        SetupIssue.STOP_NOT_SAVED,
         SetupIssue.DEVELOPER_OPTIONS_UNREADABLE,
         SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.PAIRING_CODE_INVALID,

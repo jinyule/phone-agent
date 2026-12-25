@@ -30,6 +30,7 @@ internal val SET_UP =
         launchesStopped = false,
         permissionGranted = false,
         autoSetupAgreed = true,
+        stopUnsaved = false,
         grant = null,
         accessibilityListed = true,
         accessibilityConnected = true,
@@ -51,6 +52,14 @@ internal fun noRepairLimit(): RepairBudget =
         limit = 1,
         windowMs = 1,
     )
+
+/** Launches there are none of: stopping them is saved, letting them go on does nothing. */
+internal fun quietLaunches(): AutoLaunches =
+    object : AutoLaunches {
+        override suspend fun stop(noted: (saved: Boolean) -> Unit) = noted(true)
+
+        override fun resume() = Unit
+    }
 
 /** [RepairLog] in memory: what a process after this one would read. */
 internal class MemoryRepairLog : RepairLog {

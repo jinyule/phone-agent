@@ -46,6 +46,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
  * @property autoSetupAgreed the user agreed to the automatic steps, the grant and accessibility
  *   (design §2.5; [AutoSetup]).
+ * @property stopUnsaved the user took that agreement back in this process, and it did not reach the
+ *   disk ([AutoSetupState.stopUnsaved]): the next process may go on as if they had not.
  * @property grant where the grant asked of the helper connected now stands; `null` while none is
  *   connected, or it was not asked.
  * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`,
@@ -81,6 +83,7 @@ internal data class SetupFacts(
     val launchesStopped: Boolean,
     val permissionGranted: Boolean,
     val autoSetupAgreed: Boolean,
+    val stopUnsaved: Boolean,
     val grant: GrantStage?,
     val accessibilityListed: Boolean,
     val accessibilityConnected: Boolean,

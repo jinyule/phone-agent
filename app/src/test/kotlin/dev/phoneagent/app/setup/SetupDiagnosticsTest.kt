@@ -45,7 +45,7 @@ class SetupDiagnosticsTest {
             ACCESSIBILITY=DONE
             BACKGROUND_SCREEN=TODO issue=BACKGROUND_SCREEN_NOT_READY
             $pairing
-            agreed=true launches_stopped=false
+            agreed=true launches_stopped=false stop_unsaved=false
             launch=UNAUTHORIZED repeats=2 early_exits=1 ago_s=12
             refusals=2 capability=PRIVILEGE_NOT_READY
 
@@ -68,7 +68,7 @@ class SetupDiagnosticsTest {
     @Test
     fun `once the user stopped the automatic steps they say so, and why no helper runs`() {
         val stopped = text(NO_HELPER.copy(autoSetupAgreed = false, launchesStopped = true)).lines()
-        assertTrue("$stopped", stopped.contains("agreed=false launches_stopped=true"))
+        assertTrue("$stopped", stopped.contains("agreed=false launches_stopped=true stop_unsaved=false"))
         assertTrue("$stopped", stopped.contains("HELPER=TODO issue=LAUNCHES_STOPPED"))
     }
 

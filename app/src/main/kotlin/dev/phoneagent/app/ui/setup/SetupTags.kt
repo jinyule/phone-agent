@@ -12,6 +12,9 @@ internal object SetupTags {
 
     /** The row at the page's foot: its own actions and [COPY]. */
     const val PAGE_ACTIONS = "setup.page"
+
+    /** What one of them did not get done, under that row. */
+    const val NOTICE = "setup.page.notice"
     const val AGREEMENT = "setup.agreement"
     const val AGREE = "setup.agreement.start"
     const val PAIRING_CODE = "setup.pairing.code"

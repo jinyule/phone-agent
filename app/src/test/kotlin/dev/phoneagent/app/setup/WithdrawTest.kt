@@ -38,15 +38,19 @@ class WithdrawTest {
 
         override fun read(): Boolean = agreed
 
-        override fun write(agreed: Boolean) {
+        override fun write(agreed: Boolean): Boolean {
             this.agreed = agreed
+            return true
         }
     }
 
     private val note = Note()
     private var granting: () -> Int = { GrantResult.FAILED }
     private var repairing: suspend () -> RepairResult = { RepairResult.REPAIRED }
-    private var letting: suspend (Boolean) -> Unit = {}
+
+    /** Whether the launches go on, and what ending those under way takes. */
+    private var on = true
+    private var ending: suspend () -> Unit = {}
 
     private fun TestScope.autoSetup(): AutoSetup =
         AutoSetup(
@@ -70,10 +74,20 @@ class WithdrawTest {
             unlocked = { true },
             budget = noRepairLimit(),
             probeScreens = {},
-            launches = { on ->
-                done += "launches $on"
-                letting(on)
-            },
+            launches =
+                object : AutoLaunches {
+                    override suspend fun stop(noted: (saved: Boolean) -> Unit) {
+                        done += "launches false"
+                        noted(true)
+                        ending()
+                        on = false
+                    }
+
+                    override fun resume() {
+                        done += "launches true"
+                        on = true
+                    }
+                },
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = backgroundScope,
@@ -158,11 +172,7 @@ class WithdrawTest {
     fun `agreeing while the launches still stop waits for that, so they end up on`() =
         runTest {
             val stopped = CompletableDeferred<Unit>()
-            var on = true
-            letting = {
-                if (!it) stopped.await()
-                on = it
-            }
+            ending = { stopped.await() }
             val auto = autoSetup()
             auto.withdraw()
             runCurrent()

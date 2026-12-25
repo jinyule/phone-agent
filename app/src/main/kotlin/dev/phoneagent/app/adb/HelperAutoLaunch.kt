@@ -399,11 +399,15 @@ internal class HelperAutoLaunch(
         }
 
         /**
-         * The user stops automatic launches ([dev.phoneagent.app.adb.stopLaunches]): none in this
-         * process or a later one, until [resumeLaunches] or a pairing. A helper that runs goes on.
-         * Suspends while a launch is cut off, and writes the disk: not on the main thread.
+         * The user stops automatic launches ([dev.phoneagent.app.adb.stopLaunches], which calls
+         * [noted]): none in this process or, once saved, a later one, until [resumeLaunches] or a
+         * pairing. A helper that runs goes on. Suspends while a launch is cut off, and writes the
+         * disk: not on the main thread.
          */
-        suspend fun stopLaunches(context: Context) = stopLaunches(slot, pairingRecordOf(context))
+        suspend fun stopLaunches(
+            context: Context,
+            noted: (saved: Boolean) -> Unit,
+        ) = stopLaunches(slot, pairingRecordOf(context), noted)
 
         /**
          * The user lets automatic launches go on: when they were stopped ([stopLaunches]), as
@@ -495,14 +499,16 @@ internal fun startIfAllowed(
 
 /**
  * The user stops automatic launches: noted in [record] first, which later starts read, then those
- * in [slot] end, the one under way included. No helper is stopped; one that this launch started may
- * still hand off.
+ * in [slot] end, the one under way included. [noted] is called in between, as ending them may take
+ * a while: `false` when the note did not reach the disk, so that it holds for this process only. No
+ * helper is stopped; one that this launch started may still hand off.
  */
 internal suspend fun stopLaunches(
     slot: AutoLaunchSlot,
     record: AdbPairingRecord,
+    noted: (saved: Boolean) -> Unit,
 ) {
-    record.stopLaunches()
+    noted(record.stopLaunches())
     slot.whileStopped { }
 }
 

@@ -131,6 +131,7 @@ class AndroidFactsTest {
                 launchesStopped = false,
                 permissionGranted = false,
                 autoSetupAgreed = false,
+                stopUnsaved = false,
                 grant = null,
                 accessibilityListed = false,
                 accessibilityConnected = false,

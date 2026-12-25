@@ -328,7 +328,6 @@ class HelperStepTest {
                 SetupIssue.PAIRING_NOTIFICATIONS_OFF to listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS),
                 SetupIssue.PAIRING_CHANNEL_OFF to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
                 SetupIssue.PAIRING_CHANNEL_QUIET to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
-                SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
                 SetupIssue.UNAUTHORIZED_PERSISTENT to listOf(SetupAction.RE_PAIR),
                 SetupIssue.LAUNCHES_STOPPED to listOf(SetupAction.START_AUTO_SETUP),
@@ -357,15 +356,20 @@ class HelperStepTest {
                     listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_BY_USER to listOf(SetupAction.REOPEN_ACCESSIBILITY),
                 SetupIssue.BACKGROUND_SCREEN_CHECK_LATE to copy,
-            ) + BACKGROUND_SCREEN_SETTLES.associateWith { emptyList() }
+            ) + NOTHING_TO_DO.associateWith { emptyList() }
         assertEquals(SetupIssue.entries.toSet(), expected.keys)
         assertRows(expected.map { (issue, want) -> Triple("$issue", actions(issue), want) })
     }
 }
 
-/** What the app settles by itself, or not at all: nothing for the user to do. */
-private val BACKGROUND_SCREEN_SETTLES =
+/**
+ * What the app settles by itself, or not at all, and what is said right where the user acts on it:
+ * no action of its own.
+ */
+private val NOTHING_TO_DO =
     listOf(
+        SetupIssue.UNAUTHORIZED_RETRYING,
+        SetupIssue.STOP_NOT_SAVED,
         SetupIssue.BACKGROUND_SCREEN_NOT_READY,
         SetupIssue.BACKGROUND_SCREEN_IN_USE,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,

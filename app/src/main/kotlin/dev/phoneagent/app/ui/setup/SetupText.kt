@@ -103,6 +103,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
         SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,
         SetupIssue.LAUNCHES_STOPPED to R.string.setup_issue_launches_stopped,
+        SetupIssue.STOP_NOT_SAVED to R.string.setup_issue_stop_not_saved,
         SetupIssue.HELPER_STOPPED to R.string.setup_issue_helper_stopped,
         SetupIssue.NO_CONNECTION to R.string.setup_issue_no_connection,
         SetupIssue.CONNECTION_ERROR to R.string.setup_issue_connection_error,

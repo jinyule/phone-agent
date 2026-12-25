@@ -92,7 +92,8 @@ internal enum class RepairStage {
  * The automatic steps as they stand (design §2.5): whether the user [agreed] to them, the [grant]
  * asked of the last helper, the last turning on of [accessibility], the pid of the helper that
  * was asked to grant the permission again after a refused write ([regranted]), and the last
- * [repair]; `null` before any.
+ * [repair]; `null` before any. [stopUnsaved] once the user took the agreement back and that did not
+ * reach the disk: it holds in this process, and the next one may go on as before.
  */
 internal data class AutoSetupState(
     val agreed: Boolean,
@@ -100,6 +101,7 @@ internal data class AutoSetupState(
     val accessibility: SwitchStage? = null,
     val regranted: Int? = null,
     val repair: RepairStage? = null,
+    val stopUnsaved: Boolean = false,
 )
 
 /** What the setup screens ask of the automatic steps ([AutoSetup.actions] in the app); each returns at once. */
@@ -121,8 +123,24 @@ internal interface AutoSetupActions {
 internal interface AgreementNote {
     fun read(): Boolean
 
-    /** The user agreed, or for `false` took that back, which is kept once this returns. */
-    fun write(agreed: Boolean)
+    /**
+     * The user agreed, or for `false` took that back, which is kept once this returns; the result is
+     * `false` when it did not reach the disk, so that only this process has it. That they agreed is
+     * kept later, and not known here.
+     */
+    fun write(agreed: Boolean): Boolean
+}
+
+/** The helper's launches by themselves, as the automatic steps' user stops them and lets them go on. */
+internal interface AutoLaunches {
+    /**
+     * Launches none any more, in later processes either: notes that, calls [noted] with whether the
+     * note reached the disk, then ends those under way, which may take a while.
+     */
+    suspend fun stop(noted: (saved: Boolean) -> Unit)
+
+    /** Lets them go on. */
+    fun resume()
 }
 
 /**
@@ -148,12 +166,14 @@ internal interface AgreementNote {
  * - The background screens: [reprobe] has them probed again too ([probeScreens]), also before the
  *   user agreed, as a probe writes nothing.
  * - The helper's automatic launches: these are not the agreement's, as a helper is launched once
- *   paired, agreed or not. But the user who [withdraw]s wants none of it any more: [launches] is
- *   told `false` then, and `true` as the user agrees again.
+ *   paired, agreed or not. But the user who [withdraw]s wants none of it any more: [launches] stop
+ *   then, and go on as the user agrees again.
  *
- * Once the user withdrew, nothing more is asked, written or repaired. A repair under way ends as it
- * would have, so ours is not left out of the list by it. What was granted and turned on stays: the
- * app cannot give the permission back, and accessibility on was the user's choice.
+ * Once the user withdrew, nothing more is asked, written or repaired, in this process whatever the
+ * disk took of it ([AutoSetupState.stopUnsaved]); withdrawing again tries to keep it once more. A
+ * repair under way ends as it would have, so ours is not left out of the list by it. What was
+ * granted and turned on stays: the app cannot give the permission back, and accessibility on was
+ * the user's choice.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
  * [grantOf]'s, [switch] reads and writes the settings, and [budget] the disk. Each returns that
@@ -170,8 +190,7 @@ internal class AutoSetup(
     private val unlocked: () -> Boolean,
     private val budget: RepairBudget,
     private val probeScreens: () -> Unit,
-    /** Lets the helper be launched by itself, or for `false` no more; may suspend. */
-    private val launches: suspend (Boolean) -> Unit,
+    private val launches: AutoLaunches,
     private val service: StateFlow<Any?>,
     private val connectTimeoutMs: Long,
     private val scope: CoroutineScope,
@@ -186,7 +205,7 @@ internal class AutoSetup(
     /** Guards each step's decision on [state], from its read to its write: one grant asked, one list write at once. */
     private val lock = Any()
 
-    /** One [agreed] at a time, so the launches end up as the user last said. */
+    /** One [agree] or [withdraw] at a time, so the launches end up as the user last said. */
     private val agreeing = Mutex()
 
     /** Where the automatic steps stand. */
@@ -234,18 +253,29 @@ internal class AutoSetup(
      */
     fun agree(): Job =
         scope.launch {
-            agreed(true)
+            agreeing.withLock {
+                note.write(true)
+                current.update { it.copy(agreed = true, stopUnsaved = false) }
+                launches.resume()
+            }
             if (held()) switchOn() else ask()
         }
 
-    /** The user takes the agreement back: nothing is done for them from now on (see the class). */
-    fun withdraw(): Job = scope.launch { agreed(false) }
-
-    private suspend fun agreed(yes: Boolean): Unit =
-        agreeing.withLock {
-            note.write(yes)
-            current.update { it.copy(agreed = yes) }
-            launches(yes)
+    /**
+     * The user takes the agreement back: nothing is done for them from now on (see the class). That
+     * the launches stop is kept first: a process that dies before the agreement is taken back on the
+     * disk too leaves no launch, and the setup page offers to start again.
+     */
+    fun withdraw(): Job =
+        scope.launch {
+            agreeing.withLock {
+                current.update { it.copy(agreed = false) }
+                launches.stop { launchesSaved ->
+                    val saved = note.write(false) && launchesSaved
+                    if (!saved) Log.w(TAG, "that the user stopped the automatic steps was not saved")
+                    current.update { it.copy(stopUnsaved = !saved) }
+                }
+            }
         }
 
     /**

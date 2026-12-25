@@ -94,6 +94,7 @@ class PageActionsTest {
                 Triple("agreed on 13", SET_UP.copy(sdk = 33), emptyList()),
                 Triple("not agreed", setUp, paired),
                 Triple("stopped", setUp.copy(launchesStopped = true), paired),
+                Triple("stopped, not saved", setUp.copy(launchesStopped = true, stopUnsaved = true), paired + stop),
             ).map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pageActions, want) }
         assertRows(rows)
     }

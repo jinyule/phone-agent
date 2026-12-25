@@ -67,7 +67,7 @@ class LaunchesStoppedTest {
                 ) { scope.testScheduler.currentTime }
             }
 
-        suspend fun stop() = stopLaunches(slot, record)
+        suspend fun stop() = stopLaunches(slot, record) {}
     }
 
     /**
@@ -200,7 +200,7 @@ class LaunchesStoppedTest {
     @Test
     fun `the app stops and resumes them in its own pairing record`() =
         runTest {
-            HelperAutoLaunch.stopLaunches(app)
+            HelperAutoLaunch.stopLaunches(app) {}
             assertTrue(pairingRecordOf(app).launchesStopped)
             HelperAutoLaunch.resumeLaunches(app)
             assertFalse(pairingRecordOf(app).launchesStopped)

@@ -132,6 +132,7 @@ internal class AndroidFacts(
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
             autoSetupAgreed = auto.agreed,
+            stopUnsaved = auto.stopUnsaved,
             // Only the helper connected now: one asked before it says nothing about it.
             grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
             // As the watch for a stuck service reads it (StuckWatch).

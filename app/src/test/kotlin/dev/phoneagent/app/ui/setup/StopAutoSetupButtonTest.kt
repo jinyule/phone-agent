@@ -1,7 +1,9 @@
 package dev.phoneagent.app.ui.setup
 
 import android.content.Context
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -15,6 +17,7 @@ import dev.phoneagent.app.setup.STEPS
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +69,30 @@ class StopAutoSetupButtonTest {
         compose.onNodeWithText(text).assertExists()
         val said = words.toList() + context.getString(R.string.setup_action_unpair)
         assertEquals(emptyList<String>(), said.filterNot { it in text })
+    }
+
+    /** A stop that was not saved says [words], what else ends it, and no path; the button is still there. */
+    private fun assertSaysNotSaved(vararg words: String) {
+        val facts = SET_UP.copy(autoSetupAgreed = false, launchesStopped = true, stopUnsaved = true)
+        compose.setContent { SetupScreen(SetupState(facts, STEPS.evaluate(facts), false), false, {}, {}) }
+        compose.onNodeWithTag(SetupTags.LIST).performScrollToNode(hasTestTag(SetupTags.NOTICE))
+        val text = context.getString(R.string.setup_issue_stop_not_saved)
+        compose.onNodeWithTag(SetupTags.NOTICE).assert(hasText(text))
+        compose.onNodeWithTag(SetupTags.page(SetupAction.STOP_AUTO_SETUP)).assertExists()
+        val names = listOf(R.string.setup_action_stop_auto_setup, R.string.setup_action_unpair).map(context::getString)
+        assertEquals(emptyList<String>(), (words.toList() + names).filterNot { it in text })
+        assertFalse(text, '/' in text)
+    }
+
+    @Test
+    fun `a stop that was not saved says that it may come back after a restart`() {
+        assertSaysNotSaved("was not saved", "may come back after the app restarts")
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese a stop that was not saved says that it may come back after a restart`() {
+        assertSaysNotSaved("没有保存下来", "重启 App 以后自动设置可能恢复")
     }
 
     @Test

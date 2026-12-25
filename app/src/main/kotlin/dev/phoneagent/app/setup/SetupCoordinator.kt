@@ -12,6 +12,7 @@ import androidx.core.content.edit
 import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adb.BuiltinAdb
 import dev.phoneagent.app.adb.HelperAutoLaunch
+import dev.phoneagent.app.adb.editNow
 import dev.phoneagent.app.adb.pairingPorts
 import dev.phoneagent.app.helper.AidlSelfGrant
 import dev.phoneagent.app.helper.HelperClient
@@ -97,9 +98,13 @@ internal class SetupCoordinator private constructor(
                     config.a11yRepairWindowMs,
                 ),
             probeScreens = { AppSurfaces.of(app).reprobe() },
-            launches = { on ->
-                if (on) HelperAutoLaunch.resumeLaunches(app) else HelperAutoLaunch.stopLaunches(app)
-            },
+            launches =
+                object : AutoLaunches {
+                    override suspend fun stop(noted: (saved: Boolean) -> Unit) =
+                        HelperAutoLaunch.stopLaunches(app, noted)
+
+                    override fun resume() = HelperAutoLaunch.resumeLaunches(app)
+                },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,
@@ -192,9 +197,11 @@ internal class PrefsAgreementNote(
 
     override fun read(): Boolean = prefs.getBoolean(AUTO_SETUP_AGREED, false)
 
-    override fun write(agreed: Boolean) {
+    override fun write(agreed: Boolean): Boolean {
         // Taken back, at once: lost with the process, the next one would act against the user's word.
-        prefs.edit(commit = !agreed) { putBoolean(AUTO_SETUP_AGREED, agreed) }
+        if (!agreed) return prefs.editNow { putBoolean(AUTO_SETUP_AGREED, false) }
+        prefs.edit { putBoolean(AUTO_SETUP_AGREED, true) }
+        return true
     }
 }
 

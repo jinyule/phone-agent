@@ -277,8 +277,8 @@ private fun Mode(view: SetupView) {
 
 /**
  * The page's own actions ([SetupView.pageActions]) and "copy diagnostics", in one row that wraps
- * rather than cuts a label. Unpairing and stopping the automatic steps ask first ([UnpairButton],
- * [StopAutoSetupButton]).
+ * rather than cuts a label; under it, what one of them did not get done ([SetupView.notices]).
+ * Unpairing and stopping the automatic steps ask first ([UnpairButton], [StopAutoSetupButton]).
  */
 @Composable
 private fun PageActions(
@@ -313,6 +313,13 @@ private fun PageActions(
             OutlinedButton(onClick = onCopy, modifier = Modifier.testTag(SetupTags.COPY)) {
                 Text(stringResource(R.string.setup_copy_diagnostics))
             }
+        }
+        view.notices.forEach { notice ->
+            Text(
+                stringResource(issueText(notice)),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(SetupTags.NOTICE),
+            )
         }
         if (copied) Text(stringResource(R.string.setup_diagnostics_copied), style = MaterialTheme.typography.bodySmall)
     }

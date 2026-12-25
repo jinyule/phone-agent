@@ -134,9 +134,10 @@ internal class AdbPairingRecord(
 
     /**
      * The user stops automatic launches, in later processes too. Written before this returns: lost
-     * with the process, the next one would launch against the user's word.
+     * with the process, the next one would launch against the user's word. `false` when it did not
+     * reach the disk: then only this process has it, and calling this again tries once more.
      */
-    fun stopLaunches(): Unit = lock.withLock { prefs.edit(commit = true) { putBoolean(KEY_LAUNCHES_STOPPED, true) } }
+    fun stopLaunches(): Boolean = lock.withLock { prefs.editNow { putBoolean(KEY_LAUNCHES_STOPPED, true) } }
 
     /** Takes [stopLaunches] back; `false` when there was nothing to take back. */
     fun resumeLaunches(): Boolean =
@@ -258,6 +259,14 @@ private val changeLocks = WeakHashMap<SharedPreferences, ReentrantLock>()
 
 private fun changeLockOf(prefs: SharedPreferences): ReentrantLock =
     synchronized(changeLocks) { changeLocks.getOrPut(prefs) { ReentrantLock() } }
+
+/**
+ * Writes [change] before this returns; `false` when it did not reach the disk. This process reads it
+ * either way, and writing the same again tries the disk once more.
+ */
+@Suppress("UseKtx") // androidx's edit(commit = true) drops what commit returns.
+internal fun SharedPreferences.editNow(change: SharedPreferences.Editor.() -> Unit): Boolean =
+    edit().also(change).commit()
 
 /**
  * Records [count] refusals in a row, none as no entry. The boolean that builds before the count
