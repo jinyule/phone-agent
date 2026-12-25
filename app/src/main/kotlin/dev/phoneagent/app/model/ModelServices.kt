@@ -336,13 +336,23 @@ internal class ModelServices(
                 }
         }
 
-        /** Makes [services] the services of [context]'s application. */
+        /**
+         * Makes [services] the services of [context]'s application, before anything was given its own:
+         * the sign-ins and the tasks keep the ones they were made with, which may reach the real servers.
+         *
+         * @throws IllegalStateException when [of] already gave some; the caller then runs in a process
+         *   of its own.
+         */
         @VisibleForTesting
         fun install(
             context: Context,
             services: ModelServices,
         ) {
-            synchronized(this) { instance = context.applicationContext to services }
+            val app = context.applicationContext
+            synchronized(this) {
+                check(instance?.first !== app) { "other model services are in use already: run this alone" }
+                instance = app to services
+            }
         }
     }
 }
