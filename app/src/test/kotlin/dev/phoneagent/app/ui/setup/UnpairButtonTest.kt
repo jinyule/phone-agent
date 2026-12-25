@@ -146,10 +146,10 @@ class UnpairButtonTest {
         ReflectionHelpers.setStaticField(Build::class.java, "MODEL", "Test Phone")
         show()
         tap(unpair)
-        val asked = context.getString(R.string.setup_unpair_text, "Test Phone")
+        val asked = context.getString(R.string.setup_unpair_text, "phoneagent@Test_Phone")
         compose.onNodeWithText(asked).assertExists()
-        // The name this app pairs as, which the system lists.
-        val missing = (before + "phoneagent@Test Phone").filterNot { it in asked }
+        // As the system lists it, which takes no spaces.
+        val missing = (before + "phoneagent@Test_Phone").filterNot { it in asked }
         assertEquals(emptyList<String>(), missing)
         for (issue in listOf(SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT)) {
             val said = context.getString(issueText(issue))

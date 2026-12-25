@@ -473,8 +473,8 @@
     <string name="setup_action_unpair">Unpair</string>
     <string name="setup_unpairing">Unpairing…</string>
     <string name="setup_unpair_title">Unpair from this phone?</string>
-    <!-- %1$s: the phone's model, as in the name this app has in the system's list. -->
-    <string name="setup_unpair_text">This stops the enhanced service, and any task on the background screen with it, and deletes this app\'s pairing key. The service then stays off until you pair again. The system keeps its own entry for this app: afterwards, open Wireless debugging in the developer options, tap phoneagent@%1$s under Paired devices, and forget it.</string>
+    <!-- %1$s: the name this app has in the system's list, with the phone's model. -->
+    <string name="setup_unpair_text">This stops the enhanced service, and any task on the background screen with it, and deletes this app\'s pairing key. The service then stays off until you pair again. The system keeps its own entry for this app: afterwards, open Wireless debugging in the developer options, tap %1$s under Paired devices, and forget it.</string>
     <string name="setup_action_stop_auto_setup">Stop automatic setup</string>
     <string name="setup_stop_auto_setup_title">Stop automatic setup?</string>
     <string name="setup_stop_auto_setup_text">From then on the app starts no enhanced service by itself, and neither turns its accessibility service on nor repairs it. What is set up stays as it is: the permission to change secure settings, and the accessibility service, which you can turn off in the system settings. An enhanced service that is running now keeps running; to stop it at once, use Unpair. Tap Start to go back; pairing again brings back only the enhanced service.</string>

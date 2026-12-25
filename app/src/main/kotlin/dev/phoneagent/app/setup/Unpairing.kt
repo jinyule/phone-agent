@@ -1,5 +1,6 @@
 package dev.phoneagent.app.setup
 
+import dev.phoneagent.app.adb.systemEntryName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -7,6 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** The entry of the system's list of paired devices that is this app's, and the user's to remove. */
+internal fun pairedAs(): String = systemEntryName()
 
 /** Where the last unpairing the user asked for in this process stands. */
 internal enum class UnpairStage {

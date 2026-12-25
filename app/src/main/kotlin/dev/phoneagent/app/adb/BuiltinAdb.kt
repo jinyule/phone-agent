@@ -246,7 +246,7 @@ internal class BuiltinAdb(
                 store = SealedFileKeyStore(identityFile, KeystoreKeyWrap()),
                 record = pairingRecordOf(app),
                 finder = NsdAdbServiceFinder.of(app),
-                identityName = "phoneagent@${Build.MODEL}",
+                identityName = systemEntryName(),
                 scan = { appScan(app, ephemeral.value) },
                 wirelessDebugging = { WirelessDebuggingSetting.read(app.contentResolver) },
             )
@@ -271,6 +271,9 @@ internal class BuiltinAdb(
 
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val PAIRING_PREFS = "builtin_adb"
+
+/** What the system lists this app as among its paired devices, for this phone's model. */
+internal fun systemEntryName(): String = AdbIdentity.labelOf("phoneagent@${Build.MODEL}")
 
 /**
  * For a pairing: the identity in [store]; or, when it is not usable or cannot be read now, a new

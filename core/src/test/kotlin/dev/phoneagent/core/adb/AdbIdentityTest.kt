@@ -62,6 +62,7 @@ class AdbIdentityTest {
         val spaces = listOf(0x0B, 0x0C, 0x85, 0xA0, 0x1680, 0x2007, 0x2028, 0x2029, 0x202F, 0x3000)
         val name = spaces.joinToString("") { "x" + String(Character.toChars(it)) } + "x"
         assertEquals("x_".repeat(spaces.size) + "x", AdbIdentity.generate(name).name)
+        assertEquals("x_".repeat(spaces.size) + "x", AdbIdentity.labelOf(name))
     }
 
     @Test

@@ -1,6 +1,5 @@
 package dev.phoneagent.app.ui.setup
 
-import android.os.Build
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -15,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import dev.phoneagent.app.R
 import dev.phoneagent.app.setup.SetupAction
+import dev.phoneagent.app.setup.pairedAs
 
 /**
  * "Unpair", which first says what that stops and what it leaves to the user: only the dialog's own
@@ -28,7 +28,7 @@ internal fun UnpairButton(
     ConfirmedButton(
         action = SetupAction.UNPAIR,
         title = stringResource(R.string.setup_unpair_title),
-        text = stringResource(R.string.setup_unpair_text, Build.MODEL),
+        text = stringResource(R.string.setup_unpair_text, pairedAs()),
         underWay = if (busy) stringResource(R.string.setup_unpairing) else null,
         onConfirmed = onUnpair,
     )
