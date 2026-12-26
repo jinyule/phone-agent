@@ -808,9 +808,9 @@ internal object ScreenReader {
             val interactive = NodeFacts.interactive(node)
             val unique =
                 bounds != null &&
-                    // Nested views often repeat the same text in the same box; keep the outermost. Views
-                    // that differ in taking clicks or long clicks or in being enabled are all kept: a
-                    // press may reach any of them, so the snapshot and the policy must have each.
+                    // Keep the first duplicate. Use the raw flags so an offered long click cannot
+                    // merge or split touch targets or move their children. Only a kept node gets
+                    // the long-click state from its own actions.
                     seen.add(
                         listOf(
                             place.windowId,
@@ -819,7 +819,7 @@ internal object ScreenReader {
                             value,
                             interactive,
                             node.isClickable,
-                            NodeFacts.takesLongClick(node),
+                            node.isLongClickable,
                             node.isEnabled,
                             bounds,
                         ),

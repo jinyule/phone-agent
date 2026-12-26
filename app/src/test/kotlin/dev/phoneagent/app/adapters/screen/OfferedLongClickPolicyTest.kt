@@ -12,6 +12,7 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
@@ -189,14 +190,13 @@ class OfferedLongClickPolicyTest {
         val verdicts: List<Verdict>,
     )
 
-    /** What [press] of [page] is judged as on [screen], by ref with the ref of [element]. */
+    /** What [press] at [at] is judged as on [screen], by ref with the ref of [element]. */
     private fun judged(
         screen: ScreenSnapshot,
-        page: Page,
+        at: Target.Point,
         press: Press,
         element: UiElement?,
     ): Judged {
-        val at = pointOf(page, press)
         val swipe = press.touch == Touch.SWIPE
         val args: Map<String, Any> =
             when {
@@ -294,11 +294,7 @@ class OfferedLongClickPolicyTest {
             }
     }
 
-    /**
-     * How [press] is judged otherwise [now] than [then], if it is. By a ref the page did not have
-     * then (its node repeated the one around it, and was left out), it is compared with a press by
-     * the ref of that one; by one it has only then, there is nothing to compare.
-     */
+    /** How [press] is judged otherwise [now] than [then], if it is. */
     private fun change(
         page: Page,
         offering: Set<Int>,
@@ -308,10 +304,14 @@ class OfferedLongClickPolicyTest {
     ): Change? {
         val byRef = press.aim == Aim.REF
         val named = now.shown(press).takeIf { byRef }
-        val was = (then.shown(press) ?: then.elements.firstOrNull { it.bounds == named?.bounds }).takeIf { byRef }
-        if (byRef && (named == null || was == null)) return null
-        val before = judged(then, page, press, was)
-        val after = judged(now, page, press, named)
+        val was = then.shown(press).takeIf { byRef }
+        if (byRef) {
+            assertEquals("same ref for $press on $page", was?.ref, named?.ref)
+            if (named == null) return null
+        }
+        val at = pointOf(page, press)
+        val before = judged(then, at, press, was)
+        val after = judged(now, at, press, named)
         val same = before.kind == after.kind && before.verdicts == after.verdicts
         return if (same) null else Change(page, offering, press, before, after)
     }
@@ -361,14 +361,20 @@ class OfferedLongClickPolicyTest {
         assertTrue("some pages", asked.isNotEmpty())
         return asked.mapNotNull { (page, at) ->
             val offers = read(page, setOf(at))
-            val parts = page.parts.mapIndexed { i, part -> if (i == at && flag) part.copy(flagged = true) else part }
-            val other = read(page.copy(parts = parts), emptySet())
-            "$page $at".takeIf { offers.elements != other.elements }
+            val expected =
+                read(page, emptySet()).elements.map { element ->
+                    if (flag && element.resourceId == idOf(at)) {
+                        element.copy(states = element.states + ElementState.LONG_CLICKABLE)
+                    } else {
+                        element
+                    }
+                }
+            "$page $at".takeIf { offers.elements != expected }
         }
     }
 
     @Test
-    fun offeringTheActionIsReadAsTheFlagOnANodeThatTakesClicks() =
+    fun offeringTheActionOnlyAddsTheLongClickStateToAKeptNodeThatTakesClicks() =
         runTest(timeout = TIMEOUT) {
             val otherwise = readOtherwise(flag = true) { it.clicks && it.role !in INPUTS }
 
@@ -394,13 +400,84 @@ class OfferedLongClickPolicyTest {
             val seen =
                 presses.map { press ->
                     val on = if (press.aim == Aim.REF) screen.shown(press) else null
-                    val judged = judged(screen, page, press, on)
+                    val judged = judged(screen, pointOf(page, press), press, on)
                     val mildest = judged.verdicts.minOf(::strictness)
                     listOf(judged.kind, judged.on, mildest) to done(page, setOf(1), press, answer = true)
                 }
 
             val held = listOf(IntentKind.SPEND, idOf(0), 1) to Done(emptyMap(), touches = 1)
             assertEquals(listOf(held, held), seen)
+        }
+
+    /** Two clickable views in the same box. [pay] identifies the control the policy must still see. */
+    private enum class Overlap(
+        val pay: String,
+    ) {
+        SIBLINGS("btn_pay"),
+        SAME_NAME("row"),
+        NESTED("btn_pay"),
+        SEPARATE_BRANCHES("parent"),
+    }
+
+    private fun overlappingViews(
+        overlap: Overlap,
+        offered: Boolean,
+    ): FakeHost {
+        val first =
+            node("android.view.View", outerBox) {
+                viewIdResourceName = if (overlap == Overlap.NESTED) "$APP:id/btn_pay" else "$APP:id/icon"
+                isClickable = true
+                isLongClickable = overlap == Overlap.SIBLINGS || overlap == Overlap.SAME_NAME
+                if (overlap == Overlap.SAME_NAME) contentDescription = "a.txt"
+            }
+        val second =
+            node("android.view.View", outerBox) {
+                viewIdResourceName = if (overlap == Overlap.SIBLINGS) "$APP:id/btn_pay" else "$APP:id/row"
+                isClickable = true
+                if (offered) addAction(LONG)
+                if (overlap == Overlap.SAME_NAME) contentDescription = "a.txt"
+            }
+        val parent =
+            node("android.widget.FrameLayout", Rect(0, 700, 1000, 1300)) {
+                viewIdResourceName = "$APP:id/parent"
+                isClickable = overlap == Overlap.SEPARATE_BRANCHES
+                contentDescription = if (isClickable) "立即支付" else "文件"
+            }
+        if (overlap == Overlap.SAME_NAME) second.with(node("android.widget.TextView", OVER) { text = "立即支付" })
+        return FakeHost().apply {
+            when (overlap) {
+                Overlap.NESTED -> show(first.with(second))
+                Overlap.SEPARATE_BRANCHES -> show(first, parent.with(second))
+                Overlap.SIBLINGS, Overlap.SAME_NAME -> show(parent.with(first, second))
+            }
+        }
+    }
+
+    @Test
+    fun overlappingViewsStillRequireConfirmationForPaymentAtTheCenterAndByTheParentRef() =
+        runTest {
+            val presses =
+                listOf(Touch.TAP, Touch.LONG).flatMap { listOf(Press(it, Aim.CENTER, 0), Press(it, Aim.REF, 0)) } +
+                    Press(Touch.SWIPE, Aim.CENTER, 0)
+            val failures = mutableListOf<String>()
+            for (overlap in Overlap.entries) {
+                for (offered in listOf(false, true)) {
+                    val screen = mainPort(overlappingViews(overlap, offered)).snapshot()
+                    val id = if (overlap == Overlap.NESTED) "btn_pay" else "parent"
+                    val parent = screen.elements.single { it.resourceId == id }
+                    for (press in presses) {
+                        val ref = parent.takeIf { press.aim == Aim.REF }
+                        val result = judged(screen, Target.Point(499, 499), press, ref)
+                        val levels = result.verdicts.map(::strictness)
+                        val guarded =
+                            result.verdicts.chunked(2).all { (a, b) -> a is Verdict.Confirm && b is Verdict.Refuse }
+                        if (result.kind != IntentKind.SPEND || result.on != overlap.pay || !guarded) {
+                            failures += "$overlap offered=$offered $press was ${result.kind} on ${result.on} $levels"
+                        }
+                    }
+                }
+            }
+            assertEquals("expected SPEND, confirm or refuse", emptyList<String>(), failures)
         }
 
     private companion object {

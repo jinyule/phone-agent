@@ -166,7 +166,7 @@ class OfferedLongClickTest {
     }
 
     @Test
-    fun nestedViewsAlikeButForTheOfferedActionAreBothKept() =
+    fun anOfferedActionNeitherSeparatesDuplicateViewsNorPassesToTheOneKept() =
         runTest {
             val outer = file()
             val inner = file(AccessibilityAction.ACTION_LONG_CLICK) { viewIdResourceName = "$APP:id/inner" }
@@ -174,11 +174,23 @@ class OfferedLongClickTest {
 
             val shown = mainPort(host).snapshot(SnapshotOptions(detail = SnapshotDetail.BRIEF)).elements
 
-            assertEquals(listOf("item_root", "inner"), shown.map { it.resourceId })
-            assertEquals(
-                listOf(false, true),
-                shown.map { ElementState.LONG_CLICKABLE in it.states },
-            )
+            assertEquals(listOf("item_root"), shown.map { it.resourceId })
+            assertEquals(setOf(ElementState.CLICKABLE), shown.single().states)
+        }
+
+    @Test
+    fun theFlagStillSeparatesSiblingsEvenWhenBothTakeLongClicks() =
+        runTest {
+            val icon = file { isLongClickable = true }
+            val pay = file(AccessibilityAction.ACTION_LONG_CLICK) { viewIdResourceName = "$APP:id/btn_pay" }
+            val label = node("android.widget.TextView", box) { text = "立即支付" }
+            host.show(icon, pay.with(label))
+
+            val shown = mainPort(host).snapshot().elements
+
+            assertEquals(listOf("item_root", "btn_pay", null), shown.map { it.resourceId })
+            assertTrue(shown.take(2).all { ElementState.LONG_CLICKABLE in it.states })
+            assertEquals(shown[1].ref, shown.last().parent)
         }
 
     @Test
