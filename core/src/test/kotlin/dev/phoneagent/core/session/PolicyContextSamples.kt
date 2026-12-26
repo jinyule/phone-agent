@@ -176,6 +176,11 @@ object PolicyContextSamples {
                 add(ToolStarted(ToolCallId("c1"), approvedSend("c1", Verdict.Allow)))
                 result("c1", ToolStatus.TIMEOUT)
             },
+            case("unverifiable-send-executed", setOf(CHAT), emptySet()) {
+                call("c1")
+                approvedRound(send, sendCard("c1").copy(unverifiable = true))
+                run("c1", verdict("c1", send, Verdict.Allow), ToolStatus.OK)
+            },
             case("approved-and-executed", setOf(CHAT, NOTES), setOf(CHAT)) {
                 run("c1", approvedSend("c1", Verdict.Allow), ToolStatus.OK)
                 call("c2")

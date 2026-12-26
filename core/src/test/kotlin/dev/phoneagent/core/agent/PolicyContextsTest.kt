@@ -240,6 +240,24 @@ class PolicyContextsTest {
     }
 
     @Test
+    fun `only the last approval of each successful send can qualify its package and it must be verifiable`() {
+        val history = Log()
+        val first = card("first", ConfirmReason.OUTWARD, "chat")
+        history.approve(first)
+        history.approve(first.copy(unverifiable = true))
+        history.ran("first", IntentKind.OUTWARD, "chat")
+        history.approve(card("failed", ConfirmReason.OUTWARD, "mail"))
+        history.ran("failed", IntentKind.OUTWARD, "mail", ToolStatus.ERROR)
+        history.approve(card("sent", ConfirmReason.OUTWARD, "notes"))
+        history.ran("sent", IntentKind.OUTWARD, "notes")
+        history.approve(card("later", ConfirmReason.OUTWARD, "notes").copy(unverifiable = true))
+        history.ran("later", IntentKind.OUTWARD, "notes")
+
+        val context = policyContextOf(log(*history.events.toTypedArray()), SessionSamples.task, null, null)
+        assertEquals(setOf("notes"), context.outwardConfirmedPackages)
+    }
+
+    @Test
     fun `the level and attendance come from the log`() {
         assertEquals(SecurityLevel.CAUTIOUS, levelOf(log(TaskStarted(SecurityLevel.CAUTIOUS, unattended = false))))
         assertEquals(

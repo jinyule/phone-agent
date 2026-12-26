@@ -473,7 +473,7 @@ data class PolicyContext(
   - 声明为 SPEND 的工具一定解析成 SPEND；
   - 写类工具的参数解析不了，或者不认识的工具名且不是 READ，都按保守处理；
   - 每个要执行的调用都先有 `policy/verdict(Allow)`，`tool/started` 才合法，READ 调用也一样，没有免判的快路径。
-- **外发免确认资格**（`outwardConfirmedPackages`）：只认执行实际依据的那次批准。对每个已 `tool/started`、`tool/executed` 为 OK 的调用，取 `tool/started.verdictSeq` 那条 Allow 之前、这个调用**最后一张** APPROVED 的卡；这张卡必须是 OUTWARD，pkg 非空，并且等于那条 Allow 里 intent 的 pkg。被后来的 Confirm 取代的卡、其他 reason 的卡（例如付款）、pkg 和执行不一致的卡、`request_confirmation` 的卡都不算。
+- **外发免确认资格**（`outwardConfirmedPackages`）：只认执行实际依据的那次批准。对每个已 `tool/started`、`tool/executed` 为 OK 的调用，取 `tool/started.verdictSeq` 那条 Allow 之前、这个调用**最后一张** APPROVED 的卡；这张卡必须是 OUTWARD，`unverifiable=false`，pkg 非空，并且等于那条 Allow 里 intent 的 pkg。被后来的 Confirm 取代的卡、其他 reason 的卡（例如付款）、pkg 和执行不一致的卡、`request_confirmation` 的卡都不算。
 - **批准后复核**：用户批准之后、执行之前，runtime 读新的一屏 S′，记成这个调用 callId 下的 `screen/snapshot`，再用它 `resolve` 和 `evaluate` 一次，传入 `approved`。不论当前档位还要不要确认，都按 S′ 算出这次调用的卡；只有新算出的卡与批准的卡完全相同（`ConfirmCard` 的全部字段：callId、reason、action、target、content、amount、pkg、unverifiable）、金额也不是"确定不了"时才 Allow；会发出东西的调用还要 S′ 和问用户的那一屏（`approvedOn`）上的发送绑定相同：草稿的原值（不是卡上遮盖过的）、草稿周围可能写着收件对象的那部分页面（policy-rules §6.5）。否则返回新的 Confirm，新屏要求转交或拒绝时返回 HandOff 或 Refuse（细则见 `docs/design/policy-rules.md` §6.3）。
 
 ### 3.7 任务运行时（turn/step 状态机 + 双队列 inbox，参考 dsh）
@@ -635,6 +635,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
   - 读到了：在 S' 上判定。没有屏幕端口、读失败（`ScreenUnavailableException`）或超时：以 `screen = null` 判定，不报 `ERROR`。没有屏幕能不能放行由 PolicyEngine 决定。坐标点击、输入、滚动这类写动作一律 Refuse。runtime 不判断调用是否依赖屏幕；
   - Allow → 执行；
   - Refuse / HandOff → 按对应结局处理；
+  - 无法核对的卡（`unverifiable=true`）只批准本次调用。推导后续外发免确认资格时先取本调用实际依据的最后一次批准，再检查这张卡能否核对（§3.6），不能回退到被它取代的卡。
   - 又是 Confirm（屏幕在批准后变了）→ 再确认一次。**每个调用最多再问 `LoopConfig.maxReconfirmations` 次（默认 1）**，超过就拒绝，并告诉模型屏幕已变、请重新观察。
   - **主屏任务上，App 先让开再交批准**：确认卡在对话页上，用户要打开本 App 才能批准，这时主屏最上面是本 App，S' 读到的就是本 App，按 `hard.own_app` 拒绝。所以主屏任务（`TaskView.mainDisplay` 不为 null）的卡点"允许"时，App 先把自己的任务退到后面（`moveTaskToBack`），等主屏最上面的应用窗口换成别的 App、同一个窗口在上面停够静默时长（`ReturnTimings.quietMs`，默认 300 ms），或者到了上限（`limitMs`，默认 2 s；两项构造时校验），才把 APPROVED 交给 runtime（`ChatViewModel.answer`、`MainDisplayReturn`）。看的是主屏最上面那个应用窗口（`ScreenReader.topApplication`），它的包读不出来时不算换了，不拿它下面的窗口顶替；读屏放在等待以外（`IsolatedReads`），读屏卡住时等待照样在上限结束，被放弃的那次读不再发起卡住的那个调用之后的查询（窗口列表晚到时不再查根节点），读完以后结果丢掉，下一次读等它结束。用户在对话页上说接手做完（"我做完了"）也一样，接手结束后的回读按交答时主屏实际露出来的画面读：App 让开了就是别的 App，没让开（`moveTaskToBack` 不成，回答当场交）就仍是本 App。等待放在进程级的作用域里（`Tasks.scopeOf`），Activity 停下、被系统销毁以后照样交；正在等的是哪张卡也记在进程级的同一个对象里（`MainDisplayReturn`），等待期间再点同一张卡什么都不做，Activity 重建、换了 view model 以后也一样；进程结束时不交，卡按过期处理。回答按点按时卡所属的任务和 prompt id 交（`TaskController.answer(taskId, promptId, reply)`）：prompt id 每个任务从头数，等待期间换了任务、新任务用同一个 id 在问时，回答不交给它；卡不再显示（任务换了、在别处答了、过期）时等待立即结束。拒绝、提问的回答、"我不做了"和后台屏任务的回答都当场交，App 不动。通知里的接手动作不打开 App，也当场交。
     - 露出来的是什么，App 不管，也不替调用启动任何 App（`phone_launch` 自己的卡上写的包就是要启动的目标，替它启动等于在复核以前执行了这次调用）。常见的结果是：用户从通知或最近任务进来时，露出批准前那个 App 那一页；从桌面进来时露出桌面；那个 App 的任务被系统收走等情况下也可能是别的。runtime 和 policy 不知道这一步，S' 照旧是复核的唯一依据，各个调用按自己的复核规则判：依赖这一屏的动作（屏幕上的触摸、输入、按键），卡不相等就再问、到上限就拒绝，露出的是名单 App、系统界面就硬拒绝；App 没让开（`moveTaskToBack` 返回 false、到上限本 App 还在上面）时 S' 是本 App，这类动作按 `hard.own_app` 拒绝，和以前一样。不依赖返回后画面的卡（`request_confirmation`、`phone_launch` 等）按它们各自的复核规则判，这条不对它们做承诺。主屏任务的卡上写明这些（`confirm_main_returns`、`handoff_main_returns`）。决定见 ADR `2026-12-13-main-display-approval`。

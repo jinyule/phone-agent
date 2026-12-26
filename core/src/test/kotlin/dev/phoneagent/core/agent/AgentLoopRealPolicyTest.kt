@@ -9,6 +9,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.policy.rules.Refusal
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.screen.ScreenComponents
 import dev.phoneagent.core.screen.ScreenDiffer
@@ -24,6 +25,7 @@ import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tools.PhaseOneTools
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -66,6 +68,35 @@ class AgentLoopRealPolicyTest {
 
     private suspend fun LoopHarness.verdictsOf(id: ToolCallId): List<Verdict> =
         events().only<PolicyVerdictRecorded>().filter { it.callId == id }.map { it.verdict }
+
+    @Test
+    fun `approving a generic button in a partly read window does not approve the next send`() =
+        runTest {
+            val chat = Screens.CHAT
+            val ok = chat.elements.first().copy(name = "确定", window = 1)
+            val dialog = chat.copy(id = SnapshotId("s1"), elements = listOf(ok), partialWindows = setOf(1))
+            val fresh = dialog.copy(id = SnapshotId("s2"))
+            val screen = ScriptedScreen(dialog, fresh, chat).answers(changed(fresh, chat))
+            val model =
+                FakeChatModel()
+                    .calls(call("c0", "phone_observe"))
+                    .calls(call("c1", "phone_tap", """{"screen":"s1","ref":"e1","reason":"确定"}"""))
+                    .calls(call("c2", "phone_tap", """{"screen":"s12","ref":"e10","reason":"发送"}"""))
+                    .answers("完成")
+            val harness = assembled(model, screen)
+            val loop = harness.start()
+            loop.followup(text("确认后发消息"))
+            val first = loop.approveNext()
+            loop.phase.first { it == Phase.Done || (it is Phase.Waiting && it.promptId != first) }
+
+            assertEquals(ToolStatus.OK, harness.resultOf(c1).status)
+            val cards = harness.events().only<ApprovalAsked>().map { it.card }
+            assertEquals(listOf(c1 to true, c2 to false), cards.map { it.callId to it.unverifiable })
+            assertEquals(listOf(ConfirmReason.OUTWARD, ConfirmReason.OUTWARD), cards.map { it.reason })
+            assertEquals(1, screen.actions.size)
+            assertTrue(loop.answer(loop.awaitPrompt().promptId!!, UserReply.Reject))
+            loop.awaitPhase(Phase.Done)
+        }
 
     @Test
     fun `an approved send whose re-check cannot read the screen is refused by the policy, not run`() =
