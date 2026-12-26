@@ -359,10 +359,15 @@ internal class Actuator(
             "on the display this swipe ends within the touch slop of where it starts, which makes it a " +
                 "tap or a long press there, so it was not made; use phone_tap for those"
 
-        /** A long press the display would take for a tap ([tapAt]): fixed text, saying nothing of the screen. */
+        /**
+         * A long press the display would take for a tap ([tapAt]): fixed text, saying nothing of the
+         * screen, with what is left to do. An element shown as taking long presses is given its own
+         * long click, which no delay holds up ([tap]).
+         */
         const val HELD_TOO_LONG =
             "the device's touch-and-hold delay is longer than a touch can be held here, so a long press " +
-                "would be a tap; it was not made"
+                "would be a tap; it was not made, and trying again will not help. An element marked 可长按 " +
+                "can still be long-pressed by its ref"
     }
 }
 
