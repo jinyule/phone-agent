@@ -40,8 +40,9 @@ internal class Cards(
      * Whether [step] does the same on [before] and [now] going by what the port read of them: in a
      * window read in part ([ScreenSnapshot.partialWindows]) a call is judged by what may be missing
      * too, so a send that was read and one that may only be missing get the same kind and card. Taken
-     * as read whole, both resolve to the same kind, and both send or neither does. Always when
-     * neither screen has such a window: the kinds and cards say it then.
+     * as read whole, both must agree on kind, whether they send, target label and field class.
+     * A send card may name only the conversation, hiding a change of control. No extra comparison
+     * is made when neither screen has such a window.
      */
     fun readAlike(
         step: Step,

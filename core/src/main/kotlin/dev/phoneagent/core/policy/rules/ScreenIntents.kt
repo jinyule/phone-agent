@@ -42,16 +42,23 @@ internal class ScreenIntents(
         screen: ScreenSnapshot,
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
-    /**
-     * What [step] does on [screen] taken as read whole, whatever the port left out
-     * ([ScreenSnapshot.partialWindows]), and whether it [sends].
-     */
+    /** The action and target as read, independent of the ref assigned on each screen. */
+    data class AsRead(
+        val kind: IntentKind,
+        val sends: Boolean,
+        val label: String?,
+        val fieldClass: FieldClass?,
+    )
+
+    /** What [step] does and to which control, taking [screen] as read whole. */
     fun asRead(
         step: ScreenStep,
         screen: ScreenSnapshot,
-    ): Pair<IntentKind, Boolean> {
+    ): AsRead {
         val read = screen.copy(partialWindows = emptySet())
-        return resolve(step, read).kind to sends(step, read)
+        val intent = resolve(step, read)
+        val label = intent.target?.let { Elements.label(it, read) }
+        return AsRead(intent.kind, sends(step, read), label, intent.fieldClass)
     }
 
     /**
