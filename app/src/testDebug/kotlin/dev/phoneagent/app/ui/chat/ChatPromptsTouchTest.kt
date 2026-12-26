@@ -269,7 +269,8 @@ class ChatPromptsTouchTest {
             }
         }
         val first = (SPACE - SMALL) / 2f
-        val last = first + SMALL - 1f
+        val end = first + SMALL
+        val last = end - 1f
         val middle = SPACE / 2f
         val tapped = { places: List<Pair<Float, Float>> ->
             places.map { (x, y) ->
@@ -279,16 +280,23 @@ class ChatPromptsTouchTest {
             }
         }
 
+        fun edges(
+            low: Float,
+            high: Float,
+        ) = tapped(listOf(low to middle, high to middle, middle to low, middle to high))
+
         assertEquals(
             "taps on the first and the last column, the first and the last row",
             listOf(1, 1, 1, 1),
-            tapped(listOf(first to middle, last to middle, middle to first, middle to last)),
+            edges(first, last),
         )
         assertEquals(
             "taps just outside of them",
             listOf(0, 0, 0, 0),
-            tapped(listOf(first - 1 to middle, last + 1 to middle, middle to first - 1, middle to last + 1)),
+            edges(first - 1, end),
         )
+        assertEquals("a fraction inside", listOf(1, 1, 1, 1), edges(first + FRACTION, end - FRACTION))
+        assertEquals("a fraction outside", listOf(0, 0, 0, 0), edges(first - FRACTION, end + FRACTION))
     }
 }
 
@@ -326,3 +334,4 @@ private const val WITHOUT_BANNER = 416
 private const val WITH_BANNER = 560
 private const val GAP = 3
 private val EDGE_DISTANCES = listOf(0.5f, 1.5f, 2.5f)
+private const val FRACTION = 0.25f
