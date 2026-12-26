@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -169,7 +170,8 @@ private enum class ChatSlot { WHOLE_SIZE, LINE_SIZE, BANNER, CONVERSATION, PROMP
  * before its buttons do; so do the ones there once the chat has height for them again after it had
  * none, and a confirmation is armed anew then ([LocalPromptsShown]). Only a touch inside that height
  * answers: one beside it is no tap on a button scrolled near its edge, however low it is
- * ([dropTapsBegunOutside]). While there is more below, a line with an arrow marks it along the
+ * ([dropTapsBegunOutside]). A button must itself show in that area ([PromptAction]).
+ * While there is more below, a line with an arrow marks it along the
  * bottom edge ([marksMoreBelow]).
  */
 @Composable
@@ -179,11 +181,13 @@ internal fun ChatPrompts(
 ) {
     var shown by remember { mutableStateOf(false) }
     val scroll = remember(view.task, view.chat?.waitingFor?.id, view.question?.id, shown) { ScrollState(0) }
-    CompositionLocalProvider(LocalPromptsShown provides shown) {
+    val viewport = remember(scroll) { PromptViewport(scroll) }
+    CompositionLocalProvider(LocalPromptsShown provides shown, LocalPromptViewport provides viewport) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .onSizeChanged { shown = it.height > 0 }
+                .onPlaced { viewport.area = it }
                 .dropTapsBegunOutside()
                 .marksMoreBelow(scroll, MaterialTheme.colorScheme.onSurfaceVariant)
                 .verticalScroll(scroll),
@@ -207,7 +211,7 @@ private fun Modifier.marksMoreBelow(
         drawContent()
         if (scroll.canScrollForward) {
             clipRect {
-                val stroke = 2.dp.toPx()
+                val stroke = MORE_BELOW_STROKE.toPx()
                 val half = 4.dp.toPx()
                 val fromEnd = 6.dp.toPx()
                 drawRect(color, Offset(0f, size.height - stroke), Size(size.width, stroke))
@@ -343,10 +347,12 @@ internal fun StartPrompt(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 question.ask.options.forEach { option ->
                     val answer = { actions.answerStart(question.id, option) }
-                    if (option == StartOption.CONTINUE) {
-                        Button(onClick = answer) { Text(stringResource(startOptionText(option))) }
-                    } else {
-                        OutlinedButton(onClick = answer) { Text(stringResource(startOptionText(option))) }
+                    PromptAction {
+                        if (option == StartOption.CONTINUE) {
+                            Button(onClick = answer) { Text(stringResource(startOptionText(option))) }
+                        } else {
+                            OutlinedButton(onClick = answer) { Text(stringResource(startOptionText(option))) }
+                        }
                     }
                 }
             }

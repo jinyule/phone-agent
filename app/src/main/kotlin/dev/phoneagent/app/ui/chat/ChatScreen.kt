@@ -293,16 +293,20 @@ private fun ConfirmPrompt(
             isOpen && armed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                 !gestures.isBusy(Display.DEFAULT_DISPLAY)
         val early = Modifier.dropTouchesBegunWhile { !takesTouch() }
-        Button(
-            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
-            modifier = early,
-            enabled = open,
-        ) { Text(stringResource(R.string.confirm_approve)) }
-        OutlinedButton(
-            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
-            modifier = early,
-            enabled = open,
-        ) { Text(stringResource(R.string.confirm_reject)) }
+        PromptAction {
+            Button(
+                onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
+                modifier = early,
+                enabled = open,
+            ) { Text(stringResource(R.string.confirm_approve)) }
+        }
+        PromptAction {
+            OutlinedButton(
+                onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
+                modifier = early,
+                enabled = open,
+            ) { Text(stringResource(R.string.confirm_reject)) }
+        }
     }
 }
 
@@ -332,13 +336,17 @@ private fun AskPrompt(
     Text(prompt.question.text, style = MaterialTheme.typography.bodyLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         prompt.question.options.forEach { option ->
-            OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            PromptAction {
+                OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            }
         }
     }
     Text(stringResource(R.string.ask_type_hint), style = MaterialTheme.typography.bodySmall)
-    TextButton(
-        onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
-    ) { Text(stringResource(R.string.ask_skip)) }
+    PromptAction {
+        TextButton(
+            onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
+        ) { Text(stringResource(R.string.ask_skip)) }
+    }
 }
 
 /**
@@ -361,12 +369,16 @@ private fun HandoffPrompt(
         )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
-        ) { Text(stringResource(R.string.handoff_did_it)) }
-        OutlinedButton(onClick = {
-            actions.answer(task, prompt.id, UserReply.Decline)
-        }) { Text(stringResource(R.string.handoff_give_back)) }
+        PromptAction {
+            Button(
+                onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
+            ) { Text(stringResource(R.string.handoff_did_it)) }
+        }
+        PromptAction {
+            OutlinedButton(onClick = {
+                actions.answer(task, prompt.id, UserReply.Decline)
+            }) { Text(stringResource(R.string.handoff_give_back)) }
+        }
     }
 }
 
@@ -378,7 +390,9 @@ private fun Problem(
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(stringResource(problemText(problem)), color = MaterialTheme.colorScheme.error)
         if (problem == TaskProblem.NO_MODEL || problem == TaskProblem.KEY_MISSING) {
-            TextButton(onClick = onModels) { Text(stringResource(R.string.chat_open_models)) }
+            PromptAction {
+                TextButton(onClick = onModels) { Text(stringResource(R.string.chat_open_models)) }
+            }
         }
     }
 }

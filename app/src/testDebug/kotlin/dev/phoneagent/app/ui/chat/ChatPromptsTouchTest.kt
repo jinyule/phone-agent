@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -59,7 +60,7 @@ class ChatPromptsTouchTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val area = hasScrollAction() and hasAnyDescendant(hasText(context.getString(R.string.confirm_title)))
 
-    private fun areaOn(): Rect = checkNotNull(chat.placed(area)).boundsInRoot
+    private val viewport: Rect get() = checkNotNull(chat.placed(area)).boundsInRoot
 
     private fun button(text: Int) = hasText(context.getString(text)) and hasClickAction()
 
@@ -87,7 +88,7 @@ class ChatPromptsTouchTest {
 
     /** The touches in and near the prompts' area, on the columns of both buttons, that do not do what shows there. */
     private fun wrongTouches(cell: String): List<String> {
-        val on = areaOn()
+        val on = viewport
         return BUTTONS.flatMap { (text, answer) ->
             val shown = checkNotNull(chat.placed(button(text))) { "$cell: no $answer" }.boundsInRoot
             val near = (1..NEAR).flatMap { listOf(on.top - it, on.bottom + it - 1) }.filter { it >= 0f }
@@ -124,14 +125,92 @@ class ChatPromptsTouchTest {
                     val dialogs = chat.dialogs()
                     if (dialogs > 0) chat.closeDialog()
                     val rest =
-                        "$cell: area ${areaOn()}, $stops stops, $dialogs dialogs".takeUnless {
-                            areaOn().height.toInt() == strip && stops == STOP_TOUCHES && dialogs == if (banner) 1 else 0
+                        "$cell: area $viewport, $stops stops, $dialogs dialogs".takeUnless {
+                            viewport.height.toInt() == strip && stops == STOP_TOUCHES && dialogs == if (banner) 1 else 0
                         }
                     touches + listOfNotNull(rest)
                 }
             }
 
         assertEquals(emptyList<String>(), wrong)
+    }
+
+    /** Scroll the buttons to show [rows] at the given edge, leaving problems below so they can pass the top. */
+    private fun scrollToEdge(
+        shown: TaskView,
+        rows: Int,
+        atBottom: Boolean,
+    ) {
+        confirm(SHORT, shown.confirming(PROMPT).copy(problem = TaskProblem.NO_MODEL, displayLost = true))
+        val on = viewport
+        val approve = checkNotNull(chat.placed(button(R.string.confirm_approve)))
+        val top = approve.positionInRoot.y
+        val by = if (atBottom) top - (on.bottom - rows) else top + approve.size.height - (on.top + rows)
+        compose.onAllNodes(area).onFirst().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+        compose.waitForIdle()
+    }
+
+    /** A button outside the viewport or entirely under its line cannot take a tap from inside the viewport. */
+    @Test
+    fun hiddenButtonsTakeNoAnswersBeforeOrAfterScrolling() {
+        chat.show()
+        val wrong = mutableListOf<String>()
+
+        fun checkHidden(
+            rows: Int,
+            atBottom: Boolean,
+        ) {
+            val on = viewport
+            for ((text, reply) in BUTTONS) {
+                val node = checkNotNull(chat.placed(button(text)))
+                val x = node.positionInRoot.x + node.size.width / 2f
+                assertEquals("$reply at $on", rows.toFloat(), node.boundsInRoot.height)
+                for (distance in EDGE_DISTANCES) {
+                    val y = if (atBottom) on.bottom - distance else on.top + distance
+                    val answers = answersAt(x, y)
+                    if (answers.isNotEmpty()) wrong += "$x,$y in $on, $rows rows of $reply, answered $answers"
+                }
+            }
+        }
+
+        for (shown in VIEWS) {
+            val flush = if (shown.mainDisplay == null) WITHOUT_BANNER else WITH_BANNER
+            for (tall in flush - GAP..flush) {
+                confirm(tall, shown.confirming(PROMPT))
+                checkHidden(0, atBottom = true)
+            }
+        }
+        scrollToEdge(RUNNING_ON_MAIN, 0, atBottom = false)
+        checkHidden(0, atBottom = false)
+        for (rows in 0..2) {
+            scrollToEdge(RUNNING_ON_MAIN, rows, atBottom = true)
+            checkHidden(rows, atBottom = true)
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test
+    fun aTapThatStopsScrollingDoesNotAnswer() {
+        chat.scale = LARGEST
+        chat.show()
+        scrollToEdge(RUNNING_ON_MAIN, 0, atBottom = true)
+        val root = compose.onAllNodes(isRoot()).onFirst()
+        val approve = { checkNotNull(chat.placed(button(R.string.confirm_approve))) }
+        val start = Offset(DRAG_X, viewport.bottom - 1f)
+        compose.mainClock.autoAdvance = false
+        root.performTouchInput { swipe(start, start - Offset(0f, TARGET), SWIPE_MS) }
+        compose.mainClock.advanceTimeByFrame()
+        val first = approve().positionInRoot.y
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        val moving = approve().boundsInRoot
+        assertEquals("button moving up", true, moving.top < first && moving.height > 0f)
+        root.performTouchInput { click(moving.center) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("answers while scrolling", 0, actions.answers.size)
+        val still = approve().boundsInRoot
+        assertEquals(listOf(UserReply.Approve), answersAt(still.center.x, still.center.y))
     }
 
     /** An area taller than a touch target, a few rows of the buttons showing at its bottom edge, or at its top edge. */
@@ -144,26 +223,8 @@ class ChatPromptsTouchTest {
                 VIEWS
                     .flatMap { shown -> ROWS.flatMap { listOf(Triple(shown, it, true), Triple(shown, it, false)) } }
                     .flatMap { (shown, rows, atBottom) ->
-                        // Problems under the card, so its buttons can be scrolled past the top.
-                        confirm(
-                            SHORT,
-                            shown.confirming(PROMPT).copy(problem = TaskProblem.NO_MODEL, displayLost = true),
-                        )
-                        val on = areaOn()
-                        val approve =
-                            compose
-                                .onAllNodes(
-                                    button(R.string.confirm_approve),
-                                ).fetchSemanticsNodes()
-                                .single()
-                        val top = approve.positionInRoot.y
-                        val by = if (atBottom) top - (on.bottom - rows) else top + approve.size.height - (on.top + rows)
-                        compose
-                            .onAllNodes(
-                                area,
-                            ).onFirst()
-                            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
-                        compose.waitForIdle()
+                        scrollToEdge(shown, rows, atBottom)
+                        val on = viewport
                         val shows = checkNotNull(chat.placed(button(R.string.confirm_approve))).boundsInRoot
                         val edge = if (atBottom) shows.bottom == on.bottom else shows.top == on.top
                         val cell = "scale $fontScale, banner ${shown.mainDisplay != null}, $rows rows, bottom $atBottom"
@@ -185,7 +246,7 @@ class ChatPromptsTouchTest {
         chat.show()
         val (stop, line) = chat.measured()
         confirm(stop + line + STRIPS.first(), RUNNING_ON_MAIN.confirming(PROMPT))
-        val on = areaOn()
+        val on = viewport
         val title = { checkNotNull(chat.placed(hasText(context.getString(R.string.confirm_title)))).positionInRoot.y }
         val before = title()
         compose.onAllNodes(isRoot()).onFirst().performTouchInput {
@@ -258,3 +319,10 @@ private const val SPACE = 60
 /** Where the drag is, on the status text, and how far above the strip it goes, in dp. */
 private const val DRAG_X = 90f
 private const val DRAGGED = 60f
+private const val SWIPE_MS = 90L
+
+/** Heights where the buttons start at the bottom edge of the prompts, before scrolling, in dp. */
+private const val WITHOUT_BANNER = 416
+private const val WITH_BANNER = 560
+private const val GAP = 3
+private val EDGE_DISTANCES = listOf(0.5f, 1.5f, 2.5f)
