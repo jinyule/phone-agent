@@ -156,6 +156,8 @@ class ChatColumnTest {
             ),
             LOW.map(low),
         )
+        val composer = compose.onAllNodes(hasTestTag(COMPOSER)).fetchSemanticsNodes().single()
+        assertEquals("composer placed with no height", false, composer.layoutInfo.isPlaced)
     }
 }
 
