@@ -65,6 +65,28 @@ class MaskedDraftTest {
     ) = assertEquals(kind, assertInstanceOf(Verdict.HandOff::class.java, verdict, said).kind, said)
 
     @Test
+    fun `a container ref hands off even a nested masked field after a plain one`() {
+        val group = el("e1", "填写")
+        val plain = field("e2").copy(parent = group.ref)
+        val inner = el("e3").copy(parent = group.ref)
+        val masked = field("e4", hint = "银行卡号", secret = true).copy(parent = inner.ref)
+        val type = typing("e1", submit = false)
+        val mixed = screen(group, plain, inner, masked)
+        assertEquals(Verdict.Allow, judge(type, ctx(screen = screen(group, plain))))
+        assertEquals(Verdict.Allow, judge(type, ctx(screen = screen(group, masked.copy(parent = null)))))
+        assertHandedOver(judge(type, ctx(screen = screen(group.copy(name = "密码"), plain))), "named container")
+        assertEquals(Verdict.Allow, judge(typing("e2", submit = false), ctx(screen = mixed)))
+        assertHandedOver(judge(type, ctx(screen = mixed)), "nested after plain")
+    }
+
+    @Test
+    fun `a container ref hands off its masked child even on submit`() {
+        val group = el("e1", "填写")
+        val masked = field("e2", secret = true).copy(parent = group.ref)
+        assertHandedOver(judge(typing("e1"), ctx(screen = screen(group, masked))), "only child")
+    }
+
+    @Test
     fun `typing into a masked field is handed over whatever it is labelled, at every level`() {
         for (hint in listOf("银行卡号", "身份证号码", "Card number", "收款人姓名")) {
             val masked = page(masked = true, hint = hint)
