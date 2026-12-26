@@ -20,9 +20,10 @@ import org.junit.runner.RunWith
 
 /**
  * A node that offers the long-click action without saying it is long-clickable, as the system's
- * file app has each file, takes long clicks: the snapshot says so, and a long press on it is that
- * action, not a touch, which the app may not take (an accessibility gesture's touch has no tool
- * type, and some apps start a selection for a finger only).
+ * file app has each file, takes long clicks when it takes clicks: the snapshot says so, and a long
+ * press on it is that action, not a touch, which the app may not take (an accessibility gesture's
+ * touch has no tool type, and some apps start a selection for a finger only). One that takes no
+ * clicks takes no touch either, and offering the action says nothing of it.
  */
 @RunWith(AndroidJUnit4::class)
 class OfferedLongClickTest {
@@ -120,25 +121,28 @@ class OfferedLongClickTest {
         }
 
     @Test
-    fun theOfferedActionCountsLikeTheFlagInEveryFactOfTheNode() {
-        val offers =
-            node("android.widget.FrameLayout", box) { addAction(AccessibilityAction.ACTION_LONG_CLICK) }
-                .with(node("android.widget.TextView", box) { text = "a.txt" })
-        val none =
-            node("android.widget.FrameLayout", box) { addAction(AccessibilityAction.ACTION_CLICK) }
-                .with(node("android.widget.TextView", box) { text = "a.txt" })
+    fun onANodeThatTakesNoClicksTheOfferedActionCountsInNoFactOfTheNode() {
+        val container = { flagged: Boolean ->
+            node("android.widget.FrameLayout", box) {
+                addAction(AccessibilityAction.ACTION_LONG_CLICK)
+                isLongClickable = flagged
+                isFocusable = true
+            }.with(node("android.widget.TextView", box) { text = "a.txt" })
+        }
+        val offers = container(false)
+        val flagged = container(true)
         val name = { node: AccessibilityNodeInfo ->
             NodeText.nameOf(node, NodeFacts.roleOf(node), NodeBudget(10)) {}
         }
 
-        assertEquals(setOf(ElementState.LONG_CLICKABLE), NodeFacts.statesOf(offers))
-        assertTrue(NodeFacts.interactive(offers))
-        assertTrue(NodeFacts.shapeOf(offers, NodeFacts.roleOf(offers)).interactive)
-        assertEquals("a.txt", name(offers))
-        assertEquals(emptySet<ElementState>(), NodeFacts.statesOf(none))
-        assertFalse(NodeFacts.interactive(none))
-        assertFalse(NodeFacts.shapeOf(none, NodeFacts.roleOf(none)).interactive)
-        assertEquals(null, name(none))
+        assertEquals(emptySet<ElementState>(), NodeFacts.statesOf(offers))
+        assertFalse(NodeFacts.interactive(offers))
+        assertFalse(NodeFacts.shapeOf(offers, NodeFacts.roleOf(offers)).interactive)
+        assertEquals(null, name(offers))
+        assertEquals(setOf(ElementState.LONG_CLICKABLE), NodeFacts.statesOf(flagged))
+        assertTrue(NodeFacts.interactive(flagged))
+        assertTrue(NodeFacts.shapeOf(flagged, NodeFacts.roleOf(flagged)).interactive)
+        assertEquals("a.txt", name(flagged))
     }
 
     @Test
@@ -170,14 +174,18 @@ class OfferedLongClickTest {
         }
 
     @Test
-    fun anUnnamedElementOfferingTheActionIsShownInBrief() =
+    fun anUnnamedElementThatTakesNoClicksIsNotShownInBriefForOfferingTheAction() =
         runTest {
-            val icon =
-                node("android.view.View", Rect(0, 0, 50, 50)) { addAction(AccessibilityAction.ACTION_LONG_CLICK) }
-            host.show(icon)
+            val icon = { left: Int, flagged: Boolean ->
+                node("android.view.View", Rect(left, 0, left + 50, 50)) {
+                    addAction(AccessibilityAction.ACTION_LONG_CLICK)
+                    isLongClickable = flagged
+                }
+            }
+            host.show(icon(0, false), icon(500, true))
 
             val shown = mainPort(host).snapshot(SnapshotOptions(detail = SnapshotDetail.BRIEF)).elements
 
-            assertEquals(listOf(setOf(ElementState.LONG_CLICKABLE)), shown.map { it.states })
+            assertEquals(listOf(500 to setOf(ElementState.LONG_CLICKABLE)), shown.map { it.bounds.left to it.states })
         }
 }

@@ -108,15 +108,19 @@ internal object NodeFacts {
     }
 
     /**
-     * Whether [node] takes a long click: it says it is long-clickable, or offers the action. An app may
-     * offer `ACTION_LONG_CLICK` and leave the flag unset (the system's file app does, on each file),
-     * and the action works all the same. An input ([ElementRole.INPUT]) counts by the flag alone: the
-     * policy judges a press on one by the input itself, not by what lies in it.
+     * Whether [node] takes a long click: it says it is long-clickable, or takes clicks and offers the
+     * action. An app may offer `ACTION_LONG_CLICK` and leave the flag unset (the system's file app
+     * does, on each file), and the action works all the same. On a node that takes no clicks the offer
+     * counts for nothing: its view takes no touch, so a touch there reaches what holds it, while the
+     * policy takes a long-clickable element for the one the touch goes to. An input
+     * ([ElementRole.INPUT]) counts by the flag alone: the policy judges a press on one by the input
+     * itself, not by what lies in it.
      */
     fun takesLongClick(node: AccessibilityNodeInfo): Boolean =
         node.isLongClickable ||
             (
-                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK } &&
+                node.isClickable &&
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK } &&
                     roleOf(node) != ElementRole.INPUT
             )
 

@@ -15,6 +15,7 @@ import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
 import kotlinx.coroutines.test.TestScope
@@ -22,163 +23,305 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * What the policy makes of a node that offers the long-click action without saying it is
- * long-clickable, over pages of one node in another as the port reads them. Each page is read three
- * times: the outer node takes no long click, offers the action, or has the flag as well.
+ * What the policy makes of nodes that offer the long-click action without saying they are
+ * long-clickable, over pages of nodes one in the other as the port reads them, each page read once
+ * with none of its nodes offering the action and once with each of them, and with all, offering it.
  *
- * Offering counts as the flag does, but on an input, which the policy judges by itself and not by
- * what it shows: there only the flag counts, so offering changes nothing. Next to a node that takes
- * no long click, no tap and no press at a point is judged less strictly. A long press by ref is in
- * one case, on a button to the side of a node that offers the action (policy-rules.md §9.1): what is
- * judged, and pressed, is then the outer node, by its own long click and never by a touch, which
- * would have reached the button and clicked it.
+ * A node that takes clicks takes the touch of a long press anyway, so offering counts as the flag
+ * does there. On one that takes none it counts for nothing: its view takes no touch
+ * ([OfferedLongClickTouchTest]), so a press there reaches what holds it. On an input, which the
+ * policy judges by itself and not by what it shows, only the flag counts.
+ *
+ * So whatever is made as a touch (a tap, a swipe, a long press at a point or, by ref, at the center
+ * of a node that finds none to take it) is judged as if the action were not offered. Judged
+ * otherwise, at times less strictly, are only long presses by ref that the policy gives to a node
+ * offering the action (policy-rules.md §9.1), and each is that node's own long click and nothing
+ * else: no touch, and no action of another node.
  */
 @RunWith(AndroidJUnit4::class)
 class OfferedLongClickPolicyTest {
     private val rules = PolicyRules(setOf(OWN), setOf("PhoneAgent"))
     private val outerBox = Rect(100, 800, 900, 1200)
-    private val places =
-        mapOf("center" to Rect(300, 900, 700, 1100), "side" to Rect(650, 850, 850, 1150), "same" to outerBox)
-
-    /** How the outer node of a page takes long clicks. */
-    private enum class Takes { NOT, OFFERS, FLAGGED }
 
     /** What else sets a page apart from a plain one. */
     private enum class Beside { NOTHING, OUTER_DISABLED, OUTER_FOCUSED, OUTER_CHECKABLE, INNER_DISABLED, PAYMENT_PAGE }
 
-    /** A page: the outer node's role, name and whether it takes clicks, the inner one's role, name and place. */
-    private data class Page(
-        val outer: String,
-        val outerName: String?,
+    /** A node of a page; [clicks] when it takes clicks, [flagged] when it says it is long-clickable. */
+    private data class Part(
+        val role: String,
+        val name: String?,
+        val box: Rect,
         val clicks: Boolean,
-        val inner: String,
-        val innerName: String?,
-        val place: String,
+        val flagged: Boolean = false,
+    )
+
+    /** A page: [parts], each in the one before it. */
+    private data class Page(
+        val parts: List<Part>,
         val beside: Beside = Beside.NOTHING,
     )
 
-    /** A press of a page's [node], "outer" or "inner": a long one or a tap, by ref or at the middle of its box. */
+    private enum class Touch { TAP, LONG, SWIPE }
+
+    /** What a press names: a part's ref, the middle of its box, or a point just inside the corner of it. */
+    private enum class Aim { REF, CENTER, CORNER }
+
+    /** A press of the [part]th node of a page; a swipe starts there, ends on it and lasts as long as a long press. */
     private data class Press(
-        val long: Boolean,
-        val byRef: Boolean,
-        val node: String,
+        val touch: Touch,
+        val aim: Aim,
+        val part: Int,
     )
 
-    private val presses =
-        listOf(true, false).flatMap { long ->
-            listOf(true, false).flatMap { byRef -> listOf("outer", "inner").map { Press(long, byRef, it) } }
-        }
-
-    /** The nodes of a page, on a display of their own. */
-    private class Shown(
-        val outer: AccessibilityNodeInfo,
-        val inner: AccessibilityNodeInfo,
-        others: List<AccessibilityNodeInfo>,
-    ) {
-        val host = FakeHost().apply { show(*others.toTypedArray(), outer.with(inner)) }
-    }
-
-    private fun part(
-        id: String,
-        role: String,
-        name: String?,
-        box: Rect,
-    ): AccessibilityNodeInfo =
-        node(CLASSES.getValue(role), box) {
-            viewIdResourceName = "$APP:id/$id"
-            isEditable = role == "field" || role == "password"
-            isPassword = role == "password"
-            when {
-                role in INPUTS -> hintText = name
-                role in DESCRIBED -> contentDescription = name
-                else -> text = name
-            }
-        }
-
-    private fun shown(
+    /** The nodes of [page], those at the places [offering] offering the action, on a display of their own. */
+    private inner class Shown(
         page: Page,
-        takes: Takes,
-    ): Shown {
-        val outer = part("outer", page.outer, page.outerName, outerBox)
-        outer.isClickable = page.clicks
-        if (takes != Takes.NOT) outer.addAction(AccessibilityAction.ACTION_LONG_CLICK)
-        outer.isLongClickable = takes == Takes.FLAGGED
-        val inner = part("inner", page.inner, page.innerName, places.getValue(page.place))
-        inner.isClickable = page.inner in listOf("button", "field", "password")
-        inner.isLongClickable = page.inner == "held"
-        outer.isEnabled = page.beside != Beside.OUTER_DISABLED
-        outer.isFocused = page.beside == Beside.OUTER_FOCUSED
-        outer.isCheckable = page.beside == Beside.OUTER_CHECKABLE
-        inner.isEnabled = page.beside != Beside.INNER_DISABLED
-        val texts = if (page.beside == Beside.PAYMENT_PAGE) listOf("确认支付", "¥100.00") else emptyList()
-        val others =
-            texts.mapIndexed { i, said ->
-                node("android.widget.TextView", Rect(0, 100 + i * 100, 900, 190 + i * 100)) { text = said }
-            }
-        return Shown(outer, inner, others)
+        offering: Set<Int>,
+    ) {
+        val nodes = page.parts.mapIndexed { i, part -> nodeOf(i, part).also { if (i in offering) it.addAction(LONG) } }
+        val host = FakeHost()
+
+        init {
+            nodes.first().isEnabled = page.beside != Beside.OUTER_DISABLED
+            nodes.first().isFocused = page.beside == Beside.OUTER_FOCUSED
+            nodes.first().isCheckable = page.beside == Beside.OUTER_CHECKABLE
+            if (page.beside == Beside.INNER_DISABLED) nodes.last().isEnabled = false
+            val texts = if (page.beside == Beside.PAYMENT_PAGE) listOf("确认支付", "¥100.00") else emptyList()
+            val others =
+                texts.mapIndexed { i, said ->
+                    node("android.widget.TextView", Rect(0, 100 + i * 100, 900, 190 + i * 100)) { text = said }
+                }
+            host.show(*others.toTypedArray(), nodes.reduceRight { outer, inner -> outer.with(inner) })
+        }
     }
 
-    /** The pages of [outers]: every one that is plain, and those of one name each with something [Beside]. */
-    private fun pages(outers: List<String>): List<Page> =
-        outers.flatMap { outer ->
-            Beside.entries.flatMap { beside ->
-                val plain = beside == Beside.NOTHING
-                val outerNames = if (plain) listOf(null, "a.txt", "立即支付") else listOf("a.txt")
-                val innerNames = if (plain) listOf(null, "发送", "立即支付", "返回") else listOf("立即支付")
-                outerNames.flatMap { outerName ->
+    /** The [at]th node of a page. All may have the focus, as many a view that takes no touch may. */
+    private fun nodeOf(
+        at: Int,
+        part: Part,
+    ): AccessibilityNodeInfo =
+        node(CLASSES.getValue(part.role), part.box) {
+            viewIdResourceName = "$APP:id/${idOf(at)}"
+            isEditable = part.role in EDITABLE
+            isPassword = part.role == "password"
+            isClickable = part.clicks
+            isLongClickable = part.flagged
+            isFocusable = true
+            when {
+                part.role in INPUTS -> hintText = part.name
+                part.role in DESCRIBED -> contentDescription = part.name
+                else -> text = part.name
+            }
+        }
+
+    private fun idOf(part: Int): String = "part$part"
+
+    /** Pages of one node in another: every plain one, and those of one name each with something [Beside]. */
+    private fun pairs(): List<Page> =
+        Beside.entries.flatMap { beside ->
+            val plain = beside == Beside.NOTHING
+            val outers =
+                (OUTERS + INPUTS).flatMap { role ->
+                    (if (plain) NAMES else listOf("a.txt")).flatMap { name ->
+                        TAKES
+                            .filter { (_, flagged) -> plain || !flagged }
+                            .map { (clicks, flagged) -> Part(role, name, outerBox, clicks, flagged) }
+                    }
+                }
+            val inners =
+                INNERS.flatMap { role ->
+                    (if (plain) listOf(null, "发送", "立即支付", "返回") else listOf("立即支付")).flatMap { name ->
+                        listOf(OVER, ASIDE, outerBox).map { Part(role, name, it, role !in STILL, role == "held") }
+                    }
+                }
+            outers.flatMap { outer -> inners.map { Page(listOf(outer, it), beside) } }
+        }
+
+    /** Pages of three nodes, or two, one in the other: names the policy cuts, and centers covered or not. */
+    private fun nests(): List<Page> {
+        val outers =
+            NAMES.flatMap { name ->
+                TAKES.map { (clicks, flagged) -> Part("layout", name, outerBox, clicks, flagged) }
+            }
+        val said = listOf("发送", "立即支付", LONG_NAME)
+        return outers.flatMap { outer ->
+            listOf(Rect(200, 850, 800, 1150), Rect(520, 850, 880, 1150)).flatMap { box ->
+                val leaves =
+                    listOf(Rect(box).apply { inset(120, 100) }, Rect(box).apply { right = left + 100 }).flatMap { at ->
+                        said.flatMap { listOf(Part("text", it, at, false), Part("button", it, at, true)) }
+                    }
+                NAMES.flatMap { name ->
                     listOf(false, true).flatMap { clicks ->
-                        listOf("text", "held", "button", "field", "password").flatMap { inner ->
-                            innerNames.flatMap { innerName ->
-                                places.keys.map { Page(outer, outerName, clicks, inner, innerName, it, beside) }
-                            }
-                        }
+                        val middle = Part("layout", name, box, clicks)
+                        leaves.map { Page(listOf(outer, middle, it)) } + Page(listOf(outer, middle))
                     }
                 }
             }
         }
+    }
 
-    private fun boxOf(
+    private fun pressesOf(page: Page): List<Press> =
+        page.parts.indices.flatMap { part ->
+            Aim.entries.flatMap { aim -> listOf(Press(Touch.TAP, aim, part), Press(Touch.LONG, aim, part)) } +
+                Press(Touch.SWIPE, Aim.CENTER, part)
+        }
+
+    /** Where [press] goes down on [page]. */
+    private fun pointOf(
         page: Page,
-        node: String,
-    ): Rect = if (node == "outer") outerBox else places.getValue(page.place)
+        press: Press,
+    ): Target.Point {
+        val box = page.parts[press.part].box
+        val (x, y) = if (press.aim == Aim.CORNER) box.left + 10 to box.top + 10 else box.centerX() to box.centerY()
+        return Target.Point(x * CELLS / GEOMETRY.width, y * CELLS / GEOMETRY.height)
+    }
 
-    /** What [press] is judged as on [screen] at each security level; `null` when its node is not shown. */
+    /** What a press is judged as: its kind, the node it is given to, and the verdict at each level, attended or not. */
+    private data class Judged(
+        val kind: IntentKind,
+        val on: String?,
+        val verdicts: List<Verdict>,
+    )
+
+    /** What [press] of [page] is judged as on [screen], by ref with the ref of [element]. */
     private fun judged(
         screen: ScreenSnapshot,
         page: Page,
         press: Press,
-    ): List<Pair<IntentKind, Verdict>>? {
-        val element = screen.elements.firstOrNull { it.resourceId == press.node } ?: return null
-        val at = boxOf(page, press.node)
-        val aim =
-            if (press.byRef) {
-                mapOf("ref" to JsonPrimitive(element.ref.value))
-            } else {
-                val across = at.centerX() * CELLS / GEOMETRY.width
-                mapOf("x" to JsonPrimitive(across), "y" to JsonPrimitive(at.centerY() * CELLS / GEOMETRY.height))
+        element: UiElement?,
+    ): Judged {
+        val at = pointOf(page, press)
+        val swipe = press.touch == Touch.SWIPE
+        val args: Map<String, Any> =
+            when {
+                swipe -> mapOf("x1" to at.x, "y1" to at.y, "x2" to at.x + ACROSS, "y2" to at.y, "durationMs" to HELD_MS)
+                element != null -> mapOf("ref" to element.ref.value)
+                else -> mapOf("x" to at.x, "y" to at.y)
             }
-        val args = aim + mapOf("screen" to JsonPrimitive(screen.id.value), "long" to JsonPrimitive(press.long))
-        val call = ToolCall(ToolCallId("c1"), TaskId("t1"), SessionId("s1"), "phone_tap", JsonObject(args), "继续")
+        val more = if (swipe) emptyMap() else mapOf("screen" to screen.id.value, "long" to (press.touch == Touch.LONG))
+        val json =
+            JsonObject(
+                (args + more).mapValues { (_, value) ->
+                    when (value) {
+                        is Number -> JsonPrimitive(value)
+                        is Boolean -> JsonPrimitive(value)
+                        else -> JsonPrimitive(value.toString())
+                    }
+                },
+            )
+        val name = if (swipe) "phone_swipe" else "phone_tap"
+        val call = ToolCall(ToolCallId("c1"), TaskId("t1"), SessionId("s1"), name, json, "继续")
         val intent = rules.resolver.resolve(call, RiskClass.WRITE, screen)
-        return SecurityLevel.entries.map { level ->
-            val context = PolicyContext(TaskId("t1"), level, false, screen = screen, operatedPackages = setOf(APP))
-            intent.kind to rules.engine.evaluate(call, intent, context)
-        }
+        val verdicts =
+            SecurityLevel.entries.flatMap { level ->
+                listOf(false, true).map { alone ->
+                    val context =
+                        PolicyContext(TaskId("t1"), level, alone, screen = screen, operatedPackages = setOf(APP))
+                    rules.engine.evaluate(call, intent, context)
+                }
+            }
+        return Judged(intent.kind, intent.target?.resourceId, verdicts)
     }
 
-    /** Whether some level judges [now] less strictly than [then]: a milder verdict, or a milder kind of action. */
-    private fun looser(
-        then: List<Pair<IntentKind, Verdict>>,
-        now: List<Pair<IntentKind, Verdict>>,
-    ): Boolean =
-        then.zip(now).any { (a, b) ->
-            strictness(b.second) < strictness(a.second) || KINDS.indexOf(b.first) < KINDS.indexOf(a.first)
-        }
+    /** What was done to a page: the actions of each node that was given any, and the touches. */
+    private data class Done(
+        val actions: Map<String, List<Int>>,
+        val touches: Int,
+    )
+
+    /** What [press] does on [page] with the nodes at [offering] offering the action, each answering [answer]. */
+    private suspend fun TestScope.done(
+        page: Page,
+        offering: Set<Int>,
+        press: Press,
+        answer: Boolean,
+    ): Done {
+        val shown = Shown(page, offering)
+        shown.nodes.forEach { it.log.answer = { _, _ -> answer } }
+        val port = mainPort(shown.host)
+        val planned = port.snapshot()
+        val at = pointOf(page, press)
+        val target = if (press.aim == Aim.REF) Target.Ref(checkNotNull(planned.shown(press)).ref) else at
+        val action =
+            if (press.touch == Touch.SWIPE) {
+                UiAction.Swipe(at, Target.Point(at.x + ACROSS, at.y), HELD_MS)
+            } else {
+                UiAction.Tap(target, long = press.touch == Touch.LONG)
+            }
+        port.act(action, planned.id, planned.id)
+        val asked = shown.nodes.mapIndexed { i, node -> idOf(i) to node.log.ids }
+        return Done(asked.filter { (_, ids) -> ids.isNotEmpty() }.toMap(), shown.host.gestures.size)
+    }
+
+    /** The element of the node [press] names, `null` when this screen does not show it. */
+    private fun ScreenSnapshot.shown(press: Press): UiElement? =
+        elements.firstOrNull { it.resourceId == idOf(press.part) }
+
+    /** A press judged otherwise, [now] than [then], when the nodes at [offering] offer the action. */
+    private data class Change(
+        val page: Page,
+        val offering: Set<Int>,
+        val press: Press,
+        val then: Judged,
+        val now: Judged,
+    )
+
+    private suspend fun TestScope.read(
+        page: Page,
+        offering: Set<Int>,
+    ): ScreenSnapshot = mainPort(Shown(page, offering).host).snapshot()
+
+    /**
+     * The presses of [page] that are judged otherwise when some of its nodes offer the action: each
+     * alone, and all. A page read alike is judged alike, as the policy sees no more than the
+     * snapshot, so each way a page is read is judged once.
+     */
+    private suspend fun TestScope.changes(page: Page): List<Change> {
+        val then = read(page, emptySet())
+        val places = page.parts.indices
+        return (places.map(::setOf) + listOf(places.toSet()))
+            .map { offering -> offering to read(page, offering) }
+            .filter { (_, now) -> now.elements != then.elements }
+            .distinctBy { (_, now) -> now.elements }
+            .flatMap { (offering, now) ->
+                pressesOf(page).mapNotNull { press -> change(page, offering, press, then, now) }
+            }
+    }
+
+    /**
+     * How [press] is judged otherwise [now] than [then], if it is. By a ref the page did not have
+     * then (its node repeated the one around it, and was left out), it is compared with a press by
+     * the ref of that one; by one it has only then, there is nothing to compare.
+     */
+    private fun change(
+        page: Page,
+        offering: Set<Int>,
+        press: Press,
+        then: ScreenSnapshot,
+        now: ScreenSnapshot,
+    ): Change? {
+        val byRef = press.aim == Aim.REF
+        val named = now.shown(press).takeIf { byRef }
+        val was = (then.shown(press) ?: then.elements.firstOrNull { it.bounds == named?.bounds }).takeIf { byRef }
+        if (byRef && (named == null || was == null)) return null
+        val before = judged(then, page, press, was)
+        val after = judged(now, page, press, named)
+        val same = before.kind == after.kind && before.verdicts == after.verdicts
+        return if (same) null else Change(page, offering, press, before, after)
+    }
+
+    /** Whether [change] is a press now judged less strictly: some milder verdict, or a milder kind of action. */
+    private fun looser(change: Change): Boolean =
+        KINDS.indexOf(change.now.kind) < KINDS.indexOf(change.then.kind) ||
+            change.then.verdicts
+                .zip(change.now.verdicts)
+                .any { (then, now) -> strictness(now) < strictness(then) }
 
     private fun strictness(verdict: Verdict): Int =
         when (verdict) {
@@ -188,90 +331,107 @@ class OfferedLongClickPolicyTest {
             is Verdict.Refuse -> 3
         }
 
-    /** Whether [press] is a long press by ref on a button of [page] that is not over the outer node's center. */
-    private fun onAButtonBeside(
-        page: Page,
-        press: Press,
-    ): Boolean =
-        press == Press(long = true, byRef = true, node = "inner") && page.inner == "button" && page.place == "side"
-
-    /**
-     * What was done to the page's nodes by a long press by ref on [node], the outer one answering
-     * [answer]: the actions of the outer node, those of the inner one, and the gestures.
-     */
-    private suspend fun TestScope.pressed(
-        page: Page,
-        node: String,
-        answer: Boolean,
-    ): Triple<List<Int>, List<Int>, Int> {
-        val shown = shown(page, Takes.OFFERS)
-        shown.outer.log.answer = { _, _ -> answer }
-        val port = mainPort(shown.host)
-        val planned = port.snapshot()
-        val ref = planned.elements.single { it.resourceId == node }.ref
-        port.act(UiAction.Tap(Target.Ref(ref), long = true), planned.id, planned.id)
-        return Triple(shown.outer.log.ids, shown.inner.log.ids, shown.host.gestures.size)
-    }
-
-    /**
-     * The presses of [page] judged less strictly when its outer node offers the action than when it
-     * takes no long click.
-     */
-    private suspend fun TestScope.looserPresses(page: Page): List<Press> {
-        val then = mainPort(shown(page, Takes.NOT).host).snapshot()
-        val now = mainPort(shown(page, Takes.OFFERS).host).snapshot()
-        return presses.filter { press ->
-            val before = judged(then, page, press)
-            val after = judged(now, page, press)
-            before != null && after != null && looser(before, after)
-        }
-    }
-
     @Test
-    fun onlyALongPressByRefOnAButtonBesideIsJudgedLessStrictlyAndNothingIsTouched() =
+    fun aTouchIsJudgedAsByTheFlagAloneAndAPressJudgedOtherwiseIsTheLongClickOfTheNodeJudged() =
         runTest(timeout = TIMEOUT) {
-            val looser = pages(OUTERS + INPUTS).flatMap { page -> looserPresses(page).map { page to it } }
-            val otherwise = looser.filterNot { (page, press) -> onAButtonBeside(page, press) }
+            val changes = (pairs() + nests()).flatMap { changes(it) }
             val done =
-                looser.flatMap { (page, press) -> listOf(true, false).map { pressed(page, press.node, it) } }.toSet()
+                changes.flatMap { change ->
+                    listOf(true, false).map { change to done(change.page, change.offering, change.press, it) }
+                }
 
-            assertEquals(emptyList<Pair<Page, Press>>(), otherwise)
-            assertEquals(OUTERS, looser.map { (page, _) -> page.outer }.distinct())
-            assertEquals(setOf(OUTER_LONG_CLICK_ONLY), done)
+            val byTouch = done.filter { (change, did) -> did.touches > 0 || change.press.touch != Touch.LONG }
+            assertEquals("made as a touch", emptyList<Any>(), byTouch.take(SAMPLES))
+            val otherwise =
+                done.filter { (change, did) ->
+                    did != Done(mapOf(change.now.on.orEmpty() to listOf(AccessibilityNodeInfo.ACTION_LONG_CLICK)), 0)
+                }
+            assertEquals("not one long click of the node judged", emptyList<Any>(), otherwise.take(SAMPLES))
+            val looser = changes.filter(::looser).map { it.now.on == idOf(it.press.part) }.toSet()
+            assertEquals("some are less strict, on the node pressed and in one", setOf(true, false), looser)
+        }
+
+    /** How the first [offering] node of each page is read when it offers the action, where not as with [flag]. */
+    private suspend fun TestScope.readOtherwise(
+        flag: Boolean,
+        counts: (Part) -> Boolean,
+    ): List<String> {
+        val cells = (pairs() + nests()).flatMap { page -> page.parts.indices.map { page to it } }
+        val asked = cells.filter { (page, at) -> counts(page.parts[at]) }
+        assertTrue("some pages", asked.isNotEmpty())
+        return asked.mapNotNull { (page, at) ->
+            val offers = read(page, setOf(at))
+            val parts = page.parts.mapIndexed { i, part -> if (i == at && flag) part.copy(flagged = true) else part }
+            val other = read(page.copy(parts = parts), emptySet())
+            "$page $at".takeIf { offers.elements != other.elements }
+        }
+    }
+
+    @Test
+    fun offeringTheActionIsReadAsTheFlagOnANodeThatTakesClicks() =
+        runTest(timeout = TIMEOUT) {
+            val otherwise = readOtherwise(flag = true) { it.clicks && it.role !in INPUTS }
+
+            assertEquals(emptyList<String>(), otherwise.take(SAMPLES))
         }
 
     @Test
-    fun offeringTheActionIsReadAndJudgedAsTheFlagIs() =
+    fun onOneThatTakesNoneAndOnAnInputItIsReadAsNothing() =
         runTest(timeout = TIMEOUT) {
-            assertEquals(emptyList<String>(), differing(OUTERS, Takes.FLAGGED))
+            val otherwise = readOtherwise(flag = false) { !it.clicks || it.role in INPUTS }
+
+            assertEquals(emptyList<String>(), otherwise.take(SAMPLES))
         }
 
     @Test
-    fun anInputOfferingItIsReadAndJudgedAsOneThatDoesNot() =
-        runTest(timeout = TIMEOUT) {
-            assertEquals(emptyList<String>(), differing(INPUTS, Takes.NOT))
-        }
+    fun aPayButtonHoldingATextThatOffersTheActionIsJudgedAsPayingWhereverItIsPressed() =
+        runTest {
+            val pay = Part("button", "立即支付", outerBox, clicks = true)
+            val page = Page(listOf(pay, Part("text", "支付宝", OVER, clicks = false)))
+            val screen = read(page, setOf(1))
+            val presses = listOf(Press(Touch.LONG, Aim.CENTER, 0), Press(Touch.LONG, Aim.REF, 0))
 
-    /** The pages of [outers] whose outer node offers the action that are read or judged otherwise than with [other]. */
-    private suspend fun TestScope.differing(
-        outers: List<String>,
-        other: Takes,
-    ): List<String> =
-        pages(outers).flatMap { page ->
-            val offers = mainPort(shown(page, Takes.OFFERS).host).snapshot()
-            val others = mainPort(shown(page, other).host).snapshot()
-            val read = if (offers.elements == others.elements) emptyList() else listOf("$page: read otherwise")
-            read + presses.filter { judged(offers, page, it) != judged(others, page, it) }.map { "$page $it" }
+            val seen =
+                presses.map { press ->
+                    val on = if (press.aim == Aim.REF) screen.shown(press) else null
+                    val judged = judged(screen, page, press, on)
+                    val mildest = judged.verdicts.minOf(::strictness)
+                    listOf(judged.kind, judged.on, mildest) to done(page, setOf(1), press, answer = true)
+                }
+
+            val held = listOf(IntentKind.SPEND, idOf(0), 1) to Done(emptyMap(), touches = 1)
+            assertEquals(listOf(held, held), seen)
         }
 
     private companion object {
         val TIMEOUT = 5.minutes
+        val LONG: AccessibilityAction = AccessibilityAction.ACTION_LONG_CLICK
         const val CELLS = 999
+
+        /** How far a swipe goes, in cells: past the slop, and not off the node it starts on. */
+        const val ACROSS = 30
+        const val HELD_MS = 800L
+
+        /** How many of the cells that should not be there a failure lists. */
+        const val SAMPLES = 5
+        const val LONG_NAME = "立即支付本月的房租和水电煤气费以及物业费和停车费"
+        val NAMES = listOf(null, "a.txt", "立即支付")
+
+        /** Whether a node takes clicks, and whether it says it is long-clickable. */
+        val TAKES = listOf(false to false, true to false, false to true)
+
+        /** Places in the outer node: over its center, and to the side of it. */
+        val OVER = Rect(300, 900, 700, 1100)
+        val ASIDE = Rect(650, 850, 850, 1150)
         val OUTERS = listOf("layout", "button", "list", "switch", "image")
 
         /** Inputs, by being editable or by their class alone. */
         val INPUTS = listOf("field", "password", "read-only field")
-        val OUTER_LONG_CLICK_ONLY = Triple(listOf(AccessibilityNodeInfo.ACTION_LONG_CLICK), emptyList<Int>(), 0)
+        val EDITABLE = listOf("field", "password")
+        val INNERS = listOf("text", "held", "button", "field", "password")
+
+        /** Inner nodes that take no clicks. */
+        val STILL = listOf("text", "held")
 
         /** Mildest first (policy-rules.md §1). */
         val KINDS =
