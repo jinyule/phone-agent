@@ -18,9 +18,9 @@ import java.time.Duration
 
 /**
  * Which view takes a touch held on a child of a clickable view, by the platform's own touch
- * dispatch, and what the reader says of the child: `LONG_CLICKABLE` is said only of a view that
- * takes the touch itself. A child that takes no clicks, does not say it is long-clickable and only
- * offers the long-click action takes no touch: the touch is its parent's, and clicks it when let go.
+ * dispatch, and what the reader says of the child. With default View handling and neither click
+ * flag, a child offering only the long-click action leaves the touch to its parent. A custom
+ * touch listener could consume it.
  */
 @RunWith(AndroidJUnit4::class)
 class OfferedLongClickTouchTest {

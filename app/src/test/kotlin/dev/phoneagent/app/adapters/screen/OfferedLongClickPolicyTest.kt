@@ -34,16 +34,14 @@ import kotlin.time.Duration.Companion.minutes
  * long-clickable, over pages of nodes one in the other as the port reads them, each page read once
  * with none of its nodes offering the action and once with each of them, and with all, offering it.
  *
- * A node that takes clicks takes the touch of a long press anyway, so offering counts as the flag
- * does there. On one that takes none it counts for nothing: its view takes no touch
- * ([OfferedLongClickTouchTest]), so a press there reaches what holds it. On an input, which the
- * policy judges by itself and not by what it shows, only the flag counts.
+ * Only a clickable non-input can gain the long-click state from the action. It is already a
+ * candidate for touches. The reader still compares raw flags when dropping duplicates, so even
+ * overlapping nodes keep the same refs and parents. The action alone says nothing about touch
+ * dispatch ([OfferedLongClickTouchTest]).
  *
- * So whatever is made as a touch (a tap, a swipe, a long press at a point or, by ref, at the center
- * of a node that finds none to take it) is judged as if the action were not offered. Judged
- * otherwise, at times less strictly, are only long presses by ref that the policy gives to a node
- * offering the action (policy-rules.md §9.1), and each is that node's own long click and nothing
- * else: no touch, and no action of another node.
+ * Taps and gestures are judged as with the flags alone. A long press by ref can change from a
+ * gesture at the center or a long click on a more distant ancestor to one long click on the node
+ * offering the action. Only that node is judged and acted on (policy-rules.md §9.1).
  */
 @RunWith(AndroidJUnit4::class)
 class OfferedLongClickPolicyTest {
@@ -351,7 +349,7 @@ class OfferedLongClickPolicyTest {
             assertEquals("some are less strict, on the node pressed and in one", setOf(true, false), looser)
         }
 
-    /** How the first [offering] node of each page is read when it offers the action, where not as with [flag]. */
+    /** Pages where offering the action changes more than the expected state of the kept node. */
     private suspend fun TestScope.readOtherwise(
         flag: Boolean,
         counts: (Part) -> Boolean,

@@ -22,8 +22,8 @@ import org.junit.runner.RunWith
  * A node that offers the long-click action without saying it is long-clickable, as the system's
  * file app has each file, takes long clicks when it takes clicks: the snapshot says so, and a long
  * press on it is that action, not a touch, which the app may not take (an accessibility gesture's
- * touch has no tool type, and some apps start a selection for a finger only). One that takes no
- * clicks takes no touch either, and offering the action says nothing of it.
+ * touch has no tool type, and some apps start a selection for a finger only). The action alone
+ * does not establish that a view takes touches.
  */
 @RunWith(AndroidJUnit4::class)
 class OfferedLongClickTest {

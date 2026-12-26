@@ -110,11 +110,10 @@ internal object NodeFacts {
     /**
      * Whether [node] takes a long click: it says it is long-clickable, or takes clicks and offers the
      * action. An app may offer `ACTION_LONG_CLICK` and leave the flag unset (the system's file app
-     * does, on each file), and the action works all the same. On a node that takes no clicks the offer
-     * counts for nothing: its view takes no touch, so a touch there reaches what holds it, while the
-     * policy takes a long-clickable element for the one the touch goes to. An input
-     * ([ElementRole.INPUT]) counts by the flag alone: the policy judges a press on one by the input
-     * itself, not by what lies in it.
+     * does, on each file). The action alone says nothing about touch dispatch. By default a plain
+     * View with neither flag can leave a touch to its parent, though a touch listener can consume
+     * it. The policy treats a long-clickable node as a touch receiver. An input ([ElementRole.INPUT])
+     * counts by the flag alone because the policy judges the input independently of its contents.
      */
     fun takesLongClick(node: AccessibilityNodeInfo): Boolean =
         node.isLongClickable ||
