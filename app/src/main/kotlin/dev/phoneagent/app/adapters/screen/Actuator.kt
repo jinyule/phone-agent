@@ -138,9 +138,9 @@ internal class Actuator(
     /**
      * Taps (or long-presses) the pixel [point] with a gesture, after [look] found it still
      * reaches what was checked there, just before the touch and again before the helper makes it
-     * for a gesture the system refused. A long press is held for longer than the display takes to
-     * long-press ([ScreenTimings.holdOf]); where that is longer than a touch may be held, none is
-     * made ([HELD_TOO_LONG]): let go sooner it would be a tap, which the policy did not judge.
+     * for a gesture the system refused. If a long press needs more than the cap including the
+     * margin ([ScreenTimings.holdOf]), skip it ([HELD_TOO_LONG]). A shorter touch risks a tap
+     * that the policy did not judge.
      */
     suspend fun tapAt(
         point: PixelPoint,
@@ -360,14 +360,13 @@ internal class Actuator(
                 "tap or a long press there, so it was not made; use phone_tap for those"
 
         /**
-         * A long press the display would take for a tap ([tapAt]): fixed text, saying nothing of the
-         * screen, with what is left to do. An element shown as taking long presses is given its own
-         * long click, which no delay holds up ([tap]).
+         * Fixed feedback for a gesture that would exceed the hold cap with its margin ([tapAt]).
+         * An enabled element marked for long clicks can still take its own action by ref ([tap]).
          */
         const val HELD_TOO_LONG =
-            "the device's touch-and-hold delay is longer than a touch can be held here, so a long press " +
-                "would be a tap; it was not made, and trying again will not help. An element marked 可长按 " +
-                "can still be long-pressed by its ref"
+            "This gesture cannot be held long enough to guarantee a long press, so it was skipped. " +
+                "Retrying the same gesture will not help. For an enabled element marked 可长按, " +
+                "use its ref to long-press it."
     }
 }
 

@@ -2,9 +2,11 @@ package dev.phoneagent.app.adapters.screen
 
 import android.graphics.Rect
 import android.util.Size
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.testing.AppGolden
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
@@ -20,8 +22,9 @@ import org.junit.runner.RunWith
 
 /**
  * A long press made as a touch is held past the long-press time the display says, which the user
- * may set longer than any fixed hold: let go sooner, it would be a tap, which the policy did not
- * judge. Where it cannot be held that long, no touch is made; the reason the model reads is in
+ * may set longer than any fixed hold. If the required hold including the margin exceeds the cap,
+ * no touch is made. An enabled element marked for long clicks still takes its own action by ref.
+ * The reason the model reads is in
  * `main-display/long-press-hold.expected.txt`.
  */
 @RunWith(AndroidJUnit4::class)
@@ -82,15 +85,7 @@ class LongPressHoldTest {
         val display = if (kind == SurfaceKind.MAIN) 0 else AGENT
         val button = button("OK", Rect(0, 1000, 500, 1100))
         host.windows = mapOf(display to listOf(window(button, id = 1, layer = 1, displayId = display)))
-        val port =
-            AndroidScreen(
-                surface = SurfaceRef(display, kind),
-                connection = { reading },
-                system = TestSystem(),
-                analyzer = RefDiffAnalyzer(),
-                options =
-                    AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
-            )
+        val port = port(SurfaceRef(display, kind))
         val planned = port.snapshot()
         longPressMs = thenMs
         val target = if (byRef) Target.Ref(planned.elements.single { it.name == "OK" }.ref) else pressable
@@ -100,6 +95,15 @@ class LongPressHoldTest {
             host.gestures.flatMap { it.second }.map { it.durationMs } + injected.map { it.durationMs },
         )
     }
+
+    private fun TestScope.port(surface: SurfaceRef): AndroidScreen =
+        AndroidScreen(
+            surface = surface,
+            connection = { reading },
+            system = TestSystem(),
+            analyzer = RefDiffAnalyzer(),
+            options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
+        )
 
     private fun held(ms: Long): Pressed = Pressed(ActionOutcome.Status.Ok, listOf(ms))
 
@@ -153,8 +157,33 @@ class LongPressHoldTest {
             assertEquals(held(5_000), seen[0])
             assertEquals(emptyList<Long>(), notMade.heldMs)
             assertEquals(List(4) { notMade }, seen.drop(1))
-            val reason = "a long press the display would take for a tap: ${notMade.status}"
+            val reason = notMade.status.toString()
             AppGolden.assertMatches("main-display/long-press-hold.expected.txt", reason)
+        }
+
+    @Test
+    fun onlyAnEnabledLongClickableElementCanTakeTheActionWhenTheGestureWouldExceedTheCap() =
+        runTest {
+            val skipped = press(4_701)
+            for (enabled in listOf(true, false)) {
+                val button = button("OK", Rect(0, 1000, 500, 1100))
+                button.isEnabled = enabled
+                button.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
+                host.show(button)
+                val port = port(SurfaceRef(0, SurfaceKind.MAIN))
+                val screen = port.snapshot()
+                val element = screen.elements.single { it.name == "OK" }
+                val action = UiAction.Tap(Target.Ref(element.ref), long = true)
+
+                val status = port.act(action, screen.id, screen.id).status
+
+                val states = setOf(ElementState.CLICKABLE, ElementState.LONG_CLICKABLE)
+                assertEquals(if (enabled) states else states + ElementState.DISABLED, element.states)
+                assertEquals(if (enabled) ActionOutcome.Status.Ok else skipped.status, status)
+                val expected = if (enabled) listOf(AccessibilityNodeInfo.ACTION_LONG_CLICK) else emptyList()
+                assertEquals(expected, button.log.ids)
+                assertEquals(0, host.gestures.size + injected.size)
+            }
         }
 
     private companion object {

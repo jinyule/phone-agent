@@ -1,1 +1,1 @@
-a long press the display would take for a tap: Failed(reason=the device's touch-and-hold delay is longer than a touch can be held here, so a long press would be a tap; it was not made, and trying again will not help. An element marked 可长按 can still be long-pressed by its ref)
+Failed(reason=This gesture cannot be held long enough to guarantee a long press, so it was skipped. Retrying the same gesture will not help. For an enabled element marked 可长按, use its ref to long-press it.)

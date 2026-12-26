@@ -151,8 +151,8 @@ internal data class ScreenTimings(
     /**
      * How long a long press is held on a display that takes touches as [touch] says (`null` when it
      * does not say): [longPressMs], or [longPressMarginMs] past the display's own long-press time
-     * when that is longer, since a touch let go sooner is a tap there. `null` when that is more than
-     * [longPressCapMs].
+     * if the sum is longer. Returns `null` if the required hold including the margin exceeds
+     * [longPressCapMs]. A shorter hold could be taken for a tap.
      */
     fun holdOf(touch: TouchSurface?): Long? {
         val needed = if (touch == null) 0L else touch.longPressTimeoutMs + longPressMarginMs
