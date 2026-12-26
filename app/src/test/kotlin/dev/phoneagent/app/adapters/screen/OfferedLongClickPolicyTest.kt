@@ -425,10 +425,10 @@ class OfferedLongClickPolicyTest {
         val ASIDE = Rect(650, 850, 850, 1150)
         val OUTERS = listOf("layout", "button", "list", "switch", "image")
 
-        /** Inputs, by being editable or by their class alone. */
-        val INPUTS = listOf("field", "password", "read-only field")
-        val EDITABLE = listOf("field", "password")
-        val INNERS = listOf("text", "held", "button", "field", "password")
+        /** Inputs, by being editable, whatever their class, or by their class alone. */
+        val INPUTS = listOf("field", "password", "editor", "read-only field")
+        val EDITABLE = listOf("field", "password", "editor")
+        val INNERS = listOf("text", "held", "button", "field", "password", "editor")
 
         /** Inner nodes that take no clicks. */
         val STILL = listOf("text", "held")
@@ -455,6 +455,7 @@ class OfferedLongClickPolicyTest {
                 "button" to "android.widget.Button",
                 "field" to "android.widget.EditText",
                 "password" to "android.widget.EditText",
+                "editor" to "android.view.View",
                 "read-only field" to "android.widget.EditText",
                 "list" to "androidx.recyclerview.widget.RecyclerView",
                 "switch" to "android.widget.Switch",

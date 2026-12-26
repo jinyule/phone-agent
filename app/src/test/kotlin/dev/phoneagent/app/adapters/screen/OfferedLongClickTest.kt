@@ -147,14 +147,22 @@ class OfferedLongClickTest {
 
     @Test
     fun anInputTakesLongClicksByItsFlagAlone() {
-        val offers = node("android.widget.EditText", box) { addAction(AccessibilityAction.ACTION_LONG_CLICK) }
-        offers.isEditable = true
+        val states = { cls: String, editable: Boolean, flagged: Boolean ->
+            val input =
+                node(cls, box) {
+                    addAction(AccessibilityAction.ACTION_LONG_CLICK)
+                    isClickable = true
+                    isEditable = editable
+                    isLongClickable = flagged
+                }
+            NodeFacts.statesOf(input)
+        }
+        val editable = setOf(ElementState.CLICKABLE, ElementState.EDITABLE)
 
-        assertEquals(setOf(ElementState.EDITABLE), NodeFacts.statesOf(offers))
-        offers.isLongClickable = true
-        assertEquals(setOf(ElementState.EDITABLE, ElementState.LONG_CLICKABLE), NodeFacts.statesOf(offers))
-        val readOnly = node("android.widget.EditText", box) { addAction(AccessibilityAction.ACTION_LONG_CLICK) }
-        assertEquals("an input by its class", emptySet<ElementState>(), NodeFacts.statesOf(readOnly))
+        assertEquals(editable, states("android.widget.EditText", true, false))
+        assertEquals(editable + ElementState.LONG_CLICKABLE, states("android.widget.EditText", true, true))
+        assertEquals("by being editable", editable, states("android.view.View", true, false))
+        assertEquals("by its class", setOf(ElementState.CLICKABLE), states("android.widget.EditText", false, false))
     }
 
     @Test
