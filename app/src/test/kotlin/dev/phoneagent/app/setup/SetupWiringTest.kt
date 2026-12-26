@@ -114,7 +114,7 @@ class SetupWiringTest {
     /** Whether the process launches the helper by itself now. */
     private fun launching(): Boolean {
         val slot = ReflectionHelpers.getStaticField<Any>(HelperAutoLaunch::class.java, "slot")
-        return ReflectionHelpers.getField<Any?>(slot, "started") != null
+        return synchronized(slot) { ReflectionHelpers.getField<Any?>(slot, "started") != null }
     }
 
     private fun factsRead(): SetupFacts = AndroidFacts.of(app, SetupConfig()).read()
@@ -182,8 +182,7 @@ class SetupWiringTest {
         assertEquals(UnpairStage.FAILED, ended)
         assertEquals(UnpairStage.FAILED, factsRead().unpairing)
         SetupCoordinator.of(app).pairing.submit(PairingDigits("123456"), port = 40_000)
-        val unpairing = SetupCoordinator.of(app).unpairing.state
-        inTime { unpairing.first { it == null } }
+        inTime { while (!launching()) delay(POLL_MS) }
         assertNull(factsRead().unpairing)
         assertNull("paired", record.notPaired)
     }

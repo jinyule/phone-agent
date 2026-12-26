@@ -18,6 +18,7 @@ import dev.phoneagent.privileged.handoff.HandoffNonces
 import dev.phoneagent.privileged.handoff.HelperOffer
 import dev.phoneagent.privileged.handoff.NonceSlots
 import dev.phoneagent.privileged.handoff.NonceStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -283,10 +284,21 @@ class UnpairTest {
             pair()
             val slot = AutoLaunchSlot()
             slot.startOrRequest { autoLaunch() }
-            assertFalse(unpair(slot, adb) { error("cannot write /data/a/file") })
+            val failure = IllegalStateException("cannot write /data/a/file")
+            val outcome =
+                try {
+                    unpair(slot, adb) { throw failure }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (escaped: IllegalStateException) {
+                    // Only the injected failure may stand for a missing result.
+                    if (escaped !== failure) throw escaped
+                    null
+                }
             assertEquals(NotPairedReason.USER_UNPAIRED, record.notPaired)
             assertFalse(file.exists())
             assertFalse("no launches", slot.retry())
+            assertEquals(false, outcome)
             val logged = ShadowLog.getLogs().filter { "forgotten" in it.msg }.map { it.msg to it.throwable }
             val said = "not every helper was forgotten: java.lang.IllegalStateException" to null
             assertEquals(listOf<Pair<String, Throwable?>>(said), logged)

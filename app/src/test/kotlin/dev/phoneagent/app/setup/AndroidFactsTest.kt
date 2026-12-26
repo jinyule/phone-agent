@@ -174,6 +174,7 @@ class AndroidFactsTest {
         accessibility.value = Any()
         unpairing.value = UnpairStage.FAILED
         keyLeft.value = true
+        auto.value = AutoSetupState(agreed = false, stopUnsaved = true)
         val read = facts.read()
         assertRows(
             listOf(
@@ -185,6 +186,7 @@ class AndroidFactsTest {
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),
                 Triple("launches stopped", read.launchesStopped, true),
+                Triple("stop unsaved", read.stopUnsaved, true),
                 Triple("permission", read.permissionGranted, true),
                 Triple("listed", read.accessibilityListed, true),
                 Triple("connected", read.accessibilityConnected, true),

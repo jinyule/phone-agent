@@ -299,7 +299,8 @@ class SealedFileKeyStoreTest {
         store.write(pkcs8)
         val stored = file.readBytes()
         assertTrue(file.renameTo(File(file.path + ".bak")))
-        store.setAside()
+        val aside = runCatching { store.setAside() }
+        assertTrue("the backup could be set aside", aside.isSuccess)
         assertNull(store.read())
         assertArrayEquals(stored, File(file.parentFile, files().single { ".unreadable-" in it }).readBytes())
     }
@@ -322,7 +323,11 @@ class SealedFileKeyStoreTest {
                 Triple("nothing", {}, false),
                 Triple("stored", { store.write(pkcs8) }, true),
                 Triple("the backup", { file.renameTo(File(file.path + ".bak")) }, true),
-                Triple("set aside", { store.setAside() }, true),
+                Triple(
+                    "set aside",
+                    { assertTrue("setting aside succeeds", runCatching { store.setAside() }.isSuccess) },
+                    true,
+                ),
                 Triple("deleted", { store.delete() }, false),
             ).map { (label, change, want) ->
                 change()

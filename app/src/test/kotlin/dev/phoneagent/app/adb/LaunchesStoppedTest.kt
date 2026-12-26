@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 /** The user stops the automatic launches: none by itself, in this process or a later one, until they go on. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -196,6 +197,22 @@ class LaunchesStoppedTest {
         AdbPairingRecord(watched).stopLaunches()
         assertEquals(listOf("commit"), watched.writes)
     }
+
+    @Test
+    fun `the stop tells whether it reached the disk`() =
+        runTest {
+            prefs.edit().putInt("flushed", 1).commit()
+            val told = mutableListOf<Boolean>()
+            val dir = File(app.dataDir, "shared_prefs")
+            check(dir.setWritable(false))
+            try {
+                stopLaunches(AutoLaunchSlot(), record) { told += it }
+            } finally {
+                check(dir.setWritable(true))
+            }
+            stopLaunches(AutoLaunchSlot(), record) { told += it }
+            assertEquals(listOf(false, true), told)
+        }
 
     @Test
     fun `the app stops and resumes them in its own pairing record`() =
