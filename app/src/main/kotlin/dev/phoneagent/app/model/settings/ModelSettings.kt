@@ -163,12 +163,40 @@ internal data class StoredProvider(
     }
 }
 
-/** A model "test and save" checked, by its wire name. */
+/**
+ * A model "test and save" checked, by its wire name.
+ *
+ * @property id the model.
+ * @property capabilities what it can do, its context window among them.
+ * @property windowSource where its context window came from; `null` in files written before the
+ *   app kept it, read like any source but [WindowSource.DEFAULT].
+ */
 @Serializable
 internal data class StoredModel(
     val id: ModelId,
     val capabilities: ModelCapabilities,
+    val windowSource: WindowSource? = null,
 )
+
+/**
+ * Where a stored context window came from. Only [DEFAULT] is a guess: the settings page asks the
+ * user to fill the main model's in, and a task whose main model has it prunes as if the window
+ * were smaller (`ProductConfig.windowGuessed`). The names are the file format.
+ */
+@Serializable
+internal enum class WindowSource {
+    /** The user typed it into the form. */
+    FORM,
+
+    /** The provider's model list. */
+    LISTING,
+
+    /** What the app knows of the model (the Claude API preset). */
+    KNOWN_MODEL,
+
+    /** Nothing named one: [dev.phoneagent.app.model.setup.ProviderForm.DEFAULT_CONTEXT_TOKENS]. */
+    DEFAULT,
+}
 
 /** Which provider and model serve a role. */
 @Serializable

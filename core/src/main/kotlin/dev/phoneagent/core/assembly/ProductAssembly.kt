@@ -54,6 +54,12 @@ import kotlin.time.TimeSource
  *   at 0 it retries nothing, so a rate limit fails the turn at once. It bounds that interceptor
  *   only: the recoveries after it (a stale thinking signature, a context overflow) retry on their
  *   own conditions whatever it is.
+ * @property windowGuessed whether the main model's context window is a default the app assumed
+ *   because nothing it asked named one (not the user, the provider's model list or what the app
+ *   knows of the model): client pruning then counts from the smaller of the model's window and
+ *   [guessedWindowTokens].
+ * @property guessedWindowTokens the window client pruning counts from when [windowGuessed], when it
+ *   is smaller than the main model's (model-layer §5), at least [MIN_CONTEXT_TOKENS].
  */
 public data class ProductConfig(
     val ownPackages: Set<String>,
@@ -66,18 +72,26 @@ public data class ProductConfig(
     val loop: LoopConfig = LoopConfig(),
     val prune: PruneConfig = PruneConfig(),
     val retries: Int = RetryInterceptor.DEFAULT_MAX_RETRIES,
+    val windowGuessed: Boolean = false,
+    val guessedWindowTokens: Int = DEFAULT_GUESSED_WINDOW_TOKENS,
 ) {
     init {
         require(retries >= 0) { "retries must be >= 0, got $retries" }
+        require(guessedWindowTokens >= MIN_CONTEXT_TOKENS) {
+            "guessedWindowTokens must be >= $MIN_CONTEXT_TOKENS, got $guessedWindowTokens"
+        }
     }
 }
+
+/** The default of [ProductConfig.guessedWindowTokens]; why this value: model-layer §5. */
+public const val DEFAULT_GUESSED_WINDOW_TOKENS: Int = 32_000
 
 /**
  * The product's agent for one session, assembled the one way the app and session replay share
  * (phase1 §2.1 `assembly`): the policy capability, the screen capability built from the one
  * [ProductConfig.format] and the main model's vision, the phase-1 tools in the PHONE then GENERAL
- * groups, the system prompt, the default interceptors with client pruning at the main model's
- * context window, and the rules every run records.
+ * groups, the system prompt, the default interceptors with client pruning at [pruneWindowTokens],
+ * and the rules every run records.
  *
  * Everything here is fixed for the session; [setup] adds what belongs to the task and the device.
  * The app builds its ScreenPort with [analyzer], so the port's fingerprints, quality and diffs
@@ -111,14 +125,23 @@ public class ProductAssembly internal constructor(
     public val plan: RequestPlan = RequestPlan(model, SystemPrompt.BLOCKS, registry.manifest)
 
     /**
+     * The window client pruning counts from: the main model's (`capabilities.contextTokens`), or,
+     * when [ProductConfig.windowGuessed], the smaller of it and [ProductConfig.guessedWindowTokens].
+     */
+    public val pruneWindowTokens: Int =
+        model.info.capabilities.contextTokens.let { window ->
+            if (config.windowGuessed) minOf(window, config.guessedWindowTokens) else window
+        }
+
+    /**
      * The loop's extensions: the defaults ([RetryInterceptor] retrying a failed request up to
      * [ProductConfig.retries] times, then the recovery from a stale thinking signature, which retries
-     * on its own condition) with client pruning ([withClientPruning]) at the main model's context
-     * window (`capabilities.contextTokens`), keeping what [ProductConfig.prune] keeps.
+     * on its own condition) with client pruning ([withClientPruning]) at [pruneWindowTokens],
+     * keeping what [ProductConfig.prune] keeps.
      */
     public val interceptors: Interceptors =
         Interceptors(requestError = listOf(RetryInterceptor(maxRetries = config.retries), ReasoningDropRecovery()))
-            .withClientPruning(model.info.capabilities.contextTokens, config.prune)
+            .withClientPruning(pruneWindowTokens, config.prune)
 
     /** The loop's configuration. */
     public val loop: LoopConfig = config.loop

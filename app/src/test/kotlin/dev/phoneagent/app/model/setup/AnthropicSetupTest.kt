@@ -9,6 +9,7 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.settings.StoredModel
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.app.ui.settings.StepState
 import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
@@ -354,6 +355,50 @@ class AnthropicSetupTest {
         val preset = checkNotNull(AnthropicPresets.capabilities(AnthropicPresets.LIGHT_MODEL)).contextTokens
         assertEquals(preset, windowOf(second, AnthropicPresets.LIGHT_MODEL))
         assertTrue(preset != HAIKU_LISTED)
+    }
+
+    /**
+     * Each saved window says where it came from: the provider's list, the form (main model only),
+     * what the app knows of the model, or the default when nothing named one.
+     */
+    @Test
+    fun eachSavedWindowSaysWhereItCameFrom() {
+        provider.listing = listing(HAIKU_LISTED)
+        val listed = save(gateway.copy(lightModel = AnthropicPresets.LIGHT_MODEL.value)) as SetupOutcome.Saved
+        provider.listingStatus = 404
+        val unlisted =
+            save(
+                gateway.copy(
+                    lightModel = AnthropicPresets.LIGHT_MODEL.value,
+                    visionModel = "gateway-seeing",
+                    visionImages = true,
+                    contextTokens = 250_000,
+                ),
+            ) as SetupOutcome.Saved
+        assertEquals(
+            listOf(
+                mapOf(
+                    "gateway-main" to (200_000 to WindowSource.LISTING),
+                    AnthropicPresets.LIGHT_MODEL.value to (HAIKU_LISTED to WindowSource.LISTING),
+                ),
+                mapOf(
+                    "gateway-main" to (250_000 to WindowSource.FORM),
+                    AnthropicPresets.LIGHT_MODEL.value to (1_000_000 to WindowSource.KNOWN_MODEL),
+                    "gateway-seeing" to (ProviderForm.DEFAULT_CONTEXT_TOKENS to WindowSource.DEFAULT),
+                ),
+            ),
+            listOf(listed, unlisted).map { saved ->
+                saved.settings.providers
+                    .single()
+                    .models
+                    .associate { it.id.value to (it.capabilities.contextTokens to it.windowSource) }
+            },
+        )
+        // The checks the page shows carry the same sources.
+        assertEquals(
+            listOf(WindowSource.FORM, WindowSource.KNOWN_MODEL, WindowSource.DEFAULT),
+            unlisted.checks.map { it.windowSource },
+        )
     }
 
     @Test

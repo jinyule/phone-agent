@@ -7,6 +7,7 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.app.model.settings.WindowSource
 import dev.phoneagent.app.model.settings.mainContextFloor
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
@@ -183,6 +184,7 @@ internal class ModelSetup(
                 StoredModel(
                     it.model,
                     checkNotNull(it.capabilities) { "passed checks have them" },
+                    it.windowSource,
                 )
             }
         val roles =
@@ -241,7 +243,9 @@ private class Trials(
                 }
 
                 is CheckReport.Passed -> {
-                    checks += ModelCheck(model, rolesOf(name), report, listed(name, report))
+                    val window = window(name, entryOf(name, report)?.contextTokens)
+                    checks +=
+                        ModelCheck(model, rolesOf(name), report, listed(name, report, window.tokens), window.source)
                 }
             }
         }
@@ -260,51 +264,63 @@ private class Trials(
     private fun initial(name: String): ModelCapabilities {
         val known = trial.known(ModelId(name))
         val vision = known?.vision == true || (name == visionTarget() && form.visionImages)
-        val window = contextTokens(name, listed = null)
+        val window = window(name, listed = null).tokens
         return known?.copy(vision = vision, contextTokens = window)
             ?: ModelCapabilities(tools = true, vision = vision, contextTokens = window)
     }
 
     /**
      * The verified capabilities, with what the listing says about the model where the form did
-     * not, and what the protocol knows where the listing does not.
+     * not, and what the protocol knows where the listing does not; [window] is the one saved.
      */
     private fun listed(
         name: String,
         passed: CheckReport.Passed,
+        window: Int,
     ): ModelCapabilities {
-        val entry = entryOf(name, passed)
-        val said = entry?.vision ?: trial.known(ModelId(name))?.vision
+        val said = entryOf(name, passed)?.vision ?: trial.known(ModelId(name))?.vision
         val vision = if (name == visionTarget()) form.visionImages || said == true else said ?: false
-        return passed.capabilities.copy(vision = vision, contextTokens = contextTokens(name, entry?.contextTokens))
+        return passed.capabilities.copy(vision = vision, contextTokens = window)
     }
 
     /**
-     * The context window saved for [name] (the rule of [ProviderForm.contextTokens]): the form's
-     * value for the main model (checked against the floor by [FormCheck]), else the first of the
-     * provider's [listed] value (a smaller one has already failed the check: [ShortWindow]), the
-     * one the protocol knows and the stored one that is at least the floor, else the default. The
-     * floor is the main model's ([mainContextFloor]) for every model: a smaller window would not
-     * load once [name] is the main model
-     * ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
+     * The context window saved for [name] and where it came from (the rule of
+     * [ProviderForm.contextTokens]): the form's value for the main model (checked against the floor
+     * by [FormCheck]; [typedSource]), else the first of the provider's [listed] value (a smaller one
+     * has already failed the check: [ShortWindow]), the one the protocol knows and the stored one,
+     * with its stored source, that is at least the floor, else the default. The floor is the main
+     * model's ([mainContextFloor]) for every model: a smaller window would not load once [name] is
+     * the main model ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
      */
-    private fun contextTokens(
+    private fun window(
         name: String,
         listed: Int?,
-    ): Int {
+    ): Window {
         val floor = mainContextFloor(profile, ModelId(name))
-        val known = trial.known(ModelId(name))?.contextTokens
-        return form.contextTokens.takeIf { name == form.mainModel.trim() }
-            ?: listOfNotNull(listed, known, storedContextTokens(name)).firstOrNull { it >= floor }
-            ?: ProviderForm.DEFAULT_CONTEXT_TOKENS
+        val saved = storedModel(name)
+        val typed = form.contextTokens.takeIf { name == form.mainModel.trim() }
+        if (typed != null) return Window(typed, typedSource(typed, saved))
+        return listOfNotNull(
+            listed?.let { Window(it, WindowSource.LISTING) },
+            trial.known(ModelId(name))?.contextTokens?.let { Window(it, WindowSource.KNOWN_MODEL) },
+            saved?.let { Window(it.capabilities.contextTokens, it.windowSource) },
+        ).firstOrNull { it.tokens >= floor } ?: Window(ProviderForm.DEFAULT_CONTEXT_TOKENS, WindowSource.DEFAULT)
     }
 
-    private fun storedContextTokens(name: String): Int? =
-        stored
-            ?.models
-            ?.firstOrNull { it.id.value == name }
-            ?.capabilities
-            ?.contextTokens
+    /**
+     * Where a window [typed] into the form came from: the source of [saved]'s window when it is the
+     * same window ([ProviderForm.of] starts the form with it), else the form. A saved default is
+     * never put into the form, so the same number there is the user's.
+     */
+    private fun typedSource(
+        typed: Int,
+        saved: StoredModel?,
+    ): WindowSource =
+        saved
+            ?.takeIf { it.capabilities.contextTokens == typed && it.windowSource != WindowSource.DEFAULT }
+            ?.windowSource ?: WindowSource.FORM
+
+    private fun storedModel(name: String): StoredModel? = stored?.models?.firstOrNull { it.id.value == name }
 
     private fun visionTarget(): String = form.visionModel.trim().ifEmpty { form.mainModel.trim() }
 
@@ -315,6 +331,12 @@ private class Trials(
             if (form.visionModel.trim() == name) add(ModelRole.VISION)
         }
 }
+
+/** A context window to save, and where it came from (`null`: a stored one saved before sources were kept). */
+private data class Window(
+    val tokens: Int,
+    val source: WindowSource?,
+)
 
 private sealed interface TrialRun {
     val checks: List<ModelCheck>
@@ -434,12 +456,14 @@ private class TrialCredentials(
  * @property roles the roles the form gives it.
  * @property result what core's probe found.
  * @property capabilities what is saved for it when it passed, else `null`.
+ * @property windowSource where the context window of [capabilities] came from, saved with it.
  */
 internal data class ModelCheck(
     val model: ModelId,
     val roles: Set<ModelRole>,
     val result: CheckReport,
     val capabilities: ModelCapabilities?,
+    val windowSource: WindowSource? = null,
 )
 
 /** What a "test and save" did. */

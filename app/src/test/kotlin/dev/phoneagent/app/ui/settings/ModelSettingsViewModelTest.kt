@@ -312,7 +312,9 @@ class ModelSettingsViewModelTest {
         provider.listing =
             """{"object":"list","data":[{"id":"main-model","context_length":32768},""" +
             """{"id":"small","context_length":8192}]}"""
-        val (end, _) = run(form.copy(lightModel = "small", contextTokens = 16_000))
+        // "seeing" is not listed: it is stored with the default window.
+        val (end, _) =
+            run(form.copy(lightModel = "small", visionModel = "seeing", visionImages = true, contextTokens = 16_000))
         check((end as RunState.Done).outcome is SetupOutcome.Saved) { end }
 
         /** The context window a view model on the saved settings shows after [edits], one by one. */
@@ -327,6 +329,7 @@ class ModelSettingsViewModelTest {
             mapOf(
                 "main model changed to one the settings store" to after({ copy(mainModel = "small") }),
                 "main model changed to one they do not store" to after({ copy(mainModel = "fresh-model") }),
+                "main model changed to one stored with the default" to after({ copy(mainModel = "seeing") }),
                 "window typed, then spaces around the main model" to after(typed, { copy(mainModel = " main-model ") }),
                 "main model and window changed at once" to after({ copy(mainModel = "small", contextTokens = 20_000) }),
                 "window typed, main model kept" to after(typed),
@@ -339,6 +342,7 @@ class ModelSettingsViewModelTest {
             mapOf(
                 "main model changed to one the settings store" to 8_192,
                 "main model changed to one they do not store" to null,
+                "main model changed to one stored with the default" to null,
                 "window typed, then spaces around the main model" to 20_000,
                 "main model and window changed at once" to 20_000,
                 "window typed, main model kept" to 20_000,
@@ -385,7 +389,8 @@ class ModelSettingsViewModelTest {
         assertEquals(
             mapOf(
                 "small" to listOf(8_192, 8_192, 8_192),
-                "fresh-model" to List(3) { ProviderForm.DEFAULT_CONTEXT_TOKENS },
+                // Stored as the default nothing named, which the form leaves for the user to fill in.
+                "fresh-model" to listOf(ProviderForm.DEFAULT_CONTEXT_TOKENS, null, null),
             ),
             seen,
         )
