@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.tools.ToolsConfig
 
 /** What a tap or key's budget keeps after its late phase, for the outcome to be presented and recorded. */
@@ -42,7 +43,12 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   input fallback is tried.
  * @property pasteWaitMs longest wait for a pasted field to change before the clipboard is restored.
  * @property tapMs how long a tap gesture holds.
- * @property longPressMs how long a long-press gesture holds.
+ * @property longPressMs how long a long-press gesture holds, at least; longer where the display takes
+ *   longer to long-press ([holdOf]).
+ * @property longPressMarginMs how much longer than the display's long-press time a long press is
+ *   held: a view busy when the touch goes down starts counting late.
+ * @property longPressCapMs longest a long press is held, from [longPressMs] to
+ *   [MAX_LONG_PRESS_CAP_MS]; one that needs longer is not made.
  * @property scrollSwipeMs duration of the swipe that replaces a refused scroll action.
  * @property gestureSlackMs extra time after a gesture's duration before an unanswered dispatch counts as not
  *   answered in time: it may have happened, and it is not made again.
@@ -80,6 +86,8 @@ internal data class ScreenTimings(
     val pasteWaitMs: Long = 1_500,
     val tapMs: Long = 60,
     val longPressMs: Long = 800,
+    val longPressMarginMs: Long = 300,
+    val longPressCapMs: Long = 5_000,
     val scrollSwipeMs: Long = 350,
     val gestureSlackMs: Long = 2_000,
     val clickUncertainMs: Long = 4_000,
@@ -100,6 +108,7 @@ internal data class ScreenTimings(
                 "pasteWaitMs" to pasteWaitMs,
                 "tapMs" to tapMs,
                 "longPressMs" to longPressMs,
+                "longPressMarginMs" to longPressMarginMs,
                 "scrollSwipeMs" to scrollSwipeMs,
                 "gestureSlackMs" to gestureSlackMs,
                 "clickUncertainMs" to clickUncertainMs,
@@ -111,6 +120,9 @@ internal data class ScreenTimings(
         require(positive.isEmpty()) { "ScreenTimings must be positive: $positive" }
         require(quietMs < settleCapMs) { "quietMs ($quietMs) must be shorter than settleCapMs ($settleCapMs)" }
         require(tapMs < longPressMs) { "tapMs ($tapMs) must be shorter than longPressMs ($longPressMs)" }
+        require(longPressCapMs in longPressMs..MAX_LONG_PRESS_CAP_MS) {
+            "longPressCapMs must be in longPressMs ($longPressMs)..$MAX_LONG_PRESS_CAP_MS, got $longPressCapMs"
+        }
         require(quietMs < clickUncertainMs) {
             "quietMs ($quietMs) must be shorter than clickUncertainMs ($clickUncertainMs)"
         }
@@ -135,7 +147,24 @@ internal data class ScreenTimings(
                 "($readDeadlineMs) for the reads"
         }
     }
+
+    /**
+     * How long a long press is held on a display that takes touches as [touch] says (`null` when it
+     * does not say): [longPressMs], or [longPressMarginMs] past the display's own long-press time
+     * if the sum is longer. Returns `null` if the required hold including the margin exceeds
+     * [longPressCapMs]. A shorter hold could be taken for a tap.
+     */
+    fun holdOf(touch: TouchSurface?): Long? {
+        val needed = if (touch == null) 0L else touch.longPressTimeoutMs + longPressMarginMs
+        return maxOf(longPressMs, needed).takeIf { it <= longPressCapMs }
+    }
 }
+
+/**
+ * Upper bound of [ScreenTimings.longPressCapMs]: the longest stroke the helper injects, and within
+ * the tools' 20 s action timeout.
+ */
+internal const val MAX_LONG_PRESS_CAP_MS: Long = 10_000
 
 /** Default of [ScreenTimings.nodeBudget]. */
 internal const val DEFAULT_NODE_BUDGET: Int = 4000

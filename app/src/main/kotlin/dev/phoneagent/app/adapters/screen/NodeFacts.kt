@@ -86,7 +86,7 @@ internal object NodeFacts {
     ): Identities.Shape {
         val cls = node.className?.toString().orEmpty()
         val list = role == ElementRole.LIST && (node.collectionInfo != null || COLLECTION_CLASSES.any(cls::endsWith))
-        val interactive = node.isClickable || node.isLongClickable || node.isCheckable
+        val interactive = node.isClickable || takesLongClick(node) || node.isCheckable
         return Identities.Shape(list, interactive)
     }
 
@@ -107,11 +107,27 @@ internal object NodeFacts {
         )
     }
 
+    /**
+     * Whether [node] takes a long click: it says it is long-clickable, or takes clicks and offers the
+     * action. An app may offer `ACTION_LONG_CLICK` and leave the flag unset (the system's file app
+     * does, on each file). The action alone says nothing about touch dispatch. By default a plain
+     * View with neither flag can leave a touch to its parent, though a touch listener can consume
+     * it. The policy treats a long-clickable node as a touch receiver. An input ([ElementRole.INPUT])
+     * counts by the flag alone because the policy judges the input independently of its contents.
+     */
+    fun takesLongClick(node: AccessibilityNodeInfo): Boolean =
+        node.isLongClickable ||
+            (
+                node.isClickable &&
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK } &&
+                    roleOf(node) != ElementRole.INPUT
+            )
+
     /** Interaction states of [node]. */
     fun statesOf(node: AccessibilityNodeInfo): Set<ElementState> =
         buildSet {
             if (node.isClickable) add(ElementState.CLICKABLE)
-            if (node.isLongClickable) add(ElementState.LONG_CLICKABLE)
+            if (takesLongClick(node)) add(ElementState.LONG_CLICKABLE)
             if (node.isEditable) add(ElementState.EDITABLE)
             if (node.isScrollable) add(ElementState.SCROLLABLE)
             if (node.isFocused) add(ElementState.FOCUSED)
@@ -123,7 +139,7 @@ internal object NodeFacts {
     /** Whether [node] reacts to the user: click, long-click, text, scroll, check or a range. */
     fun interactive(node: AccessibilityNodeInfo): Boolean =
         node.isClickable ||
-            node.isLongClickable ||
+            takesLongClick(node) ||
             node.isEditable ||
             node.isScrollable ||
             node.isCheckable ||
@@ -198,7 +214,7 @@ internal object NodeText {
         going: () -> Unit,
     ): String? {
         if (role == ElementRole.INPUT) return fieldName(node, going)?.let(::cap)
-        val actionable = node.isClickable || node.isLongClickable || node.isCheckable
+        val actionable = node.isClickable || NodeFacts.takesLongClick(node) || node.isCheckable
         return ownLabel(node)
             ?: if (actionable && role != ElementRole.LIST) descendantLabel(node, budget, going) else null
     }
