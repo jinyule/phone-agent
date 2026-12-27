@@ -9,7 +9,7 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
-import dev.phoneagent.app.adapters.surface.HelperSurfaces
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adb.BuiltinAdb
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.pairingPorts
@@ -62,12 +62,6 @@ internal class SetupCoordinator private constructor(
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
-    /**
-     * The app's background screens for step 7 and "probe again". The setup flow has yet to
-     * receive [HelperSurfaces], so this is always `null` and "probe again" does nothing.
-     */
-    val surfaces: HelperSurfaces? = null
-
     private val askedNote = PrefsNotificationsAsked(app)
 
     private val settings = AndroidSecureSettings(app.contentResolver)
@@ -99,7 +93,7 @@ internal class SetupCoordinator private constructor(
                     config.a11yRepairLimit,
                     config.a11yRepairWindowMs,
                 ),
-            probeScreens = { surfaces?.reprobe() },
+            probeScreens = { AppSurfaces.of(app).reprobe() },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,

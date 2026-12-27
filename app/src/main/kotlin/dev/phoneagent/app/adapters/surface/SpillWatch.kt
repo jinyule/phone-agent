@@ -485,6 +485,10 @@ internal class SpillLedger {
         synchronized(this) { arrivals.forEach { judged.remove(it.seq) } }
     }
 
+    /** When the last action's window ends, if [at] is within it; `null` otherwise, or before any action. */
+    fun endOfWindow(at: Long): Long? =
+        synchronized(this) { watch?.takeIf { it.covers(at) }?.let { it.since + it.windowMs } }
+
     /** Ends the last action's watch when an app goes to the user. */
     fun clear() {
         synchronized(this) { watch = null }

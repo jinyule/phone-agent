@@ -2,9 +2,11 @@ package dev.phoneagent.app.task
 
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.selects.select
 
 /** What a question before a task starts is about; each [StartCheck] asks about its own. */
 internal enum class StartTopic {
@@ -95,17 +97,32 @@ internal class StartQuestions {
     private var reply: CompletableDeferred<StartOption>? = null
     private var count = 0L
 
-    /** Whether the start under way was [cancel]led; cleared as the next one [begin]s. */
-    private var cancelled = false
+    /** Completed once the start under way is [cancel]led; a new one as the next start [begin]s. */
+    private var cancelled = CompletableDeferred<Unit>()
 
     /** A new start: a [cancel] of the one before no longer counts. */
     fun begin() {
-        cancelled = false
+        cancelled = CompletableDeferred()
     }
 
     /** Throws [StartCancelledException] once the start under way was [cancel]led. */
     fun ensureGoing() {
-        if (cancelled) throw StartCancelledException()
+        if (cancelled.isCompleted) throw StartCancelledException()
+    }
+
+    /**
+     * Waits until each of [work] has ended, however it ended; throws [StartCancelledException] as
+     * soon as the start under way is [cancel]led, [work] left as it is.
+     */
+    suspend fun waitFor(work: Collection<Job>) {
+        val stopped = cancelled
+        work.forEach { job ->
+            select {
+                stopped.onAwait {}
+                job.onJoin {}
+            }
+            ensureGoing()
+        }
     }
 
     /**
@@ -141,7 +158,7 @@ internal class StartQuestions {
      * go on ([ensureGoing]).
      */
     fun cancel() {
-        cancelled = true
+        cancelled.complete(Unit)
         reply?.complete(StartOption.CANCEL)
     }
 }

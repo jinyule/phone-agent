@@ -133,6 +133,7 @@ class AndroidFactsTest {
                 accessibilitySwitch = null,
                 accessibilityRepair = null,
                 capability = null,
+                probeLate = false,
             ),
             facts.read(),
         )
@@ -394,19 +395,7 @@ class AndroidFactsTest {
     fun `the background screens' capability is read as it is now, and each change of it is reported`() =
         runTest {
             val screen = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
-            val surfaces = lazyOf(CapabilityOnly(screen))
-            val withScreens =
-                AndroidFacts(
-                    app,
-                    lazyOf(helper),
-                    reports,
-                    rounds,
-                    accessibility,
-                    idlePairing(),
-                    lazyOf(auto),
-                    surfaces,
-                    config,
-                )
+            val withScreens = factsOver(screen)
             var seen = 0
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { withScreens.changes.collect { seen++ } }
             runCurrent()
@@ -419,6 +408,57 @@ class AndroidFactsTest {
             assertEquals(1, seen - before)
             assertEquals(SurfaceCapability.Available(concurrentTasks = false), withScreens.read().capability)
         }
+
+    @Test
+    fun `a check of the background screens is late once it took longer than its wait, and each one anew`() =
+        runTest {
+            val screen = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
+            val withScreens = factsOver(screen)
+            var seen = 0
+            val watcher =
+                backgroundScope.launch(
+                    UnconfinedTestDispatcher(testScheduler),
+                ) { withScreens.changes.collect { seen++ } }
+            advanceTimeBy(config.probeWaitMs)
+            val before = withScreens.read().probeLate to seen
+            runCurrent()
+            val after = withScreens.read().probeLate to seen - before.second
+            screen.value = SurfaceCapability.Available(concurrentTasks = false)
+            runCurrent()
+            val ended = withScreens.read().probeLate
+            screen.value = SurfaceCapability.Unknown
+            advanceTimeBy(config.probeWaitMs)
+            val anew = withScreens.read().probeLate
+            runCurrent()
+            val lateAgain = withScreens.read().probeLate
+            watcher.cancel()
+            runCurrent()
+
+            assertRows(
+                listOf(
+                    Triple("until the wait is over", before.first, false),
+                    Triple("once it is", after, true to 1),
+                    Triple("with a result", ended, false),
+                    Triple("the next check, until its own wait is over", anew, false),
+                    Triple("the next check, once it is", lateAgain, true),
+                    Triple("while nothing watches", withScreens.read().probeLate, false),
+                ),
+            )
+        }
+
+    /** The facts with [screen] as the background screens' capability. */
+    private fun factsOver(screen: StateFlow<SurfaceCapability>) =
+        AndroidFacts(
+            app,
+            lazyOf(helper),
+            reports,
+            rounds,
+            accessibility,
+            idlePairing(),
+            lazyOf(auto),
+            lazyOf(CapabilityOnly(screen)),
+            config,
+        )
 
     @Test
     fun `the version code is the installed package's`() {

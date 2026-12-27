@@ -31,7 +31,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phoneagent.app.R
-import dev.phoneagent.app.setup.ModeReason
 import dev.phoneagent.app.setup.PairingDigits
 import dev.phoneagent.app.setup.SettingsLinks
 import dev.phoneagent.app.setup.SetupAction
@@ -272,9 +271,7 @@ private fun Mode(view: SetupView) {
     if (!settled) return
     Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(modeText(view.mode)), style = MaterialTheme.typography.bodyMedium)
-        if (view.modeReason == ModeReason.API_TOO_OLD) {
-            Text(stringResource(R.string.setup_mode_reason_api_too_old), style = MaterialTheme.typography.bodySmall)
-        }
+        view.modeReason?.let { Text(stringResource(modeReasonText(it)), style = MaterialTheme.typography.bodySmall) }
     }
 }
 

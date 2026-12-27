@@ -40,7 +40,7 @@ class DeferredReleaseTest {
             val handing = rig.scope.async { outcome { surfaces.handToUser(task, HandoffKind.LOGIN) } }
             move.awaitEntry()
 
-            surfaces.shownOnMain("com.mail")
+            surfaces.shownOnMain("com.mail", at = 1)
             assertEquals("not forgotten while the app is being moved", listOf("com.mail"), display.mutes())
             repeat(2) {
                 val closed = withTimeoutOrNull(CALL_MS) { surfaces.release(task, display) }

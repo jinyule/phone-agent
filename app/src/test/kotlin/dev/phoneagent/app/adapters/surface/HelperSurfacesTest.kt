@@ -108,8 +108,8 @@ class HelperSurfacesTest {
             surfaces.started(task, "com.mail")
             surfaces.started(task, "com.maps")
 
-            surfaces.shownOnMain("com.mail")
-            surfaces.shownOnMain("com.other")
+            surfaces.shownOnMain("com.mail", at = 1)
+            surfaces.shownOnMain("com.other", at = 1)
             surfaces.release(task)
 
             assertEquals(
@@ -136,7 +136,7 @@ class HelperSurfacesTest {
             helper.muteAnswer = { packageName, muted ->
                 if (muted || packageName != "com.mail" || refusals-- <= 0) MuteAnswer.DONE else MuteAnswer.UNCERTAIN
             }
-            surfaces.shownOnMain("com.mail")
+            surfaces.shownOnMain("com.mail", at = 1)
             val mutedBefore = helper.muted.toMap()
 
             surfaces.release(task)
@@ -188,7 +188,7 @@ class HelperSurfacesTest {
             helper.top[display.displayId] = 77
             val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
 
-            surfaces.shownOnMain("com.mail")
+            surfaces.shownOnMain("com.mail", at = 1)
             surfaces.takeBack(ticket)
 
             assertEquals(mapOf("com.mail" to true), helper.muted)
@@ -266,7 +266,7 @@ class HelperSurfacesTest {
             surfaces.ready(task)
             surfaces.started(task, "com.mail")
             surfaces.started(task, "com.music")
-            surfaces.shownOnMain("com.music")
+            surfaces.shownOnMain("com.music", at = 1)
             surfaces.ready(other)
             surfaces.started(other, "com.video")
             surfaces.release(other)
@@ -331,8 +331,8 @@ class HelperSurfacesTest {
             val got =
                 listOf(
                     "handed to the user: " + reportedOnceLost({}) { handToUser(task, HandoffKind.LOGIN) },
-                    "shown on main, refused: " + reportedOnceLost(refused) { shownOnMain("com.mail") },
-                    "shown on main, not answered: " + reportedOnceLost(unanswered) { shownOnMain("com.mail") },
+                    "shown on main, refused: " + reportedOnceLost(refused) { shownOnMain("com.mail", at = 1) },
+                    "shown on main, not answered: " + reportedOnceLost(unanswered) { shownOnMain("com.mail", at = 1) },
                 )
 
             assertEquals(

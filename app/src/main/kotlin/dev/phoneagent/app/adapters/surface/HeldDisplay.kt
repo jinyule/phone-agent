@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.surface
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import dev.phoneagent.app.adapters.screen.FrameSource
@@ -33,6 +34,8 @@ internal class HeldDisplay(
     val helper: HelperCore,
     val displayId: Int,
     val frames: FrameSource,
+    /** The clock of the accessibility events' times, for [forget]. */
+    private val uptimeMs: () -> Long = SystemClock::uptimeMillis,
     private val onSound: (packageName: String, state: MuteState) -> Unit = { _, _ -> },
 ) {
     val ref: SurfaceRef = SurfaceRef(displayId, SurfaceKind.AGENT)
@@ -71,6 +74,9 @@ internal class HeldDisplay(
 
     /** Guarded by [muted]: per Android task moved back here, the packages muted then ([muteMoved]). */
     private val mutedFor = HashMap<Int, LinkedHashSet<String>>()
+
+    /** Guarded by [muted]: per package, when it was last muted ([uptimeMs]), read before the helper was asked. */
+    private val mutedAt = HashMap<String, Long>()
 
     /** Mutes [packageName] and remembers it. */
     fun mute(packageName: String) {
@@ -181,11 +187,17 @@ internal class HeldDisplay(
 
     /**
      * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
-     * it stays in [maybeMuted] until the helper confirms the unmute.
+     * it stays in [maybeMuted] until the helper confirms the unmute. With [shownAt], when a window
+     * of it showed on the main display ([uptimeMs]), not when it was last muted then or later: what
+     * showed was moved back here since, or showed before the agent used the app.
      */
-    fun forget(packageName: String): Boolean =
+    fun forget(
+        packageName: String,
+        shownAt: Long? = null,
+    ): Boolean =
         synchronized(muted) {
-            val was = muted.remove(packageName)
+            val mutedSince = shownAt != null && shownAt <= (mutedAt[packageName] ?: 0)
+            val was = !mutedSince && muted.remove(packageName)
             if (was) setMuted(packageName, false)
             was
         }
@@ -198,6 +210,7 @@ internal class HeldDisplay(
         packageName: String,
         muted: Boolean,
     ) {
+        if (muted) mutedAt[packageName] = uptimeMs()
         val answer =
             try {
                 helper.setAudioMuted(packageName, muted)
@@ -288,7 +301,9 @@ internal class DisplayMaker(
         if (made !is SurfaceAllocation.Ready) frames.close()
         val display =
             (made as? SurfaceAllocation.Ready)?.let {
-                HeldDisplay(helper, it.surface.displayId, frames) { pkg, state -> onSound(helper, pkg, state) }
+                HeldDisplay(helper, it.surface.displayId, frames, device::uptimeMs) { pkg, state ->
+                    onSound(helper, pkg, state)
+                }
             }
         return made to display
     }

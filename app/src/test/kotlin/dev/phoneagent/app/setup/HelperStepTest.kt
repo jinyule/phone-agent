@@ -353,10 +353,18 @@ class HelperStepTest {
                 SetupIssue.ACCESSIBILITY_NOT_SAVED to
                     listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_BY_USER to listOf(SetupAction.REOPEN_ACCESSIBILITY),
-                SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to emptyList(),
-                SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED to emptyList(),
-            )
+                SetupIssue.BACKGROUND_SCREEN_CHECK_LATE to copy,
+            ) + BACKGROUND_SCREEN_SETTLES.associateWith { emptyList() }
         assertEquals(SetupIssue.entries.toSet(), expected.keys)
         assertRows(expected.map { (issue, want) -> Triple("$issue", actions(issue), want) })
     }
 }
+
+/** What the app settles by itself, or not at all: nothing for the user to do. */
+private val BACKGROUND_SCREEN_SETTLES =
+    listOf(
+        SetupIssue.BACKGROUND_SCREEN_NOT_READY,
+        SetupIssue.BACKGROUND_SCREEN_IN_USE,
+        SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
+        SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
+    )

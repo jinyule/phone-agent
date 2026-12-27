@@ -52,7 +52,7 @@ class CredentialStoreTest {
     }
 
     @Test
-    fun noAuthenticationHasNoSecretAndSignInIsNotAvailableYet() {
+    fun noAuthenticationHasNoSecretAndASignInIsNoKey() {
         assertNull(secret(Credential.None))
         val error = assertThrows(ModelError.Auth::class.java) { secret(Credential.ChatGptPlan(ref)) }
         assertTrue(error.message!!.contains(ref.value))

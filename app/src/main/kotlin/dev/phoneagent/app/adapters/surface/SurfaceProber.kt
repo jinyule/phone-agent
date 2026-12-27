@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -46,6 +47,9 @@ internal interface SurfaceDevice {
 
     /** The monotonic clock the probe's wait is measured with. */
     val time: TimeSource
+
+    /** The clock accessibility events are timed with (`SystemClock.uptimeMillis`). */
+    fun uptimeMs(): Long
 }
 
 /**
@@ -63,6 +67,8 @@ internal class AndroidSurfaceDevice(
     override val sdk: Int = Build.VERSION.SDK_INT
 
     override val time: TimeSource = TimeSource.Monotonic
+
+    override fun uptimeMs(): Long = SystemClock.uptimeMillis()
 
     override fun mainDisplay(): DisplayShape {
         val metrics = DisplayMetrics()

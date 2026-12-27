@@ -68,6 +68,11 @@ internal class FakeDevice : SurfaceDevice {
     val queues = ArrayList<FakeFrameQueue>()
     override var time: TimeSource = TimeSource.Monotonic
 
+    /** The device's uptime: the test's virtual time with [helperSurfaces], else 0. */
+    var uptime: () -> Long = { 0 }
+
+    override fun uptimeMs(): Long = uptime()
+
     override fun mainDisplay(): DisplayShape = main
 
     override fun displayExists(displayId: Int): Boolean = exists(displayId)
@@ -122,6 +127,7 @@ internal fun TestScope.helperSurfaces(
     io: CoroutineDispatcher,
 ): HelperSurfaces {
     device.time = testScheduler.timeSource
+    device.uptime = { testScheduler.currentTime }
     return HelperSurfaces(source, device, backgroundScope, config, io).also { runCurrent() }
 }
 

@@ -34,9 +34,19 @@ class LiveBuildSourceTest {
         file.writeText(text)
     }
 
+    /**
+     * Runs git in the clone, without the maintenance a commit may start: it goes on in the background
+     * after the commit returns, and packs or deletes the loose objects a test works on.
+     */
     private fun git(vararg args: String): String {
-        val command =
-            listOf("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+        val settings =
+            listOf(
+                "user.name=test",
+                "user.email=test@example.invalid",
+                "commit.gpgsign=false",
+                "maintenance.auto=false",
+            )
+        val command = listOf("git") + settings.flatMap { listOf("-c", it) }
         val process = ProcessBuilder(command + args).directory(repo).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor() == 0) { "git ${args.joinToString(" ")} failed: $output" }

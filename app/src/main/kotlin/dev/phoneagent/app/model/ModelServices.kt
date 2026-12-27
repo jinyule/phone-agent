@@ -1,6 +1,9 @@
 package dev.phoneagent.app.model
 
 import android.content.Context
+import dev.phoneagent.app.model.chatgpt.AppCredentials
+import dev.phoneagent.app.model.chatgpt.ChatGptBuilder
+import dev.phoneagent.app.model.chatgpt.ChatGptSignIns
 import dev.phoneagent.app.model.credential.ChatGptVaultFiles
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.CredentialStore
@@ -27,6 +30,7 @@ import dev.phoneagent.app.model.setup.keyInFields
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,6 +84,8 @@ internal class ModelServices(
     vaultCipher: SecretCipher = cipher,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val lock: Mutex = Mutex(),
+    chatGpt: ChatGptBuilder = ChatGptBuilder.OPENAI,
+    adaptersOn: (CredentialResolver) -> ModelAdapters = ::ModelAdapters,
 ) {
     /** Services on directories that are already known, with the sign-in records sealed by [cipher] too. */
     constructor(
@@ -91,11 +97,14 @@ internal class ModelServices(
         lock: Mutex = Mutex(),
     ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, cipher, io, lock)
 
-    /** The keys. */
+    /** The API keys only; requests get their credentials through [adapters]. */
     val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
 
     /** The ChatGPT sign-in records, apart from the keys. */
     val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
+
+    /** The ChatGPT sign-ins over [chatGptVault]. */
+    val chatGptSignIns: ChatGptSignIns = ChatGptSignIns(chatGptVault, noBackupDir, io, chatGpt)
 
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
     private val setup = ModelSetup(credentials, file, checks, io)
@@ -105,6 +114,9 @@ internal class ModelServices(
 
     /** The settings as last loaded or saved. */
     val state: StateFlow<SettingsState> = current.asStateFlow()
+
+    /** The adapters tasks use: their requests get each credential from the store of its kind ([AppCredentials]). */
+    val adapters: ModelAdapters by lazy { adaptersOn(AppCredentials(credentials, chatGptSignIns)) }
 
     /** Reads the settings again, and on success deletes keys neither they nor open tasks use. */
     suspend fun reload(): SettingsState = lock.withLock { keysLock.withLock { load() } }

@@ -143,7 +143,7 @@ internal class CredentialStore(
 
     /**
      * The key of [credential]: `null` for [Credential.None]. A missing or unreadable key, and a
-     * ChatGPT sign-in (not available yet), throw [ModelError.Auth] naming the ref only. An API key
+     * ChatGPT sign-in (which is no key), throw [ModelError.Auth] naming the ref only. An API key
      * has nothing to refresh, so [rejected] changes nothing.
      */
     override suspend fun secret(
@@ -156,7 +156,7 @@ internal class CredentialStore(
             }
 
             is Credential.ChatGptPlan -> {
-                throw ModelError.Auth("ChatGPT sign-in is not supported yet (${credential.sessionRef})")
+                throw ModelError.Auth("a ChatGPT sign-in is not an API key (${credential.sessionRef})")
             }
 
             is Credential.ApiKey -> {

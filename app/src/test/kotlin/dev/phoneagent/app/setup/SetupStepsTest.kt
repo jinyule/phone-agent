@@ -396,9 +396,9 @@ class SetupStepsTest {
                     expect(StepStatus.NOT_NEEDED, reason = ModeReason.API_TOO_OLD),
                 ),
                 Triple(
-                    "privilege",
+                    "in use",
                     unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY),
-                    expect(StepStatus.WORKING),
+                    expect(StepStatus.WORKING, SetupIssue.BACKGROUND_SCREEN_IN_USE),
                 ),
                 Triple(
                     "probe",

@@ -401,6 +401,13 @@ internal class TaskController(
     private var runs = 0
     private var runShown: Int? = null
 
+    /**
+     * The closes of tasks that gave the slot to the computer ([claimForClient]), until each has
+     * ended: such a task holds its agent display until then, so the next planned one waits
+     * ([newTaskUnlessCancelled]).
+     */
+    private var givingWay = emptyList<Job>()
+
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
     private var pendingStop: StopCause? = null
@@ -708,7 +715,7 @@ internal class TaskController(
                     val run = showing.runtime
                     run?.takeIf { it.phase.value !is Phase.Stopped }?.stop(StopCause.USER)
                     dropShown()
-                    if (old != null) scope.launch { closeOnceStopped(old, run) }
+                    if (old != null) closeLater(old, run)
                     showing.session = shown
                     showing.computer = task
                     val ender: suspend () -> TaskRuntime? = { withContext(controllerThread) { served }?.end(task) }
@@ -1025,8 +1032,22 @@ internal class TaskController(
     }
 
     /**
+     * Closes [task] once [run], its last run, has stopped ([closeOnceStopped]), without waiting
+     * here; a new task that is planned waits for it ([givingWay]).
+     */
+    private fun closeLater(
+        task: TaskSession,
+        run: TaskRuntime?,
+    ) {
+        givingWay = givingWay.filter { it.isActive } + scope.launch { closeOnceStopped(task, run) }
+    }
+
+    /**
      * A new task with [options] from the launcher, its questions before the start shown meanwhile;
-     * `null` when its start was cancelled, by the user or by a stop.
+     * `null` when its start was cancelled, by the user or by a stop. One that is planned
+     * ([TaskOptions.planned]) first waits for the tasks that gave way to the computer to be closed
+     * ([givingWay]), as the agent display one holds may be the only one there is; a stop ends that
+     * wait too.
      */
     private suspend fun newTaskUnlessCancelled(options: TaskOptions): StartedTask? {
         questions.begin()
@@ -1035,6 +1056,7 @@ internal class TaskController(
                 questions.current.collect { asked -> current.update { it.copy(question = asked) } }
             }
         try {
+            if (options.planned) questions.waitFor(givingWay)
             return launcher.start(scope, options)
         } catch (
             @Suppress("SwallowedException") cancelled: StartCancelledException,
