@@ -86,14 +86,29 @@ internal class HeldDisplay(
         }
     }
 
-    /** Mutes [packages], those of the Android task [taskId] moved back here, and remembers them for it. */
+    /**
+     * Mutes [packages], those of the Android task [taskId] moved back here, and remembers them for
+     * it. Those among them whose pages the task closed again, [closed], are left as they are, but
+     * for one muted for the task before, or whose sound may still be off, which is muted anew (a
+     * window it showed on the main display before now does not unmute it, [forget]), and one that a
+     * task on this display uses all the same. Which those are the helper is asked here, once the
+     * others are muted; when it cannot tell them all, does not answer, or does not name [base], the
+     * app the task was started with, among them, [closed] ones are muted too.
+     */
     fun muteMoved(
         taskId: Int,
         packages: List<String>,
+        closed: Set<String> = emptySet(),
+        base: String? = null,
     ) {
         synchronized(muted) {
-            mutedFor.getOrPut(taskId) { LinkedHashSet() } += packages
-            packages.forEach(::mute)
+            val (left, open) = packages.partition { it in closed }
+            mutedFor.getOrPut(taskId) { LinkedHashSet() } += open
+            open.forEach(::mute)
+            if (left.isEmpty()) return
+            val before = muted + maybeMuted()
+            val inUse = inUseHere()?.takeIf { base in it }
+            muteMoved(taskId, left.filter { inUse == null || it in inUse || it in before })
         }
     }
 
@@ -187,9 +202,10 @@ internal class HeldDisplay(
 
     /**
      * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
-     * it stays in [maybeMuted] until the helper confirms the unmute. With [shownAt], when a window
-     * of it showed on the main display ([uptimeMs]), not when it was last muted then or later: what
-     * showed was moved back here since, or showed before the agent used the app.
+     * it stays in [maybeMuted] until the helper confirms the unmute, and until then each call asks
+     * the helper again. With [shownAt], when a window of it showed on the main display
+     * ([uptimeMs]), not when it was last muted then or later: what showed was moved back here
+     * since, or showed before the agent used the app.
      */
     fun forget(
         packageName: String,
@@ -197,7 +213,7 @@ internal class HeldDisplay(
     ): Boolean =
         synchronized(muted) {
             val mutedSince = shownAt != null && shownAt <= (mutedAt[packageName] ?: 0)
-            val was = !mutedSince && muted.remove(packageName)
+            val was = !mutedSince && (muted.remove(packageName) || packageName in maybeMuted())
             if (was) setMuted(packageName, false)
             was
         }

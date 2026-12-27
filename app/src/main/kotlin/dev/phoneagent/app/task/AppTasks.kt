@@ -80,8 +80,9 @@ internal fun productConfig(context: Context): ProductConfig {
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
- *   analyzer and its config's policy tuning, each screen call under its display's lease in
- *   [leases] (the process's, [SurfaceLeases]);
+ *   analyzer and loop limits and its config's policy tuning, each screen call under its display's
+ *   lease in [leases] (the process's, [SurfaceLeases]); limits an agent display does not fit fail
+ *   the start here, before the session has a directory ([screenPort]);
  * - the task at [level], attended unless the options say otherwise, its turns at most as long as
  *   the options say and never longer than the product's limit; its session directory is made
  *   here, by the first run.
@@ -89,10 +90,11 @@ internal fun productConfig(context: Context): ProductConfig {
  * A start the options say is not [TaskOptions.planned] skips the steps: it runs on the main
  * display, as not chosen for want of an agent display, and asks nothing.
  *
- * The planner runs no task on an agent display yet: every task runs on the main display, and is
- * not told that as a fallback. Runtimes run on [work], under the scope they are given. Blocking
- * calls (storage, screen, catalog, helper, model) must not stay on [work]; each port moves them to
- * the IO dispatcher. One left on [work] could hold up the watch that ends a stop at its deadline.
+ * The app's steps plan an agent display ([Tasks]); without a planner of their own, [StartSteps] run
+ * every task on the main display, not as a fallback. Runtimes run on [work], under the scope they
+ * are given. Blocking calls (storage, screen, catalog, helper, model) must not stay on [work]; each
+ * port moves them to the IO dispatcher. One left on [work] could hold up the watch that ends a stop
+ * at its deadline.
  * Making the launcher does no disk I/O (the chat's view model factory makes it on the main thread):
  * the sessions directory is found on [io] when the first task starts.
  */
@@ -187,7 +189,7 @@ internal class AppTaskLauncher(
         val config = taskConfig(retries, roles.target(ModelRole.MAIN).model.windowSource == WindowSource.DEFAULT)
         val assembly = assembler(model, config)
         // The port judges swipes by the tuning the assembly's policy has.
-        val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases)
+        val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases, assembly.loop)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
         val limit = setup.config.maxStepsPerTurn
         val maxSteps = options.maxSteps?.coerceAtMost(limit) ?: limit

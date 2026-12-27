@@ -15,6 +15,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -66,6 +67,27 @@ class TaskStartQuestionTest {
             assertEquals(listOf("a"), made.single().run.followups)
             assertNull(tasks.view.value.question)
             assertEquals(SurfacePlan.Main(reason), tasks.view.value.mainDisplay)
+        }
+
+    /** Nothing is done until the answer, and the slot is the waiting start's: the computer gets none. */
+    @Test
+    fun whileItsQuestionWaitsTheStartIsToldAsWaitingForTheUserAndTheComputerFindsThePhoneBusy() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            tasks.serve(FakeExternal())
+            tasks.send("a")
+            runCurrent()
+
+            val computers = async { tasks.run("open settings", TaskOptions()) }
+            runCurrent()
+            val waiting = tasks.view.value
+            tasks.answerStart(1, StartOption.CONTINUE)
+            runCurrent()
+
+            assertEquals(TaskStatus.WAITING_ANSWER, waiting.status)
+            assertTrue("answered at once", computers.isCompleted)
+            assertEquals(RunStart.Busy, computers.await())
+            assertEquals("answered, the command is at work", TaskStatus.WORKING, tasks.view.value.status)
         }
 
     @Test
@@ -146,7 +168,7 @@ class TaskStartQuestionTest {
         }
 
     /**
-     * A start that asks nothing (the app's today) and is stopped while it prepares; "b", sent after
+     * A start that asks nothing (one on an agent display) and is stopped while it prepares; "b", sent after
      * the stop and before the start ends, starts the next task. The launcher checks the start goes
      * on before its session, as the app's does.
      */

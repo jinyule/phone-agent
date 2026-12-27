@@ -20,8 +20,7 @@ import dev.phoneagent.app.helper.MainArrival
  * package are kept, at most [KEPT] (the oldest go first), in memory; nothing of them is logged. A
  * click in [ownPackage] is not kept: this app's own controls are not the user opening another app;
  * the system's touch events carry no such package. This app starting another app for the user is
- * kept apart ([ownLaunch], whose caller is not wired yet): it vouches only for that app's first
- * arrival. Thread-safe.
+ * kept apart ([ownLaunch]): it vouches only for that app's first arrival. Thread-safe.
  */
 internal class UserTaps(
     private val ownPackage: String,
@@ -61,8 +60,7 @@ internal class UserTaps(
 
     /**
      * This app starts [packageName] on the main display for the user at [at] (`uptimeMillis`).
-     * The caller is not wired yet (a todo): no code of this app calls this, so what follows is
-     * reached in tests only. The caller to come:
+     * The caller ([dev.phoneagent.app.setup.SettingsLinks] is one):
      * - records neither the agent's own starts nor this app's own package: this app's own pages
      *   are matched with starts too, and would use it up ([SpillJudge.Hand.launched]);
      * - for each start it makes for the user, reads [at], then records the start here, on the

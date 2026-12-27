@@ -17,20 +17,20 @@ import dev.phoneagent.app.adapters.surface.FakeSource
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.settings.ModelSettings
+import dev.phoneagent.app.model.settings.ModelSettingsFile
+import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserInput
-import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
-import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
-import dev.phoneagent.core.policy.SecurityLevel
-import dev.phoneagent.core.ports.StoragePath
-import dev.phoneagent.core.session.SessionFiles
-import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
-import dev.phoneagent.core.testing.InMemoryStoragePort
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -40,9 +40,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -85,8 +88,9 @@ class SpilledListedAppTest {
                 // Connected before the displays look: they are never without a helper.
                 val source = FakeSource().also { it.helper = helper }
                 val surfaces = HelperSurfaces(source, FakeDevice().also { it.host = host }, scope, io = io)
-                val plan = withTimeout(WAIT_MS) { DisplayPlanner(surfaces, io).plan(TASK) } as SurfacePlan.Agent
-                val display = plan.held.displayId
+                val model = FakeChatModel()
+                val launched = withTimeout(WAIT_MS) { launcher(model, surfaces, io).start(scope, TaskOptions()) }
+                val display = (launched.session.plan as SurfacePlan.Agent).held.displayId
                 host.sizes += display to Size(1000, 2000)
                 host.windows = mapOf(display to listOf(page("com.example.chat", "Chats", display)))
                 AgentAccessibility.attach(host)
@@ -104,18 +108,12 @@ class SpilledListedAppTest {
                         host.windows = mapOf(display to listOf(page(packageName, MARK, display)))
                     }
                 }
-                val model =
-                    FakeChatModel()
-                        .calls(call("c1", "phone_observe", """{"image":false,"reason":"look"}"""))
-                        .calls(call("c2", "phone_key", """{"key":"back","reason":"go back"}"""))
-                        .answers("done")
+                model
+                    .calls(call("c1", "phone_observe", """{"image":false,"reason":"look"}"""))
+                    .calls(call("c2", "phone_key", """{"key":"back","reason":"go back"}"""))
+                    .answers("done")
 
-                val run =
-                    session(
-                        model,
-                        plan,
-                        io,
-                    ).start(SessionId("s"), TaskStarted(SecurityLevel.STANDARD, false), scope)
+                val run = launched.runtime
                 run.followup(UserInput(listOf(Part.Text("go on"))))
                 withTimeout(WAIT_MS) { run.phase.first { it == Phase.Done } }
 
@@ -156,19 +154,26 @@ class SpilledListedAppTest {
             seq = 0,
         )
 
-    /** The task on [plan] as the app's launcher puts it together. */
-    private fun session(
+    /** The app's launcher, its tasks on a display of [surfaces] and talking to [model]. */
+    private fun launcher(
         model: FakeChatModel,
-        plan: SurfacePlan.Agent,
-        work: CoroutineDispatcher,
-    ): AppTaskSession {
-        val config = ProductConfig(setOf("dev.phoneagent"), setOf("PhoneAgent"))
-        val assembly = assemble(model, config)
+        surfaces: HelperSurfaces,
+        io: CoroutineDispatcher,
+    ): AppTaskLauncher {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val device = TaskDevice.of(context, plan, plan.task, assembly.analyzer, config.tuning)
-        val files = SessionFiles(InMemoryStoragePort(), StoragePath("spill"))
-        val setup = assembly.setup(plan.task, files, device.screen, device.surfaces, device.apps)
-        return AppTaskSession(setup, work, plan)
+        val local = SettingsFixtures.local
+        val settings =
+            SettingsFixtures.settings(
+                providers = listOf(SettingsFixtures.provider(profile = local)),
+                roles = mapOf(ModelRole.MAIN to RoleBinding(local.id, SettingsFixtures.MAIN)),
+            )
+        File(context.filesDir, ModelSettingsFile.NAME)
+            .writeText(Json.encodeToString(serializer<ModelSettings>(), settings))
+        val services = ModelServices(context.filesDir, context.noBackupFilesDir, SoftwareCipher())
+        val steps = StartSteps(planner = DisplayPlanner(surfaces, io))
+        return AppTaskLauncher(context, services, work = io, steps = steps, io = io) { _, config ->
+            assemble(model, config)
+        }
     }
 
     private companion object {

@@ -20,6 +20,9 @@ import dev.phoneagent.privileged.ArrivalKeys
  * @property seq the helper's number of this arrival ([ArrivalKeys.SEQ]): two arrivals alike in
  *   every other field (two page changes of one task in one millisecond) differ in it, and one
  *   answered again keeps it. Unique only among the arrivals of one helper process.
+ * @property activity class name of its top activity, `null` when unknown: with [packageName] it
+ *   tells a page of the task apart from another one. Used in this app's process only: neither
+ *   logged nor shown, nor in a session's records.
  */
 internal data class MainArrival(
     val taskId: Int,
@@ -32,6 +35,7 @@ internal data class MainArrival(
     val now: Int,
     val basePackage: String? = null,
     val seq: Long,
+    val activity: String? = null,
 )
 
 /**
@@ -53,6 +57,7 @@ internal data class MainArrivals(
             val tasks = reply.getIntArray(ArrivalKeys.TASK)
             val packages = reply.getStringArray(ArrivalKeys.PACKAGE)
             val bases = reply.getStringArray(ArrivalKeys.BASE_PACKAGE)
+            val activities = reply.getStringArray(ArrivalKeys.ACTIVITY).orEmpty()
             val users = reply.getIntArray(ArrivalKeys.USER)
             val at = reply.getLongArray(ArrivalKeys.AT)
             val from = reply.getIntArray(ArrivalKeys.FROM)
@@ -63,7 +68,7 @@ internal data class MainArrivals(
             val complete =
                 tasks != null && packages != null && bases != null && users != null && at != null &&
                     from != null && same != null && standard != null && now != null && seq != null &&
-                    listOf(packages, bases).all { it.size == tasks.size } &&
+                    listOf(packages, bases, activities).all { it.size == tasks.size } &&
                     listOf(users.size, at.size, from.size, same.size, standard.size, now.size, seq.size)
                         .all { it == tasks.size } &&
                     numberedAsGiven(seq)
@@ -81,6 +86,7 @@ internal data class MainArrivals(
                         now[i],
                         bases[i],
                         seq[i],
+                        activities[i],
                     )
                 }
             return MainArrivals(arrivals, reply.getBoolean(ArrivalKeys.LISTENING, false))

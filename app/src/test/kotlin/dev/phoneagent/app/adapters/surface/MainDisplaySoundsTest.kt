@@ -8,6 +8,7 @@ import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MuteAnswer
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -180,6 +181,24 @@ class MainDisplaySoundsTest {
             assertEquals("not heard before it is moved back", 0, beforeTheMove)
             assertEquals(mapOf(MAIL to true), helper.muted)
             assertEquals(listOf(MAIL), surfaces.held().mutes())
+        }
+
+    @Test
+    fun anUnmuteTheHelperDidNotConfirmIsAskedAgainAtTheNextWindowUntilItIs() =
+        runTest {
+            muted()
+            val unmute = "setAudioMuted $MAIL false"
+            helper.muteAnswer = { _, _ -> MuteAnswer.UNCERTAIN }
+            shows()
+            helper.muteAnswer = { _, _ -> MuteAnswer.DONE }
+            shows(at = MUTED_AT)
+            val byAnEarlierWindow = helper.calls.count { it == unmute }
+
+            repeat(3) { shows() }
+
+            assertEquals("not for a window before it was muted", 1, byAnEarlierWindow)
+            assertEquals(mapOf(MAIL to false), helper.muted)
+            assertEquals("once more, then it is confirmed", 2, helper.calls.count { it == unmute })
         }
 
     @Test

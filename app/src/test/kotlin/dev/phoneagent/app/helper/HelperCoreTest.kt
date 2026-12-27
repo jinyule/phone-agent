@@ -263,6 +263,8 @@ class HelperCoreTest {
             two(ArrivalKeys.PACKAGE, arrayOf("com.chat", null), arrayOf<String?>("com.chat"), ::putStringArray)
             val bases = arrayOf<String?>("com.chat", "com.mail")
             two(ArrivalKeys.BASE_PACKAGE, bases, arrayOf<String?>("com.chat"), ::putStringArray)
+            val activities = arrayOf<String?>("com.chat.Main", null)
+            two(ArrivalKeys.ACTIVITY, activities, arrayOf<String?>("com.chat.Main"), ::putStringArray)
             two(ArrivalKeys.USER, intArrayOf(0, 10), intArrayOf(0), ::putIntArray)
             two(ArrivalKeys.AT, longArrayOf(1_500, 1_900), longArrayOf(1_500), ::putLongArray)
             two(ArrivalKeys.FROM, intArrayOf(ArrivalKeys.FROM_NEW, 0), intArrayOf(-1), ::putIntArray)
@@ -297,6 +299,7 @@ class HelperCoreTest {
                         now = 0,
                         basePackage = "com.chat",
                         seq = 4,
+                        activity = "com.chat.Main",
                     ),
                     MainArrival(
                         8,
@@ -328,6 +331,7 @@ class HelperCoreTest {
                 ArrivalKeys.TASK,
                 ArrivalKeys.PACKAGE,
                 ArrivalKeys.BASE_PACKAGE,
+                ArrivalKeys.ACTIVITY,
                 ArrivalKeys.USER,
                 ArrivalKeys.AT,
                 ArrivalKeys.FROM,

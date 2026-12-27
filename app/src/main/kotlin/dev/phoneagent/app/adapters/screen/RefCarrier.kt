@@ -48,8 +48,8 @@ internal class TreeEntry(
  * node id and the same window id, and for nothing else. The source node id is the view's
  * accessibility id, which its process never hands out twice, with the id of the virtual node the
  * view's app gives (a web page, a Compose tree). A view of a process started anew may have the
- * id of an old one; its window has another id. Only a container that has no label and does not
- * react to the user is told so; layers that do are numbered anew as before. The container may
+ * id of an old one; its window has another id. Only a container on the display that has no label
+ * and does not react to the user is told so; other layers are numbered anew. The container may
  * stay and hold something else (a tab that went to another page, or loaded the same one again, and
  * shows the same), so directly below it a node keeps its ref only when it is the same node too.
  *
@@ -76,6 +76,10 @@ internal class TreeEntry(
  * - a page in a container that nothing else is like (a WebView alone in its app's screen): the
  *   container is told without the node, and a page that shows the same as the one before it, at
  *   another address too, keeps its refs;
+ * - what comes into a document of a browser that stays (a single-page app that goes to another
+ *   route, a frame that loads another page): the document's root is the same node, and what is
+ *   below it is told without the node, so what shows the same labels at the same bounds keeps its
+ *   refs. In Chrome too: its containers are told by the node, which looks no further than the root;
  * - a row the list's edge cut where the text left still tells nothing apart: rule 4 catches only
  *   rows cut down to their controls (Compose may take clipped nodes out of the tree).
  *
@@ -120,7 +124,7 @@ internal object RefCarrier {
         private val old = previous.indices.groupBy { previous[it].held?.node }
         private val new = fresh.groupingBy { it.held?.node }.eachCount()
 
-        /** The old node that fresh node [i] is, there once in each read. */
+        /** The old node that fresh node [i] is, there once among the nodes held of each read. */
         fun same(i: Int): Int? = fresh[i].held?.node?.let { sole(old[it], new[it]) }
     }
 

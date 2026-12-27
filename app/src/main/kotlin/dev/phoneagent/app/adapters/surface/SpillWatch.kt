@@ -51,12 +51,17 @@ import java.util.concurrent.atomic.AtomicInteger
  * [SurfaceConfig.spillWindowMs]); the user's taps on the main display are recorded up to
  * `since + window` ([ScreenHost.userTaps]). After the action, the helper's arrivals since `since`
  * are judged together ([SpillJudge]; this app and the home apps are never spills):
- * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display. Both the app of its top
- *   page and the app it was started with are muted. They may differ if another app's page (such
- *   as a permission dialog) is on top. Just before each move, the watch reads the user's taps
- *   and the launches this app made for the user again. A task the user tapped since it came up,
- *   or one this app started for them, stays in place without a new mute and is reported as a
- *   [SpillJudge.Verdict.InUse] is.
+ * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display. The apps of the pages
+ *   its task showed since `since` and the app it was started with are muted. They may differ if
+ *   another app's page (such as a permission dialog) came up. An app whose pages the task closed
+ *   again ([closedPages]) is not, unless it was muted before or is still in use on the display
+ *   ([HeldDisplay.muteMoved]). Known limitation: closed is told by the task being back at a page it
+ *   showed before, and a page of the same name opened anew on top of another app's, or brought to
+ *   the front of the task, looks the same; the other app's page, still under it, is then not
+ *   muted and is heard if it comes up again. Just before each move, the watch
+ *   reads the user's taps and the launches this app made for the user again. A task the user
+ *   tapped since it came up, or one this app started for them, stays in place without a new mute
+ *   and is reported as a [SpillJudge.Verdict.InUse] is.
  *   The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
@@ -70,7 +75,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * The status stays the action's. Apps on the policy's lists are moved back too. The runtime
  * withholds their screens when it judges the resulting screen. An app this app started for the user
- * ([UserTaps.ownLaunch], whose caller is not wired yet) is no spill: its first arrival within
+ * ([UserTaps.ownLaunch], as for a settings page) is no spill: its first arrival within
  * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
  * top, whether or not a watch was open as it started.
  *
@@ -154,12 +159,13 @@ internal class SpillWatch(
         watch: SpillJudge.Watch,
         outcome: ActionOutcome,
     ): ActionOutcome {
-        val verdicts = main.verdicts(watch)
-        val back = main.movedBack(verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>())
+        val judged = main.judged(watch)
+        val back = main.movedBack(judged)
         val moved = back.last != null
+        val inUse = back.inUse || judged.verdicts.any { it is SpillJudge.Verdict.InUse }
         val effect =
             when {
-                back.inUse || verdicts.any { it is SpillJudge.Verdict.InUse } -> ActionOutcome.Effect.OPENED_FOR_USER
+                inUse -> ActionOutcome.Effect.OPENED_FOR_USER
                 moved -> ActionOutcome.Effect.SPILLED_BACK
                 else -> outcome.effect
             }
@@ -188,7 +194,7 @@ internal class SpillWatch(
 
 /**
  * The main display as [SpillWatch] watches it for [held]'s display: the watch of one action
- * ([open]), the verdicts on what came up during it ([verdicts]), the move back ([movedBack]), the
+ * ([open]), the verdicts on what came up during it ([judged]), the move back ([movedBack]), the
  * late check ([lateMoved]). A helper call that is not answered is logged and answers as if nothing
  * more were known.
  */
@@ -237,10 +243,10 @@ private class MainDisplayWatch(
      * start matched with an arrival before that stays matched ([UserTaps.launchedForUser]): only
      * the arrivals are given back, and the start vouches for its arrival when it is judged again.
      */
-    suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
+    suspend fun judged(watch: SpillJudge.Watch): Judged {
         val arrivals =
             withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
-                ?: return emptyList()
+                ?: return Judged(emptyList(), emptyMap())
         val homes = withContext(options.io) { homes() }
         val fresh = held.spills.notJudged(arrivals, watch)
         return held.spills.untriedIfCut({ fresh }) {
@@ -249,32 +255,35 @@ private class MainDisplayWatch(
             val taps = userTaps?.recent().orEmpty()
             currentCoroutineContext().ensureActive()
             val launched = { arrival: MainArrival -> launchedForUser(userTaps, arrival) }
-            SpillJudge
-                .decide(arrivals, watch, system.ownPackage, homes, SpillJudge.Hand(taps, launched))
-                .filter { it.arrival in fresh }
-                .also { currentCoroutineContext().ensureActive() }
+            val verdicts =
+                SpillJudge
+                    .decide(arrivals, watch, system.ownPackage, homes, SpillJudge.Hand(taps, launched))
+                    .filter { it.arrival in fresh }
+            currentCoroutineContext().ensureActive()
+            Judged(verdicts, shownPerTask(arrivals, homes + system.ownPackage))
         }
     }
 
     /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
     suspend fun lateMoved(last: SpillJudge.Watch?): Boolean {
         if (last == null) return false
-        return movedBack(verdicts(last).filterIsInstance<SpillJudge.Verdict.PullBack>()).last != null
+        return movedBack(judged(last)).last != null
     }
 
     /**
-     * Moves [spills] back ([moved]), then waits for the last one moved on top and the display to
-     * settle. Cut short (a cancellation, a read that throws), also before the first move, the
-     * spills not tried are judged again by the next look in their window ([SpillLedger.untried]),
-     * and the cancellation or the exception goes on.
+     * Moves [judged]'s spills back ([moved]), then waits for the last one moved on top and the
+     * display to settle. Cut short (a cancellation, a read that throws), also before the first
+     * move, the spills not tried are judged again by the next look in their window
+     * ([SpillLedger.untried]), and the cancellation or the exception goes on.
      */
-    suspend fun movedBack(spills: List<SpillJudge.Verdict.PullBack>): Moves {
+    suspend fun movedBack(judged: Judged): Moves {
+        val spills = judged.verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>()
         if (spills.isEmpty()) return Moves(last = null, inUse = false)
         val tried = AtomicInteger()
         return held.spills.untriedIfCut({ spills.drop(tried.get()).map { it.arrival } }) {
             val events = connection()?.events ?: emptyFlow()
             ChangeWatch.watching(events, held.displayId, options.timings) { watch ->
-                val moves = withContext(options.io) { moved(spills, tried) }
+                val moves = withContext(options.io) { moved(spills, judged.shown, tried) }
                 moves.last?.let { last ->
                     onTop(last)
                     watch.awaitSettled(options.timings.settleCapMs)
@@ -304,10 +313,11 @@ private class MainDisplayWatch(
     }
 
     /**
-     * Moves each of [spills] to the agent display and mutes its packages. Just before each move the
-     * user's taps on the main display and this app's starts for the user are read again (only
-     * those, not the helper's arrivals): one the user tapped at or after it came up, and one this
-     * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
+     * Moves each of [spills] to the agent display and mutes its packages, with those its task
+     * showed ([shown], [Judged.shown]) and did not close again. Just before each move the user's
+     * taps on the main display and this app's starts for the user are read again (only those, not
+     * the helper's arrivals): one the user tapped at or after it came up, and one this app started
+     * for them, is left with them, neither moved nor muted ([Moves.inUse]).
      *
      * The caller's coroutine is checked before each read, after it before the spill is matched
      * with a start of this app, and before the spill counts as tried, so before its move: once a
@@ -327,6 +337,7 @@ private class MainDisplayWatch(
      */
     private suspend fun moved(
         spills: List<SpillJudge.Verdict.PullBack>,
+        shown: Map<Int, Shown>,
         tried: AtomicInteger,
     ): Moves {
         var last: Int? = null
@@ -356,7 +367,9 @@ private class MainDisplayWatch(
                 }
 
                 asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true -> {
-                    held.muteMoved(task, packagesOf(arrival))
+                    val pages = shown.getValue(task)
+                    val packages = (packagesOf(arrival) + pages.packages).distinct()
+                    held.muteMoved(task, packages, pages.closed, arrival.basePackage)
                     Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
                     last = task
                 }
@@ -392,6 +405,53 @@ private class Moves(
     val last: Int?,
     val inUse: Boolean,
 )
+
+/**
+ * What was judged of one watch: the [verdicts], and per Android task what it [shown] on the main
+ * display since the watch began ([shownPerTask]).
+ */
+private class Judged(
+    val verdicts: List<SpillJudge.Verdict>,
+    val shown: Map<Int, Shown>,
+)
+
+/** The [packages] of the pages a task showed, in order, and those it [closed] again ([closedPages]). */
+private class Shown(
+    val packages: List<String>,
+    val closed: Set<String>,
+)
+
+/**
+ * Per task of [arrivals], the packages of its pages, in order, but for [excluded] ones (this app
+ * and the home apps, never muted). A page under the last one goes to the agent display with its
+ * task, and its window on the main display is looked at only once the watch ends
+ * ([MainDisplaySounds]): not muted at the move, it would be heard from then on.
+ */
+private fun shownPerTask(
+    arrivals: List<MainArrival>,
+    excluded: Set<String>,
+): Map<Int, Shown> =
+    arrivals
+        .groupBy { it.taskId }
+        .mapValues { (_, pages) ->
+            Shown(pages.mapNotNull { it.packageName }.distinct() - excluded, closedPages(pages))
+        }
+
+/**
+ * The packages none of whose pages is left in a task that showed [pages], in order: a task back at
+ * a page it still had, the same activity of the same package, closed those it opened since. Pages
+ * without that evidence count as open, and all do when a page's name is not known.
+ */
+private fun closedPages(pages: List<MainArrival>): Set<String> {
+    if (pages.any { it.packageName == null || it.activity == null }) return emptySet()
+    val names = pages.map { it.packageName to it.activity }
+    val open = ArrayList<Pair<String?, String?>>()
+    for (name in names) {
+        val at = open.indexOf(name)
+        if (at < 0) open += name else open.subList(at + 1, open.size).clear()
+    }
+    return names.mapNotNull { it.first }.toSet() - open.mapNotNull { it.first }.toSet()
+}
 
 /** The apps of [arrival]: its top page's and the one its task was started with, each once. */
 private fun packagesOf(arrival: MainArrival): List<String> =

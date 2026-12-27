@@ -277,11 +277,15 @@ internal data class TaskView(
     val retryingModel: Boolean
         get() = chat?.let { it.retrying && it.phase is Phase.Running } == true
 
-    /** What the task is doing; the chat's status row and the task's notification both say this. */
+    /**
+     * What the task is doing; the chat's status row and the task's notification both say this. A
+     * start whose question waits ([question]) waits for the user: nothing is done until the answer.
+     */
     val status: TaskStatus
         get() {
             val waiting = (chat?.phase as? Phase.Waiting)?.reason
             return when {
+                question != null -> TaskStatus.WAITING_ANSWER
                 starting -> TaskStatus.STARTING
                 waiting != null -> waitingStatus(waiting)
                 busy -> TaskStatus.WORKING
@@ -301,7 +305,7 @@ internal enum class TaskStatus {
     /** A command is on its way, or the run works. */
     WORKING,
 
-    /** The run waits for the user's answer to a prompt. */
+    /** The run waits for the user's answer to a prompt, or a start for the answer to its question. */
     WAITING_ANSWER,
 
     /** The run waits for the user to do a step on the phone. */
@@ -440,9 +444,9 @@ internal class TaskController(
     private var runShown: Int? = null
 
     /**
-     * The closes of tasks that gave the slot to the computer ([claimForClient]), until each has
-     * ended: such a task holds its agent display until then, so the next planned one waits
-     * ([newTaskUnlessCancelled]).
+     * The closes of tasks that gave the slot to the computer ([claimForClient]) and no planned
+     * start waited for yet, until each has ended: such a task holds its agent display until then,
+     * so the next planned one waits ([newTaskUnlessCancelled]).
      */
     private var givingWay = emptyList<Job>()
 
@@ -1145,7 +1149,10 @@ internal class TaskController(
      * `null` when its start was cancelled, by the user or by a stop. One that is planned
      * ([TaskOptions.planned]) first waits for the tasks that gave way to the computer to be closed
      * ([givingWay]), as the agent display one holds may be the only one there is; a stop ends that
-     * wait too.
+     * wait too. No later start waits for the same closes again: after a stop, the next one is
+     * planned with the display still held, so a close that never ends does not keep every command
+     * from starting. A start waits also when it then asks for no agent display: where it runs is
+     * chosen by the launcher, later.
      */
     private suspend fun newTaskUnlessCancelled(options: TaskOptions): StartedTask? {
         questions.begin()
@@ -1154,7 +1161,11 @@ internal class TaskController(
                 questions.current.collect { asked -> current.update { it.copy(question = asked) } }
             }
         try {
-            if (options.planned) questions.waitFor(givingWay)
+            if (options.planned) {
+                val closing = givingWay
+                givingWay = emptyList()
+                questions.waitFor(closing)
+            }
             return launcher.start(scope, options)
         } catch (
             @Suppress("SwallowedException") cancelled: StartCancelledException,

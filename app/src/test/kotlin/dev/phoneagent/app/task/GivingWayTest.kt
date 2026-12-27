@@ -8,6 +8,7 @@ import dev.phoneagent.app.adapters.surface.helperSurfaces
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -28,7 +29,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The phone's idle task gives the slot to the computer at once and is closed later, its agent
  * display held until then. The phone's next task, which may need that one display, waits for it;
- * a stop ends the wait, and a task the computer starts does not wait.
+ * a stop ends the wait, for the commands after it too, and a task the computer starts does not wait.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
 @RunWith(AndroidJUnit4::class)
@@ -125,6 +126,73 @@ class GivingWayTest {
         }
 
     @Test
+    fun everyTaskStillClosingIsWaitedFor() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            val second = CompletableDeferred<Unit>()
+            tool.closeGate = second
+            assertTrue(tasks.claimForClient(otherTool.id, otherTool))
+            runCurrent()
+            assertEquals("the second one is closing", 1, tool.closes.size)
+
+            tasks.send("b")
+            closing.complete(Unit)
+            runCurrent()
+            assertEquals("waits for the second one", 1, started.size)
+            second.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, started.size)
+        }
+
+    @Test
+    fun afterAStopEndedTheWaitTheNextCommandStartsWithoutThatDisplay() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            tasks.send("b")
+            runCurrent()
+            tasks.stop()
+            runCurrent()
+
+            tasks.send("c")
+            runCurrent()
+
+            assertEquals("starts while the display is still held", 2, started.size)
+            assertEquals(SurfacePlan.Main(SurfaceUnavailableReason.CREATE_FAILED), started.last().plan)
+            assertEquals(listOf("c"), started.last().run.followups)
+        }
+
+    @Test
+    fun aTaskThatGivesWayAfterThatStopIsWaitedFor() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            tasks.send("b")
+            runCurrent()
+            tasks.stop()
+            runCurrent()
+            val second = CompletableDeferred<Unit>()
+            otherTool.closeGate = second
+            external.allow()
+            assertTrue(tasks.claimForClient(otherTool.id, otherTool))
+            val last = FakeTask(id = TaskId("test-last-tool"))
+            assertTrue(tasks.claimForClient(last.id, last))
+            runCurrent()
+            assertEquals("the second one is closing", 1, otherTool.closes.size)
+
+            tasks.send("c")
+            runCurrent()
+            val whileClosing = started.size
+            second.complete(Unit)
+            runCurrent()
+
+            assertEquals("waits", 1, whileClosing)
+            assertEquals("the first one still holds its display", 2, started.size)
+        }
+
+    @Test
     fun aTaskTheComputerStartsDoesNotWait() =
         runTest(timeout = 10.seconds) {
             val tasks = controller()
@@ -136,5 +204,28 @@ class GivingWayTest {
             assertTrue("answered while the display is still held", call.isCompleted)
             assertTrue(call.getCompleted() is RunStart.Started)
             assertEquals(SurfacePlan.Main(reason = null), started.last().plan)
+        }
+
+    @Test
+    fun aTaskTheComputerStartedMeanwhileLeavesTheWaitToThePhonesNextTask() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            taken(tasks)
+            val call = async { tasks.run("open settings", TaskOptions()) }
+            runCurrent()
+            assertTrue("started", call.isCompleted)
+            val computers = started.last()
+
+            tasks.send("b")
+            runCurrent()
+            computers.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            val whileClosing = started.size
+            closing.complete(Unit)
+            runCurrent()
+
+            assertEquals("waits for the display still held", 2, whileClosing)
+            assertTrue("on the agent display: ${started.last().plan}", started.last().plan is SurfacePlan.Agent)
+            assertEquals(listOf("b"), started.last().run.followups)
         }
 }

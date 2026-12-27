@@ -1,6 +1,6 @@
 # PhoneAgent
 
-开源、免费的安卓手机 GUI Agent：用自然语言描述任务，它在**后台虚拟屏**上替你操作 App，不占用你正在用的屏幕。面向普通用户，兼容开发者（MCP 接口）。通过 GitHub Releases 侧载分发，暂不上应用商店。
+开源、免费的安卓手机 GUI Agent：用自然语言描述任务，它在**后台虚拟屏**上替你操作 App，不占用你正在用的屏幕（电脑经 MCP 发来的任务目前在主屏上执行）。面向普通用户，兼容开发者（MCP 接口）。通过 GitHub Releases 侧载分发，暂不上应用商店。
 
 > 状态：**M0 工程基线**，还没有可用功能。路线图见 [`docs/design/phase1-architecture.md`](docs/design/phase1-architecture.md) §10。
 
