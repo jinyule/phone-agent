@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.core.ports.ActionOutcome.LaunchRefusal
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -14,7 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import dev.phoneagent.privileged.StartResult as HelperStart
 
-/** Starts on the agent display through the helper, with its results in English. */
+/** Starts on the agent display through the helper, its refusals by kind and its failures in English. */
 @RunWith(AndroidJUnit4::class)
 class HelperScreenSystemTest {
     private val helper = FakeHelperCore()
@@ -83,12 +84,7 @@ class HelperScreenSystemTest {
         resolves = null
         val none = system.start(link, displayId = 11, cold = false)
 
-        assertEquals(
-            StartResult.Refused(
-                "several apps can open it and none is the default; open one of them with phone_launch app=… instead",
-            ),
-            ambiguous,
-        )
+        assertEquals(StartResult.Refused(LaunchRefusal.NO_DEFAULT_APP), ambiguous)
         assertEquals(StartResult.NotFound, none)
         assertEquals(emptyList<Triple<Int, Intent, Boolean>>(), helper.started)
         assertEquals(emptyList<String>(), started)
@@ -100,29 +96,19 @@ class HelperScreenSystemTest {
             mapOf(
                 HelperStart.OK to StartResult.Started,
                 HelperStart.COLD_IGNORED to StartResult.StartedWarm,
-                HelperStart.IN_USE_ON_MAIN to
-                    StartResult.Refused(
-                        "the user has this app open on their screen right now; it cannot be opened in the background",
-                    ),
-                HelperStart.IN_USE_BY_AGENT to StartResult.Refused("another task is using this app"),
-                HelperStart.TASK_ELSEWHERE to
-                    StartResult.Refused(
-                        "this page of the app reuses its one task, which may be open outside the background display " +
-                            "(on the user's screen or in their recent apps), so it was not opened here; " +
-                            "ask the user (ask_user) to swipe the app away in their recent apps, " +
-                            "which closes it there, then try phone_launch again; " +
-                            "if they cannot, end_not_done(cause=blocked) with a summary of why",
-                    ),
+                HelperStart.IN_USE_ON_MAIN to StartResult.Refused(LaunchRefusal.IN_USE_ON_MAIN),
+                HelperStart.IN_USE_BY_AGENT to StartResult.Refused(LaunchRefusal.IN_USE_BY_AGENT),
+                HelperStart.TASK_ELSEWHERE to StartResult.Refused(LaunchRefusal.TASK_ELSEWHERE),
                 HelperStart.NOT_FOUND to StartResult.NotFound,
-                HelperStart.LOCKED to
-                    StartResult.Refused("the phone is locked; nothing is opened while the user is away"),
-                HelperStart.REFUSED to
-                    StartResult.Refused(
-                        "the helper refused to open it (an internal page of the app, a permission the app lacks, " +
-                            "or data that cannot be passed)",
-                    ),
-                HelperStart.ERROR to StartResult.Refused("opening it failed on this device"),
-                99 to StartResult.Refused("opening it failed on this device"),
+                HelperStart.LOCKED to StartResult.Refused(LaunchRefusal.LOCKED),
+                HelperStart.REFUSED to StartResult.Refused(LaunchRefusal.REQUEST_REFUSED),
+                HelperStart.NOT_EXPORTED to StartResult.Refused(LaunchRefusal.NOT_EXPORTED),
+                HelperStart.PERMISSION_NOT_HELD to StartResult.Refused(LaunchRefusal.PERMISSION_NOT_HELD),
+                // The helper answers it when the op is not allowed and when it could not be read.
+                HelperStart.APP_OP_DENIED to StartResult.Refused(LaunchRefusal.APP_OP_UNCONFIRMED),
+                HelperStart.ACTION_PERMISSION_NOT_HELD to StartResult.Refused(LaunchRefusal.ACTION_PERMISSION_NOT_HELD),
+                HelperStart.ERROR to StartResult.Failed("opening it failed on this device"),
+                99 to StartResult.Failed("opening it failed on this device"),
             )
         val wrong = ArrayList<String>()
         val mutedFor = ArrayList<Int>()

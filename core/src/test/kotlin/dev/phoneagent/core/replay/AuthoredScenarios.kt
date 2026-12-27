@@ -764,6 +764,7 @@ object AuthoredScenarios {
             WaitScenario.STABLE_AFTER_WITHHOLDING,
             UnverifiableSendScenario.SEND_UNVERIFIABLE_APPROVED,
             OwnAppScenario.OWN_APP_REFUSED,
+            LaunchRefusedScenario.LAUNCH_REFUSED_PAGE,
             SampledSlowerScenario.SWIPE_SAMPLED_SLOWER,
         )
 }

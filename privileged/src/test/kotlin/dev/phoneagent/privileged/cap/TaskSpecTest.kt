@@ -38,6 +38,18 @@ class LaunchGateTest {
     }
 
     @Test
+    fun anAppInATransitionOnTheMainScreenIsNotTakenEitherWay() {
+        val opening = task(1, TaskRow.MAIN_DISPLAY).copy(visibleRequested = true)
+        val leaving = task(1, TaskRow.MAIN_DISPLAY, visible = true).copy(visibleRequested = false)
+        assertEquals("requested, not yet shown", StartResult.IN_USE_ON_MAIN, refuse(opening))
+        assertEquals("shown, no longer requested", StartResult.IN_USE_ON_MAIN, refuse(leaving))
+        assertNull(
+            "requested on another app's task",
+            refuse(task(1, TaskRow.MAIN_DISPLAY, pkg = "com.example.other").copy(visibleRequested = true)),
+        )
+    }
+
+    @Test
     fun anAppOnAnotherAgentDisplayBelongsToThatTask() {
         assertEquals(StartResult.IN_USE_BY_AGENT, refuse(task(1, otherAgent)))
     }

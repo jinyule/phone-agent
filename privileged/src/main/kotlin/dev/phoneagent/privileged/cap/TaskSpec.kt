@@ -18,7 +18,15 @@ internal data class TaskRow(
     val packages: List<String>,
     val topActivity: String? = null,
     val userId: Int = UNKNOWN_USER,
+    /** `TaskInfo.isVisible`: a window of the task is shown now. */
     val visible: Boolean = false,
+    /**
+     * `TaskInfo.isVisibleRequested`: the system has asked for the task to be shown. While a
+     * transition is under way the two differ: a task the user is opening is requested visible
+     * before its window is drawn and [visible], and one they are leaving is still [visible] after
+     * it is no longer requested. False when the system does not report it.
+     */
+    val visibleRequested: Boolean = false,
     /** An ordinary app activity, not the launcher, recents or an assistant. */
     val standard: Boolean = true,
     /** Package of the task's base activity, the one it was started with; `null` when unknown. */
@@ -50,7 +58,10 @@ internal object LaunchGate {
      * Why [targets] must not be started on [agentDisplay], or null when it may be.
      * [agentDisplays] are all displays the helper owns; [userId] scopes the check to one copy of
      * the app (a clone in another user does not block the original). A task whose user is unknown
-     * counts as a match: better to refuse than to disturb the user.
+     * counts as a match: better to refuse than to disturb the user. A task on the main screen is in
+     * use when it is shown or requested to be ([TaskRow.visible] or [TaskRow.visibleRequested]), so
+     * an app the user is opening counts before its window is drawn and one they are leaving until
+     * its window is gone.
      */
     fun refuse(
         tasks: List<TaskRow>,
@@ -63,7 +74,7 @@ internal object LaunchGate {
         val onMain = mine.filter { it.displayId == TaskRow.MAIN_DISPLAY }
         val others = agentDisplays - agentDisplay
         return when {
-            onMain.any { it.visible } -> StartResult.IN_USE_ON_MAIN
+            onMain.any { it.visible || it.visibleRequested } -> StartResult.IN_USE_ON_MAIN
             mine.any { it.displayId in others } -> StartResult.IN_USE_BY_AGENT
             else -> null
         }

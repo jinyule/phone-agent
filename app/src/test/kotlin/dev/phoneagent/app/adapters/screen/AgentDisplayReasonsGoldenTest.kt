@@ -92,6 +92,7 @@ class AgentDisplayReasonsGoldenTest {
             is ActionOutcome.Status.Refused -> "refused: ${status.reason}"
             ActionOutcome.Status.OwnApp -> "own app"
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason.hint}"
+            is ActionOutcome.Status.LaunchRefused -> "launch refused: ${status.reason}"
         }
 
     /** [outcome]'s status, then its notes when it has any. */
@@ -109,6 +110,10 @@ class AgentDisplayReasonsGoldenTest {
                 "ERROR" to HelperStart.ERROR,
                 "IN_USE_BY_AGENT" to HelperStart.IN_USE_BY_AGENT,
                 "REFUSED" to HelperStart.REFUSED,
+                "NOT_EXPORTED" to HelperStart.NOT_EXPORTED,
+                "PERMISSION_NOT_HELD" to HelperStart.PERMISSION_NOT_HELD,
+                "APP_OP_DENIED" to HelperStart.APP_OP_DENIED,
+                "ACTION_PERMISSION_NOT_HELD" to HelperStart.ACTION_PERMISSION_NOT_HELD,
                 "LOCKED" to HelperStart.LOCKED,
                 "TASK_ELSEWHERE" to HelperStart.TASK_ELSEWHERE,
                 "an unknown code (99)" to UNKNOWN_CODE,

@@ -10,7 +10,11 @@ public object StartResult {
     /** Started on the requested display. */
     public const val OK: Int = 0
 
-    /** The user has this app visible on the main screen; nothing was started. */
+    /**
+     * The user has this app visible on the main screen; nothing was started. From protocol 21 a task
+     * the system has asked to show counts too (`TaskInfo.isVisibleRequested`): one the user is
+     * opening, whose window is not drawn yet; before, only a task shown (`TaskInfo.isVisible`) did.
+     */
     public const val IN_USE_ON_MAIN: Int = 1
 
     /** Nothing can handle the intent (no launcher entry, no matching activity, no such component). */
@@ -45,7 +49,9 @@ public object StartResult {
      * (not exported, or guarded by a permission the app lacks). From protocol 6 the last is the
      * activity manager's whole check for the app's uid: the application's permission when the
      * activity declares none, the app op of that permission, and the runtime permission an action
-     * such as ACTION_CALL is tied to.
+     * such as ACTION_CALL is tied to. From protocol 21 an activity the app could not start itself
+     * has a code of its own for each reason ([NOT_EXPORTED], [PERMISSION_NOT_HELD], [APP_OP_DENIED],
+     * [ACTION_PERMISSION_NOT_HELD]); this code keeps the rest.
      */
     public const val REFUSED: Int = 6
 
@@ -71,6 +77,32 @@ public object StartResult {
      * are not: for them the answer is this code, and other activities get a new task.
      */
     public const val TASK_ELSEWHERE: Int = 8
+
+    /**
+     * Not started (protocol 21; before, [REFUSED]): the intent resolves to another app's activity
+     * that is not exported, so the app could not start it itself.
+     */
+    public const val NOT_EXPORTED: Int = 9
+
+    /**
+     * Not started (protocol 21; before, [REFUSED]): the activity is another app's and requires a
+     * permission the app's uid does not hold (the activity's own, or its application's when it
+     * declares none).
+     */
+    public const val PERMISSION_NOT_HELD: Int = 10
+
+    /**
+     * Not started (protocol 21; before, [REFUSED]): the app op of a permission the start needs (the
+     * activity's, or the one its action is tied to) is not allowed for the app, or the helper could
+     * not read it.
+     */
+    public const val APP_OP_DENIED: Int = 11
+
+    /**
+     * Not started (protocol 21; before, [REFUSED]): the action is tied to a runtime permission (such
+     * as ACTION_CALL to CALL_PHONE) that the app requests but has not been granted.
+     */
+    public const val ACTION_PERMISSION_NOT_HELD: Int = 12
 }
 
 /**
