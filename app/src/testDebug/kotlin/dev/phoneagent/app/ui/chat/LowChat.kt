@@ -41,6 +41,7 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * The chat on a 360dp-wide phone whose height and font scale the test changes, touched where things
@@ -108,6 +109,8 @@ internal class LowChat(
     fun closeDialog() {
         compose.onAllNodes(hasText(context.getString(R.string.main_banner_close))).onFirst().performClick()
         compose.waitForIdle()
+        // Robolectric keeps every shown dialog and its themes until the test ends.
+        ShadowDialog.reset()
     }
 
     fun touch(
