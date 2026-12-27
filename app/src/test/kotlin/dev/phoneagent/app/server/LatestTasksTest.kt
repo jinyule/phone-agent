@@ -12,12 +12,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +29,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The computer's tasks of the server's latest start, which the user's pause and allow go to: each
@@ -132,6 +135,138 @@ class LatestTasksTest {
             }
         }
         assertTrue("the pause went through on the tasks before", pausing.isCompleted && first.tasks.paused.value)
+    }
+
+    @Test
+    fun aPauseCarriedFromTheProcessBeforeBeginsTheFirstStartPaused() {
+        assertNull("nothing known yet", latest.paused.value)
+        latest.loaded(true)
+        assertEquals(true, latest.paused.value)
+        val (first, asked) = next()
+        assertTrue("begun paused", asked)
+        assertTrue(first.tasks.paused.value)
+        assertEquals(true, latest.paused.value)
+    }
+
+    @Test
+    fun noPauseCarriedTheFirstStartBeginsUnpaused() {
+        latest.loaded(false)
+        assertEquals(false, latest.paused.value)
+        assertFalse(next().second)
+    }
+
+    @Test
+    fun anAllowBeforeTheFirstStartWithdrawsThePauseCarried() {
+        latest.loaded(true)
+        latest.allow()
+        assertEquals("allowed at once", false, latest.paused.value)
+        assertFalse("begun unpaused", next().second)
+    }
+
+    @Test
+    fun aPauseReadAfterAnAllowDoesNotUndoIt() {
+        latest.allow()
+        latest.loaded(true)
+        assertEquals(false, latest.paused.value)
+        assertFalse("begun unpaused", next().second)
+    }
+
+    @Test
+    fun aPauseReadAfterTheFirstStartIsNotTaken() {
+        next()
+        latest.loaded(true)
+        assertEquals(false, latest.paused.value)
+        assertFalse("begun unpaused", next().second)
+    }
+
+    @Test
+    fun eachChangeOfThePauseIsTold() {
+        val told = AtomicInteger()
+        val latest = LatestTasks { told.incrementAndGet() }
+        latest.loaded(false)
+        assertEquals("the record read", 1, told.get())
+        val first = latest.next { tasks(it) }
+        assertEquals("a start", 2, told.get())
+        runBlocking { latest.pause() }
+        assertTrue(latest.paused.value == true)
+        val paused = told.get()
+        assertTrue("a pause, as asked and once through: $paused", paused >= 4)
+        latest.allow()
+        assertEquals(false, latest.paused.value)
+        assertTrue("an allow", told.get() > paused)
+        val allowed = told.get()
+        // The chat's stop of the computer's task, and a command on the phone, through the slot.
+        runBlocking { first.pause() }
+        assertEquals(true, latest.paused.value)
+        assertTrue("a pause through the slot", told.get() > allowed)
+        latest.allow()
+        runBlocking { first.takeOver() }
+        assertEquals("a command on the phone", true, latest.paused.value)
+    }
+
+    @Test
+    fun aPauseThroughTheSlotWaitingForTheTasksLockIsToldAtOnce() {
+        val entered = CountDownLatch(1)
+        val release = CompletableDeferred<Unit>()
+        val holding =
+            object : ClientLauncher {
+                // Asked under the tasks' lock: holds it until released.
+                override suspend fun launch(model: ChatModel): ClientLaunch? {
+                    entered.countDown()
+                    release.await()
+                    return null
+                }
+
+                override fun withdraw(launch: ClientLaunch): Unit = error("nothing is launched")
+            }
+        val told = AtomicInteger()
+        val latest = LatestTasks { told.incrementAndGet() }
+        val first = latest.next { tasks(it, holding) }
+        val call = scope.launch { first.tasks.submit(observeCall()) }
+        assertTrue("the call holds the tasks' lock", entered.await(WAIT_S, TimeUnit.SECONDS))
+        val queued = LinkedBlockingQueue<Runnable>()
+        val held = CoroutineScope(Executor { queued.put(it) }.asCoroutineDispatcher())
+        val before = told.get()
+        val pausing = held.launch(start = CoroutineStart.UNDISPATCHED) { first.pause() }
+        try {
+            assertTrue("the pause waits for the lock", first.tasks.pausePending)
+            assertEquals("told paused before it went through", true, latest.paused.value)
+            assertEquals("told once", before + 1, told.get())
+        } finally {
+            release.complete(Unit)
+            runBlocking { withTimeout(WAIT_S * 1_000) { call.join() } }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S)
+            while (!pausing.isCompleted && System.nanoTime() < deadline) {
+                queued.poll(POLL_MS, TimeUnit.MILLISECONDS)?.run()
+            }
+        }
+        assertTrue("through", pausing.isCompleted && first.tasks.paused.value)
+        assertEquals("told again once through", before + 2, told.get())
+    }
+
+    @Test
+    fun aPauseCancelledBeforeItHasTheLockIsToldGone() {
+        val entered = CountDownLatch(1)
+        val release = CompletableDeferred<Unit>()
+        val holding =
+            object : ClientLauncher {
+                override suspend fun launch(model: ChatModel): ClientLaunch? {
+                    entered.countDown()
+                    release.await()
+                    return null
+                }
+
+                override fun withdraw(launch: ClientLaunch): Unit = error("nothing is launched")
+            }
+        val first = latest.next { tasks(it, holding) }
+        val call = scope.launch { first.tasks.submit(observeCall()) }
+        assertTrue("the call holds the tasks' lock", entered.await(WAIT_S, TimeUnit.SECONDS))
+        val pausing = scope.launch(start = CoroutineStart.UNDISPATCHED) { first.pause() }
+        assertEquals(true, latest.paused.value)
+        runBlocking { pausing.cancelAndJoin() }
+        assertEquals("the pause gone with it", false, latest.paused.value)
+        release.complete(Unit)
+        runBlocking { withTimeout(WAIT_S * 1_000) { call.join() } }
     }
 
     /**

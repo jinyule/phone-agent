@@ -45,8 +45,8 @@ internal class ToolServer(
     /**
      * Reads the server's status until it listens, paired and serving, and returns its port. A port
      * another app holds, settings the app cannot read, or a server the user paused on the phone
-     * (which stays paused, across any start anew, until the user allows it again there), fail at
-     * once.
+     * (which stays paused, across any start anew and the app's process gone or the phone
+     * restarted, until the user allows it again there), fail at once.
      */
     fun awaitServing(): Int {
         var last: ServerState? = null

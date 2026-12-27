@@ -70,6 +70,9 @@ internal enum class ComputerProblem {
  * @property counts the connections the server did not serve, since the process started.
  * @property token a token made on the phone, until the user has seen it; never saved.
  * @property problem why the last change did not take, until the next one.
+ * @property paused whether the user paused the computer and has not allowed it since, whatever the
+ *   server does ([dev.phoneagent.app.server.KeptPause.paused]).
+ * @property pauseUnsaved whether the last save of the pause failed, until one succeeds.
  */
 internal data class ComputerPage(
     val stored: ToolServerState.Loaded? = null,
@@ -77,6 +80,8 @@ internal data class ComputerPage(
     val counts: ServerCounts = ServerCounts(),
     val token: String? = null,
     val problem: ComputerProblem? = null,
+    val paused: Boolean = false,
+    val pauseUnsaved: Boolean = false,
 )
 
 /**
@@ -102,12 +107,19 @@ internal class ComputerViewModel(
 
     /** What the page shows. */
     val page: StateFlow<ComputerPage> =
-        combine(hub.store.state, hub.state, hub.counts, token, problem) { stored, _, counts, token, problem ->
-            ComputerPage(stored as? ToolServerState.Loaded, hub.stateFor(stored), counts, token, problem)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, ComputerPage())
+        combine(
+            combine(hub.store.state, hub.state, hub.counts, token, problem) { stored, _, counts, token, problem ->
+                ComputerPage(stored as? ToolServerState.Loaded, hub.stateFor(stored), counts, token, problem)
+            },
+            hub.kept.paused,
+            hub.kept.unsaved,
+        ) { page, paused, unsaved -> page.copy(paused = paused == true, pauseUnsaved = unsaved) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ComputerPage())
 
     init {
         viewModelScope.launch(failures) { hub.settingOn() }
+        // Also with the setting off and no service: the pause the user left is shown, and can be let go.
+        viewModelScope.launch(failures) { hub.kept.load() }
     }
 
     override fun turn(on: Boolean) {

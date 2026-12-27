@@ -337,6 +337,8 @@
     <string name="toolserver_pause">暂停</string>
     <string name="toolserver_stop_task">停止</string>
     <string name="toolserver_task_stopping">正在停止电脑的任务</string>
+    <string name="toolserver_still_paused">电脑仍暂停：点“允许继续”以前，它的调用都会被拒绝。</string>
+    <string name="toolserver_pause_unsaved">这次暂停没能保存，正在重试。存上以前 App 或手机重启了，电脑可能又能操作这台手机。</string>
     <string name="computer_title">让电脑操作这台手机</string>
     <string name="computer_risk">打开以后，只要配对了电脑，那台电脑上的 MCP 客户端就能在这台手机上运行任务：打开应用、点按、输入、读取屏幕，和对话里的任务一样。它通过 USB 调试（adb forward）连到手机，并且要用配对的令牌。只配对你自己控制的电脑，用完就关掉。</string>
     <string name="computer_loading">正在读取电脑连接的设置…</string>
@@ -363,6 +365,7 @@
     <string name="computer_token_copy">复制</string>
     <string name="computer_counts">应用启动以来没有处理的连接。拒绝：%1$d · 丢弃：%2$d · 接受失败：%3$d</string>
     <string name="computer_storage">改动没能保存，请再试一次。</string>
+    <string name="computer_pause_unsaved">电脑是否暂停没能保存。App 或手机重启以后，可能和现在不一样。</string>
 
     <!-- Phone setup. The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">手机设置还没完成：%1$s</string>

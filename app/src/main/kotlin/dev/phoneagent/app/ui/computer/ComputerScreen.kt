@@ -68,6 +68,7 @@ internal fun ComputerScreen(
             settings == null -> BrokenSettings(actions)
             else -> ServerSettings(settings, page, actions)
         }
+        PauseNotes(page, actions)
         if (stored != null) {
             HorizontalDivider()
             PairingSection(stored.pairing is Pairing.Paired, actions)
@@ -78,6 +79,29 @@ internal fun ComputerScreen(
         }
     }
     page.token?.let { TokenDialog(it, actions) }
+}
+
+/**
+ * That the computer is still paused while the server does not listen (the setting off, the port
+ * taken, no computer paired, the settings unreadable), with Allow again; listening, the server's
+ * status says it ([ServerStatus]). Then that the pause could not be saved, when it could not.
+ */
+@Composable
+private fun PauseNotes(
+    page: ComputerPage,
+    actions: ComputerActions,
+) {
+    if (page.paused && page.server !is ServerState.Listening) {
+        Text(stringResource(R.string.toolserver_still_paused), modifier = Modifier.testTag(ComputerTags.STILL_PAUSED))
+        Button(onClick = actions::allow) { Text(stringResource(R.string.toolserver_allow)) }
+    }
+    if (page.pauseUnsaved) {
+        Text(
+            stringResource(R.string.computer_pause_unsaved),
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag(ComputerTags.PAUSE_UNSAVED),
+        )
+    }
 }
 
 @Composable
@@ -282,4 +306,6 @@ internal object ComputerTags {
     const val TOKEN = "computer.token"
     const val REPLACE = "computer.replace"
     const val COUNTS = "computer.counts"
+    const val STILL_PAUSED = "computer.still_paused"
+    const val PAUSE_UNSAVED = "computer.pause_unsaved"
 }
