@@ -38,6 +38,7 @@ import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.ToolStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
@@ -124,13 +125,22 @@ class ChatStateTest {
         )
         assertEquals(StepState.RUNNING, running.step("call-1").card?.state)
 
+        val started = running.recorded(SessionRecord(2, 0, ToolStarted(tap.id, 1)))
+        assertTrue(started.step("call-1").started)
         val cancelled =
+            started.recorded(
+                SessionRecord(3, 0, ToolResultRecorded(tap.id, tap.name, result(ToolStatus.CANCELLED))),
+            )
+        // A tap that started may have reached the phone: the card says so, never that it failed.
+        assertEquals(StepState.UNKNOWN, cancelled.step("call-1").card?.state)
+        assertEquals(ToolStatus.CANCELLED, cancelled.step("call-1").status)
+        // Stopped before it started, it never ran.
+        val notRun =
             running.recorded(
                 SessionRecord(2, 0, ToolResultRecorded(tap.id, tap.name, result(ToolStatus.CANCELLED))),
             )
-        // A tap may have reached the phone: the card says so, never that it failed.
-        assertEquals(StepState.UNKNOWN, cancelled.step("call-1").card?.state)
-        assertEquals(ToolStatus.CANCELLED, cancelled.step("call-1").status)
+        assertFalse(notRun.step("call-1").started)
+        assertEquals(StepState.NOT_RUN, notRun.step("call-1").card?.state)
 
         val observe = call("call-2", "phone_observe")
         val read =
@@ -332,14 +342,15 @@ class ChatStateTest {
 
     /**
      * A call the policy handed off: its result is the runtime's (only hand_to_user carries the
-     * signals).
+     * signals of a lost screen); a stop while the hand-off is open is told whichever call it was for.
      */
     @Test
     fun onlyAHandToUserResultSaysWhereTheAppIs() {
         val tap = call("call-2", "phone_tap", "screen" to "s1", "ref" to "e3")
         val other = HandoffStarted(prompt, HandoffKind.LOGIN, "log in", tap.id)
+        val both = "$lost: display gone. $unknown"
         val chat =
-            state(ToolCallRecorded(tap), other, ToolResultRecorded(tap.id, tap.name, result(ToolStatus.CANCELLED)))
+            state(ToolCallRecorded(tap), other, ToolResultRecorded(tap.id, tap.name, result(ToolStatus.ERROR, both)))
         assertNull(chat.step("call-2").place)
         // handoff/end speaks for whichever call the hand-off was for.
         val notBack = state(ToolCallRecorded(tap), other, HandoffEnded(prompt, HandoffResult.NOT_TAKEN_BACK))

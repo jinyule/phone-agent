@@ -19,7 +19,6 @@ import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
-import dev.phoneagent.core.session.ToolStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
@@ -67,7 +66,7 @@ internal fun repairOf(
 ): List<Repair> {
     val answered = records.mapNotNullTo(HashSet()) { (it.event as? ToolResultRecorded)?.callId }
     val dispatched = records.mapNotNull { r -> (r.event as? ToolCallRecorded)?.let { it.call.id to r.seq } }.toMap()
-    val started = records.mapNotNullTo(HashSet()) { (it.event as? ToolStarted)?.callId }
+    val started = startedCalls(records)
     val acting = actingCalls(records)
     val repairs = openPrompts(records).mapTo(mutableListOf()) { Repair(PromptWithdrawn(it)) }
     for (record in records) {

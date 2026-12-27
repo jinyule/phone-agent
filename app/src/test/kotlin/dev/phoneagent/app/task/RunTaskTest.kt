@@ -95,6 +95,7 @@ class RunTaskTest {
                     mainDisplay = SurfacePlan.Main(reason = null),
                     task = TaskId("run-1"),
                     origin = TaskOrigin.RUN,
+                    started = 1,
                 ),
                 tasks.view.value,
             )

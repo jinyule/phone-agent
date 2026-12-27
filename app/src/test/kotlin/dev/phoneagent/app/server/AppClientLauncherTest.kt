@@ -155,8 +155,11 @@ class AppClientLauncherTest {
                     .event,
             )
             val tap = call("call-1", "phone_tap", "screen" to "s1", "ref" to "e2")
-            assertNotNull("a listed tool has its card", shown.cards.card(tap, null))
-            assertNull("an unlisted one has none", shown.cards.card(call("call-2", "ask_user", "q" to "?"), null))
+            assertNotNull("a listed tool has its card", shown.cards.card(tap, null, started = false))
+            assertNull(
+                "an unlisted one has none",
+                shown.cards.card(call("call-2", "ask_user", "q" to "?"), null, started = false),
+            )
             assertThrows(IllegalStateException::class.java) { runBlocking { shown.resume(CoroutineScope(job)) } }
             runtime.stop(StopCause.SHUTDOWN)
             runtime.phase.first { it is Phase.Stopped }

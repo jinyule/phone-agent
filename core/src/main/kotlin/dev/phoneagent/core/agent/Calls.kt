@@ -150,7 +150,8 @@ internal class Calls(
         val result = noted(call, outcome)
         val post = postChain.proceed(PostExecuteInput(call, tool, result))
         loop.log.append(ToolResultRecorded(call.id, call.name, post.result), sources = listOf(dispatched.seq))
-        loop.emit(LoopEvent.Card(call.id, tool.presentResult(call, post.result)))
+        val started = call.id in startedCalls(loop.log.records())
+        loop.emit(LoopEvent.Card(call.id, tool.presentResult(call, post.result, started)))
         for (context in post.context) {
             loop.inbox.add(InboxQueue.NEXT_STEP, InboxEntry(InboxEntryKind.INJECT, context.parts, context.source))
         }

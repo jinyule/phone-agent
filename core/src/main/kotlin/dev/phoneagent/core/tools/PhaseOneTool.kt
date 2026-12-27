@@ -52,6 +52,7 @@ internal abstract class PhaseOneTool(
     final override fun presentResult(
         call: ToolCall,
         result: ToolResult,
+        started: Boolean,
     ): StepCard {
         val resultDetails =
             result.details
@@ -67,7 +68,7 @@ internal abstract class PhaseOneTool(
                     .filterIsInstance<Part.Image>()
                     .firstOrNull()
                     ?.blob,
-            state = stateOf(result),
+            state = stateOf(result, started),
         )
     }
 
@@ -101,29 +102,50 @@ internal abstract class PhaseOneTool(
     internal open fun uncertain(result: ToolResult): Boolean = false
 
     /**
-     * The card state of a result. A call that [mayChangePhone] and was stopped
-     * ([ToolStatus.CANCELLED]) or timed out while it may already have acted shows as
-     * [StepState.UNKNOWN], like [ToolStatus.OUTCOME_UNKNOWN], so the user is not told it failed and
-     * does it again. For a call that cannot have changed the phone these three fail. An ERROR
-     * fails unless it is [uncertain]. [ToolStatus.NOT_STARTED] never ran and fails.
+     * The card state of a result. A call that [mayChangePhone] and timed out while it may already
+     * have acted shows as [StepState.UNKNOWN], like [ToolStatus.OUTCOME_UNKNOWN], so the user is not
+     * told it failed and does it again; so does one stopped ([ToolStatus.CANCELLED]) once it
+     * [started], while one stopped before it started never ran ([StepState.NOT_RUN]). For a call
+     * that cannot have changed the phone these fail. An ERROR fails unless it is [uncertain].
+     * [ToolStatus.NOT_STARTED] never ran and fails.
      */
-    private fun stateOf(result: ToolResult): StepState =
+    private fun stateOf(
+        result: ToolResult,
+        started: Boolean,
+    ): StepState =
         when (result.status) {
-            ToolStatus.OK -> StepState.SUCCEEDED
+            ToolStatus.OK -> {
+                StepState.SUCCEEDED
+            }
 
-            ToolStatus.REFUSED -> StepState.REFUSED
+            ToolStatus.REFUSED -> {
+                StepState.REFUSED
+            }
 
             ToolStatus.OUTCOME_UNKNOWN,
             ToolStatus.TIMEOUT,
-            ToolStatus.CANCELLED,
-            -> if (mayChangePhone) StepState.UNKNOWN else StepState.FAILED
+            -> {
+                if (mayChangePhone) StepState.UNKNOWN else StepState.FAILED
+            }
 
-            ToolStatus.ERROR -> if (uncertain(result)) StepState.UNKNOWN else StepState.FAILED
+            ToolStatus.CANCELLED -> {
+                when {
+                    !mayChangePhone -> StepState.FAILED
+                    started -> StepState.UNKNOWN
+                    else -> StepState.NOT_RUN
+                }
+            }
+
+            ToolStatus.ERROR -> {
+                if (uncertain(result)) StepState.UNKNOWN else StepState.FAILED
+            }
 
             ToolStatus.INVALID_ARGS,
             ToolStatus.SKIPPED,
             ToolStatus.NOT_STARTED,
-            -> StepState.FAILED
+            -> {
+                StepState.FAILED
+            }
         }
 }
 

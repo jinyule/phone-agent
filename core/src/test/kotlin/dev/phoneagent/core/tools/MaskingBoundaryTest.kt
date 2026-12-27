@@ -86,7 +86,7 @@ class MaskingBoundaryTest {
         val card = tool.presentCall(typed)
         assertMasked(card.summary)
         assertMasked(card.details.single { it.key == "text" }.value)
-        assertMasked(tool.presentResult(typed, ToolResult.ok("已输入。")).summary)
+        assertMasked(tool.presentResult(typed, ToolResult.ok("已输入。"), started = true).summary)
     }
 
     @Test

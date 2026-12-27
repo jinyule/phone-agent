@@ -49,6 +49,7 @@ class FakeTool(
     override fun presentResult(
         call: ToolCall,
         result: ToolResult,
+        started: Boolean,
     ): StepCard =
         StepCard(
             def.name,

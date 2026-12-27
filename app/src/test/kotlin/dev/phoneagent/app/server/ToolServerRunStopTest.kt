@@ -363,14 +363,19 @@ class ToolServerRunStopTest {
         val paused = ServerState.Listening(PORT, paused = true)
         val run = TaskId("test-run")
         val working = TaskView(origin = TaskOrigin.RUN, handed = 1, task = run)
-        val opening = TaskView(origin = TaskOrigin.RUN, starting = true)
-        assertEquals(Shown(R.string.toolserver_working, PORT, stop = run), Shown.of(listening, working))
+        val opening = TaskView(origin = TaskOrigin.RUN, starting = true, started = 1)
         assertEquals(
-            "no Stop until its id is known",
-            Shown(R.string.toolserver_working, PORT),
+            "its Stop names it by its id once known",
+            Shown(R.string.toolserver_working, PORT, stop = run),
+            Shown.of(listening, working.copy(started = 1)),
+        )
+        assertEquals(
+            "by its number while it opens",
+            Shown(R.string.toolserver_working, PORT, stopStarted = 1),
             Shown.of(listening, opening),
         )
         assertEquals(Shown(R.string.toolserver_task_stopping), Shown.of(paused, working))
+        assertEquals(Shown(R.string.toolserver_task_stopping), Shown.of(paused, opening))
         assertEquals(
             Shown(R.string.toolserver_paused, PORT, allow = true),
             Shown.of(paused, TaskView(origin = TaskOrigin.RUN)),
@@ -388,6 +393,15 @@ class ToolServerRunStopTest {
         assertEquals(TaskId("test-run"), stoppedTaskOf(named))
         assertNull(stoppedTaskOf(Intent().setData(Uri.fromParts("phoneagent-prompt", "test-run", null))))
         assertNull(stoppedTaskOf(Intent()))
+    }
+
+    @Test
+    fun aStopNamesTheTaskWhileItOpensByItsNumberInTheIntentsData() {
+        val numbered = Intent().setData(Uri.fromParts("phoneagent-started", "1", null))
+        assertEquals(1, stoppedStartOf(numbered))
+        assertNull(stoppedStartOf(Intent().setData(Uri.fromParts("phoneagent-task", "1", null))))
+        assertNull(stoppedStartOf(Intent().setData(Uri.fromParts("phoneagent-started", "test-run", null))))
+        assertNull(stoppedStartOf(Intent()))
     }
 }
 

@@ -161,7 +161,7 @@ class PhaseOneToolsTest {
             val call = call("phone_observe", """{"image":true}""")
             val ctx = FakeContext(FakeScreen(Screens.CHAT.copy(quality = TreeQuality.SPARSE)))
             val result = observe.execute(call, ctx)
-            val card = observe.presentResult(call, result)
+            val card = observe.presentResult(call, result, started = true)
             assertEquals("测试这一步", card.summary)
             assertEquals(
                 listOf(
@@ -183,12 +183,15 @@ class PhaseOneToolsTest {
             // A read-only call cannot have changed the phone: stopped, timed out or unknown is a
             // plain failure, not "may have taken effect".
             assertEquals(READ_STATES, statesOf(observe, call))
-            assertNull(observe.presentResult(call, ToolResult.ok("x")).image)
+            // Whether it had started or not.
+            assertEquals(READ_STATES, statesOf(observe, call, started = false))
+            assertNull(observe.presentResult(call, ToolResult.ok("x"), started = true).image)
         }
 
     @Test
-    fun `a call that can change the phone shows stopped, timed out and unknown as unknown`() {
+    fun `a call that can change the phone shows timed out, unknown and stopped once started as unknown`() {
         val tap = tools.single { it.def.name == "phone_tap" }
+        val call = call("phone_tap", """{"target":"@e1"}""")
         assertEquals(RiskClass.WRITE, tap.risk)
         // It may have taken effect, so the card must not say "failed" (the user might do it
         // again). Not started at all is a plain failure.
@@ -199,7 +202,18 @@ class PhaseOneToolsTest {
                     ToolStatus.CANCELLED to StepState.UNKNOWN,
                     ToolStatus.OUTCOME_UNKNOWN to StepState.UNKNOWN,
                 ),
-            statesOf(tap, call("phone_tap", """{"target":"@e1"}""")),
+            statesOf(tap, call),
+        )
+        // Stopped before its `tool/started` (while it waited for the user's approval, say), it
+        // never ran: the card says so, as the model is told.
+        assertEquals(
+            READ_STATES +
+                mapOf(
+                    ToolStatus.TIMEOUT to StepState.UNKNOWN,
+                    ToolStatus.CANCELLED to StepState.NOT_RUN,
+                    ToolStatus.OUTCOME_UNKNOWN to StepState.UNKNOWN,
+                ),
+            statesOf(tap, call, started = false),
         )
     }
 
@@ -220,6 +234,11 @@ class PhaseOneToolsTest {
                 ),
             statesOf(handOff, call("hand_to_user", """{"kind":"login"}""")),
         )
+        // Stopped before it started, it moved nothing.
+        assertEquals(
+            StepState.NOT_RUN,
+            statesOf(handOff, call("hand_to_user", """{"kind":"login"}"""), started = false)[ToolStatus.CANCELLED],
+        )
     }
 
     @Test
@@ -235,14 +254,27 @@ class PhaseOneToolsTest {
         // Only these neither change the phone nor move the app; request_confirmation changes
         // nothing either but is WRITE, and shows UNKNOWN: the safe side.
         assertEquals(listOf("phone_observe", "phone_apps", "phone_wait", "ask_user", "end_not_done"), failing)
+        // Stopped before it started, every other call never ran; these still fail.
+        val stoppedBeforeStart =
+            tools.associate { tool ->
+                tool.def.name to
+                    statesOf(tool, call(tool.def.name, "{}"), started = false).getValue(ToolStatus.CANCELLED)
+            }
+        assertEquals(
+            tools.associate { tool ->
+                tool.def.name to if (tool.def.name in failing) StepState.FAILED else StepState.NOT_RUN
+            },
+            stoppedBeforeStart,
+        )
     }
 
     private fun statesOf(
         tool: Tool,
         call: ToolCall,
+        started: Boolean = true,
     ): Map<ToolStatus, StepState> =
         ToolStatus.entries.associateWith { status ->
-            tool.presentResult(call, ToolResult(status, listOf(Part.Text("x")), JsonObject(emptyMap()))).state
+            tool.presentResult(call, ToolResult(status, listOf(Part.Text("x")), JsonObject(emptyMap())), started).state
         }
 
     private companion object {

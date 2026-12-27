@@ -66,6 +66,7 @@ class ToolRegistryTest {
         override fun presentResult(
             call: ToolCall,
             result: ToolResult,
+            started: Boolean,
         ) = StepCard(
             call.name,
             call.reason,
@@ -283,7 +284,7 @@ class ToolRegistryTest {
             assertEquals(ToolResult.ok("t1:phone_tap:${"c".repeat(64)}"), result)
             assertFalse(tap.concurrencySafe)
             assertEquals(StepCard("phone_tap", "打开聊天", state = StepState.RUNNING), tap.presentCall(call))
-            assertEquals(StepState.SUCCEEDED, tap.presentResult(call, result).state)
+            assertEquals(StepState.SUCCEEDED, tap.presentResult(call, result, started = true).state)
             assertNull(ctx.screen)
             assertNull(ctx.apps)
             assertEquals(0, ctx.clock.epochMillis())

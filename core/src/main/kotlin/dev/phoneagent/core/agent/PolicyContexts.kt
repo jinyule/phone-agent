@@ -115,6 +115,10 @@ private fun readBack(
     answered: Boolean,
 ): Seen = after?.takeIf { answered }?.let(Seen::Screen) ?: Seen.Hidden
 
+/** The calls with a `tool/started`: they reached `Tool.execute`, whatever their verdict. */
+internal fun startedCalls(records: List<SessionRecord>): Set<ToolCallId> =
+    records.mapNotNullTo(HashSet()) { (it.event as? ToolStarted)?.callId }
+
 /**
  * The calls that may have changed the phone: those with a `tool/started` on a non-READ verdict
  * (the intent of the verdict at its `verdictSeq`, not the tool's declared risk), from that record
