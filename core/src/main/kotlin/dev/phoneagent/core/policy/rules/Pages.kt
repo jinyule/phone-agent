@@ -70,12 +70,54 @@ internal class Pages(
     /** A checkout or payment sheet: flagged, shows a total, or lists payment methods. Read once per snapshot. */
     fun isPayment(screen: ScreenSnapshot): Boolean = payment.of(screen)
 
-    /** The page heading for a confirmation card: the first named text in the top band. */
-    fun title(screen: ScreenSnapshot): String? =
-        screen.elements
-            .firstOrNull {
-                it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= tuning.titleBand
-            }?.name
+    /**
+     * The heading for a confirmation card (policy-rules.md §6.3): every one of [headings], in that
+     * order, each text once ("确定发送吗？ · 张三 · 视频标题": a dialog's heading may say nothing of
+     * whom the chat under it sends to, and the chat may be a window between it and another app's);
+     * `null` with none.
+     */
+    fun title(
+        screen: ScreenSnapshot,
+        window: Int?,
+    ): String? {
+        val names = headings(screen, window).map { it.name }.distinct()
+        return if (names.isEmpty()) null else names.joinToString(TITLE_JOINER)
+    }
+
+    /**
+     * The headings of [window] and of the windows under it (policy-rules.md §6.3, §6.5). The screen
+     * reads windows top-most first ([ScreenSnapshot.elements]), so the windows under [window] are
+     * those read after it; elements of no known window may be in any of them and count as under
+     * it too. A window's heading is the first named text in its top band: a window that reaches the
+     * top band of the screen (its topmost element is in it, as a page's is) has that band; one that
+     * starts lower (a dialog, a sheet) has a band of the same height from its topmost element down.
+     * Unnamed containers and backdrops (elements that cover all of the window but its unnamed
+     * containers, as a sheet's scrim does, unnamed or taking clicks) do not say where a window
+     * starts: a full read keeps them, a brief one may.
+     *
+     * They are in reading order: [window]'s own, then each window's under it, then that of the
+     * elements of no known window. Windows above [window] (a notification over the dialog the send
+     * is made in) are left out. With none of these, or [window] `null` or not on the screen: only
+     * the screen's [heading], of any window.
+     */
+    fun headings(
+        screen: ScreenSnapshot,
+        window: Int?,
+    ): List<UiElement> {
+        val byWindow = screen.elements.groupBy { it.window }
+        val order = byWindow.keys.filterNotNull()
+        val at = order.indexOf(window)
+        val band = tuning.titleBand
+        val mine = if (at < 0) null else headingIn(byWindow.getValue(window), band)
+        val under = if (at < 0) emptyList() else order.drop(at + 1)
+        val lower = under.mapNotNull { headingIn(byWindow.getValue(it), band) }
+        val loose = if (at < 0) null else byWindow[null]?.let { headingIn(it, band) }
+        val all = listOfNotNull(mine) + lower + listOfNotNull(loose)
+        return all.ifEmpty { listOfNotNull(heading(screen)) }
+    }
+
+    /** The screen's heading: the first named text in its top band, of any window. */
+    private fun heading(screen: ScreenSnapshot): UiElement? = first(screen.elements, tuning.titleBand)
 
     /** Short visible texts (element names and OCR lines) in [Text.compact] form. */
     fun shortTexts(screen: ScreenSnapshot): List<String> =
@@ -92,6 +134,49 @@ internal class Pages(
         const val SETTINGS: String = "com.android.settings"
     }
 }
+
+/**
+ * Whether an element of the window of [own] is an unnamed container, or covers all of [own] but
+ * its unnamed containers (a full read keeps the window's root, which may reach past a scrim held
+ * off the system bars) and is unnamed or takes clicks (a scrim may be named, "关闭").
+ */
+private fun backdrops(own: List<UiElement>): (UiElement) -> Boolean {
+    val container = { element: UiElement -> element.name.isNullOrBlank() && element.role == ElementRole.CONTAINER }
+    val content = own.filterNot(container)
+    val left = content.minOfOrNull { it.bounds.left } ?: 0
+    val top = content.minOfOrNull { it.bounds.top } ?: 0
+    val right = content.maxOfOrNull { it.bounds.right } ?: 0
+    val bottom = content.maxOfOrNull { it.bounds.bottom } ?: 0
+    return { element ->
+        val b = element.bounds
+        val covers = b.left <= left && b.top <= top && b.right >= right && b.bottom >= bottom
+        container(element) || (covers && (element.name.isNullOrBlank() || Elements.clickable(element)))
+    }
+}
+
+/**
+ * The heading of the window of [own], its elements ([Pages.headings]), whose pages reach the
+ * screen's top band, at or above [titleBand].
+ */
+private fun headingIn(
+    own: List<UiElement>,
+    titleBand: Int,
+): UiElement? {
+    val top = own.filterNot(backdrops(own)).minOfOrNull { it.bounds.top } ?: 0
+    return first(own, if (top <= titleBand) titleBand else top + titleBand)
+}
+
+/** The first named text of [elements] at or above [band]. */
+private fun first(
+    elements: List<UiElement>,
+    band: Int,
+): UiElement? =
+    elements.firstOrNull {
+        it.role == ElementRole.TEXT && !it.name.isNullOrBlank() && it.bounds.top <= band
+    }
+
+/** Between the headings on a card ([Pages.title]). */
+private const val TITLE_JOINER = " · "
 
 /** Pages of the settings app the agent may not use (policy-rules.md §2, §6 hard refusals). */
 internal class SettingsPages(

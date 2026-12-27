@@ -174,7 +174,9 @@ class OutsideListTextTest {
         listOf(recheck(changed, true), made(changed, true), recheck(changed, false), made(changed, false))
 
     private val windowChanged = "StaleRef(reason=WINDOW_CHANGED) 0 [unasked]"
-    private val askedWithoutRef = "Confirm(target=null)"
+
+    // Asked again with the ref gone: the card names the recipient, the send button paired on S'.
+    private val askedWithoutRef = "Confirm(target=张三)"
     private val digits = "StaleRef(reason=REJUDGED) 0 [DIGITS_ONLY Refuse call.changed_digits]"
 
     @Test

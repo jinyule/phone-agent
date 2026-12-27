@@ -46,7 +46,42 @@ class SendBindingsTest {
 
         val binding = bound(tap("e1"), outward, text("t1", "新邮件"), to, cc, el("e1", "发送").copy(window = 2))
 
-        assertEquals(Binding.Bound(null, listOf(of(to), of(cc))), binding)
+        assertEquals(Binding.Bound(null, listOf(of(to), of(cc)), emptyList()), binding)
+    }
+
+    @Test
+    fun `a send binds the headings of its window and of each window under it, not over it`() {
+        val banner = text("t9", "新消息通知", box(0, 10, 999, 40), window = 3)
+        val heading = text("t2", "提示", box(100, 400, 900, 440), window = 2)
+        val send = el("e1", "发送", bounds = box(550, 560, 900, 620)).copy(window = 2)
+        val title = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val draft = field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1)
+        val outward = ActionIntent(IntentKind.OUTWARD, APP, send)
+
+        val binding = bound(tap("e1"), outward, banner, heading, send, title, draft)
+
+        assertEquals(Binding.Bound(of(draft), emptyList(), listOf(of(heading), of(title))), binding)
+        // A window between them is bound too, and the heading of elements of no known window, last.
+        val sheet = text("t3", "分享到", box(0, 60, 999, 100), window = 4)
+        val loose = text("t4", "工作群", box(0, 20, 500, 50))
+        val more = bound(tap("e1"), outward, banner, heading, send, sheet, title, draft, loose)
+        assertEquals(listOf(of(heading), of(sheet), of(title), of(loose)), more.headings)
+        // Headings that say the same are each bound, though the card says it once.
+        val named = heading.copy(name = "张三")
+        assertEquals(listOf(of(named), of(title)), bound(tap("e1"), outward, named, send, title, draft).headings)
+    }
+
+    @Test
+    fun `a send of no known window binds the screen's heading alone`() {
+        val title = text("t1", "张三", box(0, 40, 500, 100), window = 1)
+        val status = text("t5", "在线", box(0, 110, 500, 140), window = 1)
+        val draft = field("e2", hint = "发消息", focused = true).copy(value = "明天见", window = 1)
+        val send = el("e1", "发送", bounds = box(820, 900, 999, 960))
+        val outward = ActionIntent(IntentKind.OUTWARD, APP, send)
+
+        val binding = bound(tap("e1"), outward, title, status, draft, send)
+
+        assertEquals(listOf(of(title)), binding.headings)
     }
 
     @Test
@@ -60,7 +95,10 @@ class SendBindingsTest {
         assertEquals(of(empty, "见"), bound(appending, input(empty), text("t1", "张三"), empty).draft)
         assertEquals(of(held, "明天见"), bound(appending, input(held), text("t1", "张三"), held).draft)
         assertEquals(listOf(of(held, "明天见")), bound(appending, input(held), text("t1", "张三"), held).scope)
-        assertEquals(Binding.Bound(null, listOf(of(held))), bound(appending, input(null), text("t1", "张三"), held))
+        assertEquals(
+            Binding.Bound(null, listOf(of(held)), emptyList()),
+            bound(appending, input(null), text("t1", "张三"), held),
+        )
     }
 
     @Test
@@ -80,7 +118,7 @@ class SendBindingsTest {
 
             val binding = assertDoesNotThrow<Binding.Bound> { bound(typing, intent, text("t1", "绑定银行卡"), masked) }
 
-            assertEquals(Binding.Bound(of(masked), listOf(of(masked))), binding, "append $append")
+            assertEquals(Binding.Bound(of(masked), listOf(of(masked)), emptyList()), binding, "append $append")
         }
     }
 
