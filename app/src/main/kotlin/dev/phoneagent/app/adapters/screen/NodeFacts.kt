@@ -222,12 +222,15 @@ internal object NodeText {
 
     /**
      * The whole name of a text field [node], at any length: its description, else the text of the
-     * node labelling it, queried after [going] (what [nameOf] cuts to [MAX_TEXT]).
+     * node labelling it, queried after [going], else its supplemental description (what [nameOf]
+     * cuts to [MAX_TEXT]). The last is where Chrome puts the name a web page gives a field (its
+     * `aria-label`, `<label>`, title or placeholder) from API 36, the first level that has it;
+     * below it such a field has no name.
      */
     fun fieldName(
         node: AccessibilityNodeInfo,
         going: () -> Unit,
-    ): String? = whole(node.contentDescription) ?: labelOf(node, going)
+    ): String? = whole(node.contentDescription) ?: labelOf(node, going) ?: whole(supplementOf(node))
 
     /** Placeholder of [node]: its hint text, or the text an editable field shows as hint. */
     fun hintOf(node: AccessibilityNodeInfo): String? =
@@ -375,3 +378,7 @@ private fun whole(text: CharSequence?): String? =
         ?.toString()
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
+
+/** The supplemental description of [node], which API 36 added; `null` below it. */
+private fun supplementOf(node: AccessibilityNodeInfo): CharSequence? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) node.supplementalDescription else null

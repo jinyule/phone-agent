@@ -499,11 +499,12 @@ internal class ActionRun(
                 shown.text,
                 formatting = TextEntry.formattingOf(field),
             )
+        val label = FieldLabel.of(field)
         val clipboard = RestoreTracking(parts.system.clipboard)
         val entered =
             TextEntry.enter(request, field.isPassword, levels(field, watch, shown, clipboard)) { settle ->
                 if (settle) watch.awaitSettled(timings.readbackCapMs)
-                TextEntry.read(field)
+                TextEntry.read(field, label)
             }
         // A clipboard that could not be restored is reported, and the field is not submitted.
         val result =

@@ -141,6 +141,45 @@ class TypingOutcomeTest {
         }
 
     @Test
+    fun aFieldReportingItsLabelAfterTheTextIsDoneOnlyWhenItShowedTheLabelBefore() =
+        runTest {
+            // Contacts: "Name" as the hint of the empty field, then "Bob, Name" as its text. Once it
+            // holds text, nothing tells the label: typing over it is not known to have worked.
+            val answers = ArrayList<Pair<ActionOutcome.Status, Boolean>>()
+            for (holds in listOf(null, "Al")) {
+                val field = field()
+                val report = { typed: String ->
+                    field.text = "$typed, Name"
+                    field.contentDescription = "$typed, Name"
+                    field.hintText = null
+                    field.isShowingHintText = false
+                    field.setTextSelection(typed.length, typed.length)
+                }
+                if (holds == null) {
+                    field.text = "Name"
+                    field.hintText = "Name"
+                    field.isShowingHintText = true
+                } else {
+                    report(holds)
+                }
+                field.log.answer = { action, _ ->
+                    if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) report("Bob")
+                    true
+                }
+
+                val outcome = typeInto(field, UiAction.Type(Target.Point(500, 125), "Bob", submit = true))
+
+                answers += outcome.status to (AccessibilityAction.ACTION_IME_ENTER.id in field.log.ids)
+            }
+
+            val unsure = "the field shows 'Bob, Name', not the requested text; it was not submitted"
+            assertEquals(
+                listOf(ActionOutcome.Status.Ok to true, ActionOutcome.Status.Failed(unsure) to false),
+                answers,
+            )
+        }
+
+    @Test
     fun aFieldOtherThanANumberThatDiffersOnlyInSpacesOrDashesIsTypedInto() =
         runTest {
             // Before typing, the app has formatted nothing yet; a

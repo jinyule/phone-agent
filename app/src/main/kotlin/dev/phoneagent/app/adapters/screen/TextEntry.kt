@@ -280,10 +280,21 @@ internal object TextEntry {
     /** The formatting a read-back after typing allows: the field's own, any other field's app may insert separators. */
     private fun readBack(request: Request): Formatting = request.formatting ?: Formatting.SEPARATORS
 
-    /** What [field] shows now, refreshing it first; a password field's mask, empty while it shows its hint. */
-    fun read(field: AccessibilityNodeInfo): Shown {
+    /**
+     * What [field] shows now, refreshing it first (the system looks the same node up by its id); a
+     * password field's mask, empty while it shows its hint.
+     *
+     * Some apps report a field's text with its label after it ("Bob, Name"). With [label], the
+     * field's [FieldLabel.of] from before the text went in, that ending is left out, but only where the
+     * node itself says it is not text of the field ([FieldLabel.textBefore]).
+     */
+    fun read(
+        field: AccessibilityNodeInfo,
+        label: String? = null,
+    ): Shown {
         if (!field.refresh()) return Shown.Gone
-        return Shown.Text(if (field.isPassword) maskOf(field) else NodeText.fieldText(field))
+        val text = if (field.isPassword) maskOf(field) else NodeText.fieldText(field)
+        return Shown.Text(if (label == null || field.isPassword) text else FieldLabel.textBefore(field, label) ?: text)
     }
 
     private fun maskOf(field: AccessibilityNodeInfo): String? {
@@ -291,6 +302,38 @@ internal object TextEntry {
         val hint = field.hintText?.toString()?.trim()
         val showsHint = field.isShowingHintText || (!hint.isNullOrEmpty() && text?.trim() == hint)
         return if (showsHint) "" else text
+    }
+}
+
+/** The label some apps report after a field's text ("Bob, Name"), told by the field's node alone. */
+internal object FieldLabel {
+    /**
+     * The label of [field] as it was last read: the hint of a field that says it is empty and shows
+     * its hint; `null` for any other field, and for a password field. Taken before typing, for
+     * [textBefore].
+     */
+    fun of(field: AccessibilityNodeInfo): String? =
+        field.hintText?.toString()?.takeIf { field.isShowingHintText && !field.isPassword && it.isNotBlank() }
+
+    /**
+     * The text of [field] before the ending ", [label]"; `null` unless its text ends so, its
+     * description is that same whole text, and its cursor, selecting nothing, is right before the
+     * ending: a text the app or a completion really made longer has its cursor or selection in what
+     * was added. Only this separator is known.
+     */
+    fun textBefore(
+        field: AccessibilityNodeInfo,
+        label: String,
+    ): String? {
+        val shown = field.text?.toString().orEmpty()
+        val ending = ", $label"
+        val end = shown.length - ending.length
+        val told =
+            shown.endsWith(ending) &&
+                field.contentDescription?.toString() == shown &&
+                field.textSelectionStart == end &&
+                field.textSelectionEnd == end
+        return if (told) shown.dropLast(ending.length) else null
     }
 }
 
