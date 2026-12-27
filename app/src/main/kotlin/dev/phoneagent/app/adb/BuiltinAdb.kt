@@ -12,6 +12,7 @@ package dev.phoneagent.app.adb
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -35,6 +36,7 @@ import dev.phoneagent.core.adb.PortSearchConfig
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -66,8 +68,17 @@ internal class BuiltinAdb(
         AdbClient(identity, ConscryptKeyExporter).pair(endpoint, code)
     },
 ) : HelperLauncher.Adb {
+    /**
+     * One [pair] or [forget] at a time, so that no pairing under way ends on record once forgotten.
+     * Taken before [identityLock]; a launch reading the identity does not wait for a pairing.
+     */
+    private val pairLock = Mutex()
     private val identityLock = Mutex()
     private var identity: AdbIdentity? = null
+    private val unpaired = UnpairedKey(store, record)
+
+    /** Whether some of the key the user unpaired is still stored ([UnpairedKey.left]). */
+    val keyLeft: StateFlow<Boolean> get() = unpaired.left
 
     /** Whether a pairing succeeded with the current identity. */
     val isPaired: Boolean get() = record.isPaired
@@ -88,46 +99,40 @@ internal class BuiltinAdb(
      * and uses the identity should it open by then. Only [pair] replaces it. A new identity, or one
      * other than the identity that paired, drops the pairing record: the device does not know its
      * key. One that cannot be read now fails with [IOException] and stays, so a later call may read
-     * it.
+     * it. Once the user unpaired, what is still stored is not loaded but discarded
+     * ([UnpairedKey.discard]).
      */
     suspend fun identity(): IdentityLoad? =
         identityLock.withLock {
             identity?.let { return@withLock IdentityLoad(it, IdentityLoad.Origin.STORED) }
+            unpaired.discard()
             AdbIdentity.loadStoredOrCreate(store, identityName)?.also(::loaded)
         }
 
     /** The identity for [pair]: the one loaded, or [loadOrSetAside]. */
     private suspend fun pairingIdentity(): AdbIdentity =
-        identityLock.withLock { identity ?: loadOrSetAside().also(::loaded).identity }
+        identityLock.withLock {
+            identity?.let { return@withLock it }
+            unpaired.discard()
+            loadOrSetAside(store, identityName).also(::loaded).identity
+        }
+
+    /**
+     * For a process that starts: deletes the key that unpairing left ([UnpairedKey.deleteLeft]), if
+     * any. Does nothing while a pairing, an unpairing or a launch is at the identity, as each of
+     * those deletes or discards it itself, nor once an identity is loaded, which then is new. Reads
+     * and writes the disk and calls the Keystore: not on the main thread.
+     */
+    fun deleteKeyLeft() =
+        pairLock.ifFree {
+            identityLock.ifFree { if (identity == null) unpaired.deleteLeft() }
+        }
 
     /** Keeps [load] as this process's identity, once the record knows of it. Under [identityLock]. */
     private fun loaded(load: IdentityLoad) {
         record.identityLoaded(load.origin, load.identity.fingerprint)
         identity = load.identity
     }
-
-    /**
-     * For [pair]: the stored identity; or, when it is not usable or cannot be read now, a new one,
-     * with the old file set aside ([AsideKeyStore.setAside], which keeps only that one). The user
-     * asked to pair, so an identity that may never be read again does not block it.
-     */
-    private suspend fun loadOrSetAside(): IdentityLoad {
-        val stored =
-            try {
-                AdbIdentity.loadStoredOrCreate(store, identityName)
-            } catch (unreadable: IOException) {
-                // Only the classes along the causes: the messages may come from the Keystore.
-                val classes = unreadable.causeClasses()
-                Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
-                null
-            }
-        if (stored != null) return stored
-        store.setAside()
-        return AdbIdentity.loadOrCreate(store, identityName)
-    }
-
-    /** A client for [identity], or `null` when the stored identity is not usable. */
-    suspend fun client(): AdbClient? = identity()?.let { AdbClient(it.identity, ConscryptKeyExporter) }
 
     /** The port of Settings' open "Pair device with pairing code" dialog, by mDNS; null when none is announced. */
     suspend fun findPairingPort(): Int? =
@@ -141,11 +146,30 @@ internal class BuiltinAdb(
     suspend fun pair(
         port: Int,
         code: PairingCode,
-    ): PairingResult {
-        val identity = pairingIdentity()
-        return pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
-            .also { record.pairingEnded(it, identity.fingerprint) }
-    }
+    ): PairingResult =
+        pairLock.withLock {
+            val identity = pairingIdentity()
+            pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
+                .also { record.pairingEnded(it, identity.fingerprint) }
+        }
+
+    /**
+     * Forgets the pairing, for when the user unpairs: the identity, in memory and stored, with what
+     * sealed it ([AsideKeyStore.delete]), and the record ([AdbPairingRecord.forget]). Waits for a
+     * pairing under way (adb's pairing timeout at most, 15 s) and forgets that one too; the next
+     * pairing makes a new identity. `false` when the record did not reach the disk or some of the
+     * stored key is still there: the rest is forgotten all the same. Launches must be stopped before
+     * ([unpair]). Reads and writes the disk and calls the Keystore: not on the main thread.
+     */
+    suspend fun forget(): Boolean =
+        pairLock.withLock {
+            identityLock.withLock {
+                identity = null
+                val kept = record.forget()
+                val deleted = unpaired.delete()
+                kept && deleted
+            }
+        }
 
     /**
      * [pair] for the setup, whose code is [digits]: six ASCII digits, normalized from what the user
@@ -175,7 +199,10 @@ internal class BuiltinAdb(
      * ([identity]): nothing is searched.
      */
     suspend fun search(): PortSearchResult? =
-        client()?.let { AdbConnectPort(it, record.portCache, finder, scan()).connect().also(record::searchEnded) }
+        identity()?.let {
+            val client = AdbClient(it.identity, ConscryptKeyExporter)
+            AdbConnectPort(client, record.portCache, finder, scan()).connect().also(record::searchEnded)
+        }
 
     override suspend fun connect(): HelperLauncher.Connection =
         when (val search = search()) {
@@ -219,7 +246,7 @@ internal class BuiltinAdb(
                 store = SealedFileKeyStore(identityFile, KeystoreKeyWrap()),
                 record = pairingRecordOf(app),
                 finder = NsdAdbServiceFinder.of(app),
-                identityName = "phoneagent@${Build.MODEL}",
+                identityName = systemEntryName(),
                 scan = { appScan(app, ephemeral.value) },
                 wirelessDebugging = { WirelessDebuggingSetting.read(app.contentResolver) },
             )
@@ -244,6 +271,42 @@ internal class BuiltinAdb(
 
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val PAIRING_PREFS = "builtin_adb"
+
+/** What the system lists this app as among its paired devices, for this phone's model. */
+internal fun systemEntryName(): String = AdbIdentity.labelOf("phoneagent@${Build.MODEL}")
+
+/**
+ * For a pairing: the identity in [store]; or, when it is not usable or cannot be read now, a new
+ * one named [name], with the old file set aside ([AsideKeyStore.setAside], which keeps only that
+ * one). The user asked to pair, so an identity that may never be read again does not block it.
+ */
+private suspend fun loadOrSetAside(
+    store: AsideKeyStore,
+    name: String,
+): IdentityLoad {
+    val stored =
+        try {
+            AdbIdentity.loadStoredOrCreate(store, name)
+        } catch (unreadable: IOException) {
+            // Only the classes along the causes: the messages may come from the Keystore.
+            val classes = unreadable.causeClasses()
+            Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
+            null
+        }
+    if (stored != null) return stored
+    store.setAside()
+    return AdbIdentity.loadOrCreate(store, name)
+}
+
+/** Runs [block] holding this lock, unless it is held: then does nothing. */
+private inline fun Mutex.ifFree(block: () -> Unit) {
+    if (!tryLock()) return
+    try {
+        block()
+    } finally {
+        unlock()
+    }
+}
 
 /**
  * The pairing record alone, as [BuiltinAdb] keeps it: for reading where no client is needed (the
@@ -272,6 +335,29 @@ internal object WirelessDebuggingSetting {
 
     /** Whether this process logged that it may not read the setting: the setup reads it at every change. */
     private val unreadableLogged = AtomicBoolean(false)
+
+    /**
+     * Calls [changed] with what [read] says at each change of the setting, on a binder thread, until
+     * the result is closed; a change dispatched before that may still arrive. Where the system
+     * refuses to [register] an observer, that is logged by the failure's class and nothing is watched.
+     */
+    fun watch(
+        resolver: ContentResolver,
+        register: (ContentObserver) -> Unit = { resolver.registerContentObserver(uri, false, it) },
+        changed: (Boolean?) -> Unit,
+    ): AutoCloseable {
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) = changed(read(resolver))
+            }
+        try {
+            register(observer)
+        } catch (refused: SecurityException) {
+            // Whoever watches does without: this runs as the process starts, which must go on.
+            Log.w(TAG, "cannot watch $NAME: ${refused.javaClass.name}")
+        }
+        return AutoCloseable { resolver.unregisterContentObserver(observer) }
+    }
 
     /** Whether it is on; `null` when unset or when this app may not read it. */
     fun read(resolver: ContentResolver): Boolean? =

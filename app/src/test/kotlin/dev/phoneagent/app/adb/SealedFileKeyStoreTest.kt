@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adb
 
 import android.util.AtomicFile
+import dev.phoneagent.app.setup.assertRows
 import dev.phoneagent.core.adb.AdbIdentity
 import dev.phoneagent.core.adb.IdentityLoad
 import kotlinx.coroutines.runBlocking
@@ -46,6 +47,14 @@ class SealedFileKeyStoreTest {
 
         /** Thrown by [open] instead of opening. */
         var openFailure: Exception? = null
+
+        /** Thrown by [forget] instead of forgetting. */
+        var forgetFailure: Exception? = null
+
+        override fun forget() {
+            forgetFailure?.let { throw it }
+            key = null
+        }
 
         override fun seal(plain: ByteArray): ByteArray {
             sealFailure?.let { throw it }
@@ -255,6 +264,130 @@ class SealedFileKeyStoreTest {
         assertFalse("the unsynced file is deleted", File(file.path + ".new").exists())
         SealedFileKeyStore(lazyOf(file), wrap, sync = { synced++ }).write(ByteArray(10))
         assertEquals(1, synced)
+    }
+
+    /** The files in the key's directory. */
+    private fun files(): List<String> =
+        file.parentFile!!
+            .list()
+            .orEmpty()
+            .toList()
+
+    /** A stored key, one set aside, and what AtomicFile may leave of a write. */
+    private fun storedWithTheRest() {
+        store.write(pkcs8)
+        store.setAside()
+        store.write(pkcs8)
+        File(file.path + ".bak").writeBytes(file.readBytes())
+        File(file.path + ".new").writeBytes(ByteArray(3))
+        assertEquals("${files()}", 4, files().size)
+    }
+
+    @Test
+    fun `deleting leaves no file of the key nor what sealed it, and the next key is a first one`() {
+        storedWithTheRest()
+        store.delete()
+        assertEquals(emptyList<String>(), files())
+        assertNull(wrap.key)
+        assertNull(store.read())
+        assertEquals(IdentityLoad.Origin.CREATED, load("next"))
+        assertEquals(IdentityLoad.Origin.STORED, load("next"))
+    }
+
+    @Test
+    fun `a key only in the backup AtomicFile restores is set aside, and does not come back`() {
+        store.write(pkcs8)
+        val stored = file.readBytes()
+        assertTrue(file.renameTo(File(file.path + ".bak")))
+        val aside = runCatching { store.setAside() }
+        assertTrue("the backup could be set aside", aside.isSuccess)
+        assertNull(store.read())
+        assertArrayEquals(stored, File(file.parentFile, files().single { ".unreadable-" in it }).readBytes())
+    }
+
+    @Test
+    fun `setting aside fails as IOException while the backup would come back as the key`() {
+        store.write(pkcs8)
+        file.copyTo(File(file.path + ".bak"))
+        val thrown = runCatching { SealedFileKeyStore(lazyOf(file), wrap) { Undeletable(it) }.setAside() }
+        assertEquals(
+            "a file of the stored adb key is still in its place",
+            (thrown.exceptionOrNull() as? IOException)?.message,
+        )
+    }
+
+    @Test
+    fun `a key is there while it is stored, only its backup is, or one is set aside`() {
+        val rows =
+            listOf<Triple<String, () -> Unit, Boolean>>(
+                Triple("nothing", {}, false),
+                Triple("stored", { store.write(pkcs8) }, true),
+                Triple("the backup", { file.renameTo(File(file.path + ".bak")) }, true),
+                Triple(
+                    "set aside",
+                    { assertTrue("setting aside succeeds", runCatching { store.setAside() }.isSuccess) },
+                    true,
+                ),
+                Triple("deleted", { store.delete() }, false),
+            ).map { (label, change, want) ->
+                change()
+                Triple(label, store.holdsAny(), want)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `deleting where nothing was ever stored does nothing`() {
+        store.delete()
+        assertNull(store.read())
+    }
+
+    @Test
+    fun `a keystore that keeps the sealing key fails the delete as IOException, with the files gone`() {
+        val deleted =
+            keystoreFailures().map { failure ->
+                wrap.forgetFailure = null
+                storedWithTheRest()
+                wrap.forgetFailure = failure
+                val thrown = runCatching { store.delete() }.exceptionOrNull()
+                "${thrown?.javaClass?.simpleName} from ${thrown?.cause?.javaClass?.simpleName}, left ${files()}"
+            }
+        assertEquals(
+            listOf("IOException from GeneralSecurityException, left []", "IOException from ProviderException, left []"),
+            deleted,
+        )
+    }
+
+    @Test
+    fun `a file that stays fails the delete as IOException without its path, with the rest gone`() {
+        val stays = listOf("", ".unreadable-1", ".bak")
+        val failed =
+            stays.map { suffix ->
+                folder.root.resolve("adb").deleteRecursively()
+                store.write(pkcs8)
+                val kept = File(file.path + suffix)
+                kept.delete()
+                kept.mkdirs()
+                File(kept, "in the way").writeText("not ours")
+                val thrown = runCatching { store.delete() }.exceptionOrNull()
+                Triple(
+                    "'$suffix'",
+                    "${thrown?.javaClass?.simpleName}: ${thrown?.message}, ${files()}, ${wrap.key}",
+                    kept,
+                )
+            }
+        assertRows(
+            failed.map { (label, seen, kept) ->
+                Triple(label, seen, "IOException: a file of the adb key is still there, [${kept.name}], null")
+            },
+        )
+    }
+
+    /** A file, its backup among it, that cannot be deleted. */
+    private class Undeletable(
+        file: File,
+    ) : AtomicFile(file) {
+        override fun delete() = Unit
     }
 
     /** As a failed rename: `finishWrite` closes the new file, logs, and returns normally. */

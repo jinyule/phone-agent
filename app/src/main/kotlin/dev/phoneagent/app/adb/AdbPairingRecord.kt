@@ -24,16 +24,21 @@ internal enum class NotPairedReason {
      * the new one.
      */
     IDENTITY_REPLACED,
+
+    /** The user unpaired ([AdbPairingRecord.forget]), and has not paired since. */
+    USER_UNPAIRED,
 }
 
 /**
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
  * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
- * times in a row adbd refused it; and the port a helper last handed off through. All are written
- * with `apply`: a write lost with the process only makes the next search longer, asks for one
- * pairing more, or counts one refusal less. Each change reads what it changes and writes it under
- * one lock per [prefs], which every record on them shares: the preferences make a single read or
- * `apply` safe, not the two together, and a search, a launch and a pairing may end at once.
+ * times in a row adbd refused it; the port a helper last handed off through; and whether the user
+ * stopped automatic launches. What the user takes back is written at once ([stopLaunches],
+ * [forget]). The rest is written with `apply`: a write lost with the process only makes the next
+ * search longer, asks for one pairing more, or counts one refusal less. Each change reads what it
+ * changes and writes it under one lock per [prefs], which every record on them shares: the
+ * preferences make a single read or `apply` safe, not the two together, and a search, a launch and
+ * a pairing may end at once.
  *
  * Anything on this device can pose as adbd (ADR 2026-11-03-adb-trust-model), so nothing it can
  * answer is taken as final: a refusal keeps the pairing, and a port is cached only after a helper,
@@ -70,6 +75,15 @@ internal class AdbPairingRecord(
 
     /** Whether the last search ended on UNAUTHORIZED, with nothing connecting since: [refusals] > 0. */
     val lastRefused: Boolean get() = refusals > 0
+
+    /**
+     * Whether the user stopped automatic launches ([stopLaunches]), with neither [resumeLaunches]
+     * nor a pairing since.
+     */
+    val launchesStopped: Boolean get() = prefs.getBoolean(KEY_LAUNCHES_STOPPED, false)
+
+    /** Whether a helper may be launched without the user asking for it: paired, and not [launchesStopped]. */
+    val launchesAllowed: Boolean get() = isPaired && !launchesStopped
 
     /**
      * Calls [changed] after each change written to the record (on the main thread), until the
@@ -119,7 +133,23 @@ internal class AdbPairingRecord(
             }
         }
 
-    /** A pairing with the identity of [fingerprint] ended as [result]; success records it. */
+    /**
+     * The user stops automatic launches, in later processes too. Written before this returns: lost
+     * with the process, the next one would launch against the user's word. `false` when it did not
+     * reach the disk: then only this process has it, and calling this again tries once more.
+     */
+    fun stopLaunches(): Boolean = lock.withLock { prefs.editNow { putBoolean(KEY_LAUNCHES_STOPPED, true) } }
+
+    /** Takes [stopLaunches] back; `false` when there was nothing to take back. */
+    fun resumeLaunches(): Boolean =
+        lock.withLock {
+            launchesStopped.also { stopped -> if (stopped) prefs.edit { remove(KEY_LAUNCHES_STOPPED) } }
+        }
+
+    /**
+     * A pairing with the identity of [fingerprint] ended as [result]; success records it, and lets
+     * automatic launches go on: the user pairs to have the helper.
+     */
     fun pairingEnded(
         result: PairingResult,
         fingerprint: String,
@@ -130,10 +160,30 @@ internal class AdbPairingRecord(
                 putBoolean(KEY_PAIRED, true)
                 putString(KEY_FINGERPRINT, fingerprint)
                 remove(KEY_NOT_PAIRED)
+                remove(KEY_LAUNCHES_STOPPED)
                 putRefusals(0)
             }
         }
     }
+
+    /**
+     * The user unpaired: nothing of the pairing stays on record, its refusals and port included,
+     * but that they did, until a pairing succeeds. Written before this returns, as the key is
+     * deleted next: a process that finds itself paired with no key would make one and connect with
+     * it. `false` when it did not reach the disk: then only this process has it, and calling this
+     * again tries once more.
+     */
+    fun forget(): Boolean =
+        lock.withLock {
+            prefs.editNow {
+                putBoolean(KEY_PAIRED, false)
+                putString(KEY_NOT_PAIRED, NotPairedReason.USER_UNPAIRED.name)
+                remove(KEY_FINGERPRINT)
+                putRefusals(0)
+                remove(KEY_PORT)
+                remove(KEY_LAUNCHES_STOPPED)
+            }
+        }
 
     /**
      * A search ended with [result]. A search that tried the cached port and did not connect on it
@@ -215,6 +265,14 @@ private fun changeLockOf(prefs: SharedPreferences): ReentrantLock =
     synchronized(changeLocks) { changeLocks.getOrPut(prefs) { ReentrantLock() } }
 
 /**
+ * Writes [change] before this returns; `false` when it did not reach the disk. This process reads it
+ * either way, and writing the same again tries the disk once more.
+ */
+@Suppress("UseKtx") // androidx's edit(commit = true) drops what commit returns.
+internal fun SharedPreferences.editNow(change: SharedPreferences.Editor.() -> Unit): Boolean =
+    edit().also(change).commit()
+
+/**
  * Records [count] refusals in a row, none as no entry. The boolean that builds before the count
  * kept (never released) is dropped here, not read.
  */
@@ -230,4 +288,5 @@ private const val KEY_FINGERPRINT = "fingerprint"
 private const val KEY_REFUSALS = "refusals"
 private const val KEY_REFUSED_BEFORE = "refused"
 private const val KEY_PORT = "port"
+private const val KEY_LAUNCHES_STOPPED = "launches_stopped"
 private const val MAX_PORT = 65_535

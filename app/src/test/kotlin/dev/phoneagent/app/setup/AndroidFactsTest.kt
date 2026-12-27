@@ -62,6 +62,8 @@ class AndroidFactsTest {
     private val reports = MutableStateFlow<LaunchReport?>(null)
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
+    private val unpairing = MutableStateFlow<UnpairStage?>(null)
+    private val keyLeft = MutableStateFlow(false)
     private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
     private val facts =
@@ -75,6 +77,8 @@ class AndroidFactsTest {
             lazyOf(auto),
             noSurfaces(),
             config,
+            lazyOf(unpairing),
+            lazyOf(keyLeft),
         )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
@@ -99,7 +103,19 @@ class AndroidFactsTest {
         val later = lazy<HelperLauncher.Helper> { helper }
         val screens = lazy<SurfaceManager?> { null }
         val made =
-            AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), screens, config)
+            AndroidFacts(
+                app,
+                later,
+                reports,
+                rounds,
+                accessibility,
+                idlePairing(),
+                noAutoSetup(),
+                screens,
+                config,
+                notUnpairing(),
+                noKeyLeft(),
+            )
         assertFalse(later.isInitialized() || screens.isInitialized())
         made.read()
         assertTrue(later.isInitialized() && screens.isInitialized())
@@ -117,6 +133,8 @@ class AndroidFactsTest {
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
+                unpairing = null,
+                keyLeft = false,
                 // Robolectric lets an app notify by default; no pairing notification was posted yet.
                 notificationsOn = true,
                 pairingChannelQuiet = false,
@@ -125,8 +143,10 @@ class AndroidFactsTest {
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
+                launchesStopped = false,
                 permissionGranted = false,
                 autoSetupAgreed = false,
+                stopUnsaved = false,
                 grant = null,
                 accessibilityListed = false,
                 accessibilityConnected = false,
@@ -144,6 +164,7 @@ class AndroidFactsTest {
         Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
         pairingRecordOf(app).pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
+        pairingRecordOf(app).stopLaunches()
         helper.set(FakeHelperPort.connected())
         val launch = LaunchReport(LaunchKind.NO_HANDOFF, 1, 2, 3)
         reports.value = launch
@@ -151,14 +172,21 @@ class AndroidFactsTest {
         Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
         Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.other/.S:$ours")
         accessibility.value = Any()
+        unpairing.value = UnpairStage.FAILED
+        keyLeft.value = true
+        auto.value = AutoSetupState(agreed = false, stopUnsaved = true)
         val read = facts.read()
         assertRows(
             listOf(
                 Triple("developer options", read.developerOptions, DeveloperOptionsRead.ON),
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
+                Triple("unpairing", read.unpairing, UnpairStage.FAILED),
+                Triple("key left", read.keyLeft, true),
                 Triple("helper", read.helperConnected, true),
                 Triple("launch", read.launch, launch),
+                Triple("launches stopped", read.launchesStopped, true),
+                Triple("stop unsaved", read.stopUnsaved, true),
                 Triple("permission", read.permissionGranted, true),
                 Triple("listed", read.accessibilityListed, true),
                 Triple("connected", read.accessibilityConnected, true),
@@ -313,7 +341,7 @@ class AndroidFactsTest {
         }
 
     @Test
-    fun `the helper, the launches, the accessibility connection and the automatic steps report a change`() =
+    fun `the helper, the launches, accessibility, the unpairing and the automatic steps report a change`() =
         runTest {
             watch()
             runCurrent()
@@ -323,6 +351,8 @@ class AndroidFactsTest {
                     "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
                     "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
+                    "unpairing" to { unpairing.value = UnpairStage.UNPAIRING },
+                    "key left" to { keyLeft.value = true },
                     "agreed" to { auto.value = AutoSetupState(agreed = true) },
                     "grant" to { auto.value = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING)) },
                 ).map { (label, change) ->
@@ -426,6 +456,9 @@ class AndroidFactsTest {
             screen.value = SurfaceCapability.Available(concurrentTasks = false)
             runCurrent()
             val ended = withScreens.read().probeLate
+            val told = seen
+            advanceTimeBy(config.probeWaitMs + 1)
+            val stays = withScreens.read().probeLate to seen - told
             screen.value = SurfaceCapability.Unknown
             advanceTimeBy(config.probeWaitMs)
             val anew = withScreens.read().probeLate
@@ -439,6 +472,7 @@ class AndroidFactsTest {
                     Triple("until the wait is over", before.first, false),
                     Triple("once it is", after, true to 1),
                     Triple("with a result", ended, false),
+                    Triple("a wait after the result", stays, false to 0),
                     Triple("the next check, until its own wait is over", anew, false),
                     Triple("the next check, once it is", lateAgain, true),
                     Triple("while nothing watches", withScreens.read().probeLate, false),
@@ -458,6 +492,8 @@ class AndroidFactsTest {
             lazyOf(auto),
             lazyOf(CapabilityOnly(screen)),
             config,
+            notUnpairing(),
+            noKeyLeft(),
         )
 
     @Test

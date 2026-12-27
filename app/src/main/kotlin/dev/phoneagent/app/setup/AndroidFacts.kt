@@ -16,6 +16,7 @@ import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
 import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.adb.keyLeftOf
 import dev.phoneagent.app.adb.pairingRecordOf
 import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
@@ -47,7 +48,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
- * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
+ * - the pairing record, by its preferences' change listener, the pairing and the unpairing the user
+ *   asked for, and whether some of the key is left after it;
  * - the helper, the launch reports and rounds, and the accessibility connection;
  * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
  * - the background screens' capability, when there are any ([surfaces]), and whether their check
@@ -78,6 +80,9 @@ internal class AndroidFacts(
     /** `null` in a build where nothing provides them. */
     private val surfaces: Lazy<SurfaceManager?>,
     private val config: SetupConfig,
+    private val unpairing: Lazy<StateFlow<UnpairStage?>>,
+    /** Its first read reads the disk too. */
+    private val keyLeft: Lazy<StateFlow<Boolean>>,
 ) : FactSource {
     private val resolver = app.contentResolver
     private val notifications by lazy { NotificationManagerCompat.from(app) }
@@ -116,6 +121,8 @@ internal class AndroidFacts(
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
             pairing = pairingState.value.value,
+            unpairing = unpairing.value.value,
+            keyLeft = keyLeft.value.value,
             notificationsOn = notifications.areNotificationsEnabled(),
             pairingChannelQuiet = !channelOff && channel != null && channel < NotificationManagerCompat.IMPORTANCE_HIGH,
             pairingChannelOff = channelOff,
@@ -123,9 +130,11 @@ internal class AndroidFacts(
             refusals = pairing.refusals,
             helperConnected = connected != null,
             launch = reports.value,
+            launchesStopped = pairing.launchesStopped,
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
             autoSetupAgreed = auto.agreed,
+            stopUnsaved = auto.stopUnsaved,
             // Only the helper connected now: one asked before it says nothing about it.
             grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
             // As the watch for a stuck service reads it (StuckWatch).
@@ -150,6 +159,8 @@ internal class AndroidFacts(
             system(),
             pairingChanges(),
             flow { emitAll(pairingState.value.map {}) },
+            flow { emitAll(unpairing.value.map {}) },
+            flow { emitAll(keyLeft.value.map {}) },
             flow { emitAll(autoSetup.value.map {}) },
             screens(),
             reports.map {},
@@ -218,8 +229,9 @@ internal class AndroidFacts(
         }.conflate()
 
     /**
-     * The background screens' capability. Each time a check is found under way, its time starts
-     * over: once that is up, [probeLate] is set until a result comes or watching ends.
+     * The background screens' capability. The time runs from when it is seen to be unknown, a check
+     * under way: once that is up, [probeLate] is set until a result is seen or watching ends. Checks
+     * with no result seen between them count as one, whose time does not start over.
      */
     private fun screens(): Flow<Unit> =
         channelFlow {
@@ -261,7 +273,7 @@ internal class AndroidFacts(
     companion object {
         /**
          * The app's facts: its helper client, launch reports and rounds, accessibility connection
-         * and agent displays, and the coordinator's pairing and automatic steps.
+         * and agent displays, and the coordinator's pairing, unpairing and automatic steps.
          */
         fun of(
             app: Context,
@@ -277,6 +289,8 @@ internal class AndroidFacts(
                 lazy { SetupCoordinator.of(app).autoSetup.state },
                 lazy { AppSurfaces.of(app) },
                 config,
+                lazy { SetupCoordinator.of(app).unpairing.state },
+                lazy { keyLeftOf(app) },
             )
     }
 }

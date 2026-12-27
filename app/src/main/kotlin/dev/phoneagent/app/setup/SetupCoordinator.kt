@@ -12,6 +12,7 @@ import androidx.core.content.edit
 import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adb.BuiltinAdb
 import dev.phoneagent.app.adb.HelperAutoLaunch
+import dev.phoneagent.app.adb.editNow
 import dev.phoneagent.app.adb.pairingPorts
 import dev.phoneagent.app.helper.AidlSelfGrant
 import dev.phoneagent.app.helper.HelperClient
@@ -53,7 +54,10 @@ internal class SetupCoordinator private constructor(
             client = adbClient(app),
             search = search,
             note = PrefsPairingNote(app),
-            paired = { HelperAutoLaunch.startIfPaired(app) },
+            paired = {
+                unpairing.paired()
+                HelperAutoLaunch.startIfPaired(app)
+            },
         )
 
     /** The pairing the user does from the setup and the notification. */
@@ -61,6 +65,9 @@ internal class SetupCoordinator private constructor(
 
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
+
+    /** The unpairing the user asks for on the setup page. */
+    val unpairing: Unpairing = Unpairing(scope, pairingCore::forget) { HelperAutoLaunch.unpair(app) }
 
     private val askedNote = PrefsNotificationsAsked(app)
 
@@ -94,6 +101,13 @@ internal class SetupCoordinator private constructor(
                     config.a11yRepairWindowMs,
                 ),
             probeScreens = { AppSurfaces.of(app).reprobe() },
+            launches =
+                object : AutoLaunches {
+                    override suspend fun stop(noted: (saved: Boolean) -> Unit) =
+                        HelperAutoLaunch.stopLaunches(app, noted)
+
+                    override fun resume() = HelperAutoLaunch.resumeLaunches(app)
+                },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,
@@ -186,8 +200,11 @@ internal class PrefsAgreementNote(
 
     override fun read(): Boolean = prefs.getBoolean(AUTO_SETUP_AGREED, false)
 
-    override fun write() {
+    override fun write(agreed: Boolean): Boolean {
+        // Taken back, at once: lost with the process, the next one would act against the user's word.
+        if (!agreed) return prefs.editNow { putBoolean(AUTO_SETUP_AGREED, false) }
         prefs.edit { putBoolean(AUTO_SETUP_AGREED, true) }
+        return true
     }
 }
 

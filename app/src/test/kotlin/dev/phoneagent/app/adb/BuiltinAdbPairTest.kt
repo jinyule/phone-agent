@@ -50,6 +50,8 @@ class BuiltinAdbPairTest {
         }
 
         override fun open(sealed: ByteArray): ByteArray = sealed
+
+        override fun forget() = Unit
     }
 
     private val wrap = PlainWrap()

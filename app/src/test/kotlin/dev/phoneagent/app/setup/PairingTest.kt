@@ -366,6 +366,40 @@ class PairingTest {
         }
 
     @Test(timeout = TIMEOUT_MS)
+    fun `forgotten, the search ends, and neither the problem kept nor the ask for the notification stays`() =
+        runTest {
+            note.kept = PairingProblem.WRONG_CODE
+            val idle = pairing()
+            assertEquals(PairingState(PairingStage.IDLE, PairingProblem.WRONG_CODE), idle.state.value)
+            idle.forget()
+            assertEquals("with no search", PairingState.IDLE to null, idle.state.value to note.kept)
+            val pairing = pairing()
+            pairing.withoutNotifications()
+            pairing.start()
+            runCurrent()
+            val before = ended
+            pairing.forget()
+            assertEquals(PairingState.IDLE, pairing.state.value)
+            assertEquals("its notification is taken back", 1, ended - before)
+            assertEquals(0, launches)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `forgotten while a code is paired with, that goes on, and leaves the stage idle`() =
+        runTest {
+            val pairing = searching()
+            val answer = CompletableDeferred<PairingOutcome>()
+            client.answer = { answer.await() }
+            val problem = async { pairing.submit(code, port = null) }
+            runCurrent()
+            pairing.forget()
+            assertEquals(PairingStage.PAIRING, pairing.state.value.stage)
+            answer.complete(PairingOutcome.TIMEOUT)
+            assertEquals(PairingProblem.TIMEOUT, problem.await())
+            assertEquals(PairingState(PairingStage.IDLE, PairingProblem.TIMEOUT), pairing.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
     fun `gone to pair without the notification, nothing is searched for and the problem is kept`() =
         runTest {
             note.kept = PairingProblem.TIMEOUT

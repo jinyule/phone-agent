@@ -21,6 +21,9 @@ internal enum class LaunchKind {
     /** [LaunchOutcome.NotPaired] for [NotPairedReason.IDENTITY_REPLACED]. */
     IDENTITY_REPLACED,
 
+    /** [LaunchOutcome.NotPaired] for [NotPairedReason.USER_UNPAIRED]. */
+    USER_UNPAIRED,
+
     /** [LaunchOutcome.WirelessDebuggingOff]. */
     WIRELESS_DEBUGGING_OFF,
 
@@ -123,6 +126,7 @@ private fun notPairedKind(reason: NotPairedReason): LaunchKind =
     when (reason) {
         NotPairedReason.NEVER_PAIRED -> LaunchKind.NEVER_PAIRED
         NotPairedReason.IDENTITY_REPLACED -> LaunchKind.IDENTITY_REPLACED
+        NotPairedReason.USER_UNPAIRED -> LaunchKind.USER_UNPAIRED
     }
 
 /** [failure] is `null` when no source gave a candidate. */

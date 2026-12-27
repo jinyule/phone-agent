@@ -12,6 +12,9 @@ internal object SetupTags {
 
     /** The row at the page's foot: its own actions and [COPY]. */
     const val PAGE_ACTIONS = "setup.page"
+
+    /** What one of them did not get done, under that row. */
+    const val NOTICE = "setup.page.notice"
     const val AGREEMENT = "setup.agreement"
     const val AGREE = "setup.agreement.start"
     const val PAIRING_CODE = "setup.pairing.code"
@@ -23,6 +26,10 @@ internal object SetupTags {
     const val DEVELOPER_OPTIONS_OPEN = "setup.developer_options.open"
     const val DEVELOPER_OPTIONS_CANCEL = "setup.developer_options.cancel"
     const val DEVELOPER_OPTIONS_CONTINUE = "setup.developer_options.continue"
+
+    /** What asks before one of the page's own actions is done. */
+    const val CONFIRM = "setup.confirm"
+    const val CONFIRM_CANCEL = "setup.confirm.cancel"
 
     /** The card of [step]. */
     fun step(step: SetupStep): String = "setup.step.${step.name}"

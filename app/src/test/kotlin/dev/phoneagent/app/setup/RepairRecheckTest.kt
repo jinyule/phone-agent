@@ -33,7 +33,7 @@ class RepairRecheckTest {
                 object : AgreementNote {
                     override fun read(): Boolean = true
 
-                    override fun write() = Unit
+                    override fun write(agreed: Boolean): Boolean = true
                 },
             helper = lazyOf(FakeHelperPort()),
             held = held,
@@ -46,6 +46,7 @@ class RepairRecheckTest {
             unlocked = unlocked,
             budget = RepairBudget(log, { NOW }, limit = 1, windowMs = WINDOW_MS),
             probeScreens = {},
+            launches = quietLaunches(),
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = backgroundScope,

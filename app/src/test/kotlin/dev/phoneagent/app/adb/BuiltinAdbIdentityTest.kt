@@ -54,6 +54,8 @@ class BuiltinAdbIdentityTest {
             openFailure?.let { throw it }
             return sealed
         }
+
+        override fun forget() = Unit
     }
 
     private val pairingFailure = PairingResult.Failed(PairingFailure.UNREACHABLE, "test endpoint")

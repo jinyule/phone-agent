@@ -25,6 +25,10 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
+ * @property unpairing where the last unpairing the user asked for in this process stands
+ *   ([Unpairing]); `null` before any, after one that got all of it done, and once paired again.
+ * @property keyLeft some of the key the user unpaired is still stored, as the disk has it, so across
+ *   processes; of no meaning while [notPaired] is not [NotPairedReason.USER_UNPAIRED].
  * @property notificationsOn this app may post notifications: from Android 13 its permission, and
  *   its switch in the system settings.
  * @property pairingChannelQuiet the pairing notification's channel ([PairingNotifier.CHANNEL]) was
@@ -39,9 +43,13 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
  * @property launch the last automatic launch in this process, or `null` before the first.
+ * @property launchesStopped the user stopped the automatic launches with the automatic steps, and
+ *   neither agreed again nor paired since (kept across processes).
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
  * @property autoSetupAgreed the user agreed to the automatic steps, the grant and accessibility
  *   (design §2.5; [AutoSetup]).
+ * @property stopUnsaved the user took that agreement back in this process, and it did not reach the
+ *   disk ([AutoSetupState.stopUnsaved]): the next process may go on as if they had not.
  * @property grant where the grant asked of the helper connected now stands; `null` while none is
  *   connected, or it was not asked.
  * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`,
@@ -66,6 +74,8 @@ internal data class SetupFacts(
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,
     val pairing: PairingState,
+    val unpairing: UnpairStage?,
+    val keyLeft: Boolean,
     val notificationsOn: Boolean,
     val pairingChannelQuiet: Boolean,
     val pairingChannelOff: Boolean,
@@ -73,8 +83,10 @@ internal data class SetupFacts(
     val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,
+    val launchesStopped: Boolean,
     val permissionGranted: Boolean,
     val autoSetupAgreed: Boolean,
+    val stopUnsaved: Boolean,
     val grant: GrantStage?,
     val accessibilityListed: Boolean,
     val accessibilityConnected: Boolean,
@@ -82,4 +94,7 @@ internal data class SetupFacts(
     val accessibilityRepair: RepairStage?,
     val capability: SurfaceCapability?,
     val probeLate: Boolean,
-)
+) {
+    /** Whether the user unpaired, and some of the key is still there: unpairing again deletes it. */
+    val unpairedKeyLeft: Boolean get() = keyLeft && notPaired == NotPairedReason.USER_UNPAIRED
+}

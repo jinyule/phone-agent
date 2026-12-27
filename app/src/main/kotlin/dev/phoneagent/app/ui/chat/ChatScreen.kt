@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -69,8 +70,13 @@ internal const val CARD_ARMING_MS: Long = 400
  * of it when the height left (the keyboard open, a large font) has no room for more ([ChatColumn]).
  * One that runs unattended (what needs the user is refused at once there) says so at the top of the
  * conversation and scrolls with it. So however little height is left, the two banners take at most
- * that one line from the composer and the stop button. Commands given back
- * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
+ * that one line from the composer, and nothing from the stop button, which that line gives way to
+ * where the chat has no height for both. The prompts, the question before a start and the problems
+ * scroll in the height they are given above the status and the composer, which stay at
+ * the bottom. The stop button is whole wherever the chat is as tall as it; the composer gives way
+ * to it first, down to nothing, then the prompts, so in a window that low the composer, then the
+ * buttons that answer, may need more height (the keyboard closed) to be reached ([ChatColumn]).
+ * Commands given back ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
  * its model failures do not say to send a message to continue, also while the next message is on
@@ -98,7 +104,9 @@ internal fun ChatScreen(
     val banners = if (view.unattended) 1 else 0
     LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(banners + entries.lastIndex) }
     ChatColumn(
-        banner = view.mainDisplay?.let { main -> { compact -> MainBanner(main, compact) } },
+        // The banner is its task's: whether its dialog is open is saved under the task, so another
+        // task's starts closed, also one shown once the process is made anew.
+        banner = view.mainDisplay?.let { main -> { compact -> key(view.task) { MainBanner(main, compact) } } },
         conversation = {
             LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (view.unattended) item { UnattendedBanner() }
@@ -108,15 +116,19 @@ internal fun ChatScreen(
                 itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
             }
         },
+        prompts = {
+            ChatPrompts(view) {
+                view.question?.let { StartPrompt(it, actions) }
+                chat?.waitingFor?.let { prompt ->
+                    // Each task's prompt is a card of its own: one taking another's place is built anew, so
+                    // a touch begun on the card before ends with it and answers neither.
+                    key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
+                }
+                shownProblems(view).forEach { Problem(it, onModels) }
+            }
+        },
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
     ) {
-        view.question?.let { StartPrompt(it, actions) }
-        chat?.waitingFor?.let { prompt ->
-            // Each task's prompt is a card of its own: one taking another's place is built anew, so
-            // a touch begun on the card before ends with it and answers neither.
-            key(view.task, prompt.id) { Prompt(view.task, prompt, view.mainDisplay != null, gestures, actions) }
-        }
-        shownProblems(view).forEach { Problem(it, onModels) }
         Status(view, actions)
         Composer(view, actions)
     }
@@ -219,7 +231,8 @@ private fun Prompt(
  * taken for an answer: when it first shows, a card of another task or prompt included, and each
  * time the screen comes back to the front (the activity resumes, also out from under something
  * translucent that only paused it); then they are closed from the moment it paused, a touch that
- * comes before the card is drawn again included.
+ * comes before the card is drawn again included. The time runs only while the chat has height for
+ * its prompts ([LocalPromptsShown]), so it starts over once it has some again.
  * They are disabled as well while an accessibility gesture sent to the main display, where the
  * chat shows the card, may still be under way ([GestureFlights]), whichever display the task acts
  * on: it could land on the card. A touch that began while they were disabled is no tap, nor is one
@@ -242,7 +255,9 @@ private fun ConfirmPrompt(
         lifecycle.addObserver(pauses)
         onDispose { lifecycle.removeObserver(pauses) }
     }
-    LaunchedEffect(task, prompt.id, lifecycle) {
+    val shown = LocalPromptsShown.current
+    LaunchedEffect(task, prompt.id, lifecycle, shown) {
+        if (!shown) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 delay(CARD_ARMING_MS)
@@ -279,16 +294,20 @@ private fun ConfirmPrompt(
             isOpen && armed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                 !gestures.isBusy(Display.DEFAULT_DISPLAY)
         val early = Modifier.dropTouchesBegunWhile { !takesTouch() }
-        Button(
-            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
-            modifier = early,
-            enabled = open,
-        ) { Text(stringResource(R.string.confirm_approve)) }
-        OutlinedButton(
-            onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
-            modifier = early,
-            enabled = open,
-        ) { Text(stringResource(R.string.confirm_reject)) }
+        PromptAction {
+            Button(
+                onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Approve) },
+                modifier = early,
+                enabled = open,
+            ) { Text(stringResource(R.string.confirm_approve)) }
+        }
+        PromptAction {
+            OutlinedButton(
+                onClick = { if (takesTouch()) actions.answer(task, prompt.id, UserReply.Reject) },
+                modifier = early,
+                enabled = open,
+            ) { Text(stringResource(R.string.confirm_reject)) }
+        }
     }
 }
 
@@ -318,13 +337,17 @@ private fun AskPrompt(
     Text(prompt.question.text, style = MaterialTheme.typography.bodyLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         prompt.question.options.forEach { option ->
-            OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            PromptAction {
+                OutlinedButton(onClick = { actions.answer(task, prompt.id, UserReply.Answer(option)) }) { Text(option) }
+            }
         }
     }
     Text(stringResource(R.string.ask_type_hint), style = MaterialTheme.typography.bodySmall)
-    TextButton(
-        onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
-    ) { Text(stringResource(R.string.ask_skip)) }
+    PromptAction {
+        TextButton(
+            onClick = { actions.answer(task, prompt.id, UserReply.Decline) },
+        ) { Text(stringResource(R.string.ask_skip)) }
+    }
 }
 
 /**
@@ -347,12 +370,16 @@ private fun HandoffPrompt(
         )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
-        ) { Text(stringResource(R.string.handoff_did_it)) }
-        OutlinedButton(onClick = {
-            actions.answer(task, prompt.id, UserReply.Decline)
-        }) { Text(stringResource(R.string.handoff_give_back)) }
+        PromptAction {
+            Button(
+                onClick = { actions.answer(task, prompt.id, UserReply.HandoffDone) },
+            ) { Text(stringResource(R.string.handoff_did_it)) }
+        }
+        PromptAction {
+            OutlinedButton(onClick = {
+                actions.answer(task, prompt.id, UserReply.Decline)
+            }) { Text(stringResource(R.string.handoff_give_back)) }
+        }
     }
 }
 
@@ -364,14 +391,17 @@ private fun Problem(
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(stringResource(problemText(problem)), color = MaterialTheme.colorScheme.error)
         if (problem == TaskProblem.NO_MODEL || problem == TaskProblem.KEY_MISSING) {
-            TextButton(onClick = onModels) { Text(stringResource(R.string.chat_open_models)) }
+            PromptAction {
+                TextButton(onClick = onModels) { Text(stringResource(R.string.chat_open_models)) }
+            }
         }
     }
 }
 
 /**
  * What the task is doing, read out when it changes (a retry may come and go while the screen
- * reader is elsewhere), with stop or new task.
+ * reader is elsewhere), with stop or new task. In a row lower than its text and its button need, the
+ * space around them goes first, then the text is cut; the row's least height is the button's.
  */
 @Composable
 private fun Status(
@@ -380,14 +410,14 @@ private fun Status(
 ) {
     val chat = view.chat
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().paddingThatGivesWay(4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val said = statusLineText(view)
         Text(
             if (said == null) "" else stringResource(said),
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.weight(1f).asksNoLeastHeight().semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (view.stoppable) {
             OutlinedButton(onClick = actions::stop, modifier = Modifier.testTag(ChatTags.STOP)) {
@@ -423,7 +453,17 @@ private fun Composer(
             else -> R.string.chat_input_hint
         }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .layout { measurable, constraints ->
+                    // With only the bottom padding left, keep the draft and focus but take no touches.
+                    val row = measurable.measure(constraints)
+                    layout(row.width, row.height) {
+                        if (row.height > 0) row.place(0, 0)
+                    }
+                },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

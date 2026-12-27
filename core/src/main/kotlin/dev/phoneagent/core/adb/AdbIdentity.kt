@@ -63,10 +63,10 @@ public class AdbIdentity private constructor(
     name: String,
 ) {
     /**
-     * The key's label in the device's list of paired devices: the requested name with every
-     * whitespace character replaced by `_` (adbd and Settings split the key line on whitespace).
+     * The key's label in the device's list of paired devices: the requested name as [labelOf]
+     * makes it.
      */
-    public val name: String = sanitize(name)
+    public val name: String = labelOf(name)
 
     init {
         requireNameFits(this.name)
@@ -122,7 +122,7 @@ public class AdbIdentity private constructor(
             io: CoroutineDispatcher = Dispatchers.IO,
         ): IdentityLoad {
             require(name.isNotBlank()) { "adb key name must not be blank" }
-            requireNameFits(sanitize(name))
+            requireNameFits(labelOf(name))
             return withContext(io) {
                 val stored = store.read()
                 val loaded = stored?.let { fromPkcs8(it, name) }
@@ -153,7 +153,7 @@ public class AdbIdentity private constructor(
             io: CoroutineDispatcher = Dispatchers.IO,
         ): IdentityLoad? {
             require(name.isNotBlank()) { "adb key name must not be blank" }
-            requireNameFits(sanitize(name))
+            requireNameFits(labelOf(name))
             return withContext(io) {
                 when (val stored = store.read()) {
                     null -> create(store, name, IdentityLoad.Origin.CREATED)
@@ -194,7 +194,12 @@ public class AdbIdentity private constructor(
             return pair?.takeIf(::signs)?.let { AdbIdentity(it, name) }
         }
 
-        private fun sanitize(name: String): String = WHITESPACE.replace(name, "_")
+        /**
+         * The label an identity named [name] has in the device's list of paired devices: every
+         * whitespace character replaced by `_`, as adbd and Settings split the key line on
+         * whitespace.
+         */
+        public fun labelOf(name: String): String = WHITESPACE.replace(name, "_")
 
         private fun requireNameFits(name: String) {
             val size = name.toByteArray(Charsets.UTF_8).size

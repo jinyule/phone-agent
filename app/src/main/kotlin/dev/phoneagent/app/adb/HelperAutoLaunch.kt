@@ -13,13 +13,17 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
@@ -34,7 +38,8 @@ import java.io.IOException
  * @property handoffTimeoutMs after the launch command ran, how long to wait for the handoff,
  *   1..[MAX_WAIT_MS].
  * @property minLaunchIntervalMs the least time between the starts of two launches, so a helper that
- *   dies at once is not relaunched in a tight loop, 0..[MAX_WAIT_MS].
+ *   dies at once is not relaunched in a tight loop, 0..[MAX_WAIT_MS]. A launch that found wireless
+ *   debugging off does not count.
  * @property earlyExitWindowMs a helper that dies within this long after its handoff exited early,
  *   1..[MAX_WAIT_MS].
  * @property earlyExitBackoffMs the least time between the starts of two launches after 1, 2, …
@@ -91,7 +96,9 @@ internal data class LaunchConfig(
  * Launches the helper by itself (phase1 §2.2):
  * - when the helper client reports [HelperState.NeedsLaunch] (the helper died, or a stale one was
  *   turned away), also when that happened before [start];
- * - at process start, when still no helper is connected after [LaunchConfig.orphanResumeMs].
+ * - at process start, when still no helper is connected after [LaunchConfig.orphanResumeMs];
+ * - when wireless debugging is turned on while no helper is connected ([watchWireless]), as the user
+ *   does after a restart. This only asks for a launch; nothing here turns the setting on.
  *
  * Never inside the listener: HelperClient may call listeners under its admission lock, and a launch
  * waits for a handoff, which needs that lock. Requests only start a coroutine in [scope]. One launch
@@ -99,8 +106,9 @@ internal data class LaunchConfig(
  * when a helper is connected by then. Runs start at least [LaunchConfig.minLaunchIntervalMs] apart
  * (by [clock]). A run waiting out that time wakes at every helper state change and at [paired], and
  * looks again at the limit, the count and the time: what it read before the wait may be out of date.
- * A failed launch is logged and not retried until the next request: a helper state change, or
- * [paired] ([startIfPaired] after a pairing succeeded again).
+ * A run that found wireless debugging off tried nothing and holds no later one up.
+ * A failed launch is logged and not retried until the next request: a helper state change, wireless
+ * debugging turned on, or [paired] ([startIfPaired] after a pairing succeeded again).
  *
  * A helper that dies within [LaunchConfig.earlyExitWindowMs] of its handoff (by anyone) exited
  * early. Consecutive early exits stretch the time between launch starts
@@ -117,14 +125,20 @@ internal data class LaunchConfig(
  * [paired] takes back a report of [LaunchKind.IDENTITY_UNUSABLE], and one from a launch that
  * started before it is not published: the pairing replaced the identity that launch could not use.
  */
-@Suppress("LongParameterList") // The parts the companion wires; the two flows are what the setup reads.
+@Suppress("LongParameterList", "TooManyFunctions") // The parts the companion wires; one state machine under one lock.
 internal class HelperAutoLaunch(
     private val helper: HelperLauncher.Helper,
     private val launch: suspend () -> LaunchOutcome,
+    /** The launches' own, with a job: [stop] cancels it. */
     private val scope: CoroutineScope,
     private val config: LaunchConfig,
     private val reports: MutableStateFlow<LaunchReport?> = MutableStateFlow(null),
     private val rounds: MutableStateFlow<Long> = MutableStateFlow(0),
+    /**
+     * Calls what it is given with each new value of the wireless debugging setting, `null` when
+     * unreadable, on any thread, until closed ([WirelessDebuggingSetting.watch]).
+     */
+    private val watchWireless: ((Boolean?) -> Unit) -> AutoCloseable = { AutoCloseable {} },
     private val clock: () -> Long,
 ) {
     private val lock = Any()
@@ -155,10 +169,31 @@ internal class HelperAutoLaunch(
                 delay(config.orphanResumeMs)
                 if (helper.state !is HelperState.Connected) requestLaunch()
             }
+        val watching = watchWireless(::wirelessChanged)
         return AutoCloseable {
             listening.close()
             startup.cancel()
+            watching.close()
         }
+    }
+
+    /**
+     * Ends the launches for good, once what [start] returned is closed: cancels the one under way
+     * and returns when it has ended. No request launches anything after, nor one from a callback
+     * that was under way. The last report is taken back, and the round cut off counts as ended.
+     */
+    internal suspend fun stop() {
+        scope.coroutineContext.job.cancelAndJoin()
+        reports.value = null
+        rounds.update { it + 1 }
+    }
+
+    /**
+     * Wireless debugging changed: now [on], or `null` when it cannot be read, which the launcher
+     * takes for on as well ([HelperLauncher.launch] tries then).
+     */
+    private fun wirelessChanged(on: Boolean?) {
+        if (on != false && helper.state !is HelperState.Connected) requestLaunch()
     }
 
     private fun changed(state: HelperState) {
@@ -259,9 +294,13 @@ internal class HelperAutoLaunch(
             // An exit counted, a pairing or a handoff meanwhile changes what the wait was for.
             withTimeoutOrNull(wait) { changes.first { it != seen } }
         }
+        val before = lastStart
         lastStart = clock()
         val pairing = synchronized(lock) { pairings }
-        report(launchLogged(), pairing)
+        val kind = launchLogged()
+        // Nothing was tried, so turning wireless debugging on right after need not wait.
+        if (kind == LaunchKind.WIRELESS_DEBUGGING_OFF) lastStart = before
+        report(kind, pairing)
     }
 
     /**
@@ -310,8 +349,6 @@ internal class HelperAutoLaunch(
         }
 
     companion object {
-        private const val TAG = "PhoneAgentHelperLaunch"
-
         private val slot = AutoLaunchSlot()
 
         private val reported = MutableStateFlow<LaunchReport?>(null)
@@ -332,22 +369,25 @@ internal class HelperAutoLaunch(
             CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed: ${failure.causeClasses()}") }
 
         /**
-         * When the built-in client is supported and paired: the first call starts automatic launches
+         * When the built-in client is supported and paired, and the user did not stop automatic
+         * launches ([stopLaunches]): the first call starts automatic launches
          * in this process, and every later one requests a launch at once ([paired], so still
          * [LaunchConfig.minLaunchIntervalMs] after the previous start). Otherwise does nothing (the
          * developer path stays `scripts/start-helper.sh`). Called at process start and again after
          * a pairing succeeds: the user paired again after NotPaired or Unauthorized, and nothing
-         * else would request the launch, since the helper state does not change. It reads the
+         * else would request the launch, since the helper state does not change. Once the user
+         * unpaired it deletes what that left of the key ([BuiltinAdb.deleteKeyLeft]). It reads the
          * pairing record and may create the client's directory: not on the main thread
          * (PhoneAgentApplication hands it to a background executor).
          */
         fun startIfPaired(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-            val adb = BuiltinAdb.of(context)
-            if (!adb.isPaired) return
-            if (slot.startOrRequest { create(context.applicationContext, adb) }) {
+            val app = context.applicationContext
+            val record = pairingRecordOf(app)
+            if (startIfAllowed(slot, record) { create(app, BuiltinAdb.of(app)) }) {
                 Log.i(TAG, "automatic helper launches on")
             }
+            if (record.notPaired == NotPairedReason.USER_UNPAIRED) BuiltinAdb.of(app).deleteKeyLeft()
         }
 
         /**
@@ -359,8 +399,40 @@ internal class HelperAutoLaunch(
             if (!slot.retry()) startIfPaired(context)
         }
 
+        /**
+         * The user stops automatic launches ([dev.phoneagent.app.adb.stopLaunches], which calls
+         * [noted]): none in this process or, once saved, a later one, until [resumeLaunches] or a
+         * pairing. A helper that runs goes on. Suspends while a launch is cut off, and writes the
+         * disk: not on the main thread.
+         */
+        suspend fun stopLaunches(
+            context: Context,
+            noted: (saved: Boolean) -> Unit,
+        ) = stopLaunches(slot, pairingRecordOf(context), noted)
+
+        /**
+         * The user lets automatic launches go on: when they were stopped ([stopLaunches]), as
+         * [startIfPaired]; otherwise does nothing. Reads and writes the disk: not on the main thread.
+         */
+        fun resumeLaunches(context: Context) {
+            if (pairingRecordOf(context).resumeLaunches()) startIfPaired(context)
+        }
+
+        /**
+         * The user unpairs ([dev.phoneagent.app.adb.unpair]). `false` when some of it did not get
+         * done. Suspends while a launch is cut off and a pairing under way ends, and blocks
+         * on the helper, the disk and the Keystore: not on the main thread.
+         */
+        suspend fun unpair(context: Context): Boolean {
+            // Without the built-in client there is no pairing.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            val adb = BuiltinAdb.of(context)
+            return unpair(slot, adb, HelperClient.of(context)::forgetHelpers)
+        }
+
+        /** What [startIfPaired] starts: automatic launches of [app]'s helper through [adb]. */
         @RequiresApi(Build.VERSION_CODES.S)
-        private fun create(
+        internal fun create(
             app: Context,
             adb: BuiltinAdb,
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -377,6 +449,7 @@ internal class HelperAutoLaunch(
                 config,
                 reported,
                 ended,
+                { changed -> WirelessDebuggingSetting.watch(app.contentResolver, changed = changed) },
                 SystemClock::elapsedRealtime,
             )
         }
@@ -393,30 +466,126 @@ internal class HelperAutoLaunch(
     }
 }
 
+/**
+ * The user unpairs: nothing of ours reaches this device's adbd again until a pairing succeeds. In
+ * order, as each step could be undone by what the ones before it end: automatic launches in [slot]
+ * stop, the one under way included, which may still have a helper hand off or cache its port; every
+ * helper goes ([forgetHelpers]: `HelperClient.forgetHelpers`, which its death would have launched
+ * again); then [adb] forgets the pairing and its key ([BuiltinAdb.forget]). A step that fails,
+ * logged by its classes, does not keep the next from being done: `false` then, and unpairing again
+ * does what is left. A pairing that ends meanwhile is forgotten too, and starts no launches. What the system
+ * keeps, the app in its list of paired devices, only the user can remove.
+ */
+@RequiresApi(Build.VERSION_CODES.S)
+internal suspend fun unpair(
+    slot: AutoLaunchSlot,
+    adb: BuiltinAdb,
+    forgetHelpers: () -> Unit,
+): Boolean =
+    slot.whileStopped {
+        val helpersForgotten = succeeded(forgetHelpers)
+        adb.forget() && helpersForgotten
+    }
+
+/** Whether [forgetHelpers] went through. */
+@Suppress("TooGenericExceptionCaught") // The preferences or the Binder: whichever it is, the pairing must still go.
+private fun succeeded(forgetHelpers: () -> Unit): Boolean =
+    try {
+        forgetHelpers()
+        true
+    } catch (failed: RuntimeException) {
+        // Only the classes along the causes: a message may hold a path.
+        Log.w(TAG, "not every helper was forgotten: ${failed.causeClasses()}")
+        false
+    }
+
+/**
+ * [AutoLaunchSlot.startOrRequest] in [slot], while [record] allows it
+ * ([AdbPairingRecord.launchesAllowed]); `false` otherwise too. Read under the slot's lock, so a
+ * start that is under way as the user stops the launches or unpairs is either stopped by that or
+ * finds them not allowed.
+ */
+internal fun startIfAllowed(
+    slot: AutoLaunchSlot,
+    record: AdbPairingRecord,
+    create: () -> HelperAutoLaunch,
+): Boolean = slot.startOrRequest({ record.launchesAllowed }, create)
+
+/**
+ * The user stops automatic launches: noted in [record] first, which later starts read, then those
+ * in [slot] end, the one under way included. [noted] is called in between, as ending them may take
+ * a while: `false` when the note did not reach the disk, so that it holds for this process only. No
+ * helper is stopped; one that this launch started may still hand off.
+ */
+internal suspend fun stopLaunches(
+    slot: AutoLaunchSlot,
+    record: AdbPairingRecord,
+    noted: (saved: Boolean) -> Unit,
+) {
+    noted(record.stopLaunches())
+    slot.whileStopped { }
+}
+
+private const val TAG = "PhoneAgentHelperLaunch"
+
 /** Holds the process's one [HelperAutoLaunch]; [startOrRequest] makes and starts it on first use. */
 internal class AutoLaunchSlot {
-    private var started: HelperAutoLaunch? = null
+    private class Started(
+        val auto: HelperAutoLaunch,
+        val watching: AutoCloseable,
+    )
+
+    private var started: Started? = null
+
+    /** While [whileStopped] runs. Guarded by this, as [started]. */
+    private var stopped = false
+
+    /** One [whileStopped] at a time. */
+    private val stopping = Mutex()
 
     /**
      * Starts what [create] makes, the first time, and returns `true`; afterwards tells that instance
      * a pairing succeeded ([HelperAutoLaunch.paired]: a launch is requested at once) and returns
-     * `false`. It runs for the rest of the process: nothing closes it.
+     * `false`. It runs until [whileStopped], during which nothing starts. Not [allowed], by default
+     * always, does neither; that is asked under this slot's lock.
      */
     @Synchronized
-    fun startOrRequest(create: () -> HelperAutoLaunch): Boolean {
-        started?.let {
-            it.paired()
-            return false
-        }
-        started = create().also { it.start() }
-        return true
+    fun startOrRequest(
+        allowed: () -> Boolean = { true },
+        create: () -> HelperAutoLaunch,
+    ): Boolean {
+        if (!allowed()) return false
+        started?.auto?.paired()
+        val starts = !stopped && started == null
+        if (starts) started = create().let { Started(it, it.start()) }
+        return starts
     }
 
     /** Tells the started instance the user asked to try again ([HelperAutoLaunch.retryNow]); `false` when none is. */
     @Synchronized
     fun retry(): Boolean {
-        val auto = started ?: return false
+        val auto = started?.auto ?: return false
         auto.retryNow()
         return true
     }
+
+    /**
+     * Stops the started instance for good, waits for the launch under way to end, and runs [block]
+     * with nothing started, which [startOrRequest] does again only after.
+     */
+    suspend fun <T> whileStopped(block: suspend () -> T): T =
+        stopping.withLock {
+            val last =
+                synchronized(this) {
+                    stopped = true
+                    started.also { started = null }
+                }
+            try {
+                last?.watching?.close()
+                last?.auto?.stop()
+                block()
+            } finally {
+                synchronized(this) { stopped = false }
+            }
+        }
 }

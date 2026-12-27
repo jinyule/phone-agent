@@ -84,6 +84,7 @@ class SetupDestinationTest {
 
     private val source = FakeSource(NO_HELPER.copy(launch = report(LaunchKind.NO_CONNECTION)))
     private var launches = 0
+    private var unpairs = 0
 
     /** What the page asked of the pairing, in order; [without] follows "without notifications". */
     private class FakePairing(
@@ -136,6 +137,10 @@ class SetupDestinationTest {
         override fun reprobe() {
             asked += "reprobe"
         }
+
+        override fun withdraw() {
+            asked += "withdraw"
+        }
     }
 
     private val autoSetup = FakeAutoSetup()
@@ -154,6 +159,7 @@ class SetupDestinationTest {
             { pairing },
             { autoSetup },
             { if (lostNotes > 0) lostNotes-- else PrefsNotificationsAsked(app).write() },
+            { unpairs++ },
         )
 
     /** The activity the page shows in, for the permission request. */
@@ -555,6 +561,38 @@ class SetupDestinationTest {
         assertEquals(listOf("touch"), pairing.asked)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(0, launches)
+    }
+
+    @Test
+    fun `unpair, once confirmed, unpairs in the app and opens nothing`() {
+        source.facts = SET_UP
+        show()
+        val unpair = SetupTags.page(SetupAction.UNPAIR)
+        scrollTo(unpair)
+        compose.onNodeWithTag(unpair).performClick()
+        compose.waitForIdle()
+        assertEquals("not before the answer", 0, unpairs)
+        compose.onNodeWithTag(SetupTags.CONFIRM).performClick()
+        compose.waitForIdle()
+        assertEquals(1, unpairs)
+        assertEquals(emptyList<String>(), autoSetup.asked)
+        assertEquals(listOf("touch"), pairing.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `stop automatic setup, once confirmed, goes to the automatic steps and opens nothing`() {
+        source.facts = SET_UP
+        show()
+        val stop = SetupTags.page(SetupAction.STOP_AUTO_SETUP)
+        scrollTo(stop)
+        compose.onNodeWithTag(stop).performClick()
+        compose.waitForIdle()
+        assertEquals("not before the answer", emptyList<String>(), autoSetup.asked)
+        compose.onNodeWithTag(SetupTags.CONFIRM).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("withdraw") to 0, autoSetup.asked to unpairs)
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test

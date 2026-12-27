@@ -19,6 +19,8 @@ internal val SET_UP =
         wirelessDebugging = true,
         notPaired = null,
         pairing = PairingState.IDLE,
+        unpairing = null,
+        keyLeft = false,
         notificationsOn = true,
         pairingChannelQuiet = false,
         pairingChannelOff = false,
@@ -26,8 +28,10 @@ internal val SET_UP =
         refusals = 0,
         helperConnected = true,
         launch = null,
+        launchesStopped = false,
         permissionGranted = false,
         autoSetupAgreed = true,
+        stopUnsaved = false,
         grant = null,
         accessibilityListed = true,
         accessibilityConnected = true,
@@ -50,6 +54,14 @@ internal fun noRepairLimit(): RepairBudget =
         windowMs = 1,
     )
 
+/** Launches there are none of: stopping them is saved, letting them go on does nothing. */
+internal fun quietLaunches(): AutoLaunches =
+    object : AutoLaunches {
+        override suspend fun stop(noted: (saved: Boolean) -> Unit) = noted(true)
+
+        override fun resume() = Unit
+    }
+
 /** [RepairLog] in memory: what a process after this one would read. */
 internal class MemoryRepairLog : RepairLog {
     var times: List<Long> = emptyList()
@@ -69,6 +81,12 @@ internal fun noSurfaces(): Lazy<SurfaceManager?> = lazyOf(null)
 
 /** A pairing the user never asked for, as the facts read it; a new one each time. */
 internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))
+
+/** An unpairing the user never asked for, as the facts read it; a new one each time. */
+internal fun notUnpairing(): Lazy<StateFlow<UnpairStage?>> = lazyOf(MutableStateFlow(null))
+
+/** No key left of an unpairing, as the facts read it; a new one each time. */
+internal fun noKeyLeft(): Lazy<StateFlow<Boolean>> = lazyOf(MutableStateFlow(false))
 
 /** [SET_UP] with no helper connected, everything else in place. */
 internal val NO_HELPER = SET_UP.copy(helperConnected = false)

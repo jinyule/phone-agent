@@ -56,6 +56,8 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.START_AUTO_SETUP -> R.string.setup_action_start_auto_setup
         SetupAction.REOPEN_ACCESSIBILITY -> R.string.setup_action_reopen_accessibility
         SetupAction.REPROBE -> R.string.setup_action_reprobe
+        SetupAction.UNPAIR -> R.string.setup_action_unpair
+        SetupAction.STOP_AUTO_SETUP -> R.string.setup_action_stop_auto_setup
     }
 
 @StringRes
@@ -84,6 +86,9 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
         SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
         SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
+        SetupIssue.USER_UNPAIRED to R.string.setup_issue_user_unpaired,
+        SetupIssue.USER_UNPAIRED_KEY_LEFT to R.string.setup_issue_user_unpaired_key_left,
+        SetupIssue.UNPAIR_FAILED to R.string.setup_issue_unpair_failed,
         SetupIssue.PAIRING_NO_SERVICE to R.string.setup_issue_pairing_no_service,
         SetupIssue.PAIRING_UNREACHABLE to R.string.setup_issue_pairing_unreachable,
         SetupIssue.PAIRING_REJECTED to R.string.setup_issue_pairing_rejected,
@@ -98,6 +103,8 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
         SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,
+        SetupIssue.LAUNCHES_STOPPED to R.string.setup_issue_launches_stopped,
+        SetupIssue.STOP_NOT_SAVED to R.string.setup_issue_stop_not_saved,
         SetupIssue.HELPER_STOPPED to R.string.setup_issue_helper_stopped,
         SetupIssue.NO_CONNECTION to R.string.setup_issue_no_connection,
         SetupIssue.CONNECTION_ERROR to R.string.setup_issue_connection_error,

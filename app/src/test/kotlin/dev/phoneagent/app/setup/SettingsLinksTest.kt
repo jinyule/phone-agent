@@ -426,6 +426,8 @@ class SettingsLinksTest {
                 SetupAction.START_AUTO_SETUP to null,
                 SetupAction.REOPEN_ACCESSIBILITY to null,
                 SetupAction.REPROBE to null,
+                SetupAction.UNPAIR to null,
+                SetupAction.STOP_AUTO_SETUP to null,
             )
     }
 }

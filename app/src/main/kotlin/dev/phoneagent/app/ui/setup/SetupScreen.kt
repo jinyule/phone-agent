@@ -205,7 +205,7 @@ internal fun SetupScreen(
             }
         }
         item { Mode(view) }
-        item { PageActions(view.pageActions, copied, onAction, onCopy) }
+        item { PageActions(view, copied, onAction, onCopy) }
         item { RunInFront() }
     }
 }
@@ -275,10 +275,14 @@ private fun Mode(view: SetupView) {
     }
 }
 
-/** The page's own [actions] and "copy diagnostics", in one row that wraps rather than cuts a label. */
+/**
+ * The page's own actions ([SetupView.pageActions]) and "copy diagnostics", in one row that wraps
+ * rather than cuts a label; under it, what one of them did not get done ([SetupView.notices]).
+ * Unpairing and stopping the automatic steps ask first ([UnpairButton], [StopAutoSetupButton]).
+ */
 @Composable
 private fun PageActions(
-    actions: List<SetupAction>,
+    view: SetupView,
     copied: Boolean,
     onAction: (SetupAction) -> Unit,
     onCopy: () -> Unit,
@@ -288,14 +292,34 @@ private fun PageActions(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.testTag(SetupTags.PAGE_ACTIONS),
         ) {
-            actions.forEach { action ->
-                OutlinedButton(onClick = { onAction(action) }, modifier = Modifier.testTag(SetupTags.page(action))) {
-                    Text(stringResource(actionText(action)))
+            view.pageActions.forEach { action ->
+                when {
+                    action == SetupAction.UNPAIR -> {
+                        UnpairButton(busy = view.unpairing) { onAction(action) }
+                    }
+
+                    action == SetupAction.STOP_AUTO_SETUP -> {
+                        StopAutoSetupButton { onAction(action) }
+                    }
+
+                    else -> {
+                        val tag = Modifier.testTag(SetupTags.page(action))
+                        OutlinedButton(onClick = { onAction(action) }, modifier = tag) {
+                            Text(stringResource(actionText(action)))
+                        }
+                    }
                 }
             }
             OutlinedButton(onClick = onCopy, modifier = Modifier.testTag(SetupTags.COPY)) {
                 Text(stringResource(R.string.setup_copy_diagnostics))
             }
+        }
+        view.notices.forEach { notice ->
+            Text(
+                stringResource(issueText(notice)),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(SetupTags.NOTICE),
+            )
         }
         if (copied) Text(stringResource(R.string.setup_diagnostics_copied), style = MaterialTheme.typography.bodySmall)
     }

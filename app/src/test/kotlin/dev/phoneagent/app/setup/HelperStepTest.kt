@@ -33,6 +33,7 @@ class HelperStepTest {
                 LaunchKind.ALREADY_CONNECTED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 LaunchKind.NEVER_PAIRED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 LaunchKind.IDENTITY_REPLACED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.USER_UNPAIRED to StepView(SetupStep.HELPER, StepStatus.WORKING),
                 // The pairing step says to pair again.
                 LaunchKind.IDENTITY_UNUSABLE to StepView(SetupStep.HELPER, StepStatus.TODO),
                 LaunchKind.WIRELESS_DEBUGGING_OFF to
@@ -304,6 +305,7 @@ class HelperStepTest {
         val retry = listOf(SetupAction.RETRY_LAUNCH)
         val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
         val pair = listOf(SetupAction.START_PAIRING)
+        val open = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         val expected =
             mapOf(
                 SetupIssue.NO_WIFI to listOf(SetupAction.OPEN_WIFI_SETTINGS),
@@ -324,9 +326,9 @@ class HelperStepTest {
                 SetupIssue.PAIRING_NOTIFICATIONS_OFF to listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS),
                 SetupIssue.PAIRING_CHANNEL_OFF to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
                 SetupIssue.PAIRING_CHANNEL_QUIET to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
-                SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
                 SetupIssue.UNAUTHORIZED_PERSISTENT to listOf(SetupAction.RE_PAIR),
+                SetupIssue.LAUNCHES_STOPPED to listOf(SetupAction.START_AUTO_SETUP),
                 SetupIssue.HELPER_STOPPED to retry,
                 SetupIssue.NO_CONNECTION to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH),
                 SetupIssue.CONNECTION_ERROR to retry,
@@ -341,12 +343,10 @@ class HelperStepTest {
                 SetupIssue.UNEXPECTED_FAILURE to retry,
                 SetupIssue.PERMISSION_MISSING to
                     listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
-                SetupIssue.PERMISSION_GRANT_FAILED to
-                    listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS),
+                SetupIssue.PERMISSION_GRANT_FAILED to open + copy,
                 SetupIssue.PERMISSION_GRANT_REFUSED to copy,
                 SetupIssue.ACCESSIBILITY_OFF to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
-                SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to
-                    listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO),
+                SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to open + SetupAction.OPEN_APP_INFO,
                 SetupIssue.ACCESSIBILITY_NOT_BOUND to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_STUCK to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_KEEPS_STOPPING to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
@@ -354,15 +354,24 @@ class HelperStepTest {
                     listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_BY_USER to listOf(SetupAction.REOPEN_ACCESSIBILITY),
                 SetupIssue.BACKGROUND_SCREEN_CHECK_LATE to copy,
-            ) + BACKGROUND_SCREEN_SETTLES.associateWith { emptyList() }
+            ) + UNPAIRED.associateWith { pair + SetupAction.OPEN_DEVELOPER_OPTIONS } +
+                NOTHING_TO_DO.associateWith { emptyList() }
         assertEquals(SetupIssue.entries.toSet(), expected.keys)
         assertRows(expected.map { (issue, want) -> Triple("$issue", actions(issue), want) })
     }
 }
 
-/** What the app settles by itself, or not at all: nothing for the user to do. */
-private val BACKGROUND_SCREEN_SETTLES =
+/** Unpaired, all of it or not: pair again, or the system's own list of paired devices. */
+private val UNPAIRED = listOf(SetupIssue.USER_UNPAIRED, SetupIssue.USER_UNPAIRED_KEY_LEFT, SetupIssue.UNPAIR_FAILED)
+
+/**
+ * What the app settles by itself, or not at all, and what is said right where the user acts on it:
+ * no action of its own.
+ */
+private val NOTHING_TO_DO =
     listOf(
+        SetupIssue.UNAUTHORIZED_RETRYING,
+        SetupIssue.STOP_NOT_SAVED,
         SetupIssue.BACKGROUND_SCREEN_NOT_READY,
         SetupIssue.BACKGROUND_SCREEN_IN_USE,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,

@@ -62,6 +62,8 @@ class WifiAnswerTest {
                     noAutoSetup(),
                     noSurfaces(),
                     config,
+                    notUnpairing(),
+                    noKeyLeft(),
                 )
             val io = StandardTestDispatcher(testScheduler)
             val monitor = SetupMonitor(facts, backgroundScope, io, config, {}, { "" })
@@ -283,6 +285,8 @@ class WifiAnswerTest {
                 noAutoSetup(),
                 noSurfaces(),
                 config,
+                notUnpairing(),
+                noKeyLeft(),
             )
         val monitor = SetupMonitor(facts, backgroundScope, StandardTestDispatcher(testScheduler), config, {}, { "" })
         if (collect) backgroundScope.launch { monitor.state.collect {} }

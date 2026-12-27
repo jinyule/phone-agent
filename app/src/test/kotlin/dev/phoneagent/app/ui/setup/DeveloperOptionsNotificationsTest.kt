@@ -111,8 +111,11 @@ class DeveloperOptionsNotificationsTest {
                     override fun reopen() = Unit
 
                     override fun reprobe() = Unit
+
+                    override fun withdraw() = Unit
                 }
             },
+            {},
             {},
         )
 
