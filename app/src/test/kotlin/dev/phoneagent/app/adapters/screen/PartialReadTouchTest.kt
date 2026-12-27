@@ -249,7 +249,7 @@ class PartialReadTouchTest {
     fun anEmptyPointOfAWindowTheNodeBudgetJustSufficedForIsTapped() =
         runTest {
             // The window's nodes are exactly the budget: none was left unvisited.
-            val texts = { Array(ScreenReader.MAX_NODES - 2) { node("android.widget.TextView", Rect(0, 0, 450, 140)) } }
+            val texts = { Array(DEFAULT_NODE_BUDGET - 2) { node("android.widget.TextView", Rect(0, 0, 450, 140)) } }
 
             assertEquals(List(2) { made }, tap(point) { corner(*texts()) })
         }
@@ -464,7 +464,7 @@ class PartialReadTouchTest {
     @Test
     fun theNodeBudgetRunningOutMarksTheWindowItRanOutInAndEachAfterAsReadInPart() {
         // Window 3 spends all of the budget but one node; window 4 runs out of it, window 5 gets none.
-        val spending = group(rowCorner, *Array(ScreenReader.MAX_NODES - 2) { text("Item", rowCorner) })
+        val spending = group(rowCorner, *Array(DEFAULT_NODE_BUDGET - 2) { text("Item", rowCorner) })
         val late = group(GEOMETRY.pixels, button("保存", box))
 
         val ranOut = readOf(window(spending, id = 3, layer = 3), window(late, id = 4, layer = 2), window(late, id = 5))

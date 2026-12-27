@@ -112,7 +112,7 @@ internal class ScreenObserver(
         val context = currentCoroutineContext()
         val going = { context.ensureActive() }
         val start = system.uptimeMs()
-        var read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, going)
+        var read = readTree(host, geometry, going)
         var paused = 0L
         var waited = system.uptimeMs() - start
         val waits = !beforeAction && agentDisplay
@@ -120,7 +120,7 @@ internal class ScreenObserver(
             val pause = min(timings.noWindowPollMs, timings.noWindowWaitMs - waited)
             delay(pause)
             paused += pause
-            read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, going)
+            read = readTree(host, geometry, going)
             // The pauses alone count where the clock does not move with them (virtual time).
             waited = max(paused, system.uptimeMs() - start)
         }
@@ -226,13 +226,25 @@ internal class ScreenObserver(
         }
 
     /**
+     * The windows of this display in [host] read with [ScreenTimings.nodeBudget] node queries,
+     * [going] as [ScreenReader.read] calls it.
+     */
+    private fun readTree(
+        host: ScreenHost,
+        geometry: DisplayGeometry,
+        going: () -> Unit,
+    ): TreeRead =
+        ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage, timings.nodeBudget, going)
+
+    /**
      * The activities of [read]: its top window's own ([TreeRead.topWindow]), by the latest
      * window-state change that window sent naming an activity of [read]'s package, and the
      * package's on this display, by its latest such change from any window; `null` where there is
      * none. A top window whose own changes name no activity (a dialog, a popup) or were not seen
      * (no longer kept, or sent without a window id) has none of its own: it does not take the
      * activity of another window. Changes are looked at newest first, until the top window's own
-     * is found; [going] is called before each lookup of whether a class is an activity.
+     * is found; once the package's is, only the top window's changes are looked up. [going] is
+     * called before each lookup of whether a class is an activity.
      */
     private fun activityOf(
         host: ScreenHost,
@@ -241,6 +253,7 @@ internal class ScreenObserver(
     ): TopActivity {
         val pkg = read.pkg ?: return TopActivity(null, null)
         val top = read.topWindow
+        val onTop = { window: Int -> window != A11yEvent.NO_WINDOW && window == top }
         var latest: String? = null
         val own =
             host
@@ -248,11 +261,13 @@ internal class ScreenObserver(
                 .asSequence()
                 .filter { it.packageName == pkg }
                 .mapNotNull { event -> event.className?.let { event.windowId to it } }
+                // Another window's change could only name the package's activity, found already.
+                .filter { (window, _) -> latest == null || onTop(window) }
                 .filter { (_, name) ->
                     going()
                     system.isActivity(pkg, name)
                 }.onEach { (_, name) -> if (latest == null) latest = name }
-                .firstOrNull { (window, _) -> window != A11yEvent.NO_WINDOW && window == top }
+                .firstOrNull { (window, _) -> onTop(window) }
                 ?.second
         return TopActivity(own, latest)
     }

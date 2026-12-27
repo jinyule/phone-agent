@@ -213,7 +213,7 @@ class CutTextReadTest {
     fun aWindowTheNodeBudgetRanOutInIsReadInPart() =
         runTest {
             val root = node("android.widget.FrameLayout", GEOMETRY.pixels)
-            repeat(ScreenReader.MAX_NODES + 10) {
+            repeat(DEFAULT_NODE_BUDGET + 10) {
                 root.with(
                     node("android.widget.TextView", Rect(0, 0, 500, 100)) {
                         text =

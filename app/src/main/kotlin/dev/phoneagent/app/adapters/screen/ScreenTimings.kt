@@ -7,7 +7,7 @@ import dev.phoneagent.core.tools.ToolsConfig
 private const val ACTION_RESULT_MARGIN_MS = 5_000L
 
 /**
- * Tunable waits and gesture durations of [AndroidScreen], validated on construction.
+ * Tunable waits, gesture durations and read limits of [AndroidScreen], validated on construction.
  *
  * @property quietMs event silence that counts as settled (phase1 §3.3: 300 ms).
  * @property settleCapMs longest wait for the display to settle after an action (phase1 §3.3: 3 s).
@@ -64,6 +64,11 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   default this is; a task with another one passes it here). A snapshot still reading the display
  *   again then is cancelled, and the runtime gets no screen then, also while a blocking call of
  *   the read has not returned (the read is made off the call, [IsolatedReads]).
+ * @property nodeBudget most node queries one read of the display makes ([NodeBudget]): each node
+ *   the walk visits, and each child queried to name a clickable container without a label of its
+ *   own. Once they are spent the rest of the tree is cut, a window left with nodes unvisited
+ *   counts as not walked ([TouchWindow.tree]), and a container they ran out in while naming it
+ *   has no name. At least 1.
  */
 internal data class ScreenTimings(
     val quietMs: Long = 300,
@@ -83,6 +88,7 @@ internal data class ScreenTimings(
     val noWindowWaitMs: Long = 2_000,
     val noWindowPollMs: Long = 50,
     val readDeadlineMs: Long = LoopConfig.DEFAULT_RECHECK_SCREEN_TIMEOUT_MS,
+    val nodeBudget: Int = DEFAULT_NODE_BUDGET,
 ) {
     init {
         val positive =
@@ -117,6 +123,7 @@ internal data class ScreenTimings(
                 "$ACTION_RESULT_MARGIN_MS ms), got $lateDeadlineMs"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
+        require(nodeBudget >= 1) { "nodeBudget must be >= 1, got $nodeBudget" }
         require(noWindowPollMs < noWindowWaitMs) {
             "noWindowPollMs ($noWindowPollMs) must be shorter than noWindowWaitMs ($noWindowWaitMs)"
         }
@@ -129,6 +136,9 @@ internal data class ScreenTimings(
         }
     }
 }
+
+/** Default of [ScreenTimings.nodeBudget]. */
+internal const val DEFAULT_NODE_BUDGET: Int = 4000
 
 /** Upper bound of [ScreenTimings.noWindowWaitMs]; well within the tools' 20 s action timeout. */
 internal const val MAX_NO_WINDOW_WAIT_MS: Long = 5_000

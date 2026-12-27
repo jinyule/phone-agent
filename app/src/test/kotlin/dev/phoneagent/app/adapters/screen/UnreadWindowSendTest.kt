@@ -99,7 +99,7 @@ class UnreadWindowSendTest {
     fun aSendInADialogOverAWindowTheNodeBudgetRanOutInBeforeTheDraftFieldIsAskedAtEveryLevel() =
         runTest(timeout = 90.seconds) {
             val host = FakeHost()
-            val over = page(ScreenReader.MAX_NODES + 10)
+            val over = page(DEFAULT_NODE_BUDGET + 10)
             host.windows = mapOf(0 to listOf(window(dialog(), id = 2, layer = 2), window(over, id = 1, layer = 1)))
             val read = mainPort(host).snapshot()
             assertEquals(setOf(1), read.partialWindows)
@@ -112,7 +112,7 @@ class UnreadWindowSendTest {
     fun aSendInADialogOverAWindowReadUpToAnUnfocusedSearchFieldOnlyIsAskedAtEveryLevel() =
         runTest(timeout = 90.seconds) {
             val host = FakeHost()
-            val over = page(ScreenReader.MAX_NODES + 10, search = true)
+            val over = page(DEFAULT_NODE_BUDGET + 10, search = true)
             host.windows = mapOf(0 to listOf(window(dialog(), id = 2, layer = 2), window(over, id = 1, layer = 1)))
             val read = mainPort(host).snapshot()
             assertEquals(setOf(1), read.partialWindows)

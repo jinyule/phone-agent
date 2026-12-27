@@ -157,7 +157,7 @@ internal class WindowFacts(
  * its [tree], so that what it holds is on the screen the policy judges: not for the windows the
  * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
  * divider, the status and navigation bars), for one whose root could not be read, nor for one
- * some node of which the node budget ([ScreenReader.MAX_NODES]) left unvisited, the budget having
+ * some node of which the node budget ([ScreenTimings.nodeBudget]) left unvisited, the budget having
  * run out in it or before it; one it just sufficed for was walked. A walked window may still lack
  * nodes cut at the depth limit or children that could not be read ([TreeRead.partial]).
  */
@@ -338,12 +338,6 @@ internal object ScreenReader {
     /** Deepest node visited; deeper subtrees are cut (runaway custom views), their window read in part. */
     const val MAX_DEPTH: Int = 80
 
-    /**
-     * Most nodes visited per read; the rest of the tree is cut, and a window left with nodes
-     * unvisited counts as not walked ([TouchWindow.tree]).
-     */
-    const val MAX_NODES: Int = 4000
-
     /** Share of the display from which an unnamed leaf view is shown in [SnapshotDetail.BRIEF]. */
     const val OPAQUE_LEAF_SHARE: Float = 0.1f
 
@@ -445,21 +439,23 @@ internal object ScreenReader {
     }
 
     /**
-     * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's. [going] is
-     * called before each query of a window's root, of a node's child (the descendants naming a
-     * clickable container too) and of the nodes labelling a text field ([NodeText.nameOf]), each
-     * one a blocking call into the system (every node: such a call costs far more than the check):
-     * a read its caller no longer wants ends there, with what [going] throws.
+     * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's; at most
+     * [nodeBudget] node queries ([ScreenTimings.nodeBudget], at least 1). [going] is called before
+     * each query of a window's root, of a node's child (the descendants naming a clickable
+     * container too) and of the nodes labelling a text field ([NodeText.nameOf]), each one a
+     * blocking call into the system (every node: such a call costs far more than the check): a
+     * read its caller no longer wants ends there, with what [going] throws.
      */
     fun read(
         windows: List<AccessibilityWindowInfo>,
         geometry: DisplayGeometry,
         ownPackage: String,
+        nodeBudget: Int = DEFAULT_NODE_BUDGET,
         going: () -> Unit = {},
     ): TreeRead {
         val all = contentWindows(windows)
         val bars = barsOf(all, geometry, ownPackage, going)
-        val walker = Walker(geometry, going)
+        val walker = Walker(geometry, nodeBudget, going)
         val packages = LinkedHashMap<Int, String?>()
         for (window in all) {
             going()
@@ -483,7 +479,7 @@ internal object ScreenReader {
                 // budget ran out in it, or before it.
                 val unvisited = walker.unvisited
                 val missed = walker.missed
-                walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0), above = null)
+                walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0))
                 if (walker.unvisited == unvisited) walked += window.id
                 // A window some node of which was not walked for any reason was read in part.
                 if (walker.missed != missed) partial += window.id
@@ -536,12 +532,14 @@ internal object ScreenReader {
     }
 
     /**
-     * One read's mutable state: the node budget, what was walked and what was kept so far;
-     * [going] is called before each child is queried and before each name that queries the system
-     * ([NodeText.nameOf]).
+     * One read's mutable state: the node budget ([NodeBudget], [nodeBudget] queries), what was
+     * walked and what was kept so far; [going] is called before each child is queried and before
+     * each name that queries the system ([NodeText.nameOf]). A child is not queried once the
+     * budget is spent.
      */
     private class Walker(
         private val geometry: DisplayGeometry,
+        nodeBudget: Int,
         private val going: () -> Unit,
     ) {
         /** A kept node before identities are known. */
@@ -591,35 +589,53 @@ internal object ScreenReader {
 
         // Indices in [walked] of the nodes being visited, outermost first.
         private val path = ArrayList<Int>()
-        private var visited = 0
+        private val budget = NodeBudget(nodeBudget)
 
-        /** How many nodes were not visited because the node budget was spent. */
+        /**
+         * Grows as nodes are left unvisited because the node budget was spent (once for all the
+         * children of a node it ran out at): only whether it grew over a window counts.
+         */
         var unvisited = 0
             private set
 
         /**
-         * How many nodes were not walked: deeper than [MAX_DEPTH], left by the node budget, or a
-         * child that could not be read.
+         * Grows as nodes are not walked: deeper than [MAX_DEPTH], left by the node budget (as
+         * [unvisited]), or a child that could not be read; only whether it grew over a window counts.
          */
         var missed = 0
             private set
         private var treeDepth = 0
         private val seen = HashSet<List<Any?>>()
 
-        /** Visits [node] at [place]; [above] is the index in [walked] of the node above it. */
+        /** Visits [root], the root of a window, at [place]. */
         fun visit(
+            root: AccessibilityNodeInfo,
+            place: NodePlace,
+        ) {
+            if (budget.take()) walk(root, place, above = null) else leftUnvisited()
+        }
+
+        /** A node is left unvisited, the budget spent (in a walk, with the children after it). */
+        private fun leftUnvisited() {
+            missed++
+            unvisited++
+            markCut()
+        }
+
+        /**
+         * Walks [node], queried out of the budget, at [place]; [above] is the index in [walked] of
+         * the node above it.
+         */
+        private fun walk(
             node: AccessibilityNodeInfo,
             place: NodePlace,
             above: Int?,
         ) {
-            val spent = visited >= MAX_NODES
-            if (treeDepth > MAX_DEPTH || spent) {
+            if (treeDepth > MAX_DEPTH) {
                 missed++
-                if (spent) unvisited++
                 markCut()
                 return
             }
-            visited++
             val role = NodeFacts.roleOf(node)
             val label = NodeText.identityLabel(node)
             // Its own label at any length: a text field's name (the one blocking call a name
@@ -637,7 +653,10 @@ internal object ScreenReader {
                     if (role == ElementRole.INPUT) wholeName?.let(::shownText) else label,
                     context = null,
                 )
-            val index = if (node.isVisibleToUser) keep(node, identity, place, wholeName) else null
+            // A node not on the display, or too small to touch, is not kept: it is left out before
+            // its name is read, which may query its descendants out of the budget.
+            val pixels = if (node.isVisibleToUser) pixelsOf(node) else null
+            val index = pixels?.let { keep(node, identity, place, wholeName, it) }
             val me = walked.size
             val shape = NodeFacts.shapeOf(node, role)
             val list = above?.let(walked::get)?.takeIf { it.shape.list }
@@ -658,13 +677,18 @@ internal object ScreenReader {
             path += me
             treeDepth++
             for (i in 0 until node.childCount) {
+                if (!budget.take()) {
+                    // The budget is spent for good: the children after this one are not visited either.
+                    leftUnvisited()
+                    break
+                }
                 going()
                 val child = node.getChild(i)
                 if (child == null) {
                     missed++
                     markUnread()
                 } else {
-                    visit(child, childPlace, me)
+                    walk(child, childPlace, me)
                 }
             }
             treeDepth--
@@ -721,30 +745,33 @@ internal object ScreenReader {
             return elements to nodes
         }
 
+        /** The part of [node] on the display, in pixels; `null` when there is none or it is too small to touch. */
+        private fun pixelsOf(node: AccessibilityNodeInfo): Rect? =
+            geometry.clip(Rect().also(node::getBoundsInScreen))?.takeIf {
+                it.width() >= MIN_SIDE_PX &&
+                    it.height() >= MIN_SIDE_PX
+            }
+
         /**
-         * Keeps [node] unless it repeats a kept one; [wholeName] is its own label at any length
-         * (a text field's name), what its name is cut from.
+         * Keeps [node], which shows on the display at [pixels], unless it repeats a kept one;
+         * [wholeName] is its own label at any length (a text field's name), what its name is cut
+         * from.
          */
         private fun keep(
             node: AccessibilityNodeInfo,
             identity: ElementIdentity,
             place: NodePlace,
             wholeName: String?,
+            pixels: Rect,
         ): Int? {
             val role = identity.role
-            val pixels =
-                geometry.clip(Rect().also(node::getBoundsInScreen))?.takeIf {
-                    it.width() >= MIN_SIDE_PX &&
-                        it.height() >= MIN_SIDE_PX
-                }
-            val bounds = pixels?.let(geometry::normalize)
+            val bounds = geometry.normalize(pixels)
             // A text field's name is its identity's: its label is not queried again.
-            val name = if (role == ElementRole.INPUT) identity.name else NodeText.nameOf(node, role, going)
+            val name = if (role == ElementRole.INPUT) identity.name else NodeText.nameOf(node, role, budget, going)
             val value = NodeText.valueOf(node, role)
             val interactive = NodeFacts.interactive(node)
             val unique =
-                pixels != null &&
-                    bounds != null &&
+                bounds != null &&
                     // Nested views often repeat the same text in the same box; keep the outermost. Views
                     // that differ in taking clicks or long clicks or in being enabled are all kept: a
                     // press may reach any of them, so the snapshot and the policy must have each.

@@ -108,7 +108,7 @@ class UnreliableReceiverTest {
         val holder =
             when (cut) {
                 Cut.DEPTH -> (1..ScreenReader.MAX_DEPTH + 2).fold(card) { parent, _ -> hidden().also(parent::with) }
-                Cut.NODES -> card.also { repeat(ScreenReader.MAX_NODES) { card.with(hidden()) } }
+                Cut.NODES -> card.also { repeat(DEFAULT_NODE_BUDGET) { card.with(hidden()) } }
                 Cut.UNREADABLE -> card
             }
         holder.with(title)

@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * A tap at a point on a window some node of which the read's node budget ([ScreenReader.MAX_NODES])
+ * A tap at a point on a window some node of which the read's node budget ([DEFAULT_NODE_BUDGET])
  * left unvisited is not made (COVERED): what the touch reaches there may be what the policy never
  * saw. Another app's window over the left half of the display, read first, holds many nodes; the
  * app's window below holds a "删除" at the point, on the right half. The budget runs out before
@@ -75,7 +75,7 @@ class NodeBudgetTouchTest {
         runTest {
             // The window over the left half takes the whole budget; not a node of the app's window
             // is visited, though its root can be read.
-            assertEquals(List(2) { covered }, tap(ScreenReader.MAX_NODES + 100, ::delete))
+            assertEquals(List(2) { covered }, tap(DEFAULT_NODE_BUDGET + 100, ::delete))
         }
 
     @Test
@@ -86,7 +86,7 @@ class NodeBudgetTouchTest {
             // leaving four of the budget, every node is visited; with one more text, the budget
             // runs out in the app's window, the text read and the button not.
             val text = { node("android.widget.TextView", Rect(500, 800, 1000, 1200)) { text = "账户设置" } }
-            val seen = listOf(4, 3).map { left -> tap(ScreenReader.MAX_NODES - left, text, ::delete) }
+            val seen = listOf(4, 3).map { left -> tap(DEFAULT_NODE_BUDGET - left, text, ::delete) }
 
             assertEquals(listOf(List(2) { made }, List(2) { covered }), seen)
         }
@@ -96,7 +96,7 @@ class NodeBudgetTouchTest {
         runTest {
             // The other app's window under the app's one is read after it and takes the rest of the
             // budget; every node of the app's window was visited.
-            assertEquals(List(2) { made }, tap(ScreenReader.MAX_NODES + 100, ::delete, layer = 0))
+            assertEquals(List(2) { made }, tap(DEFAULT_NODE_BUDGET + 100, ::delete, layer = 0))
         }
 
     private companion object {
