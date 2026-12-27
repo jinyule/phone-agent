@@ -2,8 +2,10 @@ package dev.phoneagent.core.tool
 
 import dev.phoneagent.core.ids.BlobRef
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ToolDef
+import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AppCatalog
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.Frame
@@ -11,6 +13,7 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.ToolInteraction
+import dev.phoneagent.core.ports.UiAction
 import kotlinx.serialization.Serializable
 
 /**
@@ -22,6 +25,7 @@ import kotlinx.serialization.Serializable
  * as [ToolStatus.ERROR]. It must propagate `CancellationException`. The loop enforces
  * [timeoutMs] around it (time spent waiting for the user is not counted).
  */
+@JvmDefaultWithoutCompatibility // Only Kotlin implements it: no bridge class for older callers.
 public interface Tool {
     /** What the model sees. */
     public val def: ToolDef
@@ -47,6 +51,22 @@ public interface Tool {
         ctx: ToolContext,
     ): ToolResult
 
+    /**
+     * The result standing in for [call] when the screen port would find the action it makes stale
+     * before judging it again ([StaleQuery]); `null` when it would not, the port cannot tell, or the
+     * call makes no action on the screen, as for a tool that does not override this. The runtime
+     * asks it before it shows a confirmation card for [call], and when it returns a result the
+     * card is not shown and [call] does not run: the result is [call]'s, as [execute] would have
+     * given it for that stale outcome. It reads only [call]'s arguments and asks [query], and lets
+     * what [query] throws go on: unless the call was cancelled, the runtime takes any exception
+     * from here as `null` and shows the card. Arguments it cannot read give `null`, and [execute]
+     * reports them.
+     */
+    public suspend fun staleOnScreen(
+        call: ToolCall,
+        query: StaleQuery,
+    ): ToolResult? = null
+
     /** Trajectory card shown when the call starts. Pure: replay regenerates it. */
     public fun presentCall(call: ToolCall): StepCard
 
@@ -60,6 +80,21 @@ public interface Tool {
         result: ToolResult,
         started: Boolean,
     ): StepCard
+}
+
+/**
+ * What [Tool.staleOnScreen] may ask the screen port: whether it would find the action given to
+ * [reasonFor], planned on a snapshot, stale before judging it again (`ScreenPort.staleBeforeCheck`,
+ * with the screen the policy judged the call on bound by the runtime). A tool gets this alone, not
+ * the port.
+ */
+@JvmDefaultWithoutCompatibility // Only Kotlin implements it: no bridge class for older callers.
+public fun interface StaleQuery {
+    /** The reason the port would give [action], planned [on] a snapshot, as stale; `null` when none. */
+    public suspend fun reasonFor(
+        action: UiAction,
+        on: SnapshotId?,
+    ): ActionOutcome.StaleReason?
 }
 
 /**

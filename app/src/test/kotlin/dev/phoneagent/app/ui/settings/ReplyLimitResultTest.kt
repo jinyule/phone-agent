@@ -17,6 +17,7 @@ import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.StreamedLine
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
@@ -68,9 +69,10 @@ class ReplyLimitResultTest {
      * limit, on an OpenAI protocol or on Anthropic Messages.
      */
     private fun pastTheLineLimit(onAnthropic: Boolean = false): RunState {
-        val body = "data: " + "x".repeat(DEFAULT_LINE_BYTES - "data: ".length + 1) + "\n\n"
-        provider.trialBody = body
-        anthropic.trialBody = body
+        // Written as it is sent: only what the adapter reads of it is on the heap.
+        val body = StreamedLine(DEFAULT_LINE_BYTES + 1L)
+        provider.trialStream = body
+        anthropic.trialStream = body
         Dispatchers.setMain(UnconfinedTestDispatcher())
         try {
             val services =

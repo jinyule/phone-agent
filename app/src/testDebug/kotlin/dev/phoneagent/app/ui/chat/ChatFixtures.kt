@@ -1,5 +1,9 @@
 package dev.phoneagent.app.ui.chat
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import dev.phoneagent.app.task.ChatState
 import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.core.agent.Phase
@@ -34,6 +38,13 @@ internal fun chatOf(
 ): ChatState {
     val records = events.mapIndexed { index, event -> SessionRecord(index + 1L, 0, event) }
     return ChatState.of(records, phase) { _, _, _ -> card }
+}
+
+/** How the text of the node is laid out; `null` when it is not text. */
+internal fun SemanticsNode.textLayout(): TextLayoutResult? {
+    val results = mutableListOf<TextLayoutResult>()
+    config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+    return results.firstOrNull()
 }
 
 /** The chat's actions, recorded. */

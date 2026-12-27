@@ -766,5 +766,6 @@ object AuthoredScenarios {
             OwnAppScenario.OWN_APP_REFUSED,
             LaunchRefusedScenario.LAUNCH_REFUSED_PAGE,
             SampledSlowerScenario.SWIPE_SAMPLED_SLOWER,
+            PartlyReadSendScenario.SEND_PARTLY_READ_STALE,
         )
 }

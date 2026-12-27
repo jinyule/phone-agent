@@ -65,10 +65,11 @@ internal const val CARD_ARMING_MS: Long = 400
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
  * runs or waits; "new task" once the task has no work. A question before a task starts shows
  * above the status. A task on the main display says so at the top, fixed above the conversation:
- * it warns the user off the phone while the task works it. One that runs unattended (what needs the
- * user is refused at once there) says so at the top of the conversation and scrolls with it, so
- * that however little height is left (the keyboard open, a large font) the two banners never take
- * it from the composer and the stop button. Commands given back
+ * it warns the user off the phone while the task works it, down to one line that opens to the whole
+ * of it when the height left (the keyboard open, a large font) has no room for more ([ChatColumn]).
+ * One that runs unattended (what needs the user is refused at once there) says so at the top of the
+ * conversation and scrolls with it. So however little height is left, the two banners take at most
+ * that one line from the composer and the stop button. Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
  * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
@@ -90,25 +91,25 @@ internal fun ChatScreen(
     gestures: GestureFlights = processGestureFlights,
 ) {
     val chat = view.chat
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        view.mainDisplay?.let { MainBanner(it) }
-        val entries = chat?.entries.orEmpty()
-        val continues = view.takesCommands
-        val list = rememberLazyListState()
-        // The unattended banner leads the conversation's items: the latest entry comes after it.
-        val banners = if (view.unattended) 1 else 0
-        LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(banners + entries.lastIndex) }
-        LazyColumn(
-            state = list,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (view.unattended) item { UnattendedBanner() }
-            if (entries.isEmpty()) {
-                item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
+    val entries = chat?.entries.orEmpty()
+    val continues = view.takesCommands
+    val list = rememberLazyListState()
+    // The unattended banner leads the conversation's items: the latest entry comes after it.
+    val banners = if (view.unattended) 1 else 0
+    LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(banners + entries.lastIndex) }
+    ChatColumn(
+        banner = view.mainDisplay?.let { main -> { compact -> MainBanner(main, compact) } },
+        conversation = {
+            LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (view.unattended) item { UnattendedBanner() }
+                if (entries.isEmpty()) {
+                    item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
+                }
+                itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
             }
-            itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
-        }
+        },
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+    ) {
         view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { prompt ->
             // Each task's prompt is a card of its own: one taking another's place is built anew, so

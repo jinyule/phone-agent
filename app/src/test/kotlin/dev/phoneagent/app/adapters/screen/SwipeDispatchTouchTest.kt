@@ -179,6 +179,26 @@ class SwipeDispatchTouchTest {
         }
 
     @Test
+    fun aSwipeOnADisplayThatTakesTouchesOtherwiseThanWhenJudgedIsForeseenStale() =
+        runTest {
+            val root =
+                node(
+                    "android.widget.FrameLayout",
+                    GEOMETRY.pixels,
+                ).with(button("Filter", Rect(200, 450, 800, 550)))
+            host.windows = mapOf(0 to listOf(window(root, id = 1, layer = 1)))
+            val port = port()
+            val judged = port.snapshot(SnapshotOptions())
+            val asJudged = port.staleBeforeCheck(swipe, on = null, judged = judged.id)
+            current = then.copy(touchSlopPx = 9)
+            host.gestures.clear()
+
+            assertEquals(null, asJudged)
+            assertEquals(StaleReason.MOVED, port.staleBeforeCheck(swipe, on = null, judged = judged.id))
+            assertEquals(0 to 0, host.gestures.size to injected)
+        }
+
+    @Test
     fun aSwipeJudgedOnAScreenReadAtAnotherSizeThanTheDisplayNowIsNotMade() =
         runTest {
             val root =

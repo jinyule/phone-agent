@@ -12,8 +12,11 @@ package dev.phoneagent.core.agent
  * @property confirmTimeoutMs how long a confirmation card waits before it counts as rejected, > 0.
  * @property questionTimeoutMs how long an `ask_user` question waits, > 0.
  * @property handoffTimeoutMs how long a handed-off step waits for the user, > 0.
- * @property recheckScreenTimeoutMs how long the runtime waits for a fresh screen of its own (the
- *   re-check after approval, the look after a handoff); a slower read counts as no screen, > 0.
+ * @property recheckScreenTimeoutMs how long the runtime waits for the screen port on its own: for a
+ *   fresh screen (the re-check after approval, the look after a handoff), where a slower read counts
+ *   as no screen, and for its answer before a confirmation card is shown, whether it would find the
+ *   call's action stale (`ScreenPort.staleBeforeCheck`), where a slower answer counts as none and
+ *   the card is shown; > 0.
  * @property takeBackTimeoutMs how long the runtime waits to take the task back from the user after
  *   a call cut its own handoff off; slower counts as failed (the call then ends with an error), > 0.
  * @property stopDeadlineMs how long a stopping runtime may take to end, counted from the first stop

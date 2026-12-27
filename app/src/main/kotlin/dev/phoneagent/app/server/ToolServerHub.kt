@@ -66,6 +66,10 @@ import java.net.InetSocketAddress
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
  *   at a time), its own tasks and its own server. Its tasks are served to the slot before it
  *   listens, so no call comes before;
+ * - the user's pause of the computer ([pause]) outlives a start anew, whatever starts it anew: a
+ *   start begins paused when the user paused the start before, also while it closed or its port
+ *   was taken, and did not allow the computer again since ([allow]). Kept in memory only: the
+ *   process gone, the next start is not paused;
  * - closing a start: [state] says at once what the store asks for now ([ServerState.Starting]
  *   only to start anew). The tasks are closed before the server, so the calls queued are answered
  *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
@@ -113,8 +117,8 @@ internal class ToolServerHub(
     /** The slot handed from each start to the next, with a task kept for it. */
     private val handover = Handover(slot, main, awake, closing)
 
-    @Volatile
-    private var tasks: ServerTasks? = null
+    /** The computer's tasks of the latest start, which the user's pause goes to and outlives. */
+    private val latest = LatestTasks()
 
     @Volatile
     private var bound: Int? = null
@@ -170,18 +174,24 @@ internal class ToolServerHub(
      */
     fun ownPorts(): Set<Int> = bound?.let(::setOf).orEmpty()
 
-    /** The user on the phone allows the computer's calls again, after pausing them. */
+    /**
+     * The user on the phone allows the computer's calls again, after pausing them: also while a
+     * start closes or the port is taken, so the next start is not paused.
+     */
     fun allow() {
-        tasks?.allow()
+        latest.allow()
     }
 
     /**
      * The user on the phone pauses the computer's calls ([ClientTasks.pause]) until allowing them
-     * again; nothing while the server does not listen. The pause is asked for, as the phone's task
-     * slot reads it ([ServerTasks.pauseRequests]), before this first suspends.
+     * again. The pause outlives a start of the server anew: asked for while the server listens,
+     * while a start closes or while its port is taken, the next start begins paused too
+     * ([LatestTasks.next]). Nothing before the first start. The pause is asked for, as the phone's
+     * task slot reads it ([ServerTasks.pauseRequests]), before this first suspends, and before a
+     * start that comes meanwhile takes the pause over.
      */
     suspend fun pause() {
-        tasks?.pause()
+        latest.pause()
     }
 
     /** Saves the settings [change] makes of the stored ones ([ToolServerStore.update]), on the IO dispatcher. */
@@ -260,7 +270,11 @@ internal class ToolServerHub(
         val audit = McpAudit(FileStoragePort(context.filesDir.toPath(), io))
         val unattended = { unattendedIn(store.state.value) }
         val launcher = AppClientLauncher(context, settings.client(), slot, unattended)
-        val running = ClientTasks(parts.launcher(launcher), work, audit, settings.client())
+        val served =
+            latest.next { paused ->
+                ClientTasks(parts.launcher(launcher), work, audit, settings.client(), pausedAtStart = paused)
+            }
+        val running = served.tasks
         val assembly = launcher.assembly
         val listed = assembly.listed + TaskTools.listed(settings.client())
         val dispatcher = McpDispatcher(listed, assembly.instructions, implementation(context))
@@ -268,7 +282,6 @@ internal class ToolServerHub(
         val phoneTasks = AppPhoneTasks(slot, unattended)
         val server =
             ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
-        val served = ServerTasks(running)
         try {
             // A task kept for another computer is stopped before this one's server listens; so is
             // one kept for this, should the store ask for another meanwhile.
@@ -281,7 +294,6 @@ internal class ToolServerHub(
                 awaitCancellation()
             }
             bound = address.port
-            tasks = served
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
@@ -295,7 +307,6 @@ internal class ToolServerHub(
                 // also the plan just closed saved again.
                 acting = null
                 shown.value = unservedState(store.state.value)
-                tasks = null
                 bound = null
                 var unserved = false
                 inTurn(

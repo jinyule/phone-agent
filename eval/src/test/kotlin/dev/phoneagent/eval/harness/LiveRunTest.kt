@@ -118,7 +118,9 @@ internal class LiveRunTest : LiveRunBench() {
     fun `a server that stops serving once the device is home stops the setup`() {
         ready(runs = 1, STATUS to listOf(status("off"), status("listening", serving = true), status("paused")))
         val end = run(BOTH.take(1))
-        val stop = "the batch could not be set up: the tool server did not listen in time; its state was paused"
+        val stop =
+            "the batch could not be set up: the tool server on the phone is paused: " +
+                "tap \"Allow again\" on the phone, then run the batch again"
         assertEquals(stop, end.batch.stop)
         assertEquals(emptyList<String>(), ran)
     }

@@ -74,8 +74,6 @@ class ToolServerTest {
                     "another app holds the tool server's port $PORT",
                 Triple(bundle("result=ok"), bundle("result=ok"), bundle("state=settings_broken", "paired=false")) to
                     "the app cannot read the tool server's settings",
-                Triple(bundle("result=ok"), bundle("result=ok"), status("paused", serving = true)) to
-                    "the tool server did not listen in time; its state was paused",
                 Triple(bundle("result=ok"), bundle("result=ok"), status("listening", paired = false, serving = true)) to
                     "the tool server did not listen in time; its state was listening",
             )
@@ -90,6 +88,17 @@ class ToolServerTest {
         val silent = FakeAdb()
         silent.answer(ENABLE, bundle("needs_ui=false"))
         assertThrows<AdbException> { ToolServer(silent) {}.start(DIGEST) }
+    }
+
+    @Test
+    fun `a server the user paused on the phone stops the start at once, telling to allow it again there`() {
+        adb.answer(ENABLE, bundle("result=ok"))
+        adb.answer(PAIR, bundle("result=ok"))
+        adb.answer(STATUS, status("paused", serving = true))
+        val failure = assertThrows<DeviceStateException> { server.start(DIGEST) }
+        assertEquals(PAUSED, failure.message)
+        assertEquals(listOf(ENABLE, PAIR, STATUS), adb.lines)
+        assertEquals(0, pauses)
     }
 
     @Test
@@ -129,6 +138,8 @@ class ToolServerTest {
     private companion object {
         const val PORT = 27_311
         const val LOOKS = 40
+        const val PAUSED =
+            "the tool server on the phone is paused: tap \"Allow again\" on the phone, then run the batch again"
         val DIGEST = "ab".repeat(32)
         val STATUS = line(ToolServerStatus)
         val ENABLE = line(DebugToolServerEnable)
