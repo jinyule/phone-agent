@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.browser.customtabs.CustomTabsService
 import androidx.core.net.toUri
+import dev.phoneagent.app.service.vouchForUser
 
 /**
  * Opens web pages the user must see in their own browser: ChatGPT sign-in and the usage page.
@@ -66,8 +67,8 @@ internal class BrowserPages(
         when (val route = routeOf(facts, context.packageName)) {
             BrowserRoute.NoBrowser -> OpenResult.NO_BROWSER
             BrowserRoute.NoDefault -> OpenResult.NO_DEFAULT_BROWSER
-            is BrowserRoute.CustomTab -> started(activity, customTab(route.pkg, page))
-            is BrowserRoute.FullBrowser -> started(activity, fullBrowser(route.pkg, page))
+            is BrowserRoute.CustomTab -> started(activity, route.pkg, customTab(route.pkg, page))
+            is BrowserRoute.FullBrowser -> started(activity, route.pkg, fullBrowser(route.pkg, page))
         }
 
     private fun customTab(
@@ -86,11 +87,27 @@ internal class BrowserPages(
         page: Uri,
     ): Intent = Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg)
 
+    /** Starts [intent] in the browser [pkg], as this app's start for the user ([vouchForUser]) unless it fails. */
+    private fun started(
+        activity: Context,
+        pkg: String,
+        intent: Intent,
+    ): OpenResult {
+        val takeBack = vouchForUser(pkg)
+        var result = OpenResult.LAUNCH_FAILED
+        try {
+            result = attempted(activity, intent)
+        } finally {
+            if (result != OpenResult.OPENED) takeBack()
+        }
+        return result
+    }
+
     /**
      * Starts [intent]; [OpenResult.LAUNCH_FAILED] when the system cannot or will not. The failures
      * are logged by class only: their messages hold the intent, and with it the page.
      */
-    private fun started(
+    private fun attempted(
         activity: Context,
         intent: Intent,
     ): OpenResult =

@@ -29,6 +29,7 @@ internal enum class TaskRefusal(
     INVALID_ARGS("task/invalidArgs"),
     NO_MODEL("task/noModel"),
     KEY_MISSING("task/keyMissing"),
+    SIGN_IN_NEEDED("task/signInNeeded"),
     STORAGE("task/storage"),
     UNEXPECTED("task/unexpected"),
 }
@@ -228,10 +229,25 @@ internal class TaskCalls(
         reason: TaskRunOutcome.Unavailable.Reason,
     ): ClientAnswer =
         when (reason) {
-            TaskRunOutcome.Unavailable.Reason.NO_MODEL -> refuse(call, TaskRefusal.NO_MODEL, texts.noModel)
-            TaskRunOutcome.Unavailable.Reason.KEY_MISSING -> refuse(call, TaskRefusal.KEY_MISSING, texts.keyMissing)
-            TaskRunOutcome.Unavailable.Reason.STORAGE -> refuse(call, TaskRefusal.STORAGE, texts.storage)
-            TaskRunOutcome.Unavailable.Reason.UNEXPECTED -> refuse(call, TaskRefusal.UNEXPECTED, texts.unexpected)
+            TaskRunOutcome.Unavailable.Reason.NO_MODEL -> {
+                refuse(call, TaskRefusal.NO_MODEL, texts.noModel)
+            }
+
+            TaskRunOutcome.Unavailable.Reason.KEY_MISSING -> {
+                refuse(call, TaskRefusal.KEY_MISSING, texts.keyMissing)
+            }
+
+            TaskRunOutcome.Unavailable.Reason.SIGN_IN_NEEDED -> {
+                refuse(call, TaskRefusal.SIGN_IN_NEEDED, texts.signInNeeded)
+            }
+
+            TaskRunOutcome.Unavailable.Reason.STORAGE -> {
+                refuse(call, TaskRefusal.STORAGE, texts.storage)
+            }
+
+            TaskRunOutcome.Unavailable.Reason.UNEXPECTED -> {
+                refuse(call, TaskRefusal.UNEXPECTED, texts.unexpected)
+            }
         }
 }
 

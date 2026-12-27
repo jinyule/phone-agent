@@ -30,7 +30,8 @@ import kotlin.time.Duration.Companion.seconds
  * and a trial that calls the tool with the token it was asked for. [listingStatus] and
  * [trialStatus] make either step fail with the provider's own error body; [holdTrials] keeps the
  * trial calls waiting until released; [trialBody] answers the trial with a body of its own.
- * [retryAfter], when set, goes with every error as its `Retry-After`.
+ * [retryAfter], when set, goes with every error as its `Retry-After`. A request with one of the
+ * [refusedTokens] is answered with 401, whatever it asks.
  */
 internal class FakeProvider : AutoCloseable {
     private val server = MockWebServer()
@@ -49,6 +50,9 @@ internal class FakeProvider : AutoCloseable {
     @Volatile var trialStream: MockResponseBody? = null
 
     @Volatile var retryAfter: String? = null
+
+    /** Tokens the server takes from nobody. */
+    @Volatile var refusedTokens: Set<String> = emptySet()
 
     @Volatile var listing: String = """{"object":"list","data":[{"id":"main-model","context_length":32768}]}"""
 
@@ -138,6 +142,10 @@ internal class FakeProvider : AutoCloseable {
             )
         requests += seen
         return when {
+            seen.authorization?.removePrefix("Bearer ") in refusedTokens -> {
+                error(UNAUTHORIZED, "The token was refused")
+            }
+
             request.url.encodedPath.endsWith("/models") -> {
                 if (listingStatus ==
                     200
@@ -257,5 +265,6 @@ internal class FakeProvider : AutoCloseable {
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
+        const val UNAUTHORIZED = 401
     }
 }

@@ -166,6 +166,16 @@ private fun refBytes(ref: SecretRef): ByteArray {
     return bytes
 }
 
+/** Whether a sign-in record can be kept under [ref]: every [ChatGptVaultFiles] call refuses one that is not. */
+internal fun isVaultRef(ref: SecretRef): Boolean =
+    try {
+        refBytes(ref)
+        true
+    } catch (ignoredUnfit: IllegalArgumentException) {
+        // Not well-formed text, or too long.
+        false
+    }
+
 /** The lock of each vault directory's writes, by its absolute path. */
 private val writeLocks = ConcurrentHashMap<String, Any>()
 

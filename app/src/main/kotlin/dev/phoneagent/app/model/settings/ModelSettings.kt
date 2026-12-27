@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.settings
 
+import dev.phoneagent.app.model.credential.isVaultRef
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -60,7 +61,24 @@ internal data class ModelSettings(
         return if (provider != null && model != null) provider to model else null
     }
 
-    /** Every secret ref the providers use: what the credential store keeps. */
+    /** What the main model's requests are authenticated with, once [problem] is `null`. */
+    fun mainCredential(): Credential {
+        val main = binding(ModelRole.MAIN).provider
+        return providers.first { it.profile.id == main }.profile.credential
+    }
+
+    /**
+     * These settings without the providers that use the ChatGPT sign-in [ref], and without the roles
+     * they served; `null` when no main model is left.
+     */
+    fun without(ref: SecretRef): ModelSettings? {
+        val kept = providers.filter { it.profile.credential != Credential.ChatGptPlan(ref) }
+        val ids = kept.map { it.profile.id }
+        val served = roles.filterValues { it.provider in ids }
+        return copy(providers = kept, roles = served).takeIf { ModelRole.MAIN in served }
+    }
+
+    /** Every API key's ref the providers use: what the credential store keeps. */
     fun refs(): Set<SecretRef> =
         providers.mapNotNullTo(HashSet()) { (it.profile.credential as? Credential.ApiKey)?.secretRef }
 
@@ -134,6 +152,7 @@ internal data class StoredProvider(
         when {
             profile.protocol !in SUPPORTED_PROTOCOLS -> SettingsProblemKind.UNSUPPORTED_PROTOCOL
             !knowsPreset() -> SettingsProblemKind.UNKNOWN_PRESET
+            !signInFits() -> SettingsProblemKind.SIGN_IN_DOES_NOT_FIT
             !fits() -> SettingsProblemKind.OPTIONS_DO_NOT_FIT
             models.map { it.id }.toSet().size != models.size -> SettingsProblemKind.DUPLICATE_MODEL
             else -> null
@@ -146,6 +165,21 @@ internal data class StoredProvider(
             preset == AnthropicPresets.ID
         } else {
             ProviderPresets.byId(preset) != null
+        }
+    }
+
+    /**
+     * Whether a ChatGPT sign-in and the ChatGPT preset come together, at the preset's own address, and
+     * the sign-in's ref is one a record can be kept under: a token goes nowhere else. A profile of
+     * another protocol has no such sign-in ([ProviderProfile]).
+     */
+    private fun signInFits(): Boolean {
+        val preset = ProviderPresets.CHATGPT
+        val signIn = profile.credential as? Credential.ChatGptPlan
+        return if (signIn == null) {
+            profile.preset != preset.id
+        } else {
+            profile.preset == preset.id && profile.baseUrl == preset.baseUrl && isVaultRef(signIn.sessionRef)
         }
     }
 
@@ -240,6 +274,12 @@ internal enum class SettingsProblemKind {
 
     /** A preset id this app does not know. */
     UNKNOWN_PRESET,
+
+    /**
+     * A ChatGPT sign-in with another provider or address than ChatGPT's own, or ChatGPT's without
+     * one, or one no sign-in record can be kept for.
+     */
+    SIGN_IN_DOES_NOT_FIT,
 
     /** The saved request options do not fit the provider's route. */
     OPTIONS_DO_NOT_FIT,

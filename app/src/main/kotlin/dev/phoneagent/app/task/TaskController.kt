@@ -9,6 +9,7 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.StopCause
@@ -48,6 +49,9 @@ internal interface TaskSession {
 
     /** The cards of the task's tools. */
     val cards: StepCards
+
+    /** The ChatGPT sign-in its model's requests go out with, `null` when they use none. */
+    val signIn: SecretRef? get() = null
 
     /** Where the task runs. */
     val plan: SurfacePlan
@@ -132,6 +136,33 @@ internal enum class TaskProblem {
      * command starts a new task.
      */
     DISPLAY_LOST,
+
+    /**
+     * The user is signing in to ChatGPT ([TaskController.holdForSignIn]): no task starts or goes on
+     * until that is over. The command is given back ([TaskView.unsent]).
+     */
+    SIGNING_IN,
+
+    /**
+     * The main model uses a ChatGPT sign-in that is missing or ended: the user has to sign in. The
+     * command is given back ([TaskView.unsent]), as it is for the two below.
+     */
+    SIGN_IN_NEEDED,
+
+    /** The user signed in to ChatGPT without letting this app use the plan. */
+    PLAN_DISABLED,
+
+    /** The ChatGPT sign-in cannot be read now; it may be later. */
+    SIGN_IN_UNREADABLE,
+    ;
+
+    /** Whether the command it kept from a task is given back: sending it again once this is over works. */
+    val givesBack: Boolean
+        get() =
+            when (this) {
+                STILL_SAVING, SIGNING_IN, SIGN_IN_NEEDED, PLAN_DISABLED, SIGN_IN_UNREADABLE -> true
+                NO_MODEL, KEY_MISSING, STORAGE, UNEXPECTED, DISPLAY_LOST -> false
+            }
 }
 
 /**
@@ -177,8 +208,9 @@ internal data class Unsent(
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
  * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
- *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one whose
- *   start was cancelled (by the user at its question, or by a stop); kept, also across
+ *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), one a ChatGPT
+ *   sign-in under way or no longer good kept back ([TaskProblem.givesBack]), and one whose start was cancelled
+ *   (by the user at its question, or by a stop); kept, also across
  *   [TaskController.newTask], a computer's task taking the slot and giving it back, and a task the
  *   computer starts ([TaskController.run]), until [TaskController.takeUnsent] takes them, once.
  */
@@ -317,6 +349,9 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * pairing another computer stops the task the first one started; only one started anew for the same
  * computer, which its owner names, keeps the task that computer started, for the next server.
  *
+ * While the user signs in to ChatGPT ([holdForSignIn]) no task starts or goes on, wherever it runs:
+ * a command is given back ([TaskProblem.SIGNING_IN]) and the computer finds the slot taken.
+ *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
  * within its stop deadline (`LoopConfig.stopDeadlineMs`), also when the run's work ignores its
@@ -397,6 +432,9 @@ internal class TaskController(
     /** Whether the start just opened was cancelled (by the user, or by a stop); its command is given back. */
     private var startCancelled = false
 
+    /** Whether a ChatGPT sign-in holds the slot ([holdForSignIn]). */
+    private var signingIn = false
+
     /** Counts the tasks [run] started; [runShown] is the number of the one shown, until it is forgotten. */
     private var runs = 0
     private var runShown: Int? = null
@@ -430,8 +468,9 @@ internal class TaskController(
      * task the computer started ([run]) shown as the command is sent: it is stopped, and the
      * command goes to a new task, also when the task became the phone's own (its server closed)
      * before the command's turn came. A command the next run cannot take yet because the run
-     * before still writes the log, or whose start is cancelled, is given back ([TaskView.unsent]),
-     * not dropped.
+     * before still writes the log, or whose start is cancelled, or one whose turn comes while the
+     * user signs in to ChatGPT ([holdForSignIn]) or whose task needs that first, is given back
+     * ([TaskView.unsent]), not dropped.
      */
     fun send(text: String) {
         val command = text.trim()
@@ -443,10 +482,16 @@ internal class TaskController(
             lock.withLock {
                 var givenBack = false
                 try {
+                    val refused: (TaskProblem) -> Unit = { problem ->
+                        givenBack = problem.givesBack
+                        shownProblem(problem)
+                    }
                     val target =
-                        runtimeForCommand(sentAfter, fromRun) { problem ->
-                            givenBack = problem == TaskProblem.STILL_SAVING
-                            shownProblem(problem)
+                        if (signingIn) {
+                            refused(TaskProblem.SIGNING_IN)
+                            null
+                        } else {
+                            runtimeForCommand(sentAfter, fromRun, refused)
                         }
                     if (target != null) {
                         current.update { it.copy(handed = it.handed + 1) }
@@ -460,6 +505,38 @@ internal class TaskController(
                         it.copy(queued = it.queued - 1, unsent = if (givenBack) it.unsent + command else it.unsent)
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Keeps every task from starting and from going on, on whatever display it runs, until the hold
+     * returned is closed: for the time a ChatGPT sign-in page may be in front of the user, which no
+     * task may read. A command sent meanwhile is given back with [TaskProblem.SIGNING_IN], which is
+     * shown until the hold is closed, and the computer is told the slot is taken.
+     *
+     * `null`, holding nothing, unless nothing of any task is under way: while the task shown has
+     * work or its run has not stopped yet, a command is on its way, a computer's tool task is open
+     * or being opened (its next call would not ask for the slot again), a run of the server before
+     * has not stopped, or another sign-in holds the slot. Closing a hold again does nothing. Both
+     * on the controller's thread.
+     */
+    fun holdForSignIn(): AutoCloseable? {
+        val stopping =
+            showing.stopping
+                ?.takeIf { it === showing.runtime }
+                ?.phase
+                ?.value
+        val under = current.value.busy || opening || lock.isLocked || stopping?.let { it !is Phase.Stopped } == true
+        val computers = served?.open != null || served?.opening == true || holding != null
+        if (signingIn || under || computers) return null
+        signingIn = true
+        var open = true
+        return AutoCloseable {
+            if (open) {
+                open = false
+                signingIn = false
+                current.update { if (it.problem == TaskProblem.SIGNING_IN) it.copy(problem = null) else it }
             }
         }
     }
@@ -541,6 +618,25 @@ internal class TaskController(
                 running.stop(cause)
             }
         }
+    }
+
+    /**
+     * Stops the task shown when its model uses the ChatGPT sign-in [ref], or one being opened when
+     * [next], the sign-in new tasks use, is [ref]; returns once its run is [Phase.Stopped]. For
+     * before the user signs out of [ref]: the stop is theirs ([stop]). The task stays, and goes on
+     * once they signed in again.
+     */
+    suspend fun stopUsing(
+        ref: SecretRef,
+        next: SecretRef?,
+    ) {
+        val used = showing.session?.signIn ?: next.takeIf { opening }
+        val stopped = showing.runtime?.phase?.value is Phase.Stopped
+        if (used != ref || (stopped && !opening)) return
+        stop()
+        // A run being opened is given the stop, and has stopped, by the end of its opening.
+        current.first { !it.starting }
+        showing.runtime?.phase?.first { it is Phase.Stopped }
     }
 
     /**
@@ -690,7 +786,8 @@ internal class TaskController(
     /**
      * Takes the slot for the computer's task [task] unless the phone's task (or one the computer
      * started) has work, a command is on its way, the controller is busy with one, no computer's
-     * tasks are served, the user paused the computer or asked for a pause ([ExternalTasks.paused]:
+     * tasks are served, the user signs in to ChatGPT ([holdForSignIn]), the user paused the
+     * computer or asked for a pause ([ExternalTasks.paused]:
      * told as soon as asked for, before the pause has gone through), or the latest run of those
      * served before has not stopped: the task shown before is stopped (not waited for) and
      * dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows [shown] and
@@ -708,8 +805,8 @@ internal class TaskController(
                 val phones = view.origin != TaskOrigin.COMPUTER && view.busy
                 val tasks = served
                 val taken =
-                    opening || view.queued > 0 || view.starting || phones || tasks == null || tasks.paused ||
-                        holding != null
+                    signingIn || opening || view.queued > 0 || view.starting || phones || tasks == null ||
+                        tasks.paused || holding != null
                 if (!taken) {
                     val old = showing.session
                     val run = showing.runtime
@@ -767,8 +864,9 @@ internal class TaskController(
      * Starts a task the computer asked for (`task_run`) with [command], opened with [options],
      * unless the slot is taken:
      * - [RunStart.Busy] while the phone's task (or one the computer started) has work, a command is
-     *   on its way, the controller is busy with one, no computer's tasks are served (the server
-     *   closed), the server served started closing ([closing]), the user paused the computer
+     *   on its way, the controller is busy with one, the user signs in to ChatGPT
+     *   ([holdForSignIn]), no computer's tasks are served (the server closed), the server served
+     *   started closing ([closing]), the user paused the computer
      *   ([ExternalTasks.paused]), the latest run of those served before has not stopped (as for
      *   [claimForClient], this never waits for the slot), or the computer's tool task is being opened
      *   ([ExternalTasks.opening]: it may hold the slot already, its run not shown yet);
@@ -848,7 +946,7 @@ internal class TaskController(
         val view = current.value
         val phones = view.origin != TaskOrigin.COMPUTER && view.busy
         val tasks = served
-        return tasks == null || draining || tasks.paused || view.queued > 0 || phones || holding != null
+        return signingIn || tasks == null || draining || tasks.paused || view.queued > 0 || phones || holding != null
     }
 
     /**

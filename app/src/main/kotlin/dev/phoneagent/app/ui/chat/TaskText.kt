@@ -93,6 +93,10 @@ internal fun problemText(problem: TaskProblem): Int =
         TaskProblem.STILL_SAVING -> R.string.task_problem_still_saving
         TaskProblem.UNEXPECTED -> R.string.task_problem_unexpected
         TaskProblem.DISPLAY_LOST -> R.string.task_problem_display_lost
+        TaskProblem.SIGNING_IN -> R.string.task_problem_signing_in
+        TaskProblem.SIGN_IN_NEEDED -> R.string.task_problem_sign_in_needed
+        TaskProblem.PLAN_DISABLED -> R.string.task_problem_plan_disabled
+        TaskProblem.SIGN_IN_UNREADABLE -> R.string.task_problem_sign_in_unreadable
     }
 
 /**

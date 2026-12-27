@@ -4,6 +4,8 @@ import android.content.Context
 import dev.phoneagent.app.model.chatgpt.AppCredentials
 import dev.phoneagent.app.model.chatgpt.ChatGptBuilder
 import dev.phoneagent.app.model.chatgpt.ChatGptSignIns
+import dev.phoneagent.app.model.chatgpt.SignInRemoved
+import dev.phoneagent.app.model.chatgpt.SignOutEnd
 import dev.phoneagent.app.model.credential.ChatGptVaultFiles
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.CredentialStore
@@ -21,6 +23,10 @@ import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredProvider
 import dev.phoneagent.app.model.settings.providerAt
 import dev.phoneagent.app.model.setup.ModelSetup
+import dev.phoneagent.app.model.setup.PlanChoice
+import dev.phoneagent.app.model.setup.PlanModels
+import dev.phoneagent.app.model.setup.PlanOutcome
+import dev.phoneagent.app.model.setup.PlanSetup
 import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
@@ -51,7 +57,7 @@ import java.io.IOException
  *
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
  * when settings arrive without their keys); ChatGPT sign-in records in a directory of their own
- * there ([chatGptVault]), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
+ * there (the vault), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
  * which nothing here deletes. Keys neither the settings nor an open task references are deleted
  * only with usable settings: while the file is broken, nothing is saved or deleted until an
  * explicit [reset]. [clearKeys] deletes every key whatever the settings, only when asked.
@@ -60,9 +66,10 @@ import java.io.IOException
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
- * Two locks, always taken in this order. [reload], [reset], [clearKeys] and [testAndSave] hold the
- * outer [lock] from start to end, a save's provider checks included: the UI and the debug injection
- * cannot interleave them, and the settings cannot change while a save checks. A task takes its
+ * Two locks, always taken in this order. [reload], [reset], [clearKeys], [testAndSave],
+ * [testAndSavePlan] and [endSignIn] hold the outer [lock] from start to end, a save's provider
+ * checks included: the UI and the debug injection cannot interleave them, and neither the settings
+ * nor whether the user is signed in to ChatGPT changes while a save checks. A task takes its
  * snapshot under it too, so a task opening while a save checks waits for the save and gets what it
  * saved. The inner keys lock guards what is on disk against the holds of open tasks: every load and
  * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset,
@@ -100,10 +107,14 @@ internal class ModelServices(
     /** The API keys only; requests get their credentials through [adapters]. */
     val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
 
-    /** The ChatGPT sign-in records, apart from the keys. */
-    val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
+    /**
+     * The ChatGPT sign-in records, apart from the keys. For [chatGptSignIns] alone: a record read
+     * from here holds the sign-in's tokens.
+     */
+    private val chatGptVault: ChatGptVaultFiles =
+        ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
 
-    /** The ChatGPT sign-ins over [chatGptVault]. */
+    /** The ChatGPT sign-ins. Only classes the app's class boundaries name may use them. */
     val chatGptSignIns: ChatGptSignIns = ChatGptSignIns(chatGptVault, noBackupDir, io, chatGpt)
 
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
@@ -115,22 +126,22 @@ internal class ModelServices(
     /** The settings as last loaded or saved. */
     val state: StateFlow<SettingsState> = current.asStateFlow()
 
+    private val resolver = AppCredentials(credentials, chatGptSignIns)
+
     /** The adapters tasks use: their requests get each credential from the store of its kind ([AppCredentials]). */
-    val adapters: ModelAdapters by lazy { adaptersOn(AppCredentials(credentials, chatGptSignIns)) }
+    val adapters: ModelAdapters by lazy { adaptersOn(resolver) }
+
+    private val plans = PlanSetup(chatGptSignIns, resolver, file, checks, io)
+
+    /** The models the plan of a ChatGPT sign-in offers ([PlanSetup.models]); waits for no save. */
+    val planModels: suspend (SecretRef) -> PlanModels = plans::models
 
     /** Reads the settings again, and on success deletes keys neither they nor open tasks use. */
     suspend fun reload(): SettingsState = lock.withLock { keysLock.withLock { load() } }
 
     private suspend fun load(): SettingsState =
         withContext(io) {
-            publish(read())
-        }
-
-    private fun read(): SettingsState =
-        when (val load = file.load()) {
-            SettingsLoad.Empty -> ready(null)
-            is SettingsLoad.Loaded -> ready(load.settings)
-            is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
+            publish(credentials.read(file))
         }
 
     private fun publish(next: SettingsState): SettingsState {
@@ -209,16 +220,61 @@ internal class ModelServices(
                 form,
                 (now as? SettingsState.Ready)?.settings,
                 onModel,
-                onSaved = { saved -> publish(ready(saved)) },
+                onSaved = { saved -> publish(credentials.ready(saved)) },
                 writing = WriteSection { writes -> keysLock.withLock { writes() } },
             )
         }
 
     /**
+     * "Test and save" of a ChatGPT plan's model ([PlanSetup.testAndSave]), as [testAndSave] does for
+     * a form: it replaces the saved provider, whose key is deleted once no open task uses it.
+     */
+    suspend fun testAndSavePlan(choice: PlanChoice): PlanOutcome =
+        lock.withLock {
+            val now = keysLock.withLock { current.value.takeUnless { it == SettingsState.Loading } ?: load() }
+            if (now is SettingsState.Broken) return@withLock PlanOutcome.SettingsBroken
+            plans.testAndSave(
+                choice,
+                onSaved = { saved -> publish(credentials.ready(saved)) },
+                writing = { writes -> keysLock.withLock { writes() } },
+            )
+        }
+
+    /**
+     * Signs out of the ChatGPT sign-in [ref], once a save under way is over: a save tests with the
+     * sign-in and must find it as it was. With [delete], its record is deleted too, and before that
+     * the settings that use it, so that none names a sign-in that is gone; when those cannot be
+     * written, nothing is done ([SignInEnded.SettingsKept]). Broken settings name none and stay.
+     * Tasks using it are the caller's to stop first.
+     */
+    suspend fun endSignIn(
+        ref: SecretRef,
+        delete: Boolean = false,
+    ): SignInEnded =
+        lock.withLock {
+            when {
+                !delete -> SignInEnded.SignedOut(chatGptSignIns.signOut(ref))
+                keysLock.withLock { forgotten(ref) } -> SignInEnded.Deleted(chatGptSignIns.delete(ref))
+                else -> SignInEnded.SettingsKept
+            }
+        }
+
+    /** The settings use the sign-in [ref] no more; `false` when they still do, as writing them failed. */
+    private suspend fun forgotten(ref: SecretRef): Boolean {
+        val now = current.value.takeUnless { it == SettingsState.Loading } ?: load()
+        val settings = (now as? SettingsState.Ready)?.settings
+        val left = settings?.without(ref)
+        if (settings == left) return true
+        return withContext(io + NonCancellable) {
+            (if (left == null) deleted(file) else saved(file, left)).also { publish(credentials.read(file)) }
+        }
+    }
+
+    /**
      * Deletes the settings and every key, including ones held by open tasks: the only way out of
      * broken settings. A settings file that could not be deleted loads as before, its keys kept.
      * [ResetResult.left] reports what remains; the next load retries unused keys. ChatGPT sign-ins
-     * stay in [chatGptVault].
+     * stay.
      */
     suspend fun reset(): ResetResult =
         lock.withLock {
@@ -226,7 +282,7 @@ internal class ModelServices(
                 withContext(io + NonCancellable) {
                     val settingsGone = deleted(file)
                     if (settingsGone) taskKeys.clear()
-                    val next = read()
+                    val next = credentials.read(file)
                     val keysGone =
                         next !is SettingsState.Ready || credentials.retainOnly(next.settings?.refs().orEmpty())
                     current.value = next
@@ -256,44 +312,12 @@ internal class ModelServices(
                 withContext(io + NonCancellable) {
                     taskKeys.clear()
                     val keysGone = credentials.retainOnly(emptySet())
-                    val next = read()
+                    val next = credentials.read(file)
                     current.value = next
                     ResetResult(next, setOfNotNull(ResetLeftover.KEYS.takeUnless { keysGone }))
                 }
             }
         }
-
-    /**
-     * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
-     * when a key is part of its provider's other fields ([keyInFields]). Each key is decrypted once
-     * for both: one that cannot be read now is not compared, and is not shown usable either, so a
-     * later load reads it again and compares it before it is.
-     */
-    private fun ready(settings: ModelSettings?): SettingsState {
-        val keys = LinkedHashMap<ProviderId, CredentialStatus>()
-        for ((index, provider) in settings?.providers.orEmpty().withIndex()) {
-            val ref = (provider.profile.credential as? Credential.ApiKey)?.secretRef ?: continue
-            val (status, leaking) = credentials.statusAnd(ref) { stored -> keyIn(provider, stored) }
-            if (leaking) {
-                return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(index)))
-            }
-            keys[provider.profile.id] = status
-        }
-        return SettingsState.Ready(settings, keys)
-    }
-
-    /**
-     * Whether [stored], [provider]'s key, is part of its address, a header or one of its models'
-     * names ([keyInFields]); every role names one of those models (checked on load).
-     */
-    private fun keyIn(
-        provider: StoredProvider,
-        stored: String,
-    ): Boolean {
-        val profile = provider.profile
-        val names = provider.models.map { it.id.value }
-        return asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
-    }
 
     companion object {
         @Volatile
@@ -313,6 +337,46 @@ internal class ModelServices(
     }
 }
 
+/** The settings in [file] as [ready] shows them. */
+private fun CredentialStore.read(file: ModelSettingsFile): SettingsState =
+    when (val load = file.load()) {
+        SettingsLoad.Empty -> ready(null)
+        is SettingsLoad.Loaded -> ready(load.settings)
+        is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
+    }
+
+/**
+ * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
+ * when a key is part of its provider's other fields ([keyInFields]). Each key is decrypted once
+ * for both: one that cannot be read now is not compared, and is not shown usable either, so a
+ * later load reads it again and compares it before it is.
+ */
+private fun CredentialStore.ready(settings: ModelSettings?): SettingsState {
+    val keys = LinkedHashMap<ProviderId, CredentialStatus>()
+    for ((index, provider) in settings?.providers.orEmpty().withIndex()) {
+        val ref = (provider.profile.credential as? Credential.ApiKey)?.secretRef ?: continue
+        val (status, leaking) = statusAnd(ref) { stored -> keyIn(provider, stored) }
+        if (leaking) {
+            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(index)))
+        }
+        keys[provider.profile.id] = status
+    }
+    return SettingsState.Ready(settings, keys)
+}
+
+/**
+ * Whether [stored], [provider]'s key, is part of its address, a header or one of its models'
+ * names ([keyInFields]); every role names one of those models (checked on load).
+ */
+private fun keyIn(
+    provider: StoredProvider,
+    stored: String,
+): Boolean {
+    val profile = provider.profile
+    val names = provider.models.map { it.id.value }
+    return asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
+}
+
 /** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
 private fun deleted(file: ModelSettingsFile): Boolean {
     try {
@@ -322,6 +386,36 @@ private fun deleted(file: ModelSettingsFile): Boolean {
         return false
     }
     return true
+}
+
+/** Whether [settings] are in [file] now; when they cannot be written, it stays as it was. */
+private fun saved(
+    file: ModelSettingsFile,
+    settings: ModelSettings,
+): Boolean {
+    try {
+        file.save(settings)
+    } catch (ignoredUnwritable: IOException) {
+        // The old settings stay; the caller says so.
+        return false
+    }
+    return true
+}
+
+/** What [ModelServices.endSignIn] did. */
+internal sealed interface SignInEnded {
+    /** The user is signed out, as [end] says; the settings stay. */
+    data class SignedOut(
+        val end: SignOutEnd,
+    ) : SignInEnded
+
+    /** The settings use the sign-in no more, and it is [removed]. */
+    data class Deleted(
+        val removed: SignInRemoved,
+    ) : SignInEnded
+
+    /** Nothing was done: the settings that use the sign-in could not be written. */
+    data object SettingsKept : SignInEnded
 }
 
 /**

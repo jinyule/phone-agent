@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -87,13 +88,13 @@ class ChatGptVaultFilesTest {
         val longRef = SecretRef("chatgpt/0123456789abcdef01234567")
         val apiRef = SecretRef("api-key/test/0a1b2c3d")
         val services = ModelServices(temp.newFolder("files"), noBackup, cipher)
-        services.chatGptVault.store(longRef, record())
+        vault.store(longRef, record())
         services.credentials.put(apiRef, KEY)
 
         services.credentials.retainOnly(emptySet())
 
         assertEquals(CredentialStatus.MISSING, services.credentials.status(apiRef))
-        assertEquals(RECORD, loaded(longRef, services.chatGptVault))
+        assertEquals(RECORD, loaded(longRef))
         assertTrue(
             File(noBackup, "chatgpt")
                 .listFiles()!!
@@ -112,12 +113,12 @@ class ChatGptVaultFilesTest {
         val files = temp.newFolder("files")
         val settingsFile = File(files, ModelSettingsFile.NAME)
         val services = ModelServices(files, noBackup, cipher)
-        services.chatGptVault.store(longRef, record())
+        vault.store(longRef, record())
         services.credentials.put(orphan, KEY)
         settingsFile.writeText("{ not json")
 
         val reset = runBlocking { services.reset() }
-        val afterReset = services.chatGptVault.refs()
+        val afterReset = vault.refs()
         settingsFile.writeText(Json.encodeToString(serializer<ModelSettings>(), SettingsFixtures.settings()))
         services.credentials.put(later, KEY)
         val reloaded = runBlocking { services.reload() }
@@ -128,9 +129,16 @@ class ChatGptVaultFilesTest {
         )
         assertTrue("$reloaded", reloaded is SettingsState.Ready && reloaded.settings != null)
         assertEquals(CredentialStatus.MISSING, services.credentials.status(later))
-        assertEquals(listOf(setOf(longRef), setOf(longRef)), listOf(afterReset, services.chatGptVault.refs()))
-        assertEquals(RECORD, loaded(longRef, services.chatGptVault))
+        assertEquals(listOf(setOf(longRef), setOf(longRef)), listOf(afterReset, vault.refs()))
+        assertEquals(RECORD, loaded(longRef))
     }
+
+    /** The ciphers of the keys and of the sign-in records, which [services] keep to themselves. */
+    private fun ciphersOf(services: ModelServices): List<SecretCipher> =
+        listOf(
+            services.credentials.cipher,
+            ReflectionHelpers.getField<ChatGptVaultFiles>(services, "chatGptVault").cipher,
+        )
 
     @Test
     fun theAppSealsRecordsUnderAKeystoreKeyOfTheirOwn() {
@@ -138,7 +146,7 @@ class ChatGptVaultFilesTest {
 
         assertEquals(
             listOf(KeystoreCipher.ALIAS, "phoneagent.chatgpt.v1"),
-            listOf(services.credentials.cipher, services.chatGptVault.cipher).map { (it as? KeystoreCipher)?.alias },
+            ciphersOf(services).map { (it as? KeystoreCipher)?.alias },
         )
     }
 
@@ -146,7 +154,7 @@ class ChatGptVaultFilesTest {
     fun theAppTellsEachKeyWhereTheRecordsSealedWithItAre() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val services = ModelServices.of(app)
-        val ciphers = listOf(services.credentials.cipher, services.chatGptVault.cipher)
+        val ciphers = ciphersOf(services)
 
         fun stored() = ciphers.map { (it as? KeystoreCipher)?.sealedRecords?.invoke() }
 

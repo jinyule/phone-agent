@@ -85,6 +85,9 @@ public sealed interface TaskRunOutcome {
             /** The main model's key must be entered again. */
             KEY_MISSING,
 
+            /** The main model needs the user to sign in to its service on the phone first. */
+            SIGN_IN_NEEDED,
+
             /** The task's session log could not be created. */
             STORAGE,
 

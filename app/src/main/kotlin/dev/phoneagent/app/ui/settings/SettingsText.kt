@@ -208,6 +208,7 @@ internal fun settingsProblemText(kind: SettingsProblemKind): Int =
         SettingsProblemKind.DUPLICATE_MODEL -> R.string.settings_problem_duplicate_model
         SettingsProblemKind.UNSUPPORTED_PROTOCOL -> R.string.settings_problem_unsupported_protocol
         SettingsProblemKind.UNKNOWN_PRESET -> R.string.settings_problem_unknown_preset
+        SettingsProblemKind.SIGN_IN_DOES_NOT_FIT -> R.string.settings_problem_sign_in_does_not_fit
         SettingsProblemKind.OPTIONS_DO_NOT_FIT -> R.string.settings_problem_options_do_not_fit
         SettingsProblemKind.NO_MAIN_MODEL -> R.string.settings_problem_no_main_model
         SettingsProblemKind.UNKNOWN_MODEL -> R.string.settings_problem_unknown_model

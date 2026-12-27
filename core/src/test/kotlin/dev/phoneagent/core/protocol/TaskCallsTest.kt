@@ -139,6 +139,7 @@ class TaskCallsTest {
                 listOf(
                     TaskRunOutcome.Unavailable.Reason.NO_MODEL to (texts.noModel to "task/noModel"),
                     TaskRunOutcome.Unavailable.Reason.KEY_MISSING to (texts.keyMissing to "task/keyMissing"),
+                    TaskRunOutcome.Unavailable.Reason.SIGN_IN_NEEDED to (texts.signInNeeded to "task/signInNeeded"),
                     TaskRunOutcome.Unavailable.Reason.STORAGE to (texts.storage to "task/storage"),
                     TaskRunOutcome.Unavailable.Reason.UNEXPECTED to (texts.unexpected to "task/unexpected"),
                 )
@@ -148,7 +149,8 @@ class TaskCallsTest {
                 assertRefused(expected.first, answeredNow(calls, run("""{"prompt":"a"}""", id = index.toLong())))
                 assertEquals(line(index.toLong(), "task_run", expected.second, null), auditLines().last())
             }
-            assertEquals(4, reasons.map { it.second.first }.distinct().size)
+            assertEquals(TaskRunOutcome.Unavailable.Reason.entries, reasons.map { it.first })
+            assertEquals(5, reasons.map { it.second.first }.distinct().size)
         }
 
     @Test
@@ -477,6 +479,7 @@ class TaskCallsTest {
                 "invalidArgs: ${texts.invalidArgs}",
                 "noModel: ${texts.noModel}",
                 "keyMissing: ${texts.keyMissing}",
+                "signInNeeded: ${texts.signInNeeded}",
                 "storage: ${texts.storage}",
                 "unexpected: ${texts.unexpected}",
             )

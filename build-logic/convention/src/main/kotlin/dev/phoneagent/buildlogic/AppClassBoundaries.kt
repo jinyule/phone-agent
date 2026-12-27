@@ -15,6 +15,8 @@ private const val SETUP = "dev.phoneagent.app.setup"
 
 private const val SETUP_SCREENS = "dev.phoneagent.app.ui.setup"
 
+private const val SIGN_IN = "dev.phoneagent.app.model.chatgpt"
+
 /**
  * The classes compiled from `MainActivity.kt`, the activity that shows the setup screens: its own,
  * the file's, and the file's Compose singletons, where Kotlin puts the composable lambdas that
@@ -28,9 +30,26 @@ private val ACTIVITY_CLASSES =
     )
 
 /**
+ * The classes outside `app.model.chatgpt` that use the app's ChatGPT sign-in, with their nested ones:
+ * the model services that make it, testing and saving a plan's model, a task's gate, and the
+ * attempts to sign in and out.
+ */
+private val SIGN_IN_USERS =
+    listOf(
+        "dev.phoneagent.app.model.ModelServices",
+        "dev.phoneagent.app.model.ModelServicesKt",
+        "dev.phoneagent.app.model.SignInEnded",
+        "dev.phoneagent.app.model.setup.PlanOutcome",
+        "dev.phoneagent.app.model.setup.PlanSetup",
+        "dev.phoneagent.app.signin.AppSignIns",
+        "dev.phoneagent.app.signin.AppSignInsKt",
+        "dev.phoneagent.app.task.SignInGateKt",
+    )
+
+/**
  * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
  * must never be reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest
- * keeps core's side), and around the ChatGPT sign-in, whose tokens only model requests may carry:
+ * keeps core's side), and around the ChatGPT sign-in, whose tokens are for model requests only:
  * - `core.adb` only from the launch package `app.adb` and the debug self-check;
  * - `app.adb` only from the application class (it starts automatic launches), the setup package
  *   `app.setup` (it reads the pairing and the launches, and asks for a launch) and the self-check,
@@ -40,7 +59,12 @@ private val ACTIVITY_CLASSES =
  * - `ui.setup` only from that activity, so no other class reaches the setup through a named class
  *   of the screens either. A capability handed on as a function value, an interface or a
  *   CompositionLocal names no class of the setup: review keeps that out (code-review skill);
- * - `core.model.chatgpt` only from the app's sign-in package `app.model.chatgpt`.
+ * - `core.model.chatgpt` only from the app's sign-in package `app.model.chatgpt`;
+ * - `app.model.chatgpt` only from the classes listed in [SIGN_IN_USERS], so a further one that wants
+ *   the sign-in must be added here. The check keeps every other class from asking for a token
+ *   through the sign-in's own classes. It does not keep a listed class from it, nor a class that
+ *   opens the sealed records itself (`app.model.credential`) or puts a class name together at run
+ *   time: review does.
  */
 internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
     listOf(
@@ -66,8 +90,13 @@ internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
         ),
         ClassBoundary(
             target = "dev.phoneagent.core.model.chatgpt",
-            packages = listOf("dev.phoneagent.app.model.chatgpt"),
+            packages = listOf(SIGN_IN),
             classes = emptyList(),
+        ),
+        ClassBoundary(
+            target = SIGN_IN,
+            packages = emptyList(),
+            classes = SIGN_IN_USERS,
         ),
     )
 

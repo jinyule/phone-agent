@@ -23,6 +23,8 @@ public data class TaskTexts(
     val noModel: String = "手机上还没有设置好主模型，任务没有开始。请手机上的用户先设置模型。",
     /** `task_run` while the main model's key must be entered again. */
     val keyMissing: String = "手机上的主模型需要重新输入 API key，任务没有开始。请手机上的用户先处理。",
+    /** `task_run` while the main model needs the user to sign in on the phone. */
+    val signInNeeded: String = "手机上的主模型需要用户在手机上登录，任务没有开始。请手机上的用户先登录。",
     /** `task_run` when the task's log could not be created. */
     val storage: String = "手机上无法创建任务的记录，任务没有开始。",
     /** `task_run` that failed otherwise. */
