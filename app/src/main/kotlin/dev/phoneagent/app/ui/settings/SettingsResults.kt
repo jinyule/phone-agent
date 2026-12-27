@@ -19,7 +19,10 @@ import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.app.model.setup.TrialProblem
 
-/** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
+/**
+ * The last "test and save": what is being checked, or each model's steps and whether it was saved;
+ * or what the last clear of the saved API keys left.
+ */
 @Composable
 internal fun RunResult(run: RunState) {
     when (run) {
@@ -35,12 +38,24 @@ internal fun RunResult(run: RunState) {
             Outcome(run.outcome)
         }
 
+        RunState.ClearingKeys -> {
+            return
+        }
+
         RunState.Error -> {
             Text(stringResource(R.string.result_error), color = MaterialTheme.colorScheme.error)
         }
 
         is RunState.ResetLeft -> {
             ResetLeftovers(run)
+        }
+
+        is RunState.KeysCleared -> {
+            if (ResetLeftover.KEYS in run.left) {
+                Text(stringResource(R.string.keys_cleared_left), color = MaterialTheme.colorScheme.error)
+            } else {
+                Text(stringResource(R.string.keys_cleared))
+            }
         }
     }
 }

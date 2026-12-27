@@ -29,6 +29,7 @@ internal class FakeSettingsScreen(
     val presets = mutableListOf<FormPreset?>()
     var tests = 0
     var resets = 0
+    var clears = 0
 
     init {
         compose.setContent { MaterialTheme { ModelSettingsScreen(settings, form, this.run, this) } }
@@ -49,5 +50,9 @@ internal class FakeSettingsScreen(
 
     override fun reset() {
         resets++
+    }
+
+    override fun clearKeys() {
+        clears++
     }
 }

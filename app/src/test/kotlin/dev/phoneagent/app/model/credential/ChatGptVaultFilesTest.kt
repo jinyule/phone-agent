@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.credential
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
@@ -139,6 +140,37 @@ class ChatGptVaultFilesTest {
             listOf(KeystoreCipher.ALIAS, "phoneagent.chatgpt.v1"),
             listOf(services.credentials.cipher, services.chatGptVault.cipher).map { (it as? KeystoreCipher)?.alias },
         )
+    }
+
+    @Test
+    fun theAppTellsEachKeyWhereTheRecordsSealedWithItAre() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val services = ModelServices.of(app)
+        val ciphers = listOf(services.credentials.cipher, services.chatGptVault.cipher)
+
+        fun stored() = ciphers.map { (it as? KeystoreCipher)?.sealedRecords?.invoke() }
+
+        val none = stored()
+        CredentialStore(credentialsDir(app.noBackupFilesDir), cipher).put(SecretRef("api-key/one"), KEY)
+        val keys = stored()
+        ChatGptVaultFiles(chatGptVaultDir(app.noBackupFilesDir), cipher).store(ref, record())
+        val both = stored()
+
+        assertEquals(listOf(listOf(false, false), listOf(true, false), listOf(true, true)), listOf(none, keys, both))
+    }
+
+    @Test
+    fun storedRecordsAreRecordFilesOrADirectoryThatCannotBeListed() {
+        val noDirectory = storedRecordsIn(dir)
+        dir.mkdirs()
+        File(dir, "notes.txt").writeText("not a record")
+        File(dir, fileOf(ref).name + ".tmp").writeBytes(byteArrayOf(1))
+        val others = storedRecordsIn(dir)
+        vault.store(ref, record())
+        val stored = storedRecordsIn(dir)
+        val notADirectory = storedRecordsIn(temp.newFile("not-a-directory"))
+
+        assertEquals(listOf(false, false, true, true), listOf(noDirectory, others, stored, notADirectory))
     }
 
     @Test

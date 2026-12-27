@@ -16,8 +16,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.security.ProviderException
 
 @RunWith(AndroidJUnit4::class)
 class CredentialStoreTest {
@@ -174,10 +176,64 @@ class CredentialStoreTest {
     }
 
     @Test
+    fun storedKeysAreKeyFilesOrADirectoryThatCannotBeListed() {
+        val noDirectory = storedKeysIn(dir)
+        dir.mkdirs()
+        File(dir, "notes.txt").writeText("not a key")
+        File(dir, "${"0".repeat(64)}.bin.tmp").writeBytes(byteArrayOf(1))
+        val others = storedKeysIn(dir)
+        store.put(ref, KEY)
+        val stored = storedKeysIn(dir)
+        val notADirectory = storedKeysIn(temp.newFile("not-a-directory"))
+
+        assertEquals(listOf(false, false, true, true), listOf(noDirectory, others, stored, notADirectory))
+    }
+
+    @Test
     fun aKeystoreThatRefusesToSealWritesNothing() {
         cipher.refuseSeal = true
         assertThrows(java.security.GeneralSecurityException::class.java) { store.put(ref, KEY) }
         assertFalse(dir.exists() && dir.listFiles()!!.isNotEmpty())
+    }
+
+    @Test
+    fun aKeyThatCannotBeSealedIsZeroedToo() {
+        var given: ByteArray? = null
+        val failing =
+            object : SecretCipher by cipher {
+                override fun seal(
+                    plain: ByteArray,
+                    aad: ByteArray,
+                ): Sealed {
+                    given = plain
+                    throw ProviderException("synthetic keystore failure")
+                }
+            }
+        val stored = runCatching { CredentialStore(dir, failing).put(ref, KEY) }
+
+        assertEquals(ProviderException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertEquals(List(KEY.length) { 0.toByte() }, given?.toList())
+    }
+
+    /**
+     * Listing the directory fails after it has returned an entry: the keys may be there, as when it
+     * cannot be listed at all, so nothing is said deleted and a first seal on API 30 makes no key.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun aListingThatFailsPartWayMayHoldKeys() {
+        val failing = ListingFailsPartWay()
+        val slot = SoftwareSlot()
+        val keys = CredentialStore(failing, KeystoreCipher(KeystoreCipher.ALIAS, slot) { storedKeysIn(failing) })
+
+        val stored = runCatching { storedKeysIn(failing) }
+        val retained = runCatching { keys.retainOnly(emptySet()) }
+        val put = runCatching { keys.put(ref, KEY) }
+
+        assertEquals(
+            listOf(true, false, true, 0),
+            listOf(stored.getOrNull(), retained.getOrNull(), put.exceptionOrNull() is SealingKeyMissing, slot.creates),
+        )
     }
 
     @Test

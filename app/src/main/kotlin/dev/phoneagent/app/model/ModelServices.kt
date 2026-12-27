@@ -8,6 +8,8 @@ import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.SecretCipher
 import dev.phoneagent.app.model.credential.chatGptVaultDir
 import dev.phoneagent.app.model.credential.credentialsDir
+import dev.phoneagent.app.model.credential.storedKeysIn
+import dev.phoneagent.app.model.credential.storedRecordsIn
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
@@ -48,22 +50,22 @@ import java.io.IOException
  * there ([chatGptVault]), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
  * which nothing here deletes. Keys neither the settings nor an open task references are deleted
  * only with usable settings: while the file is broken, nothing is saved or deleted until an
- * explicit [reset].
+ * explicit [reset]. [clearKeys] deletes every key whatever the settings, only when asked.
  * Settings in which a provider's readable key is part of its address, a header or a model name
  * ([keyInFields], as "test and save" checks a form) are broken too
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
- * Two locks, always taken in this order. [reload], [reset] and [testAndSave] hold the outer [lock]
- * from start to end, a save's provider checks included: the UI and the debug injection cannot
- * interleave them, and the settings cannot change while a save checks. A task takes its snapshot
- * under it too, so a task opening while a save checks waits for the save and gets what it saved.
- * The inner keys lock guards what is on disk against the holds of open tasks: every load and
- * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset, taking
- * a snapshot with its hold and giving a hold back. Giving one back takes only the inner lock, so a
- * task closes without waiting for a save's checks; nothing waits for another lock while holding
- * the inner one. A save publishes its settings as part of its writes ([ModelSetup]), so cancelling
- * it never leaves [state] behind what is on disk.
+ * Two locks, always taken in this order. [reload], [reset], [clearKeys] and [testAndSave] hold the
+ * outer [lock] from start to end, a save's provider checks included: the UI and the debug injection
+ * cannot interleave them, and the settings cannot change while a save checks. A task takes its
+ * snapshot under it too, so a task opening while a save checks waits for the save and gets what it
+ * saved. The inner keys lock guards what is on disk against the holds of open tasks: every load and
+ * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset,
+ * clearing the keys, taking a snapshot with its hold and giving a hold back. Giving one back takes
+ * only the inner lock, so a task closes without waiting for a save's checks; nothing waits for
+ * another lock while holding the inner one. A save publishes its settings as part of its writes
+ * ([ModelSetup]), so cancelling it never leaves [state] behind what is on disk.
  *
  * Making it does no disk I/O, so view model factories may make it on the main thread: [filesDir]
  * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
@@ -227,16 +229,27 @@ internal class ModelServices(
             }
         }
 
-    /** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
-    private fun deleted(file: ModelSettingsFile): Boolean {
-        try {
-            file.reset()
-        } catch (ignoredUndeletable: IOException) {
-            // The settings stay and load as before; the reset's result says so instead of failing.
-            return false
+    /**
+     * Deletes every saved API key, including ones held by open tasks, whose holds go with them; the
+     * settings, the ChatGPT sign-ins and the Keystore key stay. The settings then load with each key
+     * [CredentialStatus.MISSING], to be entered again. The way out on API 30 when a key entered again
+     * is not stored because the Keystore key that sealed the saved ones reads as missing
+     * ([dev.phoneagent.app.model.credential.SealingKeyMissing]): with no key saved, the next save
+     * makes a new Keystore key. [ResetResult.left] has [ResetLeftover.KEYS] when a key could not be
+     * deleted, or the keys not even listed.
+     */
+    suspend fun clearKeys(): ResetResult =
+        lock.withLock {
+            keysLock.withLock {
+                withContext(io + NonCancellable) {
+                    taskKeys.clear()
+                    val keysGone = credentials.retainOnly(emptySet())
+                    val next = read()
+                    current.value = next
+                    ResetResult(next, setOfNotNull(ResetLeftover.KEYS.takeUnless { keysGone }))
+                }
+            }
         }
-        return true
-    }
 
     /**
      * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
@@ -280,17 +293,40 @@ internal class ModelServices(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: ModelServices(
-                            lazy { app.filesDir },
-                            lazy { app.noBackupFilesDir },
-                            KeystoreCipher(KeystoreCipher.ALIAS),
-                            vaultCipher = KeystoreCipher(KeystoreCipher.CHATGPT_ALIAS),
-                        ).also {
+                        ?: appServices(app).also {
                             instance = app to it
                         }
                 }
         }
     }
+}
+
+/** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
+private fun deleted(file: ModelSettingsFile): Boolean {
+    try {
+        file.reset()
+    } catch (ignoredUndeletable: IOException) {
+        // The settings stay and load as before; the reset's result says so instead of failing.
+        return false
+    }
+    return true
+}
+
+/**
+ * The services in [app]'s directories, each Keystore key told where the records sealed with it are
+ * ([KeystoreCipher.sealedRecords]).
+ */
+private fun appServices(app: Context): ModelServices {
+    val noBackupDir = lazy { app.noBackupFilesDir }
+    return ModelServices(
+        lazy { app.filesDir },
+        noBackupDir,
+        KeystoreCipher(KeystoreCipher.ALIAS) { storedKeysIn(credentialsDir(noBackupDir.value)) },
+        vaultCipher =
+            KeystoreCipher(
+                KeystoreCipher.CHATGPT_ALIAS,
+            ) { storedRecordsIn(chatGptVaultDir(noBackupDir.value)) },
+    )
 }
 
 /** The model settings as the UI shows them. */
@@ -313,7 +349,10 @@ internal sealed interface SettingsState {
     ) : SettingsState
 }
 
-/** What an explicit [ModelServices.reset] did: the [state] it loaded, and what it could not delete. */
+/**
+ * What an explicit [ModelServices.reset] or [ModelServices.clearKeys] did: the [state] it loaded, and
+ * what it could not delete.
+ */
 internal data class ResetResult(
     val state: SettingsState,
     val left: Set<ResetLeftover>,
@@ -324,6 +363,9 @@ internal enum class ResetLeftover {
     /** The settings file: the settings still load as before, keys included. */
     SETTINGS,
 
-    /** Keys no settings use any more: they are never sent, and the next load deletes them. */
+    /**
+     * Keys: after a reset, ones no settings use any more, never sent, which the next load deletes;
+     * after clearing the keys, also ones the settings still name, until a later clear.
+     */
     KEYS,
 }

@@ -65,3 +65,6 @@ internal class SoftwareSlot : KeySlot {
         current = null
     }
 }
+
+/** [KeystoreCipher.sealedRecords] for a key that has sealed nothing yet. */
+internal val NO_RECORDS: () -> Boolean = { false }

@@ -44,8 +44,9 @@ import dev.phoneagent.core.model.ModelRole
 /**
  * The model settings: a full-page error with a reset when the saved settings cannot be used;
  * otherwise the current setup (asking for keys that must be entered again), the form, and the
- * result of the last "test and save", step by step. Every control of the form is disabled while
- * it is being tested.
+ * result of the last "test and save", step by step, with a way to clear the saved API keys when
+ * that is what keeps a key from being stored ([ClearKeysOffer]). Every control of the form is
+ * disabled while it is being tested or the saved keys are cleared ([RunState.busy]).
  */
 @Composable
 internal fun ModelSettingsScreen(
@@ -74,6 +75,7 @@ internal fun ModelSettingsScreen(
                 HorizontalDivider()
                 ProviderFormSection(form, settings, run, actions)
                 RunResult(run)
+                ClearKeysOffer(run, actions)
             }
         }
     }
@@ -140,7 +142,7 @@ private fun ProviderFormSection(
     run: RunState,
     actions: SettingsActions,
 ) {
-    val enabled = run !is RunState.Testing
+    val enabled = !run.busy
     Text(stringResource(R.string.form_title), style = MaterialTheme.typography.titleMedium)
     PresetChoice(form, enabled, actions)
     // Right under the provider: "None" is offered first, so local services do not get a placeholder key.

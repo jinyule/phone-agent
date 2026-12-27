@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -24,7 +25,10 @@ import java.security.MessageDigest
  * settings live in `filesDir`: the manifest turns backup and device transfer off, but if settings
  * ever arrive without their keys (a restore, a cleared Keystore), every key reads as
  * [CredentialStatus.UNREADABLE] or [CredentialStatus.MISSING] and the UI asks for it again. A key
- * never becomes an empty secret.
+ * never becomes an empty secret. On API 30, while keys are stored and the Keystore key that sealed
+ * them reads as missing, a key entered again is not stored ([SealingKeyMissing]): that Keystore key
+ * may only have failed to be reached. If it is gone for good, clearing the saved keys
+ * (`ModelServices.clearKeys`) lets the next one be stored.
  *
  * File format: one version byte (1), the 12-byte IV, then the ciphertext with its 16-byte tag.
  * The AAD is `phoneagent-credential-v1:` plus the ref, so a file copied under another ref does not
@@ -35,6 +39,8 @@ import java.security.MessageDigest
  * [directory] is resolved when a key is first read, written or listed, not when the store is made:
  * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status],
  * [statusAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
+ * Callers also run [put], [remove] and [retainOnly] one at a time, as [KeystoreCipher] requires of a
+ * seal and the write of its record.
  */
 internal class CredentialStore(
     private val directory: Lazy<File>,
@@ -52,15 +58,20 @@ internal class CredentialStore(
 
     /**
      * Stores [key] under [ref], replacing what was there. Throws when it cannot be sealed (Keystore)
-     * or written ([IOException]); the previous file then stays.
+     * or written ([IOException]); the previous file then stays. The copy of [key] given to the
+     * cipher is zeroed either way.
      */
     fun put(
         ref: SecretRef,
         key: String,
     ) {
         val plain = key.toByteArray(Charsets.UTF_8)
-        val sealed = cipher.seal(plain, aad(ref))
-        plain.fill(0)
+        val sealed =
+            try {
+                cipher.seal(plain, aad(ref))
+            } finally {
+                plain.fill(0)
+            }
         writeAtomically(fileOf(ref), CredentialFormat.encode(sealed))
     }
 
@@ -119,7 +130,7 @@ internal class CredentialStore(
      * Only called once settings have loaded successfully. Returns whether none of them is left: a
      * key that could not be deleted, or not even looked up, stays, unused, for the next call. No
      * directory means no keys; a directory that cannot be listed or reached (its parent not
-     * searchable) may still hold some, so that is `false`.
+     * searchable), or whose listing fails part way, may still hold some, so that is `false`.
      */
     fun retainOnly(keep: Set<SecretRef>): Boolean {
         val kept = keep.mapTo(HashSet()) { fileOf(it).name }
@@ -249,7 +260,16 @@ private fun deleted(file: File): Boolean {
     return true
 }
 
-/** The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached. */
+/**
+ * Whether [dir] may hold a stored key: a key's file is there, or [dir] cannot be listed or reached,
+ * or its listing fails part way. A file being written does not count; it never was a stored key.
+ */
+internal fun storedKeysIn(dir: File): Boolean = filesIn(dir)?.any { STORED_NAME.matches(it.name) } ?: true
+
+/**
+ * The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached,
+ * or its listing fails part way.
+ */
 private fun filesIn(dir: File): List<File>? =
     try {
         Files.newDirectoryStream(dir.toPath()).use { entries -> entries.map(Path::toFile) }
@@ -258,6 +278,9 @@ private fun filesIn(dir: File): List<File>? =
         emptyList()
     } catch (ignoredUnlisted: IOException) {
         // There, or not known to be gone, but it cannot be listed: keys may be left.
+        null
+    } catch (ignoredPartWay: DirectoryIteratorException) {
+        // Listed in part: the rest may hold keys.
         null
     }
 

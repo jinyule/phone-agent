@@ -2,6 +2,7 @@ package dev.phoneagent.app.model.setup
 
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.CredentialStore
+import dev.phoneagent.app.model.credential.SealingKeyMissing
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
@@ -157,12 +158,13 @@ internal class ModelSetup(
     ): SetupOutcome {
         val settings = settingsOf(form, profile, run)
         return withContext(io + NonCancellable) {
+            val keyFailure = newKey?.let { (ref, key) -> attempt(SaveFailure.KEY) { credentials.put(ref, key) } }
             when {
-                newKey != null && !attempt { credentials.put(newKey.first, newKey.second) } -> {
-                    SetupOutcome.NotSaved(run.checks, SaveFailure.KEY)
+                keyFailure != null -> {
+                    SetupOutcome.NotSaved(run.checks, keyFailure)
                 }
 
-                !attempt { file.save(settings) } -> {
+                attempt(SaveFailure.SETTINGS) { file.save(settings) } != null -> {
                     SetupOutcome.NotSaved(run.checks, SaveFailure.SETTINGS)
                 }
 
@@ -200,21 +202,30 @@ internal class ModelSetup(
         return ModelSettings(providers = listOf(StoredProvider(profile, run.wire, models)), roles = roles)
     }
 
-    /** Whether [write] finished; storage and Keystore failures are reported as an outcome. */
+    /**
+     * `null` when [write] finished; else [failure], or [SaveFailure.SEALING_KEY_MISSING] for that
+     * Keystore failure. Storage and Keystore failures are reported as an outcome.
+     */
     @Suppress("TooGenericExceptionCaught") // Each is named below; any of them means "not saved".
-    private inline fun attempt(write: () -> Unit): Boolean =
+    private inline fun attempt(
+        failure: SaveFailure,
+        write: () -> Unit,
+    ): SaveFailure? =
         try {
             write()
-            true
+            null
         } catch (ignoredStorage: IOException) {
             // The file system refused the write.
-            false
+            failure
         } catch (ignoredKeystore: GeneralSecurityException) {
             // The Keystore refused to create or use the key.
-            false
+            failure
+        } catch (ignoredKeyMissing: SealingKeyMissing) {
+            // On API 30, the key that sealed the saved keys reads as missing: the user can clear them.
+            SaveFailure.SEALING_KEY_MISSING
         } catch (ignoredKeystoreInternal: ProviderException) {
-            // Keystore-internal failures arrive unchecked.
-            false
+            // Other Keystore-internal failures arrive unchecked.
+            failure
         }
 }
 
@@ -505,8 +516,16 @@ internal sealed interface SetupOutcome {
 
 /** Which write of a passed "test and save" failed. */
 internal enum class SaveFailure {
-    /** Storing the key (Keystore or file). */
+    /** Storing the key (Keystore or file), for any reason but [SEALING_KEY_MISSING]. */
     KEY,
+
+    /**
+     * Storing the key, on API 30: the Keystore key that sealed the saved keys reads as missing
+     * ([SealingKeyMissing]). It may only have failed to be reached, and a later save may go
+     * through; if it is gone for good, only clearing the saved keys (`ModelServices.clearKeys`)
+     * lets a save make a new one.
+     */
+    SEALING_KEY_MISSING,
 
     /** Writing the settings file. */
     SETTINGS,

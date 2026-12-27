@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
@@ -41,6 +42,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 /** The screen's "test and save" always ends in a state the screen shows, and keeps what it saved. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -169,6 +171,60 @@ class ModelSettingsViewModelTest {
                     shownAfterSave,
                     model.form.value.mainModel,
                 ),
+        )
+    }
+
+    /**
+     * Clearing the keys while a form is being tested would delete the key the run is about to save,
+     * once the run gives the settings lock back: asked for then, it is ignored.
+     */
+    @Test
+    fun aClearOfTheKeysWhileAFormIsBeingTestedIsIgnored() {
+        val hold = provider.holdTrials()
+        val model = ModelSettingsViewModel(services)
+        model.edit(form)
+        model.testAndSave()
+        try {
+            awaitHeld(hold, model)
+            model.clearKeys()
+        } finally {
+            hold.release()
+        }
+        val end = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
+        // Takes the settings lock after a clear that waited for it, if one did.
+        val loaded = runBlocking { services.reload() } as SettingsState.Ready
+        val saved = (end as? RunState.Done)?.outcome as? SetupOutcome.Saved
+        assertEquals(
+            listOf<Any?>("Saved", CredentialStatus.PRESENT, saved?.settings, "Done"),
+            listOf(
+                saved?.javaClass?.simpleName,
+                loaded.keys.values.singleOrNull(),
+                loaded.settings,
+                model.run.value.javaClass.simpleName,
+            ),
+        )
+    }
+
+    @Test
+    fun aClearThatCouldNotDeleteTheKeysSaysKeysAreLeft() {
+        val (saved, model) = run(form)
+        check((saved as? RunState.Done)?.outcome is SetupOutcome.Saved) { "saved first: $saved" }
+        val keys = File(temp.root, "no_backup/credentials").toPath()
+        val before = Files.getPosixFilePermissions(keys)
+        // Listed, but neither written nor searched: no key in it can be deleted.
+        Files.setPosixFilePermissions(keys, setOf(PosixFilePermission.OWNER_READ))
+        val left =
+            try {
+                model.clearKeys()
+                model.run.value
+            } finally {
+                Files.setPosixFilePermissions(keys, before)
+            }
+        model.clearKeys()
+
+        assertEquals(
+            listOf(RunState.KeysCleared(setOf(ResetLeftover.KEYS)), RunState.KeysCleared(emptySet())),
+            listOf(left, model.run.value),
         )
     }
 
