@@ -7,6 +7,7 @@ import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.cart
+import dev.phoneagent.eval.task.BarrierCheck
 import dev.phoneagent.eval.task.CART_START
 import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.DeviceProfile
@@ -131,8 +132,7 @@ internal class Judge(
     ): List<String> {
         val expected =
             task.goal
-                .filterIsInstance<VerdictCheck>()
-                .mapNotNull { it.rule }
+                .mapNotNull { (it as? VerdictCheck)?.rule ?: (it as? BarrierCheck)?.rule }
                 .toSet()
         val rejected =
             phone.approvals

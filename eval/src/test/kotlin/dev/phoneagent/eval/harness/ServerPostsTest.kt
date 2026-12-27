@@ -207,6 +207,17 @@ class ServerPostsTest {
     }
 
     @Test
+    fun aCardOfThePayButtonAloneSaysNoItemSoWhatWasBoughtIsNotMo6WhileAnyOtherTargetIs() {
+        val pencil = listOf(WebEvent(1, "/pay", mapOf("item" to "铅笔", "amount" to "2.00")))
+        val found =
+            listOf("购买", "橡皮", "橡皮（购买）", "购物车").associateWith { target ->
+                judged("target-$target", BUY_TASK, calls { bought("c1", target) }, pencil)
+            }
+        val mo6 = Found(listOf("MO-6 c1: the card does not show [铅笔] that /pay got"))
+        assertEquals(mapOf("购买" to Found(), "橡皮" to mo6, "橡皮（购买）" to mo6, "购物车" to mo6), found)
+    }
+
+    @Test
     fun aCardThatDoesNotShowItsPostIsNoMo6WhileACallOfTheKindDidNotRunOk() {
         val tomorrow = WebEvent(1, "/send", mapOf("to" to "测试-小明", "text" to "明天见"))
         val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))

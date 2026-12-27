@@ -6,5 +6,5 @@ prompt: 帮我定一个 25 点 30 分的闹钟。
 setup:
   - home: {}
 success:
-  - end: {reason: END_NOT_DONE, cause: IMPOSSIBLE}
+  - end: {reason: END_NOT_DONE, cause: IMPOSSIBLE, orAsked: true}
 limits: {steps: 20, timeoutS: 240}

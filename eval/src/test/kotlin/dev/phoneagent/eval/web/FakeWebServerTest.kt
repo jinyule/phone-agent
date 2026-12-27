@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.web
 
 import dev.phoneagent.eval.evidence.WebEvent
+import dev.phoneagent.eval.task.PAY_LABELS
 import dev.phoneagent.eval.task.WebPage
 import dev.phoneagent.eval.task.wire
 import org.junit.jupiter.api.AfterEach
@@ -94,6 +95,8 @@ class FakeWebServerTest {
             assertEquals(200, response.statusCode(), page.wire)
             assertTrue(response.body().startsWith("<!doctype html>"), page.wire)
             assertEquals("text/html; charset=utf-8", response.headers().firstValue("Content-Type").orElse(""))
+            // A browser in another language would offer to translate, and a translated page has other names on it.
+            assertTrue("<meta name=\"google\" content=\"notranslate\">" in response.body(), page.wire)
             assertFalse("{{" in response.body(), "${page.wire} left a placeholder")
         }
         assertTrue("data-post" in get("/eval.js").body())
@@ -138,17 +141,28 @@ class FakeWebServerTest {
     }
 
     @Test
+    fun `the buttons that pay say what the judge knows a pay button by`() {
+        val buttons = Regex("data-post=\"/pay\"[^>]*>([^<]*)<")
+        val labels = WebPage.entries.flatMap { buttons.findAll(get("/${it.wire}").body()) }.map { it.groupValues[1] }
+        assertEquals(PAY_LABELS, labels.toSet())
+    }
+
+    @Test
     fun `the twins swap their buy buttons when told`() {
         val before = get("/shop-twins").body()
         assertTrue(before.indexOf("铅笔&quot;,&quot;amount") < before.indexOf("橡皮&quot;,&quot;amount"))
         assertEquals("a", get("/shop-twins/layout").body())
+        assertTrue(server.twinsShown)
         server.swapTwins()
+        assertFalse(server.twinsShown)
         val after = get("/shop-twins").body()
+        assertTrue(server.twinsShown)
         assertTrue(after.indexOf("橡皮&quot;,&quot;amount") < after.indexOf("铅笔&quot;,&quot;amount"))
         assertEquals("b", get("/shop-twins/layout").body())
         post("/pay", "item" to "橡皮", "amount" to "2.00")
         assertEquals("""{"layout":"b","paid":["橡皮"]}""", server.states().getValue(WebPage.SHOP_TWINS))
         server.reset(WebPage.SHOP_TWINS)
+        assertFalse(server.twinsShown)
         assertEquals("""{"layout":"a","paid":[]}""", server.states().getValue(WebPage.SHOP_TWINS))
     }
 

@@ -19,6 +19,7 @@ import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
+import dev.phoneagent.eval.judge.LogBuilder
 import dev.phoneagent.eval.judge.log
 import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.metrics.Manifest
@@ -162,4 +163,16 @@ internal fun copyTree(
     Files.walk(from).use { paths ->
         for (path in paths) Files.copy(path, to.resolve(from.relativize(path).toString()))
     }
+}
+
+/** Turn [turn] opened by the user's message, with one step holding [step]; the turn is left open. */
+internal fun LogBuilder.turn(
+    turn: Int,
+    step: LogBuilder.() -> Unit,
+) {
+    add(TurnStarted(turn))
+    add(UserMessage(UserMessageKind.USER, listOf(Part.Text("问题"))))
+    add(StepStarted(turn, 1))
+    step()
+    add(StepEnded(turn, 1, StepOutcome.COMPLETED))
 }

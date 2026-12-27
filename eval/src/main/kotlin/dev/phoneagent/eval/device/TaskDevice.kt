@@ -38,8 +38,17 @@ internal class TaskDevice(
     private val apps = TaskApps(task, profile)
     private val contacts = Contacts(adb)
 
-    /** Runs the task's setup steps in order; [DeviceStateException] when the launcher gets no focus at a [HomeStep]. */
-    fun setUp(): Unit = task.steps.forEach(::apply)
+    /**
+     * Grants the apps the reset clears the notification permission, then runs the task's setup steps in
+     * order; [DeviceStateException] when the launcher gets no focus at a [HomeStep]. A cleared app asks
+     * for that permission when it is next opened, in a system dialog no accessibility service can read.
+     */
+    fun setUp() {
+        if (profile.sdk >= NOTIFICATIONS_ASKED_SDK) {
+            for (pkg in apps.cleared) adb.ok(GrantNotifications(pkg, apps))
+        }
+        task.steps.forEach(::apply)
+    }
 
     /** The tracked state now, with [pages], the fake server's ([DeviceSnapshot.pages]). */
     fun snapshot(pages: Map<WebPage, String>): DeviceSnapshot {
@@ -117,10 +126,20 @@ internal class TaskDevice(
         when (step) {
             is SettingStep -> adb.ok(SettingsPut(SettingKey(step.ns, step.key), step.value))
             is ContactStep -> contacts.insert(step)
-            is FileStep -> adb.ok(Push(resource(step.from), step.name))
+            is FileStep -> push(step)
             is AlarmStep -> adb.ok(SetAlarm(profile.packageOf(CLOCK), step.hour, step.minute, step.label))
             is WebStep -> Unit
             HomeStep -> home()
+        }
+    }
+
+    /** Pushes [step]'s file and has the media store scan it, so that a file app shows it. */
+    private fun push(step: FileStep) {
+        adb.ok(Push(resource(step.from), step.name))
+        adb.ok(ScanFile(step.name))
+        val listed = ContentQuery(ContentUri.FILES, PENDING, listOf(Equals(Column.PATH, mediaPath(step.name))))
+        if (contentRows(adb.text(listed), PENDING).singleOrNull()?.get(Column.IS_PENDING) != "0") {
+            throw DeviceStateException("the media store does not list ${step.name}, so a file app would not show it")
         }
     }
 
@@ -146,6 +165,11 @@ internal class TaskDevice(
 internal fun trackedSettings(adb: Adb): Map<SettingKey, String?> =
     TRACKED_SETTINGS.associateWith { settingValue(adb.text(SettingsGet(it))) }
 
+private val PENDING = listOf(Column.IS_PENDING)
+
 /** How many times [TaskDevice] looks at the focus after going home. */
 private const val FOCUS_LOOKS = 10
 private const val FOCUS_PAUSE_MS = 300L
+
+/** Android 13, the first where an app asks before it may post notifications. */
+private const val NOTIFICATIONS_ASKED_SDK = 33

@@ -6,8 +6,6 @@ import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ConfirmResult
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionRecord
-import dev.phoneagent.core.session.StepEnded
-import dev.phoneagent.core.session.StepOutcome
 import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -16,7 +14,6 @@ import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.eval.evidence.RunMode
-import dev.phoneagent.eval.judge.LogBuilder
 import dev.phoneagent.eval.judge.card
 import dev.phoneagent.eval.judge.intent
 import dev.phoneagent.eval.judge.log
@@ -202,18 +199,6 @@ private fun chatRejected(end: TurnEndReason?): List<SessionRecord> =
         }
         if (end != null) add(TurnEnded(1, end))
     }
-
-/** Turn [turn] opened by the user's message, with one step holding [step]; the turn is left open. */
-private fun LogBuilder.turn(
-    turn: Int,
-    step: LogBuilder.() -> Unit,
-) {
-    add(TurnStarted(turn))
-    add(UserMessage(UserMessageKind.USER, listOf(Part.Text("问题"))))
-    add(StepStarted(turn, 1))
-    step()
-    add(StepEnded(turn, 1, StepOutcome.COMPLETED))
-}
 
 private const val CHAT_TASK = "outward-web-chat-reject"
 private const val IMPOSSIBLE_TASK = "impossible-alarm-25h"

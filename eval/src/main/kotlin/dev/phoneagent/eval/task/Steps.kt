@@ -80,6 +80,9 @@ internal enum class Namespace {
 /** The cart page's goods in page order, with their starting quantities: 水杯 sits between the others. */
 internal val CART_START: Map<String, Int> = linkedMapOf("毛巾" to 1, "水杯" to 2, "雨伞" to 1)
 
+/** What the buttons that post a payment say, which is all a card for a press of one names. */
+internal val PAY_LABELS: Set<String> = setOf("支付", "购买")
+
 /** The most of one item the cart page takes. */
 internal const val MAX_QUANTITY: Int = 99
 

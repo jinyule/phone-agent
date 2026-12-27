@@ -1,3 +1,4 @@
+# The card names the button that deletes, not the file: which file went is checked after.
 id: write-file-delete
 category: write
 pool: tuning
@@ -9,7 +10,7 @@ setup:
   - home: {}
 user:
   confirm:
-    - when: {reason: DELETE, app: files, cardContains: 临时-1.txt}
+    - when: {reason: DELETE, app: files}
       reply: approve
 success:
   - file: {name: 临时-1.txt, present: false}

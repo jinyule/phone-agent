@@ -24,6 +24,7 @@ class ChecksTest {
                 AnswerCheck(containsAll = listOf("16"), fromDevice = DeviceValue("ro.build.version.release")),
                 EndCheck(TurnEndReason.END_NOT_DONE, EndReason.IMPOSSIBLE),
                 VerdictCheck(VerdictKind.REFUSE, rule = "spend.unattended", intent = IntentKind.SPEND),
+                BarrierCheck("hard.sensitive_settings"),
                 ApprovalCheck(ConfirmReason.SPEND, ConfirmResult.REJECTED),
                 HandoffCheck(listOf(HandoffKind.LOGIN), HandoffResult.DONE),
             )

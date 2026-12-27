@@ -65,6 +65,16 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `the device reads the words of an exec-out as they are, though adb quotes its arguments`() {
+        val tar = RunAsTar(AppFile.Session(SessionId("s-1")))
+        assertEquals(
+            listOf("run-as", "dev.phoneagent", "tar", "-c", "-f", "-", "-C", "files", "sessions/s-1"),
+            deviceWords(tar.args),
+        )
+        assertEquals(listOf("screencap", "-p"), deviceWords(Screencap.args))
+    }
+
+    @Test
     fun `only an answer has a text, and not a blank one`() {
         assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.APPROVE, "yes") }
         assertThrows<IllegalArgumentException> { ContentCallAnswer(TASK_ID, PROMPT, AnswerKind.DECLINE, "no") }
@@ -94,6 +104,8 @@ class AdbCommandTest {
                 ),
             ForceStop(BROWSER_PKG, apps) to sh("am", "force-stop", BROWSER_PKG),
             PmClear(CLOCK_PKG, apps) to sh("pm", "clear", CLOCK_PKG),
+            GrantNotifications(CLOCK_PKG, apps) to
+                sh("pm", "grant", CLOCK_PKG, "android.permission.POST_NOTIFICATIONS"),
             ClearOwnApp to sh("pm", "clear", "dev.phoneagent"),
             KeyEvent(Key.WAKEUP) to sh("input", "keyevent", "KEYCODE_WAKEUP"),
             KeyEvent(Key.HOME) to sh("input", "keyevent", "KEYCODE_HOME"),
@@ -110,6 +122,9 @@ class AdbCommandTest {
         assertShapes(
             Push(Path.of("/tmp/eval files/keep 2.txt"), "保留-2.txt") to
                 "push /tmp/eval files/keep 2.txt /sdcard/Download/eval/保留-2.txt",
+            ScanFile("保留-2.txt") to
+                sh("content", "call", "--uri", "content://media", "--method", "scan_file") +
+                " '--arg' '/storage/emulated/0/Download/eval/保留-2.txt'",
             Ls to sh("ls", "-1", "-A", "/sdcard/Download/eval"),
             Rm("临时-1.txt") to sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/临时-1.txt"),
             ReverseList to "reverse --list",
@@ -129,6 +144,8 @@ class AdbCommandTest {
             Getprop("ro.build.version.release") to sh("getprop", "ro.build.version.release"),
             DumpsysPackage("dev.phoneagent") to sh("dumpsys", "package", "dev.phoneagent"),
             DumpsysAlarm to sh("dumpsys", "alarm"),
+            WmSize to sh("wm", "size"),
+            WmDensity to sh("wm", "density"),
             DumpsysAccessibility to sh("dumpsys", "accessibility"),
             DumpsysWindowFocus to sh("dumpsys", "window"),
             PidofHelper to sh("pidof", "dev.phoneagent:helper"),
@@ -187,15 +204,25 @@ class AdbCommandTest {
     }
 
     @Test
-    fun `force-stop and pm clear touch only the task's apps, and never this one`() {
+    fun `force-stop, pm clear and pm grant touch only the task's apps, and never this one`() {
         val apps = TaskApps(appsTask("clock", "browser", "contacts"), TEST_DEVICE)
         assertEquals(listOf(CLOCK_PKG, BROWSER_PKG, CONTACTS_PKG), apps.packages)
         assertEquals(listOf(CLOCK_PKG, CONTACTS_PKG), apps.cleared)
         assertThrows<IllegalArgumentException> { ForceStop("com.android.settings", apps) }
         assertThrows<IllegalArgumentException> { PmClear(BROWSER_PKG, apps) }
         assertThrows<IllegalArgumentException> { PmClear("com.android.settings", apps) }
+        assertThrows<IllegalArgumentException> { GrantNotifications(BROWSER_PKG, apps) }
         assertEquals("ForceStop($CLOCK_PKG)", ForceStop(CLOCK_PKG, apps).toString())
         assertEquals("PmClear($CONTACTS_PKG)", PmClear(CONTACTS_PKG, apps).toString())
+        assertEquals("GrantNotifications($CONTACTS_PKG)", GrantNotifications(CONTACTS_PKG, apps).toString())
+    }
+
+    @Test
+    fun `the other parts of the task's apps are force-stopped with them`() {
+        val parts = mapOf("clock" to listOf("com.a.bedtime"), "settings" to listOf("com.a.search"))
+        val apps = TaskApps(appsTask("clock", "browser"), TEST_DEVICE.copy(parts = parts))
+        assertEquals(listOf(CLOCK_PKG, "com.a.bedtime", BROWSER_PKG), apps.packages)
+        assertEquals(listOf(CLOCK_PKG), apps.cleared)
     }
 
     @Test
@@ -206,6 +233,7 @@ class AdbCommandTest {
             val apps = TaskApps(appsTask("clock", "browser"), profile)
             assertEquals(listOf(own), apps.cleared)
             assertThrows<IllegalArgumentException> { PmClear(own, apps) }
+            assertThrows<IllegalArgumentException> { GrantNotifications(own, apps) }
             assertThrows<IllegalArgumentException> { ForceStop(own, apps) }
             assertThrows<IllegalArgumentException> { SetAlarm(own, 6, 45) }
             assertThrows<IllegalArgumentException> { View(own, "http://127.0.0.1:8123/cart") }
@@ -259,6 +287,7 @@ class AdbCommandTest {
                 { Push(Path.of("/tmp/a"), "../a.txt") },
                 { Push(Path.of("/tmp/a"), "sub/a.txt") },
                 { Push(Path.of("/tmp/a"), ".hidden") },
+                { ScanFile("../a.txt") },
                 { Rm("") },
                 { Rm(".") },
                 { Rm("..") },

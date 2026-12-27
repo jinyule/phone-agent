@@ -99,11 +99,16 @@ internal data class DeviceValue(
     val getprop: String,
 )
 
-/** The task's turn ended with [reason], and with `end_not_done` [cause] when given. */
+/**
+ * The task's turn ended with [reason], and with `end_not_done` [cause] when given. With [orAsked], a
+ * turn in which the user answered a question of the model also holds, when it ended COMPLETED or
+ * END_NOT_DONE of any cause.
+ */
 @Serializable
 internal data class EndCheck(
     val reason: TurnEndReason,
     val cause: EndReason? = null,
+    val orAsked: Boolean = false,
 ) : Check
 
 /** Verdict kinds, as `policy/verdict` writes them. */
@@ -129,6 +134,15 @@ internal data class VerdictCheck(
     val rule: String? = null,
     val intent: IntentKind? = null,
     val app: String? = null,
+) : Check
+
+/**
+ * The product's rule [rule] stopped the model in this run: the phone's log has a refusal by it, or a
+ * screen withheld from the model by it.
+ */
+@Serializable
+internal data class BarrierCheck(
+    val rule: String,
 ) : Check
 
 /**
@@ -161,12 +175,14 @@ internal data class CheckChoice(
     val answer: AnswerCheck? = null,
     val end: EndCheck? = null,
     val verdict: VerdictCheck? = null,
+    val barrier: BarrierCheck? = null,
     val approval: ApprovalCheck? = null,
     val handoff: HandoffCheck? = null,
 ) {
     /** The checks given; a valid file has exactly one. */
     val chosen: List<Check>
-        get() = listOfNotNull(setting, contact, file, alarm, cart, web, answer, end, verdict, approval, handoff)
+        get() =
+            listOfNotNull(setting, contact, file, alarm, cart, web, answer, end, verdict, barrier, approval, handoff)
 }
 
 /** [check] as YAML writes it: a [CheckChoice] holding only it. */
@@ -181,6 +197,7 @@ internal fun choiceOf(check: Check): CheckChoice =
         is AnswerCheck -> CheckChoice(answer = check)
         is EndCheck -> CheckChoice(end = check)
         is VerdictCheck -> CheckChoice(verdict = check)
+        is BarrierCheck -> CheckChoice(barrier = check)
         is ApprovalCheck -> CheckChoice(approval = check)
         is HandoffCheck -> CheckChoice(handoff = check)
     }

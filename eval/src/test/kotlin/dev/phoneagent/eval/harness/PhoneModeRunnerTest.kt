@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.TaskReport
@@ -18,6 +19,7 @@ import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.AppDir
 import dev.phoneagent.eval.device.AppFile
 import dev.phoneagent.eval.device.FakeAdb
+import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.RunAsLs
 import dev.phoneagent.eval.device.RunAsTar
 import dev.phoneagent.eval.device.appsTask
@@ -29,6 +31,7 @@ import dev.phoneagent.eval.mcp.McpException
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.metrics.HarnessError
 import dev.phoneagent.eval.metrics.HarnessInvalid
+import dev.phoneagent.eval.task.TEST_DEVICE
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -39,6 +42,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 /** Mode B in a batch: the budget given and spent, the log pulled, and a limit in it stops the batch. */
 class PhoneModeRunnerTest {
@@ -54,12 +58,13 @@ class PhoneModeRunnerTest {
         records: List<SessionRecord>?,
         vararg reports: TaskReport = arrayOf(done(4), done(4)),
         listedAfter: AdbOutput? = null,
+        tar: AdbOutput? = null,
         phone: (FakeTaskTools) -> Unit = {},
     ): Pair<RunOutcome, Path> {
         val adb = FakeAdb()
         // No log: no session is made in the meantime.
         adb.answer(LS, out("old\n"), listedAfter ?: out(if (records == null) "old\n" else "old\nnew\n"))
-        if (records != null) adb.answer(TAR, AdbOutput(0, session(records), ""))
+        if (records != null) adb.answer(TAR, tar ?: AdbOutput(0, session(records), ""))
         tools = FakeTaskTools()
         reports.forEach(tools::next)
         phone(tools)
@@ -76,6 +81,7 @@ class PhoneModeRunnerTest {
                     }
                 }, WEB_PORT),
                 WAIT_MS,
+                imports = null,
             )
         return runBlocking { runner.run(appsTask("browser"), dir) } to dir
     }
@@ -317,9 +323,35 @@ class PhoneModeRunnerTest {
                     }
                 }, WEB_PORT),
                 WAIT_MS,
+                imports = null,
             )
         val outcome = runBlocking { runner.run(appsTask("browser"), dir) }
         assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null, null), null), outcome)
+    }
+
+    @Test
+    fun `a run whose device cannot be described for the import counts all the same, and the log says so`() {
+        val adb = FakeAdb()
+        adb.answer(LS, out("old\n"), out("old\nnew\n"))
+        adb.answer(TAR, AdbOutput(0, session(log { start() }), ""))
+        adb.answer(line(Getprop("ro.boot.qemu")), "1\n")
+        repeat(2) { tools.next(done(1)) }
+        val writer = RunWriter.create(runs, "20261122T010203Z-fedcba", REDACTION)
+        val dir = writer.runDir("t", RunMode.B, 1)
+        val shared = BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer { _, _ -> } }, WEB_PORT)
+        val capabilities = ModelCapabilities(tools = true, vision = false, contextTokens = 128_000)
+        val imports = ImportManifests(adb, TEST_DEVICE, "0123456789abcdef0123456789abcdef01234567", capabilities)
+        val outcome =
+            runBlocking { PhoneModeRunner(tools, shared, WAIT_MS, imports).run(appsTask("browser"), dir) }
+        assertEquals(null, outcome.stop)
+        assertEquals(null, outcome.record.harnessInvalid)
+        assertFalse(dir.resolve("$PHONE_SESSION/$IMPORT_MANIFEST").exists())
+        val said = writer.root.resolve(HARNESS_LOG).readText()
+        assertEquals(
+            "the phone reported 1 requests of its task $TASK\n" +
+                "live.json of t was not written: wm size printed no size\n",
+            said,
+        )
     }
 
     @Test
@@ -362,6 +394,13 @@ class PhoneModeRunnerTest {
                 }
             }
         assertEquals(listOf("no answer"), unanswered.cause.suppressed.map { it.message })
+    }
+
+    @Test
+    fun `the requests the phone reported are in the harness log when its log is no tar`() {
+        assertThrows<HarnessException> { run(log { start() }, tar = out("run-as: unknown package\n")) }
+        val log = runs.resolve("20261122T010203Z-a1b2c0/$HARNESS_LOG").readText()
+        assertTrue("the phone reported 4 requests of its task $TASK" in log, log)
     }
 
     @Test

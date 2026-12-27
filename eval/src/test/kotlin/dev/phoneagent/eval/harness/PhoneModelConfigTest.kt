@@ -32,7 +32,8 @@ class PhoneModelConfigTest {
         assertEquals(
             Json.parseToJsonElement(
                 """{"baseUrl":"http://127.0.0.1:3425/v1","protocol":"OPENAI_CHAT_COMPLETIONS","auth":"api_key",""" +
-                    """"apiKey":"$KEY","models":{"main":"gpt-6-luna"},"retries":0,"reset":true,"nonce":"$NONCE"}""",
+                    """"apiKey":"$KEY","models":{"main":"gpt-6-luna"},"visionImages":false,""" +
+                    """"contextTokens":128000,"retries":0,"reset":true,"nonce":"$NONCE"}""",
             ),
             request,
         )
@@ -41,6 +42,15 @@ class PhoneModelConfigTest {
             adb.lines,
         )
         assertFalse(adb.lines.any { KEY in it })
+    }
+
+    @Test
+    fun `the request names the window and the images of the batch's model, as mode A's model has them`() {
+        adb.answer(STATUS, status("passed", NONCE, retries = 0))
+        val props = mapOf("eval.maxRequests" to "9", "eval.contextTokens" to "64000", "eval.vision" to "true")
+        phone.configure(LiveConfig.of(mapOf("PA_EVAL_API_KEY" to KEY), props), NONCE)
+        val request = Json.parseToJsonElement(adb.stdins.single().toString(Charsets.UTF_8)).jsonObject
+        assertEquals(listOf("64000", "true"), listOf("contextTokens", "visionImages").map { "${request[it]}" })
     }
 
     @Test

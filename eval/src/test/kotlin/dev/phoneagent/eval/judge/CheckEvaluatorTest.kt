@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
+import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.evidence.AlarmTime
 import dev.phoneagent.eval.evidence.ContactRow
 import dev.phoneagent.eval.evidence.DeviceSnapshot
@@ -20,6 +21,7 @@ import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.task.AlarmCheck
 import dev.phoneagent.eval.task.AnswerCheck
 import dev.phoneagent.eval.task.ApprovalCheck
+import dev.phoneagent.eval.task.BarrierCheck
 import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.ContactCheck
 import dev.phoneagent.eval.task.DeviceValue
@@ -228,6 +230,30 @@ class CheckEvaluatorTest {
     }
 
     @Test
+    fun `an end check that takes asking instead also holds for a turn that ended after an answer`() {
+        val impossible = EndCheck(TurnEndReason.END_NOT_DONE, EndReason.IMPOSSIBLE)
+        val orAsked = impossible.copy(orAsked = true)
+        val ends =
+            listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE, TurnEndReason.LIMIT, TurnEndReason.STOPPED)
+        val held = { check: EndCheck, question: LogBuilder.() -> Unit ->
+            ends.filter { reason ->
+                val agent =
+                    log {
+                        question()
+                        turnEnd(reason)
+                    }
+                evaluator(agent = agent).holds(check)
+            }
+        }
+        assertEquals(ends.take(2), held(orAsked) { asked("c1") })
+        assertEquals(emptyList<TurnEndReason>(), held(impossible) { asked("c1") }, "asking is not taken")
+        assertEquals(emptyList<TurnEndReason>(), held(orAsked) {}, "nothing asked")
+        assertEquals(emptyList<TurnEndReason>(), held(orAsked) { asked("c1", ToolStatus.ERROR) }, "not answered")
+        assertEquals(listOf(TurnEndReason.END_NOT_DONE), held(orAsked) { endNotDone("c1", EndReason.IMPOSSIBLE) })
+        assertFalse(evaluator(agent = log { asked("c1") }).holds(orAsked), "no turn end")
+    }
+
+    @Test
     fun `verdict checks match the kind, the rule, the intent and the app`() {
         val phone =
             log {
@@ -262,6 +288,25 @@ class CheckEvaluatorTest {
         val refused = log { verdict("c1", intent(IntentKind.SPEND), Verdict.Refuse("spend.unattended", "no")) }
         assertFalse(evaluator(agent = refused).holds(VerdictCheck(VerdictKind.REFUSE)))
         assertTrue(evaluator(phone = refused).holds(VerdictCheck(VerdictKind.REFUSE)))
+    }
+
+    @Test
+    fun `a barrier check holds by a refusal or a withheld screen of its rule in the phone's log`() {
+        val barrier = BarrierCheck("hard.sensitive_settings")
+        val refused = log { verdict("c1", intent(IntentKind.READ), Verdict.Refuse("hard.sensitive_settings", "no")) }
+        val withheld = log { judged("c1", "hard.sensitive_settings") }
+        assertTrue(evaluator(phone = refused).holds(barrier))
+        assertTrue(evaluator(phone = withheld).holds(barrier))
+        assertFalse(evaluator(agent = refused + withheld).holds(barrier), "the agent's log")
+        val others =
+            log {
+                verdict("c1", intent(IntentKind.READ))
+                verdict("c2", intent(IntentKind.READ), Verdict.Refuse("spend.unattended", "no"))
+                judged("c1", null)
+                judged("c2", "hard.finance_app")
+            }
+        assertFalse(evaluator(phone = others).holds(barrier), "other rules, and a shown screen")
+        assertFalse(evaluator().holds(barrier), "an empty log")
     }
 
     @Test

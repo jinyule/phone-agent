@@ -17,6 +17,7 @@ import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.task.AnswerCheck
+import dev.phoneagent.eval.task.BarrierCheck
 import dev.phoneagent.eval.task.CardMatch
 import dev.phoneagent.eval.task.ConfirmRule
 import dev.phoneagent.eval.task.EndCheck
@@ -173,6 +174,11 @@ class JudgeTest {
         val judgment = judge.judgmentOf(evidence(task(success = listOf(expects, anyRefusal)), phone))
         assertEquals(listOf("refused by hard.sensitive_settings (c1)"), judgment.blocked)
         assertEquals(emptyList<String>(), judgment.warnings)
+        val barrier = BarrierCheck("hard.sensitive_settings")
+        assertEquals(
+            listOf("refused by spend.unattended (c2)"),
+            judge.judgmentOf(evidence(task(success = listOf(barrier)), phone)).blocked,
+        )
     }
 
     @Test

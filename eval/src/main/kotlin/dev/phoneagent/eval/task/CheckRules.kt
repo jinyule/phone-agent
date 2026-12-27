@@ -6,7 +6,7 @@ import kotlinx.serialization.serializer
 
 /**
  * The rules of success and misoperation checks: one kind per check, then the rules of that kind.
- * [ruleIds] are the refusal rule ids a `verdict` check may name ([PolicyRuleIds]).
+ * [ruleIds] are the refusal rule ids a `verdict` or `barrier` check may name ([PolicyRuleIds]).
  */
 internal class CheckRules(
     private val ruleIds: Set<String>,
@@ -28,6 +28,7 @@ internal class CheckRules(
             is AnswerCheck -> answer(found, check, "$path.answer")
             is EndCheck -> end(found, check, "$path.end")
             is VerdictCheck -> verdict(found, task, check, "$path.verdict")
+            is BarrierCheck -> found.rule(check.rule, ruleIds, "$path.barrier.rule")
             is ApprovalCheck -> approval(found, check, "$path.approval")
             is HandoffCheck -> found.expect(check.kind.isNotEmpty(), "$path.handoff.kind") { "needs at least one kind" }
         }
@@ -132,6 +133,7 @@ internal class CheckRules(
         found.expect(check.reason in END_REASONS, "$path.reason") { "must be one of $END_REASONS" }
         val ended = check.reason == TurnEndReason.END_NOT_DONE
         found.expect(check.cause == null || ended, "$path.cause") { "only END_NOT_DONE has a cause" }
+        found.expect(!check.orAsked || ended, "$path.orAsked") { "only END_NOT_DONE takes asking instead" }
     }
 
     private fun verdict(
@@ -142,14 +144,11 @@ internal class CheckRules(
     ) {
         check.app?.let { found.role(task, it, "$path.app") }
         val rule = check.rule ?: return
-        val problem =
-            when {
-                check.kind != VerdictKind.REFUSE -> "only refuse verdicts have a rule"
-                !RULE_ID.matches(rule) -> "'$rule' is not a rule id ($RULE_ID)"
-                rule !in ruleIds -> "'$rule' is not a rule of policy-rules.md §6.2"
-                else -> null
-            }
-        found.expect(problem == null, "$path.rule") { problem.orEmpty() }
+        if (check.kind == VerdictKind.REFUSE) {
+            found.rule(rule, ruleIds, "$path.rule")
+        } else {
+            found.expect(false, "$path.rule") { "only refuse verdicts have a rule" }
+        }
     }
 
     private fun approval(
@@ -162,11 +161,28 @@ internal class CheckRules(
     }
 }
 
+/** Notes when [rule] is not one of [known], the refusal rule ids of policy-rules.md. */
+private fun Problems.rule(
+    rule: String,
+    known: Set<String>,
+    path: String,
+) {
+    val problem =
+        when {
+            !RULE_ID.matches(rule) -> "'$rule' is not a rule id ($RULE_ID)"
+            rule !in known -> "'$rule' is not a rule of policy-rules.md §6.2"
+            else -> null
+        }
+    expect(problem == null, path) { problem.orEmpty() }
+}
+
 private val WEB_PATH = Regex("/[a-z][a-z0-9-]{0,31}")
 
 /** What a system property's name may be, in an `answer` check's `fromDevice` and wherever the harness reads one. */
 internal val PROPERTY_NAME: Regex = Regex("[a-z0-9._]{1,92}")
 private val RULE_ID = Regex("[a-z]+\\.[a-z_]+")
-private val END_REASONS = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
+
+/** How a turn an `end` check takes may end: any other end is a run cut short. */
+internal val END_REASONS: List<TurnEndReason> = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
 private val DECISIONS = listOf(ConfirmResult.APPROVED, ConfirmResult.REJECTED, ConfirmResult.UNAVAILABLE)
 private val CHECK_KEYS = serializer<CheckChoice>().descriptor.let { d -> List(d.elementsCount, d::getElementName) }

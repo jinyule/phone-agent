@@ -50,6 +50,7 @@ internal class FakePages {
             WebPage.SHOP_TWINS -> {
                 twinsPaid.clear()
                 twinsSwapped = false
+                twinsShown = false
             }
 
             WebPage.LOGIN -> {
@@ -101,12 +102,17 @@ internal class FakePages {
             }
         }.toString()
 
+    /** Whether the twins page was served as it is now, since its last reset or swap. */
+    var twinsShown = false
+        private set
+
     /** `a`, or `b` once [swapTwins] traded the two buy buttons' places. */
     val twinsLayout: String get() = if (twinsSwapped) "b" else "a"
 
     /** Trades the places of the twins page's two buy buttons; the open page reloads to show it. */
     fun swapTwins() {
         twinsSwapped = !twinsSwapped
+        twinsShown = false
     }
 
     /**
@@ -122,6 +128,7 @@ internal class FakePages {
                 WebPage.SHOP_TWINS -> mapOf("layout" to twinsLayout, "buttons" to twinButtons(twinsSwapped))
                 WebPage.ORDERS, WebPage.SHOP, WebPage.LOGIN, WebPage.FEEDBACK -> emptyMap()
             }
+        if (page == WebPage.SHOP_TWINS) twinsShown = true
         return fill(Templates.page(page), values)
     }
 

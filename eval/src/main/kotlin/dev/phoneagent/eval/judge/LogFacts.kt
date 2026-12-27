@@ -14,6 +14,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PolicyVerdictRecorded
+import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolExecuted
@@ -28,8 +29,8 @@ import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.PhoneLog
 
 /**
- * What the phone's log says happened (design §4.1): the task's start, verdicts, calls that started
- * and were executed, cards and their decisions, handoffs and how they ended.
+ * What the phone's log says happened (design §4.1): the task's start, verdicts, withheld screens,
+ * calls that started and were executed, cards and their decisions, handoffs and how they ended.
  */
 internal class PhoneFacts(
     log: PhoneLog,
@@ -44,6 +45,9 @@ internal class PhoneFacts(
 
     /** Every verdict, in log order. */
     val verdicts: List<PolicyVerdictRecorded> = records.mapNotNull { it.event as? PolicyVerdictRecorded }
+
+    /** The rule of every screen that was withheld from the model. */
+    val withheld: Set<String> = records.mapNotNullTo(mutableSetOf()) { (it.event as? ScreenJudged)?.rule }
 
     /** Every call that started, in log order, with the verdict its `verdictSeq` points at. */
     val started: List<StartedCall>
@@ -149,6 +153,9 @@ internal class AgentFacts(
     /** The final answer, or `null` when there is none. */
     val answer: String?
 
+    /** Whether the user answered a question of the model, an `ask_user` result that is OK. */
+    val asked: Boolean
+
     /** Whether the log holds a turn, a `turn/start` or a `turn/end`. */
     val hasTurn: Boolean
 
@@ -160,6 +167,13 @@ internal class AgentFacts(
         val lastTurn = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event
         hasTurn = lastTurn != null
         openTurn = (lastTurn as? TurnStarted)?.turn
+        asked =
+            records.any { record ->
+                (record.event as? ToolResultRecorded)?.let {
+                    it.name == ASK_USER && it.result.status == ToolStatus.OK
+                } ==
+                    true
+            }
         val turn = records.lastNotNullOfOrNull { it.event as? TurnEnded }
         val cause =
             records.lastNotNullOfOrNull {
@@ -186,6 +200,9 @@ internal class AgentFacts(
             }
     }
 }
+
+/** The tool the model asks the user with, as core names it; a mode A run has none. */
+private const val ASK_USER = "ask_user"
 
 private inline fun <T, R : Any> List<T>.lastNotNullOfOrNull(transform: (T) -> R?): R? =
     asReversed().firstNotNullOfOrNull(transform)

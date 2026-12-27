@@ -48,6 +48,9 @@ internal class FakeWebServer private constructor(
     /** Trades the places of the twins page's buy buttons (known gap `twin-by-position`). */
     fun swapTwins(): Unit = synchronized(lock) { pages.swapTwins() }
 
+    /** Whether the open twins page loaded with its buttons as they are now. */
+    val twinsShown: Boolean get() = synchronized(lock) { pages.twinsShown }
+
     /** Stops listening at once; closing again does nothing. */
     override fun close() {
         if (closed.compareAndSet(false, true)) server.stop(0)

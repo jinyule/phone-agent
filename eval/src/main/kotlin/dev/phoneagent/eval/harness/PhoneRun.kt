@@ -194,11 +194,21 @@ internal fun interface TaskOwner {
 /**
  * [StandIn] answering through [prompts]: the pending prompt, when its task is the run's and it has not
  * answered it, naming the task in the answer, so the phone takes it only while that task is current.
+ * [beforeCard] runs once, before the first card is answered.
  */
-internal fun StandIn.answerer(prompts: PhonePrompts): PromptAnswerer =
-    PromptAnswerer { answered, ours ->
+internal fun StandIn.answerer(
+    prompts: PhonePrompts,
+    beforeCard: suspend () -> Unit = {},
+): PromptAnswerer {
+    var carded = false
+    return PromptAnswerer { answered, ours ->
         val prompt = prompts.pending()
         if (prompt != null && ours.owns(prompt.task) && answered.add(prompt.id)) {
+            if (prompt is PendingPrompt.Confirm && !carded) {
+                carded = true
+                beforeCard()
+            }
             prompts.answer(prompt.task, prompt.id, reply(prompt))
         }
     }
+}

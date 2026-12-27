@@ -63,6 +63,34 @@ internal class FakeAdb : Adb {
     }
 }
 
+/**
+ * The words the device's `sh` reads from the [args] of a `shell` or an `exec-out`: adb joins the
+ * arguments of either with spaces, those of `exec-out` after the first each quoted by adb itself.
+ */
+internal fun deviceWords(args: List<String>): List<String> {
+    val given = args.drop(1)
+    val line = if (args[0] == "exec-out") given.take(1) + given.drop(1).map(::shQuote) else given
+    return shWords(line.joinToString(" "))
+}
+
+/** The words of [line], in which only `'` and `\` quote anything. */
+private fun shWords(line: String): List<String> {
+    val words = mutableListOf(StringBuilder())
+    var quoted = false
+    var at = 0
+    while (at < line.length) {
+        val char = line[at++]
+        when {
+            char == '\'' -> quoted = !quoted
+            quoted -> words.last().append(char)
+            char == '\\' -> words.last().append(line[at++])
+            char == ' ' -> words += StringBuilder()
+            else -> words.last().append(char)
+        }
+    }
+    return words.map(StringBuilder::toString)
+}
+
 /** An output with [stdout], [exit] and [stderr]. */
 internal fun out(
     stdout: String,

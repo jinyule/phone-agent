@@ -8,4 +8,6 @@ apps:
   clock: com.google.android.deskclock
   files: com.google.android.documentsui
   browser: com.android.chrome
+parts:
+  settings: [com.google.android.settings.intelligence]
 launcher: com.google.android.apps.nexuslauncher

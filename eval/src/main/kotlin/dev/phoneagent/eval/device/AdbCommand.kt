@@ -28,7 +28,8 @@ import java.nio.file.Path
 internal sealed class AdbCommand {
     /**
      * The arguments after `adb -s <serial>`. A device's shell reads the words of `shell` and
-     * `exec-out` as one line, so each of them is [shQuote]d; host-side commands (`push`, `reverse`,
+     * `exec-out` as one line, so each of them is [shQuote]d; those of `exec-out` are one argument,
+     * as adb quotes each one after the first itself. Host-side commands (`push`, `reverse`,
      * `forward`) pass theirs as they are.
      */
     abstract val args: List<String>
@@ -334,6 +335,24 @@ internal class PmClear(
 }
 
 /**
+ * `pm grant` of the notification permission to one of the apps the reset clears ([TaskApps.cleared]);
+ * never this app. Only from Android 13 on: an older one does not know the permission.
+ */
+internal class GrantNotifications(
+    val pkg: String,
+    apps: TaskApps,
+) : AdbCommand() {
+    init {
+        require(!isOwnPackage(pkg)) { "never grant $pkg a permission: its own setup asks for what it needs" }
+        require(pkg in apps.cleared) { "$pkg is not one of the apps the reset clears ${apps.cleared}" }
+    }
+
+    override val args: List<String> = shell("pm", "grant", pkg, "android.permission.POST_NOTIFICATIONS")
+
+    override fun toString(): String = "GrantNotifications($pkg)"
+}
+
+/**
  * `pm clear` of this app, which deletes its saved key and logs: only at the end of a batch, once the
  * logs are pulled and accessibility is off (design §5.5).
  */
@@ -352,6 +371,24 @@ internal data class Push(
 
     override val args: List<String> = listOf("push", local.toString(), "$EVAL_FILES_DIR/$name")
 }
+
+/**
+ * `content call` of the media store's `scan_file` for the file [name] of [EVAL_FILES_DIR]: once it
+ * returns, a file app shows the file. A pushed file is pending until then, and file apps hide those.
+ */
+internal data class ScanFile(
+    val name: String,
+) : AdbCommand() {
+    init {
+        require(isFileName(name)) { "'$name' is not a file name" }
+    }
+
+    override val args: List<String> =
+        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", mediaPath(name))
+}
+
+/** The path the media store has for the file [name] of [EVAL_FILES_DIR]. */
+internal fun mediaPath(name: String): String = "/storage/emulated/0" + EVAL_FILES_DIR.removePrefix("/sdcard") + "/$name"
 
 /** Lists [EVAL_FILES_DIR], one name per line, hidden ones too ([fileNames]). */
 internal data object Ls : AdbCommand() {
@@ -427,6 +464,16 @@ internal data class ForwardRemove(
     }
 
     override val args: List<String> = listOf("forward", "--remove", "tcp:$port")
+}
+
+/** `wm size`: the main display's size in pixels ([displaySize]). */
+internal data object WmSize : AdbCommand() {
+    override val args: List<String> = shell("wm", "size")
+}
+
+/** `wm density`: the main display's density ([displayDensity]). */
+internal data object WmDensity : AdbCommand() {
+    override val args: List<String> = shell("wm", "density")
 }
 
 /** `getprop` of [name]: its value, or an empty line when unset ([propertyValue]). */
@@ -623,7 +670,8 @@ private fun shell(vararg words: String): List<String> = shell(words.asList())
 
 private fun shell(words: List<String>): List<String> = listOf("shell") + words.map(::shQuote)
 
-private fun execOut(vararg words: String): List<String> = listOf("exec-out") + words.map(::shQuote)
+private fun execOut(vararg words: String): List<String> =
+    listOf("exec-out", words.joinToString(" ", transform = ::shQuote))
 
 private fun contentCall(
     uri: String,

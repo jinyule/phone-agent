@@ -19,7 +19,9 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * Mode B's model on the phone, set once a batch through the debug model config: the gateway and
- * model of [LiveConfig], its key, no retry of a failed request, the saved settings reset first.
+ * model of [LiveConfig], the model's window and whether it takes images ([LiveConfig.capabilities]:
+ * a window nobody named would be pruned as a smaller one), its key, no retry of a failed request,
+ * the saved settings reset first.
  * The request, key and all, goes on stdin only ([ContentWriteStdin]). Its status is then read until
  * the request, known by its nonce, ends: "test and save" really calls the model, so it spends up to
  * [TEST_AND_SAVE_REQUESTS] of the batch's requests. Anything but saved with no retry is a
@@ -74,6 +76,8 @@ private fun request(
         put("auth", "api_key")
         put("apiKey", config.key.reveal())
         putJsonObject("models") { put("main", config.model) }
+        put("visionImages", config.capabilities.vision)
+        put("contextTokens", config.capabilities.contextTokens)
         put("retries", 0)
         put("reset", true)
         put(NONCE, nonce)

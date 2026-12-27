@@ -8,6 +8,7 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.protocol.McpInstructions
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.storage.FileStoragePort
+import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tools.SystemPrompt
 import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.ConfirmMode
@@ -36,6 +37,7 @@ import dev.phoneagent.eval.device.line
 import dev.phoneagent.eval.device.out
 import dev.phoneagent.eval.mcp.JvmPhone
 import dev.phoneagent.eval.mcp.JvmPhoneTasks
+import dev.phoneagent.eval.mcp.JvmPorts
 import dev.phoneagent.eval.mcp.Secret
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingKey
@@ -81,7 +83,7 @@ class LiveCommandTest {
         JvmPhone(
             instructions = McpInstructions.text(McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT)),
             phoneTasks = JvmPhoneTasks(),
-            token = token.secret,
+            ports = JvmPorts(ScriptedScreen(JvmPhone.CHAT), token.secret),
         )
     private val adb = FakeAdb()
 

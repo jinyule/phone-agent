@@ -90,7 +90,7 @@ internal class LiveCommand(
                 FakeWebServer.start(0).use { web ->
                     val logged = LoggedAdb(links.adb, writer)
                     val adb = GatedAdb(logged)
-                    val wiring = Wiring(adb, writer, profile, web.address.port, pcRoot)
+                    val wiring = Wiring(adb, writer, profile, web, pcRoot)
                     val phone =
                         LivePhone(
                             adb,
@@ -148,7 +148,9 @@ internal class LiveCommand(
         val adb = wiring.adb
         val replies = AskReplies.load()
         val prompts = PhoneTaskPrompts(adb, links.io)
-        val standIn = { task: Task -> StandIn(task, wiring.profile, replies).answerer(prompts) }
+        val twins = TwinSwap(wiring.web, writer::log)
+        val standIn =
+            { task: Task -> StandIn(task, wiring.profile, replies).answerer(prompts, twins.before(task)) }
         val runs = BatchRuns(writer, PhoneLogs(adb), gateway.budget, standIn, wiring.webPort)
         val adapters = OpenAiAdapters(GatewayKey(config.key))
         val provider =
@@ -173,11 +175,14 @@ internal class LiveCommand(
                         .run(task, log, this)
                 }
             }
+        // A checkout with changes has no commit that says what the phone ran: its runs make no fixture.
+        val imports =
+            ImportManifests(adb, wiring.profile, options.commit, config.capabilities).takeUnless { options.dirty }
         val modes =
             mapOf(
                 RunMode.A to
                     ComputerModeRunner(computer, ToolServer(adb), runs, wiring.pcRoot, POLL_MS, tools.stopper()),
-                RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS),
+                RunMode.B to PhoneModeRunner(tools, runs, TASK_WAIT_MS, imports),
             )
         return BatchRunners(modes, build, slot)
     }
@@ -237,15 +242,18 @@ internal fun manifestOf(
 
 /**
  * What the runners of a batch share: [adb], the run directory ([writer]), the device's [profile],
- * the fake server's port as the phone reaches it ([webPort]), and where the computer's logs go ([pcRoot]).
+ * the fake server ([web]) and its port as the phone reaches it, and where the computer's logs go
+ * ([pcRoot]).
  */
 private class Wiring(
     val adb: Adb,
     val writer: RunWriter,
     val profile: DeviceProfile,
-    val webPort: Int,
+    val web: FakeWebServer,
     val pcRoot: Path,
-)
+) {
+    val webPort: Int get() = web.address.port
+}
 
 /** What a live batch on a device is for. */
 internal sealed interface LiveKind {
