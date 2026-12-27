@@ -37,6 +37,25 @@ internal class Cards(
         }
 
     /**
+     * Whether [step] does the same on [before] and [now] going by what the port read of them: in a
+     * window read in part ([ScreenSnapshot.partialWindows]) a call is judged by what may be missing
+     * too, so a send that was read and one that may only be missing get the same kind and card. Taken
+     * as read whole, both must agree on kind, whether they send, target label and field class.
+     * A send card may name only the conversation, hiding a change of control. No extra comparison
+     * is made when neither screen has such a window.
+     */
+    fun readAlike(
+        step: Step,
+        before: ScreenSnapshot?,
+        now: ScreenSnapshot?,
+    ): Boolean {
+        val asRead = { screen: ScreenSnapshot? ->
+            if (step is ScreenStep && screen != null) intents.asRead(step, screen) else null
+        }
+        return listOfNotNull(before, now).all { it.partialWindows.isEmpty() } || asRead(before) == asRead(now)
+    }
+
+    /**
      * The card for [call] asked for [reason]. The action is the model's `reason` (user's language).
      * When the call may send something ([sends]), the target is the conversation title (the
      * recipient): the headings of the window the send is bound in ([SendBindings.anchor]) and of

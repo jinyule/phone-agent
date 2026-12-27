@@ -362,7 +362,7 @@ class FieldNameTrustTest {
             )
             assertEquals(
                 mapOf(
-                    "the same" to 5366,
+                    "the same" to 5210,
                     "the name is stricter" to 3411,
                     "as strict, of another kind" to 48,
                     "paying is handed off by the name" to 275,

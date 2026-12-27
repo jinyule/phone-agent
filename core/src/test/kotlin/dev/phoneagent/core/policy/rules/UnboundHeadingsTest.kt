@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.Fx.box
+import dev.phoneagent.core.policy.rules.Fx.call
 import dev.phoneagent.core.policy.rules.Fx.el
 import dev.phoneagent.core.policy.rules.Fx.field
 import dev.phoneagent.core.policy.rules.Fx.screen
@@ -14,7 +15,12 @@ import dev.phoneagent.core.policy.rules.Sends.atExecution
 import dev.phoneagent.core.policy.rules.Sends.judge
 import dev.phoneagent.core.ports.CutText
 import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TreeQuality
+import dev.phoneagent.core.ports.UiElement
+import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -56,6 +62,20 @@ class UnboundHeadingsTest {
         ).copy(partialWindows = setOf(4))
     }
 
+    /**
+     * This page with its draft field not focused, so that it is only taken for the draft field, read
+     * as [quality] says, the windows [partial] read in part.
+     */
+    private fun ScreenSnapshot.unfocused(
+        quality: TreeQuality = TreeQuality.GOOD,
+        partial: Set<Int> = emptySet(),
+    ): ScreenSnapshot =
+        copy(
+            elements = elements.map { it.copy(states = it.states - ElementState.FOCUSED) },
+            quality = quality,
+            partialWindows = partial,
+        )
+
     /** This page under a banner saying [banner] (window 5). */
     private fun ScreenSnapshot.under(banner: String): ScreenSnapshot =
         copy(elements = listOf(text("t5", banner, box(0, 10, 999, 40), window = 5)) + elements)
@@ -67,23 +87,25 @@ class UnboundHeadingsTest {
     private fun approved(
         planned: ScreenSnapshot,
         fresh: ScreenSnapshot,
+        call: ToolCall = send,
     ): Pair<Verdict, Verdict> {
-        assertTrue(asked(send, planned).unverifiable)
-        val rechecked = approvedIn(send, planned, again(planned, "s8"))
-        assertEquals(Verdict.Allow, judge(send, rechecked))
-        return judge(send, approvedIn(send, planned, fresh)) to atExecution(send, rechecked, fresh)
+        assertTrue(asked(call, planned).unverifiable)
+        val rechecked = approvedIn(call, planned, again(planned, "s8"))
+        assertEquals(Verdict.Allow, judge(call, rechecked))
+        return judge(call, approvedIn(call, planned, fresh)) to atExecution(call, rechecked, fresh)
     }
 
-    /** The cards of [planned] and [fresh] are equal, titled [title], and the send is asked again. */
+    /** The cards of [planned] and [fresh] are equal, titled [title], and the send ([call]) is asked again. */
     private fun assertAskedAgain(
         title: String,
         planned: ScreenSnapshot,
         fresh: ScreenSnapshot,
+        call: ToolCall = send,
     ) {
-        val card = asked(send, planned)
+        val card = asked(call, planned)
         assertEquals(title, card.target)
-        assertEquals(card, asked(send, fresh.copy(id = planned.id)))
-        val (recheck, execution) = approved(planned, fresh)
+        assertEquals(card, asked(call, fresh.copy(id = planned.id)))
+        val (recheck, execution) = approved(planned, fresh, call)
         assertInstanceOf(Verdict.Confirm::class.java, recheck)
         assertInstanceOf(Verdict.Confirm::class.java, execution)
     }
@@ -149,5 +171,51 @@ class UnboundHeadingsTest {
         assertEquals("张三 · 分享到 · 李四", asked(send, planned).target)
         assertEquals(Verdict.Allow to Verdict.Allow, approved(planned, same("s2", "新消息通知")))
         assertEquals(Verdict.Allow to Verdict.Allow, approved(planned, same("s2", "王五：在吗")))
+    }
+
+    @Test
+    fun `on a tree not read well, with only a guessed draft field, the headings are compared too`() {
+        val sparse = { id: String, chat: String ->
+            page(id, dialog = "张三", chat = chat, app = "李四").unfocused(TreeQuality.SPARSE)
+        }
+        assertAskedAgain("张三 · 李四", sparse("s1", "张三"), sparse("s2", "李四"))
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(sparse("s1", "张三"), sparse("s2", "张三")))
+    }
+
+    @Test
+    fun `with only a guessed draft field in a chat read in part under a dialog, the headings are compared too`() {
+        val partly = { id: String, chat: String ->
+            page(id, dialog = "张三", chat = chat, app = "李四").unfocused(partial = setOf(2))
+        }
+        assertAskedAgain("张三 · 李四", partly("s1", "张三"), partly("s2", "李四"))
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(partly("s1", "张三"), partly("s2", "张三")))
+    }
+
+    @Test
+    fun `without window ids on a tree not read well, the screen's heading is compared too`() {
+        // Only the screen's first heading is on the card: the same text, cut, stands for two chats.
+        val loose = { id: String, digest: String ->
+            val read = page(id, dialog = "确定发送吗？", chat = "张三").unfocused(TreeQuality.SPARSE)
+            read.copy(
+                elements = read.elements.map { it.copy(window = null) },
+                cut = mapOf(ElementRef("t2${id.drop(1)}") to CutText(name = digest)),
+            )
+        }
+        assertAskedAgain("张三", loose("s1", "d1"), loose("s2", "d2"))
+        assertEquals(Verdict.Allow to Verdict.Allow, approved(loose("s1", "d1"), loose("s2", "d1")))
+    }
+
+    @Test
+    fun `typing with a submit into a field of a chat read in part compares the headings too`() {
+        val typing = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "明天见", "submit" to true)
+        // The field keeps its ref: a call by ref whose element is numbered anew is asked again anyway.
+        val chat = { id: String, title: String, app: String? ->
+            val read = page(id, dialog = "确定发送吗？", chat = title, app = app)
+            val kept = { e: UiElement -> if (e.role == ElementRole.INPUT) e.copy(ref = ElementRef("e2")) else e }
+            read.copy(elements = read.elements.map(kept), partialWindows = setOf(2))
+        }
+        assertAskedAgain("项目组 · 张三", chat("s1", "项目组 · 张三", null), chat("s2", "项目组", "张三"), typing)
+        val same = approved(chat("s1", "项目组", "张三"), chat("s2", "项目组", "张三"), typing)
+        assertEquals(Verdict.Allow to Verdict.Allow, same)
     }
 }

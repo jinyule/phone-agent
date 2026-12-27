@@ -197,5 +197,11 @@ internal class FakeHost(
         return takeWindowShot(windowId)
     }
 
-    override fun imeConnection(): ImeConnection? = ime
+    var imeRequests: Int = 0
+        private set
+
+    override fun imeConnection(): ImeConnection? {
+        imeRequests++
+        return ime
+    }
 }

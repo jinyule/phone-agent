@@ -22,7 +22,9 @@ internal class Fields(
 ) {
     /**
      * How sensitive [field] is, from its hint, name and resource id (never from what is typed in
-     * it). A secret field is a password, or a payment password on a payment-password page.
+     * it). A secret field (one the system masks) is always a credential the user types themselves
+     * ([HAND_OFF]): the one its words name, else, whatever other class they name ("银行卡号"), a
+     * password, or a payment password on a payment-password page.
      */
     fun classify(
         field: UiElement,
@@ -36,7 +38,11 @@ internal class Fields(
             CLASSES
                 .firstOrNull { (_, words, idWords) -> words.any { it in text } || ids.any { it in idWords } }
                 ?.first
-        return named ?: if (field.secret) secretClass(screen) else FieldClass.PLAIN
+        return if (field.secret) {
+            named?.takeIf { it in HAND_OFF } ?: secretClass(screen)
+        } else {
+            named ?: FieldClass.PLAIN
+        }
     }
 
     private fun secretClass(screen: ScreenSnapshot): FieldClass =
@@ -184,8 +190,8 @@ private class Place(
  * ([Fields.saysSearch]) or a search button sits on its row, and no control on its row sends or
  * does something more severe (OUTWARD or above: sending, changing settings, deleting, paying;
  * whatever else such a control does, it may also send). A control on the row whose label is too
- * long to read whole ([Lexicon.whole]) counts too: what is not read cannot show that nothing on
- * the row sends (§0).
+ * long to read whole ([Lexicon.whole]) counts too, and no field of a window read in part
+ * ([Elements.partlyRead]) searches: what is not read cannot show that nothing on the row sends (§0).
  */
 internal class Searches(
     private val lexicon: Lexicon,
@@ -207,6 +213,7 @@ internal class Searches(
         field: UiElement,
         screen: ScreenSnapshot,
     ): Boolean {
+        if (Elements.partlyRead(field, screen)) return false
         Work.row.add(screen.elements.size.toLong())
         val row = screen.elements.filter { it.ref != field.ref && Geometry.sameRow(it.bounds, field.bounds) }
         val button = { e: UiElement -> buttons.of(screen).computeIfAbsent(e) { fields.searchButton(it, screen) } }

@@ -432,7 +432,7 @@ internal class ActionRun(
     private fun fieldFor(aim: Aim): Pair<AccessibilityNodeInfo?, String> =
         when (aim) {
             is Aim.AtElement -> {
-                Aims.editableIn(aim.element.node) to "that element is not a text field; tap it first"
+                aim.element.node.takeIf { it.isEditable } to "that element is not a text field; tap it first"
             }
 
             is Aim.AtPixel -> {

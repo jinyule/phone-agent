@@ -148,7 +148,7 @@ internal fun startsOf(records: List<SessionRecord>): List<Pair<ToolStarted, Poli
  *   intent of the verdict it started on (`verdictSeq`; a launch resolves to its target package);
  * - `outwardConfirmedPackages`: for every call that started and whose `tool/executed` is OK, the
  *   pkg of the last card approved for it before that verdict, the approval it ran on, when that
- *   card is OUTWARD and its pkg is the started intent's. An approval alone, a card replaced by a
+ *   card is a verifiable OUTWARD card naming the started intent's pkg. An approval alone, a card replaced by a
  *   later confirmation (another App, another reason), or a failed send qualifies nothing.
  */
 internal fun policyContextOf(
@@ -180,6 +180,7 @@ internal fun policyContextOf(
                     ?.let { (_, card) ->
                         card.takeIf {
                             it.reason == ConfirmReason.OUTWARD &&
+                                !it.unverifiable &&
                                 it.pkg == verdict.intent.pkg
                         }
                     }?.pkg

@@ -42,6 +42,25 @@ internal class ScreenIntents(
         screen: ScreenSnapshot,
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
+    /** The action and target as read, independent of the ref assigned on each screen. */
+    data class AsRead(
+        val kind: IntentKind,
+        val sends: Boolean,
+        val label: String?,
+        val fieldClass: FieldClass?,
+    )
+
+    /** What [step] does and to which control, taking [screen] as read whole. */
+    fun asRead(
+        step: ScreenStep,
+        screen: ScreenSnapshot,
+    ): AsRead {
+        val read = screen.copy(partialWindows = emptySet())
+        val intent = resolve(step, read)
+        val label = intent.target?.let { Elements.label(it, read) }
+        return AsRead(intent.kind, sends(step, read), label, intent.fieldClass)
+    }
+
     /**
      * What a tap, Enter on a focused control, or a swipe that presses where it starts activates
      * (for the swipe every press it may be, [Reading.presses]); `null` for other steps.
@@ -75,7 +94,7 @@ internal class ScreenIntents(
         screen: ScreenSnapshot,
     ): ActionIntent {
         val field = if (step.aim == null) fields.typingTarget(screen) else Elements.byRef(screen, step.aim.ref)
-        val fieldClass = if (field == null) FieldClass.PLAIN else fields.classify(field, screen)
+        val fieldClass = if (field == null) FieldClass.PLAIN else fields.typingClass(field, screen)
         val searches = field != null && this.searches.isSearch(field, screen)
         val kind =
             when {
@@ -157,6 +176,21 @@ internal class ScreenIntents(
     /** What Enter that does not search does on [screen]: changes settings in the settings app, else sends. */
     private fun submitted(screen: ScreenSnapshot): IntentKind =
         if (screen.pkg == Pages.SETTINGS) IntentKind.SETTINGS else IntentKind.OUTWARD
+}
+
+/** An explicit ref can name a layout. Hand off if any field inside it requires the user. */
+private fun Fields.typingClass(
+    target: UiElement,
+    screen: ScreenSnapshot,
+): FieldClass {
+    val own = classify(target, screen)
+    if (Elements.editable(target) || own in Fields.HAND_OFF) return own
+    val index = ScreenIndex.of(screen)
+    return index.editables
+        .asSequence()
+        .filter { target in index.ancestors(it) }
+        .map { classify(it, screen) }
+        .firstOrNull { it in Fields.HAND_OFF } ?: own
 }
 
 /** Roles that set a value when scrolled. */

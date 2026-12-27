@@ -46,11 +46,11 @@ class PolicyTuningTest {
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
-        // 15: a send's card is titled by the window it is bound in, and a card asked again for a
-        // call by ref numbered anew names what the call would act on. A change that can alter a
-        // verdict bumps this and updates the expected value here; one that does not bump it is
-        // stopped in review.
-        assertEquals(15, PolicyTuning.RULES_VERSION)
+        // 16: typing into a masked field is always handed over, and in a window read in part no
+        // field is a search field and a generic button may send. A change that can alter a verdict
+        // bumps this and updates the expected value here; one that does not bump it is stopped in
+        // review.
+        assertEquals(16, PolicyTuning.RULES_VERSION)
     }
 
     @Test

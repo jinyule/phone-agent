@@ -35,7 +35,7 @@ class PolicyContextSourcesTest {
             // intent.pkg of every started non-READ call, from the verdict it started on.
             "operatedPackages" to listOf("tool/started.callId", "tool/started.verdictSeq", "policy/verdict.intent"),
             // card.pkg of the approval a call executed with OK ran on: the card of the call's last Confirm
-            // before the Allow at verdictSeq, APPROVED, OUTWARD, and naming the package of that Allow's intent.
+            // before the Allow at verdictSeq, APPROVED, verifiable, OUTWARD, naming the package of that Allow's intent.
             "outwardConfirmedPackages" to
                 listOf(
                     "approval/asked.card",
@@ -190,6 +190,9 @@ class PolicyContextSourcesTest {
         /** Grants for an approved card of any reason. */
         IGNORES_REASON,
 
+        /** Grants for an approval whose recipient or draft could not be checked. */
+        IGNORES_UNVERIFIABLE,
+
         /** Grants for every approved card of the call, superseded ones included. */
         UNIONS_ALL_APPROVALS,
 
@@ -251,6 +254,7 @@ class PolicyContextSourcesTest {
                     }
                 }
             return granting
+                .filter { makes(Mistake.IGNORES_UNVERIFIABLE) || !it.unverifiable }
                 .filter { makes(Mistake.IGNORES_REASON) || it.reason == ConfirmReason.OUTWARD }
                 .mapNotNull { it.pkg }
                 .toSet()

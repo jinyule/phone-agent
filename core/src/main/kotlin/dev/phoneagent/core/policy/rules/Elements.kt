@@ -94,6 +94,17 @@ internal object Elements {
         return if (then.size == 1) there ?: now.singleOrNull() else there?.takeIf { then.count(placed) == 1 }
     }
 
+    /**
+     * The port read [element]'s window in part ([ScreenSnapshot.partialWindows]; any window, when
+     * the element's is not known): what is not on [screen] may still be in that window, so nothing
+     * there may be taken for absent (policy-rules.md §0).
+     */
+    fun partlyRead(
+        element: UiElement,
+        screen: ScreenSnapshot,
+    ): Boolean =
+        if (element.window == null) screen.partialWindows.isNotEmpty() else element.window in screen.partialWindows
+
     /** [element] is another element in [target]'s window (any element when that window is unknown). */
     fun around(
         element: UiElement,
