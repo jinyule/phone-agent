@@ -122,7 +122,7 @@ private fun Checks(checks: List<ModelCheck>) {
 }
 
 @Composable
-private fun StepRow(line: StepLine) {
+internal fun StepRow(line: StepLine) {
     val color =
         if (line.state ==
             StepState.FAILED

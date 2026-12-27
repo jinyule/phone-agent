@@ -52,7 +52,7 @@ internal class PlanSetup(
         withContext(io) {
             try {
                 val listed = probe(ref).listModels(profileOf(ref)).orEmpty()
-                PlanModels.Listed(listed.map { PlanModel(it.id, it.displayName ?: it.id.value) })
+                PlanModels.Listed(listed.map { PlanModel(it.id, it.displayName ?: it.id.value, it.vision) })
             } catch (failed: ModelError) {
                 PlanModels.Failed(failed.kind)
             }
@@ -200,10 +200,12 @@ internal sealed interface PlanModels {
  *
  * @property id the name requests use.
  * @property name the name to show.
+ * @property readsImages whether it reads images, `null` when ChatGPT does not say.
  */
 internal data class PlanModel(
     val id: ModelId,
     val name: String,
+    val readsImages: Boolean? = null,
 )
 
 /** What [PlanSetup.testAndSave] did. Only [Saved] changed anything. */

@@ -13,7 +13,15 @@ import org.robolectric.Robolectric.buildActivity
 
 @RunWith(AndroidJUnit4::class)
 class AppFrontTest {
-    private val front = ApplicationProvider.getApplicationContext<PhoneAgentApplication>().front
+    private val app = ApplicationProvider.getApplicationContext<PhoneAgentApplication>()
+    private val front by lazy { AppFront.of(app) }
+
+    @Test
+    fun anActivityIsSeenAlsoBeforeAnyoneAsks() {
+        val activity = buildActivity(Activity::class.java).setup().get()
+        assertEquals(FrontState(inFront = true, pauses = 0), AppFront.of(app).state.value)
+        assertSame(activity, AppFront.of(app).activity)
+    }
 
     @Test
     fun theAppIsInFrontWhileOneOfItsActivitiesIsResumed() {

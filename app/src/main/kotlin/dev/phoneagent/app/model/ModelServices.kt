@@ -1,6 +1,7 @@
 package dev.phoneagent.app.model
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import dev.phoneagent.app.model.chatgpt.AppCredentials
 import dev.phoneagent.app.model.chatgpt.ChatGptBuilder
 import dev.phoneagent.app.model.chatgpt.ChatGptSignIns
@@ -334,6 +335,25 @@ internal class ModelServices(
                         }
                 }
         }
+
+        /**
+         * Makes [services] the services of [context]'s application, before anything was given its own:
+         * the sign-ins and the tasks keep the ones they were made with, which may reach the real servers.
+         *
+         * @throws IllegalStateException when [of] already gave some; the caller then runs in a process
+         *   of its own.
+         */
+        @VisibleForTesting
+        fun install(
+            context: Context,
+            services: ModelServices,
+        ) {
+            val app = context.applicationContext
+            synchronized(this) {
+                check(instance?.first !== app) { "other model services are in use already: run this alone" }
+                instance = app to services
+            }
+        }
     }
 }
 
@@ -420,18 +440,26 @@ internal sealed interface SignInEnded {
 
 /**
  * The services in [app]'s directories, each Keystore key told where the records sealed with it are
- * ([KeystoreCipher.sealedRecords]).
+ * ([KeystoreCipher.sealedRecords]). Device tests have [chatGpt], [checks] and [adaptersOn] reach local servers.
  */
-private fun appServices(app: Context): ModelServices {
+internal fun appServices(
+    app: Context,
+    chatGpt: ChatGptBuilder = ChatGptBuilder.OPENAI,
+    checks: ProviderChecks = ProviderChecks(),
+    adaptersOn: (CredentialResolver) -> ModelAdapters = ::ModelAdapters,
+): ModelServices {
     val noBackupDir = lazy { app.noBackupFilesDir }
     return ModelServices(
         lazy { app.filesDir },
         noBackupDir,
         KeystoreCipher(KeystoreCipher.ALIAS) { storedKeysIn(credentialsDir(noBackupDir.value)) },
+        checks,
         vaultCipher =
             KeystoreCipher(
                 KeystoreCipher.CHATGPT_ALIAS,
             ) { storedRecordsIn(chatGptVaultDir(noBackupDir.value)) },
+        chatGpt = chatGpt,
+        adaptersOn = adaptersOn,
     )
 }
 

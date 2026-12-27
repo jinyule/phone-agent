@@ -50,6 +50,9 @@ import dev.phoneagent.app.ui.computer.ComputerScreen
 import dev.phoneagent.app.ui.computer.ComputerViewModel
 import dev.phoneagent.app.ui.settings.ModelSettingsScreen
 import dev.phoneagent.app.ui.settings.ModelSettingsViewModel
+import dev.phoneagent.app.ui.settings.OFFERS_PLAN
+import dev.phoneagent.app.ui.settings.PlanSection
+import dev.phoneagent.app.ui.settings.PlanViewModel
 import dev.phoneagent.app.ui.setup.SetupBanner
 import dev.phoneagent.app.ui.setup.SetupDestination
 import dev.phoneagent.app.ui.setup.SetupViewModel
@@ -60,6 +63,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val settings: ModelSettingsViewModel by viewModels { ModelSettingsViewModel.Factory }
+    private val plan: PlanViewModel by viewModels { PlanViewModel.Factory }
     private val chat: ChatViewModel by viewModels { ChatViewModel.Factory }
     private val setup: SetupViewModel by viewModels { SetupViewModel.Factory }
     private val computer: ComputerViewModel by viewModels { ComputerViewModel.Factory }
@@ -74,7 +78,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) asked.value = pageOf(intent)
         setContent {
             MaterialTheme {
-                AppRoot(chat, settings, setup, computer, asked)
+                AppRoot(chat, settings, if (OFFERS_PLAN) plan else null, setup, computer, asked)
             }
         }
     }
@@ -155,12 +159,16 @@ internal enum class Destination(
  * [asked] for is opened, and [asked] cleared. Back from any page but the chat returns to the chat;
  * back from the chat leaves the app. The keyboard
  * shrinks the page from below (the activity is `adjustResize`, the page pads for the IME), so the
- * composer rides on the keyboard while the tabs stay under the status bar.
+ * composer rides on the keyboard while the tabs stay under the status bar. A ChatGPT sign-in under
+ * way ends when the user goes from the model settings to another page, not when the activity goes
+ * while they are in the browser. [plan] is `null` where signing in with ChatGPT is not offered.
  */
+@Suppress("LongParameterList") // One view model for each page, and the page asked for.
 @Composable
 private fun AppRoot(
     chat: ChatViewModel,
     settings: ModelSettingsViewModel,
+    plan: PlanViewModel?,
     setup: SetupViewModel,
     computer: ComputerViewModel,
     asked: MutableState<Destination?>,
@@ -173,6 +181,7 @@ private fun AppRoot(
             asked.value = null
         }
     }
+    LaunchedEffect(destination, plan) { if (destination != Destination.MODELS) plan?.leave() }
     BackHandler(enabled = destination != Destination.CHAT) { destination = Destination.CHAT }
     Scaffold { padding ->
         Column(
@@ -199,7 +208,7 @@ private fun AppRoot(
                 }
 
                 Destination.MODELS -> {
-                    SettingsDestination(settings)
+                    SettingsDestination(settings, plan)
                 }
 
                 Destination.SETUP -> {
@@ -275,9 +284,20 @@ private fun ComputerDestination(viewModel: ComputerViewModel) {
 }
 
 @Composable
-private fun SettingsDestination(viewModel: ModelSettingsViewModel) {
+private fun SettingsDestination(
+    viewModel: ModelSettingsViewModel,
+    plan: PlanViewModel?,
+) {
     val state by viewModel.settings.collectAsStateWithLifecycle()
     val form by viewModel.form.collectAsStateWithLifecycle()
     val run by viewModel.run.collectAsStateWithLifecycle()
-    ModelSettingsScreen(state, form, run, viewModel)
+    ModelSettingsScreen(state, form, run, viewModel, plan = plan?.let { { PlanDestination(it) } })
+}
+
+/** The ChatGPT part of the model settings, its sign-ins read again each time it comes up. */
+@Composable
+private fun PlanDestination(viewModel: PlanViewModel) {
+    val page by viewModel.page.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+    PlanSection(page, viewModel)
 }

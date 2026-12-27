@@ -149,4 +149,4 @@ Android 14 及以上，页面底部有：
 
 ## 模型
 
-手机设置好以后，到"模型"页用 API Key 加一个服务商。用 ChatGPT 套餐的登录入口 App 里还没有提供，原理见[用 ChatGPT 套餐](chatgpt.md)。
+手机设置好以后，到"模型"页用 API Key 加一个服务商。用 ChatGPT 套餐的登录现在只有调试版提供，步骤和原理见[用 ChatGPT 套餐](chatgpt.md)。

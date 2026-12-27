@@ -14,6 +14,9 @@ android {
     sourceSets {
         getByName("test").kotlin.directories.add("src/platformTest/kotlin")
         getByName("androidTest").kotlin.directories.add("src/platformTest/kotlin")
+        // The local stand-in for OpenAI's sign-in service (LocalIssuer), for unit tests and a real browser on a device.
+        getByName("test").kotlin.directories.add("src/signInTest/kotlin")
+        getByName("androidTest").kotlin.directories.add("src/signInTest/kotlin")
     }
 }
 
@@ -52,4 +55,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.junit4)
+    // Signing in to ChatGPT against a local service (ChatGptSignInDeviceTest).
+    androidTestImplementation(testFixtures(project(":core")))
+    androidTestImplementation(libs.okhttp.mockwebserver3)
 }

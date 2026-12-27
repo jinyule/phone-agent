@@ -1,7 +1,9 @@
 package dev.phoneagent.app.service
 
 import android.app.Activity
+import android.app.Application
 import android.app.Application.ActivityLifecycleCallbacks
+import android.content.Context
 import android.os.Bundle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,8 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Whether the user has this app in front of them: one of its activities is resumed. Registered with
- * the application as the process starts, before any activity. Main thread only, except [state].
+ * Whether the user has this app in front of them: one of its activities is resumed. One per
+ * application ([of]), registered as the process starts, before any activity. Main thread only,
+ * except [state].
  */
 internal class AppFront : ActivityLifecycleCallbacks {
     private val current = MutableStateFlow(FrontState())
@@ -49,6 +52,21 @@ internal class AppFront : ActivityLifecycleCallbacks {
     ) = Unit
 
     override fun onActivityDestroyed(activity: Activity) = Unit
+
+    companion object {
+        private var instance: Pair<Application, AppFront>? = null
+
+        /** The application's of [context], as [follow]. */
+        fun of(context: Context): AppFront = follow(context.applicationContext as Application)
+
+        /** The one of [app], which sees its activities from the first call on. */
+        fun follow(app: Application): AppFront =
+            instance?.takeIf { it.first === app }?.second
+                ?: AppFront().also {
+                    app.registerActivityLifecycleCallbacks(it)
+                    instance = app to it
+                }
+    }
 }
 
 /**

@@ -222,6 +222,22 @@ class SignInHoldTest {
         }
 
     @Test
+    fun noSignInWhileTheComputersRunWaitsForTheIdleTaskToStop() =
+        runTest {
+            val given = ArrayDeque(listOf(phone, computer))
+            val tasks = controller { given.removeFirst() }
+            done(tasks)
+            val run = backgroundScope.async { tasks.run("read the news", TaskOptions(planned = false)) }
+            runCurrent()
+            assertEquals("waiting, and nothing shown of it", false to false, run.isCompleted to tasks.view.value.busy)
+            assertNull("a task is about to start", tasks.held())
+
+            phone.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertEquals(listOf("read the news"), computer.run.followups)
+        }
+
+    @Test
     fun oneSignInAtATimeAndAHoldClosedTwiceFreesOnlyItsOwn() =
         runTest {
             val tasks = controller()

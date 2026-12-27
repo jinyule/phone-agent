@@ -2,7 +2,6 @@ package dev.phoneagent.app.signin
 
 import android.content.Context
 import androidx.core.net.toUri
-import dev.phoneagent.app.PhoneAgentApplication
 import dev.phoneagent.app.R
 import dev.phoneagent.app.browser.BrowserPages
 import dev.phoneagent.app.browser.OpenResult
@@ -10,6 +9,7 @@ import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.SignInEnded
 import dev.phoneagent.app.model.chatgpt.CallbackText
+import dev.phoneagent.app.model.chatgpt.PLAN_USAGE_PAGE
 import dev.phoneagent.app.model.chatgpt.PageOpener
 import dev.phoneagent.app.model.chatgpt.SignInRuns
 import dev.phoneagent.app.service.AppFront
@@ -28,7 +28,7 @@ internal object AppSignIns {
 
     /** Main thread only. */
     fun of(context: Context): SignInRuns {
-        val app = context.applicationContext as PhoneAgentApplication
+        val app = context.applicationContext
         return instance?.takeIf { it.first === app }?.second
             ?: signInRuns(app, ModelServices.of(app)).also { instance = app to it }
     }
@@ -36,15 +36,15 @@ internal object AppSignIns {
 
 /** The sign-in attempts of [services] in [app], keeping its tasks away while one is under way. */
 internal fun signInRuns(
-    app: PhoneAgentApplication,
+    app: Context,
     services: ModelServices,
 ): SignInRuns =
     SignInRuns(
         scope = Tasks.scopeOf(app),
         signIns = services.chatGptSignIns,
         hold = { Tasks.of(app).holdPhoneForSignIn() },
-        opener = frontOpener(app.front, BrowserPages(app)),
-        front = app.front.state,
+        opener = frontOpener(AppFront.of(app), BrowserPages(app)),
+        front = AppFront.of(app).state,
         callback = {
             CallbackText(app.getString(R.string.app_name), app.getString(R.string.sign_in_page_message))
         },
@@ -70,6 +70,12 @@ internal fun frontOpener(
             result
         }
     }
+
+/** Opens ChatGPT's page on how much of the plan this app used, in the user's browser. */
+internal suspend fun openPlanUsage(context: Context): OpenResult {
+    val app = context.applicationContext
+    return frontOpener(AppFront.of(app), BrowserPages(app)).open(PLAN_USAGE_PAGE) {}
+}
 
 /**
  * Signs the user out of the ChatGPT sign-in [ref], with [delete] for good: first [tasks]' task that

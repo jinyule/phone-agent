@@ -34,6 +34,7 @@ import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -178,6 +179,38 @@ class ModelSettingsTest {
                 "a ref that is not text" to with { it.copy(credential = ref("chatgpt-" + '\uD800')) },
             ),
         )
+    }
+
+    @Test
+    fun aChatGptSignInGoesToNoAddressThatOnlyLooksLikeChatGpts() {
+        val plan = planSettings()
+        val chatGpt = plan.providers.single()
+        val kinds =
+            listOf(
+                "https://api.openai.com/v1",
+                "https://api.openai.com/v1x",
+                "https://api.openai.com/v1/more",
+                "https://api.openai.com.evil.test/v1",
+                "https://API.OPENAI.COM/v1",
+                "https://api.openai.com/V1",
+                "https://api.openai.com",
+            ).associateWith { url ->
+                val profile = chatGpt.profile.copy(baseUrl = url)
+                problemOf(plan.copy(providers = listOf(chatGpt.copy(profile = profile))))?.kind
+            }
+        assertEquals("https://api.openai.com/v1", chatGpt.profile.baseUrl)
+        val expected =
+            kinds.mapValues { (url, _) ->
+                SettingsProblemKind.SIGN_IN_DOES_NOT_FIT.takeIf {
+                    url !=
+                        chatGpt.profile.baseUrl
+                }
+            }
+        assertEquals(expected, kinds)
+        // With a slash at the end there is not even a profile to check.
+        assertThrows(
+            IllegalArgumentException::class.java,
+        ) { chatGpt.profile.copy(baseUrl = "https://api.openai.com/v1/") }
     }
 
     @Test

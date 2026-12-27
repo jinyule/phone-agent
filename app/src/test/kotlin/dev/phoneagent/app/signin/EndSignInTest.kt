@@ -176,6 +176,32 @@ class EndSignInTest {
         }
 
     @Test
+    fun aStoppedTaskThatIsBeingContinuedIsStoppedAgain() =
+        runTest {
+            val task = FakeTask(signIn = PLAN_REF)
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+            tasks.send("open mail")
+            runCurrent()
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            task.resumeGate = gate
+            tasks.send("go on")
+            runCurrent()
+
+            val stopping = backgroundScope.launch { tasks.stopUsing(PLAN_REF, next = null) }
+            runCurrent()
+            assertTrue("its next run is still opening", stopping.isActive)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(StopCause.USER)), task.runs.map { it.stops })
+            assertTrue("its next run has not stopped yet", stopping.isActive)
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertFalse(stopping.isActive)
+        }
+
+    @Test
     fun deletingTakesTheSettingsThatUseItAlong() =
         inTime {
             signedIn()

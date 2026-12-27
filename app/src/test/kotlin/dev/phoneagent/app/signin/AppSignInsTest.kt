@@ -11,10 +11,14 @@ import dev.phoneagent.app.browser.BrowserPages
 import dev.phoneagent.app.browser.OpenResult
 import dev.phoneagent.app.model.chatgpt.SignInEnd
 import dev.phoneagent.app.model.chatgpt.SignInRun
+import dev.phoneagent.app.service.AppFront
 import dev.phoneagent.app.task.Tasks
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -31,7 +35,7 @@ class AppSignInsTest {
     private val opener = openerOn()
 
     private fun openerOn(here: CoroutineDispatcher = Dispatchers.Unconfined) =
-        frontOpener(app.front, BrowserPages(app), here, here)
+        frontOpener(AppFront.of(app), BrowserPages(app), here, here)
 
     private fun browser() {
         val packages = shadowOf(app.packageManager)
@@ -90,13 +94,32 @@ class AppSignInsTest {
         assertEquals(SignInRun.Working, runs.state.value)
         assertNull("the tasks' slot is taken", Tasks.of(app).holdForSignIn())
 
+        idleWhile { runs.state.value == SignInRun.Working }
+        assertEquals(SignInEnd.NO_BROWSER, (runs.state.value as? SignInRun.Ended)?.end)
+        assertNotNull("the tasks' slot is free", Tasks.of(app).holdForSignIn()?.also { it.close() })
+    }
+
+    @Test
+    fun theUsagePageIsChatGptsAndOpensInTheBrowser() {
+        browser()
+        val activity = buildActivity(Activity::class.java).setup().get()
+        val opening = CoroutineScope(Dispatchers.Main.immediate).async { openPlanUsage(activity) }
+        idleWhile { !opening.isCompleted }
+        assertEquals(OpenResult.OPENED, runBlocking { withTimeoutOrNull(POLL_MS) { opening.await() } })
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(
+            listOf(BROWSER, "https://chatgpt.com/settings/usage"),
+            listOf(started.`package`, started.dataString),
+        )
+    }
+
+    /** Runs the main thread's work while [going], for a bounded time. */
+    private fun idleWhile(going: () -> Boolean) {
         val deadline = System.nanoTime() + DEADLINE_NS
-        while (runs.state.value == SignInRun.Working && System.nanoTime() < deadline) {
+        while (going() && System.nanoTime() < deadline) {
             ShadowLooper.idleMainLooper()
             Thread.sleep(POLL_MS)
         }
-        assertEquals(SignInEnd.NO_BROWSER, (runs.state.value as? SignInRun.Ended)?.end)
-        assertNotNull("the tasks' slot is free", Tasks.of(app).holdForSignIn()?.also { it.close() })
     }
 
     private companion object {

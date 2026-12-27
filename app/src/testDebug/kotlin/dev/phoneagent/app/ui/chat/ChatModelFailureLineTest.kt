@@ -97,7 +97,7 @@ class ChatModelFailureLineTest {
         mapOf(
             ModelErrorKind.AUTH to Triple(R.string.model_failed_hint_key, R.string.model_failed_hint_key, true),
             ModelErrorKind.SIGN_IN_EXPIRED to
-                Triple(R.string.model_failed_hint_other_model, R.string.model_failed_hint_other_model, true),
+                Triple(R.string.model_failed_hint_sign_in, R.string.model_failed_hint_sign_in_short, true),
             ModelErrorKind.PLAN_NOT_ELIGIBLE to
                 Triple(R.string.model_failed_hint_other_model, R.string.model_failed_hint_other_model, true),
             ModelErrorKind.QUOTA_EXCEEDED to
@@ -253,14 +253,18 @@ class ChatModelFailureLineTest {
             assertEquals(TaskId("phone-task"), tasks.view.value.task)
         }
 
-    /** A task keeps the model it started with: every hint that leads to the settings ends with a new task. */
+    /**
+     * A task keeps the model it started with: every hint that leads to the settings ends with a new
+     * task, but the one to sign in again while the task goes on, which then uses the same sign-in.
+     */
     @Test
     fun everyHintThatLeadsToTheSettingsEndsWithANewTaskInBothLanguages() {
         val chinese = inChinese
         val leading = everyHint.filter { (kind, _, _) -> failureOpensModels(kind) }
+        val newTask = leading.filterNot { it.third == R.string.model_failed_hint_sign_in }
 
         val wrong =
-            leading.flatMap { (kind, continues, hint) ->
+            newTask.flatMap { (kind, continues, hint) ->
                 listOfNotNull(
                     "$kind continues=$continues: ${text(hint)}".takeIf { "new task" !in text(hint) },
                     "$kind continues=$continues: ${chinese.getString(

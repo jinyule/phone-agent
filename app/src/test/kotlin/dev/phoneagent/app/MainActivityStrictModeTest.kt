@@ -24,7 +24,7 @@ import java.io.File
 
 /**
  * MainActivity's first frame, on the main thread under a policy that ends the process on disk
- * reads and writes: the three view models its frame makes (chat, model settings, setup), the chat
+ * reads and writes: the four view models its frame makes (chat, model settings, ChatGPT, setup), the chat
  * page they draw, and the first load of the model settings they start, which must end ready and
  * not in the settings view model's failure handler. The files and no-backup directories are made
  * on first use, so a plain [Application] (no process start has used them) makes the first use
